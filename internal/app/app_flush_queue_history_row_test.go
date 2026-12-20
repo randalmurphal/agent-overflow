@@ -317,7 +317,7 @@ func TestARefusedClaudeTUISendIsRetriedAfterATerminalTurn(t *testing.T) {
 }
 
 // A failed Codex resend whose composer restore could not be written puts its
-// eager rows back on the queue (requeueEagerPersistedFlushes). The provider
+// eager rows back on the queue (requeueInterruptedFlushes). The provider
 // never ran them, so a later turn leaves each row retirable: the retry sends
 // the message instead of settling it as delivered history.
 func TestARequeuedEagerRowIsNotHistoryAfterALaterTurn(t *testing.T) {
@@ -338,7 +338,7 @@ func TestARequeuedEagerRowIsNotHistoryAfterALaterTurn(t *testing.T) {
 		t.Fatalf("seed eager row: %v", err)
 	}
 
-	app.requeueEagerPersistedFlushes(thread.ID, []triage.EagerPersistedFlush{{
+	app.requeueInterruptedFlushes(thread.ID, []triage.InterruptedFlush{{
 		UserItemID: "user:1:eager:1", Content: "interrupted", QueueItemID: "queue:interrupted", EnqueuedAt: 1,
 		QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:interrupted", NoRow: true}},
 	}})

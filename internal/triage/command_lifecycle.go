@@ -198,7 +198,7 @@ func (r *Router) settleTerminalSend(evt provider.ProviderEvent, meta provider.Co
 	// A retained confirmation (an earlier write failed) keeps its decision.
 	if pending.Confirmation == nil {
 		r.captureUserConfirmation(evt.ThreadID, &pending, eventTimestampMillis(evt))
-		if pending.OpenedTurn && pending.DeferredItem != nil && !pending.AnchoredAtInterrupt && pending.Confirmation.Placement {
+		if pending.OpenedTurn && pending.DeferredItem != nil && pending.Confirmation.Placement {
 			pending.Confirmation.BoundaryID = ""
 		}
 	}

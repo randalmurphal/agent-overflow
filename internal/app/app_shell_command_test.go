@@ -644,6 +644,7 @@ func TestResendingACommandMessageSendsTheSameBlock(t *testing.T) {
 	if texts[0] != want {
 		t.Fatalf("wire text =\n%q\nwant\n%q", texts[0], want)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	rows := userItems(t, app, thread.ID)
 	if len(rows) != 1 || rows[0].Summary != "!ls /workflow" {
 		t.Fatalf("user rows: %+v", rows)

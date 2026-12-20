@@ -211,14 +211,7 @@ func (r *Router) confirmRecordedSend(evt provider.ProviderEvent, meta userTextMe
 // transcript record, lifecycle backstop) runs this one transaction; a merge
 // fold consumes the members it absorbs (settleFoldedMergeState).
 //
-// Caller holds the thread's flush anchor lock, so the popped snapshot's
-// AnchoredAtInterrupt / WasDeferred state is truthful: the interrupt paths
-// (PromoteQuietFlushSends, EagerPersistDeferredFlushSends) hold the same
-// mutex across their claim + store write, so a claim observed here is a
-// claim whose bump/persist already committed, and a failed write was
-// already unclaimed. The confirmed hook (message-anchor record) runs inside
-// the lock too. Interrupt operations and recovery snapshots wait for the
-// complete confirmation transaction.
+// The flush anchor serializes the echo with Stop and session teardown.
 func (r *Router) confirmConsumedSend(evt provider.ProviderEvent, pending pendingSend, providerItemID, parentUUID string, digest []string) error {
 	// Stash the wire identity on the popped entry BEFORE the fallible
 	// handlers: if a write fails, the reinserted EchoConsumed entry must
@@ -226,6 +219,14 @@ func (r *Router) confirmConsumedSend(evt provider.ProviderEvent, pending pending
 	// self-heal can stamp them; the confirmation won't necessarily be
 	// re-delivered.
 	pending.stashEchoIdentity(providerItemID, parentUUID)
+	// A Claude background turn can take the reserved index before the
+	// prompt is read. Its replay belongs to the turn now consuming it.
+	if pending.TurnInput && pending.DeferredItem != nil && pending.ExpectedProviderItemID != "" {
+		if turn, ok := r.openTurnIndex(evt.ThreadID); ok && turn > pending.TurnIndex {
+			pending.TurnIndex = turn
+			pending.DeferredItem.TurnIndex = turn
+		}
+	}
 	// The provider has the message whatever the row writes below do.
 	r.reportSendsConsumed(evt.ThreadID, []pendingSend{pending})
 	// Decided BEFORE the handlers run, off the entry just popped: a merge
@@ -569,41 +570,8 @@ const scheduledTurnOrigin = "scheduled"
 // rendering and revision provenance the user-facing summary already
 // reflects.
 //
-// Eager flush rows (`user:<turn>:flush:<n>`) get one extra step before
-// the stamp: they were persisted quietly at dispatch time, before the
-// rows the model emitted between dispatch and this echo, so they are
-// repositioned to the turn tail here (BumpItemToTurnEnd) so the queued
-// message lands AFTER that content, where Claude actually consumed it.
-// This mirrors the interrupt-promote path (PromoteQuietFlushSends).
-// Direct sends (`user:<turn>`) and steers (`user:<turn>:steer:<n>`) are
-// already at their intended position and must not move, so the
-// reposition is scoped to `:flush:` exactly as the interrupt path is.
-//
-// EXCEPT when the interrupt handler already placed the row
-// (AnchoredAtInterrupt: set by the quiet promote, the deferred eager
-// persist, and the Codex re-send registration): the row is then already
-// at its user-visible position (the interrupt cut point) and rows
-// landing between the interrupt and this echo are the interrupted
-// turn's post-interrupt tail, which the user watched stream BELOW the
-// message. Re-bumping here would leapfrog the message over that tail
-// and persist an order the live view never showed. Anchored rows stamp only.
-//
-// Runs under the thread's flush anchor lock (the handleUserText pop holds it): the
-// interrupt paths' claim + store write completed or unclaimed before
-// this ran, so pending.AnchoredAtInterrupt is truthful and the row meta
-// read below reflects any committed promote.
-//
-// Missing-row with a QuietItem on the pending entry means the interrupt
-// path's eager persist FAILED after the message was consumed from the
-// queue (the entry was unclaimed, so we land in the un-anchored path):
-// the echo proves the provider has the message, so self-heal by
-// persisting the retained copy: the timeline must not lose a message
-// the provider context contains. Missing-row WITHOUT a retained copy is
-// the bounded send-error edge case (the AO send errored after
-// RegisterPendingSend but before the optimistic persist): log and
-// return nil rather than panic; the send-failure path has already
-// surfaced an error row to the user, and a stranded pending entry would
-// only mis-route the next wire user_text.
+// Quiet rows move to their consumption position on confirmation.
+// The retained copy can repair a missing row under the flush anchor.
 func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pendingSend, evt provider.ProviderEvent) error {
 	providerItemID := pending.EchoProviderItemID
 
@@ -635,7 +603,7 @@ func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pending
 	if pending.Shape == sendShapeDirect && !pending.OpenedTurn {
 		r.openQueuedEchoTurnWithReopen(threadID, pending.TurnIndex, eventTimestampMillis(evt), pending.InterruptedTurnIndex, evt.SessionToken, evt.TurnID, pending.ReopenTurn)
 	}
-	if !pending.Confirmation.Placement && !pending.Confirmation.Promoted {
+	if !pending.Confirmation.Placement {
 		merged, err := usermessage.MergeProviderIDs(existing.Meta, providerItemID, pending.EchoParentUUID)
 		if err != nil {
 			return err
@@ -650,9 +618,6 @@ func (r *Router) attachProviderItemIDToUserRow(threadID string, pending *pending
 			r.markWireOnlyUserTextSeen(threadID, providerItemID)
 			return r.store.UpdateMessageAnchorProviderIDs(threadID, pending.AOItemID, providerItemID, pending.EchoParentUUID)
 		}
-	}
-	if pending.WasDeferred {
-		r.openQueuedEchoTurnWithReopen(threadID, pending.TurnIndex, eventTimestampMillis(evt), pending.InterruptedTurnIndex, evt.SessionToken, evt.TurnID, pending.ReopenTurn)
 	}
 	persisted, err := r.commitUserConfirmation(threadID, pending, eventTimestampMillis(evt))
 	if err != nil {

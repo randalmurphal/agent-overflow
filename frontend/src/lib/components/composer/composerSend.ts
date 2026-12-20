@@ -6,6 +6,7 @@
 // path easy to trace from the click handler all the way to SendMessageWithOptions.
 
 import { SendMessageWithOptions } from '../../stores/bindings';
+import { getFlushedForThread } from '../../stores/sendQueue.svelte';
 import { trackDirectSend } from '../../stores/threadInterrupt.svelte';
 import type { Attachment } from '../../types/attachment';
 import type { TerminalChip } from '../../types/draft';
@@ -45,7 +46,8 @@ export interface SendOptions {
 }
 
 /**
- * Drive a send: dispatch SendMessageWithOptions and restore the draft on failure.
+ * Return whether the composer should relinquish its submitted snapshot.
+ * A handoff, an accepted send and an explicit discard all consume it.
  * Callers are expected to set the pane's local `sending` flag around this
  * call so the UI reflects in-flight state — this function intentionally
  * knows nothing about it.
@@ -91,9 +93,16 @@ export async function dispatchSend(opts: SendOptions): Promise<boolean> {
     if (isAssistantSessionGone(err) || isAssistantDraftMoved(err)) {
       if (sendStarted) projectSendResolved(opts.threadId);
       addToast('info', err.message);
-      return false;
+      return true;
     }
     if (sendStarted) projectSendResolved(opts.threadId, { error: !unconfirmed });
+    // A timeout leaves the registered write waiting for a late echo.
+    // Keep the one submitted copy until the provider or a restore settles it.
+    if (unconfirmed && getFlushedForThread(opts.threadId).some(item => item.sendId === opts.options.sendId)) {
+      if (opts.draftThreadId() === opts.threadId) opts.reportError(userFacingError(err), err);
+      else addErrorToast('Previous thread. ' + userFacingError(err), err);
+      return true;
+    }
     // A send whose socket broke is UNDECIDABLE here, and the transport has
     // already spent its one retry by the time this runs
     // (RETRY_ON_TRANSIENT_CLOSE). The message may be with the agent. Putting
@@ -105,7 +114,7 @@ export async function dispatchSend(opts: SendOptions): Promise<boolean> {
     // person was shown the ambiguity and decided it, and a banner restating
     // the failure they just adjudicated would contradict their answer.
     if (sendStarted && isUndeliveredSendError(err) && !(await confirmUnsentMessageRestore())) {
-      return false;
+      return true;
     }
 
     // restoreDraft always persists to the captured thread; it only touches

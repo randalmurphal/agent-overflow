@@ -283,24 +283,9 @@ type RouterConfig struct {
 	// FlushDispatcher is invoked when a thread's flush queue drains
 	// (flush_queue.go). Nil keeps queued messages in triage.
 	FlushDispatcher FlushDispatcher
-	// FlushUserTextConfirmed runs after a flush-queued user_text row is
-	// confirmed: by its provider echo (the deferred persist,
-	// persistDeferredUserText, and the eager quiet row's stamp,
-	// attachProviderItemIDToUserRow, non-interrupt-anchored only) or by
-	// the interrupt paths that anchor a row at its final position
-	// (PromoteQuietFlushSends, EagerPersistDeferredFlushSends). It is for side effects that need
-	// the row at its final position with provider ids stamped, such as
-	// message anchor recording. Direct sends never fire it: their anchor
-	// is recorded at send time in app_send.go.
-	//
-	// CONTRACT: it runs outside r.mu but UNDER the thread's flush anchor
-	// lock, often on the provider read loop. The in-lock invocation is
-	// load-bearing: the anchor it records must exist before the lock
-	// releases, or an echo in the gap stamps ids onto an anchor that is
-	// not there yet. It must not call back into any Router method (the
-	// anchor lock is not reentrant; DrainUnconfirmedFlushItems,
-	// PromoteQuietFlushSends and the like would deadlock) and must not
-	// block indefinitely. Store and emit work is fine.
+	// FlushUserTextConfirmed records the anchor of a confirmed user row
+	// at its final position, with provider ids. It runs outside r.mu under
+	// the flush anchor lock and must not reenter the router.
 	FlushUserTextConfirmed func(threadID string, item store.Item)
 	// FlushSendConsumed is told that the provider consumed flush sends,
 	// by the row and the send ids each carries: on every confirmation

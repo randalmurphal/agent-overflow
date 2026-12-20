@@ -223,182 +223,6 @@ func TestHandleUserText_DirectSendMatch_DoesNotReposition(t *testing.T) {
 	}
 }
 
-// TestHandleUserText_InterruptPromotedFlush_EchoDoesNotRebump reproduces
-// the interrupt-time queued-message reordering. A message
-// queued mid-turn is quietly persisted at the active turn; the user
-// interrupts, which promotes the row to the turn tail
-// (PromoteQuietFlushSends: the visible cut point); then the interrupted
-// turn's post-interrupt tail (a thinking block Claude flushes while
-// stopping) lands BELOW the promoted message. The wire echo arriving with
-// the response turn must stamp provider_item_id WITHOUT re-bumping the
-// row: a second BumpItemToTurnEnd would leapfrog the message over the
-// tail row, persisting an order the live view never showed (thinking
-// above the message after a reload).
-func TestHandleUserText_InterruptPromotedFlush_EchoDoesNotRebump(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	seedOpenTurn(t, router, st, "t1", 3)
-
-	// Quiet eager persist at dispatch time (app_flush_queue.go eager path).
-	now := time.Now().UnixMilli()
-	flushRow := store.Item{
-		ID:        "user:3:flush:0",
-		ThreadID:  "t1",
-		TurnIndex: 3,
-		Kind:      "user_text",
-		Role:      "user",
-		Status:    "completed",
-		Summary:   "queued follow-up",
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	if err := router.PersistItemQuiet(flushRow, nil); err != nil {
-		t.Fatalf("quiet persist flush row: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:m1", flushRow, 4, now, PendingSendExpectation{ProviderItemID: ""})
-
-	// User interrupt → the promote anchors the row at the turn tail.
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 1 {
-		t.Fatalf("PromoteQuietFlushSends: got %d, want 1", len(promoted))
-	}
-
-	// The interrupted turn's post-interrupt tail: a thinking block Claude
-	// flushes while stopping streams in AFTER the promote and lands below
-	// the message (MAX+1).
-	if _, err := st.AppendItem(store.Item{
-		ID:        "thinking:3:tail",
-		ThreadID:  "t1",
-		TurnIndex: 3,
-		Kind:      "thinking",
-		Role:      "assistant",
-		Status:    "completed",
-		Summary:   "tail reasoning flushed on stop",
-		CreatedAt: now + 1,
-		UpdatedAt: now + 1,
-	}); err != nil {
-		t.Fatalf("seed post-interrupt tail row: %v", err)
-	}
-
-	// Echo arrives when Claude starts the response turn.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind:      provider.EventUserText,
-		ThreadID:  "t1",
-		Content:   "queued follow-up",
-		Meta:      json.RawMessage(`{"provider_item_id":"msg_flush_echo"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("handle wire echo: %v", err)
-	}
-
-	queued, found, err := st.GetThreadItem("t1", flushRow.ID)
-	if err != nil || !found {
-		t.Fatalf("flush row after echo: found=%v err=%v", found, err)
-	}
-	tail, found, err := st.GetThreadItem("t1", "thinking:3:tail")
-	if err != nil || !found {
-		t.Fatalf("tail row after echo: found=%v err=%v", found, err)
-	}
-	if queued.ItemIndex >= tail.ItemIndex {
-		t.Fatalf(
-			"promoted flush row re-bumped on echo: user item_index %d >= tail item_index %d — the message leapfrogged the post-interrupt tail the user watched stream below it",
-			queued.ItemIndex, tail.ItemIndex,
-		)
-	}
-	// The stamp must still happen: skipping the bump must not skip the merge.
-	var meta map[string]any
-	if err := json.Unmarshal([]byte(queued.Meta), &meta); err != nil {
-		t.Fatalf("decode meta %q: %v", queued.Meta, err)
-	}
-	if id, _ := meta["provider_item_id"].(string); id != "msg_flush_echo" {
-		t.Fatalf("provider_item_id after echo = %v, want msg_flush_echo", meta["provider_item_id"])
-	}
-}
-
-// TestHandleUserText_EagerPersistedDeferredFlush_EchoDoesNotRebump covers
-// the second interrupt eager-persist path. A message queued while the
-// thread's `turns` row is
-// already settled, e.g. between wire rounds of a multi-round logical
-// turn: dispatches on the DEFERRED path, not the quiet path. On
-// interrupt, EagerPersistDeferredFlushSends persists the row at the turn
-// tail; the interrupted turn's post-interrupt thinking tail then lands
-// below it. The echo must stamp without re-bumping, exactly like the
-// quiet-promote path: this path was missed by the first fix.
-func TestHandleUserText_EagerPersistedDeferredFlush_EchoDoesNotRebump(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	seedOpenTurn(t, router, st, "t1", 3)
-
-	// Deferred registration at dispatch time (no active turns row).
-	now := time.Now().UnixMilli()
-	flushRow := store.Item{
-		ID:        "user:3:flush:0",
-		ThreadID:  "t1",
-		TurnIndex: 3,
-		Kind:      "user_text",
-		Role:      "user",
-		Status:    "completed",
-		Summary:   "queued follow-up",
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:m1", flushRow, now, PendingSendExpectation{ProviderItemID: ""})
-
-	// User interrupt → the deferred row is eagerly persisted at the tail.
-	persisted := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1"))
-	if len(persisted) != 1 {
-		t.Fatalf("EagerPersistDeferredFlushSends: got %d rows, want 1", len(persisted))
-	}
-
-	// The interrupted turn's post-interrupt thinking tail lands below the
-	// message (MAX+1).
-	if _, err := st.AppendItem(store.Item{
-		ID:        "thinking:3:tail",
-		ThreadID:  "t1",
-		TurnIndex: 3,
-		Kind:      "thinking",
-		Role:      "assistant",
-		Status:    "completed",
-		Summary:   "tail reasoning flushed on stop",
-		CreatedAt: now + 1,
-		UpdatedAt: now + 1,
-	}); err != nil {
-		t.Fatalf("seed post-interrupt tail row: %v", err)
-	}
-
-	// Echo arrives when the provider starts the response turn.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind:      provider.EventUserText,
-		ThreadID:  "t1",
-		Content:   "queued follow-up",
-		Meta:      json.RawMessage(`{"provider_item_id":"msg_flush_echo"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("handle wire echo: %v", err)
-	}
-
-	queued, found, err := st.GetThreadItem("t1", flushRow.ID)
-	if err != nil || !found {
-		t.Fatalf("flush row after echo: found=%v err=%v", found, err)
-	}
-	tail, found, err := st.GetThreadItem("t1", "thinking:3:tail")
-	if err != nil || !found {
-		t.Fatalf("tail row after echo: found=%v err=%v", found, err)
-	}
-	if queued.ItemIndex >= tail.ItemIndex {
-		t.Fatalf(
-			"eager-persisted deferred flush row re-bumped on echo: user item_index %d >= tail item_index %d — the message leapfrogged the post-interrupt tail the user watched stream below it",
-			queued.ItemIndex, tail.ItemIndex,
-		)
-	}
-	var meta map[string]any
-	if err := json.Unmarshal([]byte(queued.Meta), &meta); err != nil {
-		t.Fatalf("decode meta %q: %v", queued.Meta, err)
-	}
-	if id, _ := meta["provider_item_id"].(string); id != "msg_flush_echo" {
-		t.Fatalf("provider_item_id after echo = %v, want msg_flush_echo", meta["provider_item_id"])
-	}
-}
-
 func TestHandleUserText_PendingSendMatch_PreservesExistingMeta(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
@@ -1504,19 +1328,67 @@ func TestHandleUserText_MismatchedEchoDoesNotPersistDeferredFlush(t *testing.T) 
 	}
 }
 
-// TestHandleUserText_FlushConfirmedHook_EagerQuietRows pins the
-// checkpoint-capture moments for flush rows: the confirmed hook fires once
-// per quiet flush echo
-// (after the turn-tail bump and provider-id stamp) and never for
-// direct sends (captured at send time in app_send.go).
-// Interrupt-anchored rows capture TWICE: once at promote time (the
-// baseline, in case the session dies before the echo) and again at the
-// echo (the consumption-boundary refresh; the interrupt-time snapshot
-// predates the interrupted tail's and sibling queued messages'
-// responses, which the conversation cut keeps). Before the echo hook
-// existed at all, quiet flush rows never got a checkpoint, so a
-// message queued into an active Claude turn was permanently
-// non-revertable.
+func TestHandleUserTextPrestampedDirectConfirmationDoesNotWriteOrEmit(t *testing.T) {
+	router, st, emissions := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	row := store.Item{ID: "user:0", ThreadID: "t1", TurnIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "sent", Meta: `{"provider_item_id":"echo-id"}`, CreatedAt: 10, UpdatedAt: 10}
+	if err := router.PersistItemQuiet(row, nil); err != nil {
+		t.Fatal(err)
+	}
+	router.RegisterPendingSendWithExpectation("t1", row.ID, 0, PendingSendExpectation{ProviderItemID: "echo-id"})
+	emissions.reset()
+	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", Content: "sent", Meta: json.RawMessage(`{"provider_item_id":"echo-id"}`), Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	after := mustGetItem(t, st, "t1", row.ID)
+	if after.UpdatedAt != 10 {
+		t.Fatalf("unchanged confirmation rewrote row: %+v", after)
+	}
+	if got := itemUpsertEmissionsForID(emissions.snapshot(), "t1", row.ID); len(got) != 0 {
+		t.Fatalf("unchanged confirmation emitted %d rows", len(got))
+	}
+}
+
+// A consumed send whose ids cannot be read is reported in the log by the send
+// it concerns, and the other sends consumed with it still reach the hook.
+func TestAConsumedSendWithUnreadableIDsIsLoggedAndTheRestReported(t *testing.T) {
+	var consumed []string
+	router, _, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushSendConsumed: func(_ string, sends []ConsumedSend) {
+		for _, send := range sends {
+			consumed = append(consumed, send.SendIDs...)
+		}
+	}})
+	readable, err := usermessage.MarshalMeta(usermessage.Meta{SendID: "thread-wake:tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := usermessage.MarshalMeta(usermessage.Meta{JoinedSendIDs: []string{"remote-completion:c:r", "send-c"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(prev)
+
+	router.reportSendsConsumed("t1", []pendingSend{
+		{AOItemID: "user:3:flush:1", QueueItemID: "queue:ok", QuietItem: &store.Item{ID: "user:3:flush:1", Meta: readable}},
+		{AOItemID: "user:3:flush:0", QueueItemID: "queue:bad", DeferredItem: &store.Item{ID: "user:3:flush:0", Meta: "{"}},
+		{AOItemID: "user:3:flush:2", QueueItemID: "queue:joined", QuietItem: &store.Item{ID: "user:3:flush:2", Meta: joined}},
+	})
+	if want := []string{"thread-wake:tok", "remote-completion:c:r", "send-c"}; !slices.Equal(consumed, want) {
+		t.Fatalf("hook saw %q, want every readable send's ids %q", consumed, want)
+	}
+	if line := logBuf.String(); !strings.Contains(line, "t1/user:3:flush:0 (queue queue:bad) leaves its owners unconfirmed") {
+		t.Fatalf("unreadable send not logged by its id: %q", line)
+	}
+}
+
+// readProviderItemIDFromMeta reads a row's provider item id from its raw meta
+// (a persisted row's, not a live event's).
+func readProviderItemIDFromMeta(meta json.RawMessage) string {
+	return decodeUserTextMeta(meta).text("provider_item_id")
+}
 func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
 	var hookCalls []store.Item
 	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushUserTextConfirmed: func(threadID string, item store.Item) {
@@ -1576,76 +1448,7 @@ func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
 		t.Fatalf("hook must receive the STAMPED row (provider_item_id %v, want uuid-quiet) — the checkpoint mirrors this id at capture", meta["provider_item_id"])
 	}
 
-	// Interrupt-anchored quiet row: the promote captures the baseline;
-	// the echo must re-fire the hook so the checkpoint refreshes at the
-	// consumption boundary.
-	anchoredRow := store.Item{
-		ID: "user:3:flush:1", ThreadID: "t1", TurnIndex: 3,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued then interrupted", CreatedAt: now + 1, UpdatedAt: now + 1,
-	}
-	if err := router.PersistItemQuiet(anchoredRow, nil); err != nil {
-		t.Fatalf("quiet persist anchored: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:m2", anchoredRow, 4, now+1, PendingSendExpectation{ProviderItemID: "uuid-anchored"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 1 {
-		t.Fatalf("promote: got %d, want 1", len(promoted))
-	}
-	// The promote is the anchored row's baseline capture, INSIDE the
-	// anchor-lock-held call, before the mutex releases, so an echo in
-	// the gap can never find the checkpoint missing.
-	if len(hookCalls) != 2 {
-		t.Fatalf("hook calls after promote = %d, want 2 (promote captures the anchored row)", len(hookCalls))
-	}
-	if hookCalls[1].ID != "user:3:flush:1" {
-		t.Fatalf("promote hook item = %s, want user:3:flush:1", hookCalls[1].ID)
-	}
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "queued then interrupted",
-		Meta:      json.RawMessage(`{"provider_item_id":"uuid-anchored"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("anchored echo: %v", err)
-	}
-	if len(hookCalls) != 3 {
-		t.Fatalf("hook calls after anchored echo = %d, want 3 (echo refreshes the anchored row's checkpoint at the consumption boundary)", len(hookCalls))
-	}
-	if hookCalls[2].ID != "user:3:flush:1" {
-		t.Fatalf("echo refresh hook item = %s, want user:3:flush:1", hookCalls[2].ID)
-	}
-	if err := json.Unmarshal([]byte(hookCalls[2].Meta), &meta); err != nil {
-		t.Fatalf("decode echo refresh item meta: %v", err)
-	}
-	if id, _ := meta["provider_item_id"].(string); id != "uuid-anchored" {
-		t.Fatalf("echo refresh must receive the STAMPED row (provider_item_id %v, want uuid-anchored): the replacement checkpoint mirrors this id at capture", meta["provider_item_id"])
-	}
 }
-
-func TestHandleUserTextPrestampedDirectConfirmationDoesNotWriteOrEmit(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	row := store.Item{ID: "user:0", ThreadID: "t1", TurnIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "sent", Meta: `{"provider_item_id":"echo-id"}`, CreatedAt: 10, UpdatedAt: 10}
-	if err := router.PersistItemQuiet(row, nil); err != nil {
-		t.Fatal(err)
-	}
-	router.RegisterPendingSendWithExpectation("t1", row.ID, 0, PendingSendExpectation{ProviderItemID: "echo-id"})
-	emissions.reset()
-	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", Content: "sent", Meta: json.RawMessage(`{"provider_item_id":"echo-id"}`), Timestamp: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	after := mustGetItem(t, st, "t1", row.ID)
-	if after.UpdatedAt != 10 {
-		t.Fatalf("unchanged confirmation rewrote row: %+v", after)
-	}
-	if got := itemUpsertEmissionsForID(emissions.snapshot(), "t1", row.ID); len(got) != 0 {
-		t.Fatalf("unchanged confirmation emitted %d rows", len(got))
-	}
-}
-
-// The consumed hook names the send ids a flush send carries when the
-// provider consumes it: once, at its echo, with every id of a joined
-// message. An interrupt that anchors the row is not a consumption, and a
-// direct send is not a flush send.
 func TestHandleUserText_FlushSendConsumedHook(t *testing.T) {
 	var consumed [][]string
 	var rows []string
@@ -1695,9 +1498,6 @@ func TestHandleUserText_FlushSendConsumedHook(t *testing.T) {
 	}
 
 	quietFlush("user:3:flush:0", "queue:a", "uuid-answer", usermessage.Input{SendID: "thread-wake:tok"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 1 {
-		t.Fatalf("promote: got %d, want 1", len(promoted))
-	}
 	if len(consumed) != 0 {
 		t.Fatalf("hook fired for an interrupt's anchoring: %q", consumed)
 	}
@@ -1716,89 +1516,4 @@ func TestHandleUserText_FlushSendConsumedHook(t *testing.T) {
 	if !slices.Equal(rows, []string{"user:3:flush:0", "user:3:flush:1"}) {
 		t.Fatalf("the hook named rows %q, want each send's own", rows)
 	}
-}
-
-// A consumed send whose ids cannot be read is reported in the log by the send
-// it concerns, and the other sends consumed with it still reach the hook.
-func TestAConsumedSendWithUnreadableIDsIsLoggedAndTheRestReported(t *testing.T) {
-	var consumed []string
-	router, _, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushSendConsumed: func(_ string, sends []ConsumedSend) {
-		for _, send := range sends {
-			consumed = append(consumed, send.SendIDs...)
-		}
-	}})
-	readable, err := usermessage.MarshalMeta(usermessage.Meta{SendID: "thread-wake:tok"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	joined, err := usermessage.MarshalMeta(usermessage.Meta{JoinedSendIDs: []string{"remote-completion:c:r", "send-c"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var logBuf bytes.Buffer
-	prev := log.Writer()
-	log.SetOutput(&logBuf)
-	defer log.SetOutput(prev)
-
-	router.reportSendsConsumed("t1", []pendingSend{
-		{AOItemID: "user:3:flush:1", QueueItemID: "queue:ok", QuietItem: &store.Item{ID: "user:3:flush:1", Meta: readable}},
-		{AOItemID: "user:3:flush:0", QueueItemID: "queue:bad", DeferredItem: &store.Item{ID: "user:3:flush:0", Meta: "{"}},
-		{AOItemID: "user:3:flush:2", QueueItemID: "queue:joined", QuietItem: &store.Item{ID: "user:3:flush:2", Meta: joined}},
-	})
-	if want := []string{"thread-wake:tok", "remote-completion:c:r", "send-c"}; !slices.Equal(consumed, want) {
-		t.Fatalf("hook saw %q, want every readable send's ids %q", consumed, want)
-	}
-	if line := logBuf.String(); !strings.Contains(line, "t1/user:3:flush:0 (queue queue:bad) leaves its owners unconfirmed") {
-		t.Fatalf("unreadable send not logged by its id: %q", line)
-	}
-}
-
-// A deferred message an interrupt persisted before the provider had it is
-// delivered by its echo, which settles the review drafts it claimed whether
-// the confirmation rewrites the row or finds nothing to write.
-func TestHandleUserText_EagerPersistedDeferredFlush_EchoSettlesItsReviewClaims(t *testing.T) {
-	for _, meta := range []string{"", `{"provider_item_id":"msg_flush_echo"}`} {
-		router, st, _ := newTestRouter(t)
-		createTestThread(t, st, "t1")
-		seedOpenTurn(t, router, st, "t1", 3)
-		owner := store.ThreadReviewOwner("t1")
-		scope, source := string(store.DiffReviewScopeWorkspace), "k"
-		if _, err := st.CreateDiffReviewComment(store.DiffReviewComment{
-			ID: "note", ThreadID: "t1", Scope: scope, SourceKey: source, FilePath: "a.go", NewLine: 1, Side: "new", Body: "note",
-		}); err != nil {
-			t.Fatal(err)
-		}
-		now := time.Now().UnixMilli()
-		flushRow := store.Item{
-			ID: "user:3:flush:0", ThreadID: "t1", TurnIndex: 3, Kind: "user_text", Role: "user", Status: "completed",
-			Summary: "queued follow-up", Meta: meta, CreatedAt: now, UpdatedAt: now,
-		}
-		if _, err := st.ClaimDiffReviewCommentsSent(owner, scope, source, []store.DiffReviewCommentSnapshot{{ID: "note", Body: "note"}}, store.DiffReviewDelivery{
-			SentAt: now, TurnID: "t1:3", ThreadID: "t1", ItemID: flushRow.ID, Queued: true,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		router.RegisterPendingFlushSendWithExpectation("t1", "queue:m1", flushRow, now, PendingSendExpectation{ProviderItemID: ""})
-		if persisted := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1")); len(persisted) != 1 {
-			t.Fatalf("meta %q: EagerPersistDeferredFlushSends: got %d rows, want 1", meta, len(persisted))
-		}
-		if err := router.Handle(provider.ProviderEvent{
-			Kind: provider.EventUserText, ThreadID: "t1", Content: "queued follow-up",
-			Meta: json.RawMessage(`{"provider_item_id":"msg_flush_echo"}`), Timestamp: time.Now(),
-		}); err != nil {
-			t.Fatalf("meta %q: handle wire echo: %v", meta, err)
-		}
-		if released, err := st.ReleaseUnsettledDiffReviewClaims(); err != nil || released != 0 {
-			t.Fatalf("meta %q: ReleaseUnsettledDiffReviewClaims = %d, %v; want the echo to have settled the claim", meta, released, err)
-		}
-		if got, err := st.GetDiffReviewComment(owner, "note"); err != nil || got.Status != "sent" {
-			t.Fatalf("meta %q: note = %+v (%v), want it sent", meta, got, err)
-		}
-	}
-}
-
-// readProviderItemIDFromMeta reads a row's provider item id from its raw meta
-// (a persisted row's, not a live event's).
-func readProviderItemIDFromMeta(meta json.RawMessage) string {
-	return decodeUserTextMeta(meta).text("provider_item_id")
 }

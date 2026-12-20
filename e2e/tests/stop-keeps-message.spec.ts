@@ -27,7 +27,6 @@ import { SEND_WITH_OPTIONS } from './send-wire.js';
 import { RESULT_LINE, seedAgentThread, startMock, textLines, waitForGate } from './agent-visibility-helpers.js';
 
 const INTERRUPT_TURN = 850013031;
-const SAVE_DRAFT = 3025273299;
 
 const ANSWER = 'Answered after the stop.';
 // The row the backend writes into a turn the person stopped.
@@ -43,12 +42,17 @@ interface TurnCompleted {
 const codexFrame = (method: string, params: object) => JSON.stringify({ jsonrpc: '2.0', method, params });
 const codexStarted = () => codexFrame('turn/started', { threadId: '${THREAD_ID}', turn: { id: '${TURN_ID}' } });
 
+const codexReceived = () => codexFrame('item/completed', {
+  threadId: '${THREAD_ID}', turnId: '${TURN_ID}',
+  item: { type: 'userMessage', id: 'input-${TURN}', clientId: '${CLIENT_ID}', content: [{ type: 'text', text: '${USER_INPUT}' }] },
+});
+
 // Turn 1 parks before any output, so only a Stop ends it. Turn 2 answers.
 function stopScenario(provider: Provider) {
   const answer = provider === 'claude'
     ? [...textLines('msg-after-stop', ANSWER), RESULT_LINE]
     : [
-      codexStarted(),
+      codexStarted(), codexReceived(),
       codexFrame('item/started', { threadId: '${THREAD_ID}', turnId: '${TURN_ID}', item: { type: 'agentMessage', id: 'msg-after-stop', status: 'inProgress', text: '' } }),
       codexFrame('item/agentMessage/delta', { threadId: '${THREAD_ID}', turnId: '${TURN_ID}', itemId: 'msg-after-stop', delta: ANSWER }),
       codexFrame('item/completed', { threadId: '${THREAD_ID}', turnId: '${TURN_ID}', item: { type: 'agentMessage', id: 'msg-after-stop', status: 'completed', text: ANSWER } }),
@@ -59,7 +63,7 @@ function stopScenario(provider: Provider) {
     name: `stop-keeps-message-${provider}`,
     provider,
     turns: [
-      { steps: [...(provider === 'codex' ? [{ emit: { lines: [codexStarted()] } }] : []), { waitSignal: { name: 'answer' } }] },
+      { steps: [...(provider === 'codex' ? [{ emit: { lines: [codexStarted(), codexReceived()] } }] : []), { waitSignal: { name: 'answer' } }] },
       { steps: [{ emit: { lines: answer } }] },
     ],
     afterTurns: 'silent',
@@ -153,13 +157,11 @@ for (const provider of ['claude', 'codex'] as const) {
     let release: (() => void) | undefined;
     let sends = 0;
     let interrupts = 0;
-    let draftSaved = false;
     await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => {
       const server = socket.connectToServer();
       socket.onMessage((message) => {
         const frame = JSON.parse(String(message));
         if (frame.type === 'rpc' && frame.methodId === INTERRUPT_TURN) interrupts++;
-        if (frame.type === 'rpc' && frame.methodId === SAVE_DRAFT && String(message).includes(draft)) draftSaved = true;
         if (frame.type === 'rpc' && frame.methodId === SEND_WITH_OPTIONS && sends++ === 0) release = () => server.send(message);
         else server.send(message);
       });
@@ -174,21 +176,15 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect.poll(() => release !== undefined).toBe(true);
     const button = page.getByTestId('composer-send');
     await expect(button).toHaveAttribute('data-pending', 'true');
-    await expect(input).toHaveValue('');
-
+    await expect(input).toHaveValue(sent);
+    await expect(input).not.toBeEditable();
     await startComposerSampler(page);
     await input.press('Escape');
-    // The composer keeps showing the send as pending, and a typed draft
-    // cannot be sent past the stop.
-    await input.fill(draft);
+    await input.press('Enter');
     await expect(button).toHaveAttribute('data-pending', 'true');
     await expect(button).toHaveAccessibleName('Sending message');
     await expect(button).toBeDisabled();
-    await input.press('Enter');
-    await expect(input).toHaveValue(draft);
-    // The draft's save left the page after the Esc, on the same ordered
-    // socket, so an interrupt sent at the Esc would have been seen first.
-    await expect.poll(() => draftSaved).toBe(true);
+    await expect(input).toHaveValue(sent);
     expect(interrupts).toBe(0);
     expect(sends).toBe(1);
     expect(await userRows(harness, threadId, sent)).toBe(0);
@@ -201,11 +197,13 @@ for (const provider of ['claude', 'codex'] as const) {
     expect(await userRows(harness, threadId, sent)).toBe(1);
     await expect(page.getByText(STOPPED, { exact: true })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Interrupt current turn', exact: true })).toHaveCount(0);
-    await expect(button).toBeEnabled();
-    await expect(input).toHaveValue(draft);
+    await expect(input).toHaveValue('');
+    await expect(input).toBeEditable();
     const values = await stopComposerSampler(page);
-    expect(values.length).toBeGreaterThan(0);
-    expect(values.filter((value) => value.includes(sent))).toEqual([]);
+    expect(values.every(value => value === sent || value === '')).toBe(true);
+    const cleared = values.indexOf('');
+    if (cleared >= 0) expect(values.slice(cleared)).not.toContain(sent);
+    await input.fill(draft);
 
     await sendFollowUp(harness, page, threadId, draft);
     expect(interrupts).toBe(1);

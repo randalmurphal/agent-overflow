@@ -62,7 +62,9 @@ func (f *switchFixture) sendDraft(snapshot DraftSnapshot, kill bool) (int, error
 	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); err != nil {
 		return 0, err
 	}
-	next, err := f.app.store.NextTurnIndex(f.caller.ID)
+	// A switch can insert its own boundary before the provider confirms
+	// the message. Count the reservation as well as persisted turns.
+	next, _, err := f.app.nextSendTurnIndex(f.caller.ID)
 	return next - 1, err
 }
 
@@ -384,7 +386,7 @@ func TestASendOfAStagedDraftRefusesBeforeItStopsAnything(t *testing.T) {
 		}
 		waitfor.Until(t, "the turn to run", func() bool {
 			_, active, err := f.app.store.GetActiveTurn(f.caller.ID)
-			return err == nil && active
+			return err == nil && active && f.hasUserRow(t, "hold")
 		})
 		snapshot := f.stageDraft(t, "after the turn", differentWork)
 		f.refusedSend(t, snapshot, false, "a turn is running")
@@ -787,10 +789,6 @@ func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
 	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words", "from the other screen")
 }
 
-// A staged send with nothing waiting writes its row before its start, as
-// any send does: a start that fails leaves the row and its failure in the
-// thread and consumes the draft, nothing took the opening, and the retry
-// carries the block.
 func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -804,17 +802,13 @@ func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := slices.IndexFunc(items, func(item store.Item) bool { return item.Kind == "user_text" && item.Summary == "on sonnet" })
-	if row < 0 {
-		t.Fatal("the failed send left no row")
-	}
-	if !slices.ContainsFunc(items, func(item store.Item) bool {
-		return item.Kind == "error" && item.TurnIndex == items[row].TurnIndex && strings.HasPrefix(item.Summary, "Failed to send")
+	if f.hasUserRow(t, "on sonnet") || !slices.ContainsFunc(items, func(item store.Item) bool {
+		return item.Kind == "error" && strings.HasPrefix(item.Summary, "Failed to send")
 	}) {
-		t.Fatalf("the failed send's turn %d shows no failure: %+v", items[row].TurnIndex, items)
+		t.Fatalf("expected just an error for the failed start: %+v", items)
 	}
-	if draft, found := f.storedDraft(t); found && !draftIsEmpty(draft) {
-		t.Fatalf("the draft after the failed send = %+v; want it consumed", draft)
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" {
+		t.Fatalf("lost the unsent draft: %+v", draft)
 	}
 	f.app.setStartSessionFn(nil)
 	f.send(t, "the retry")
@@ -877,9 +871,7 @@ func TestAStagedSendOnCodexIsFollowedByWhatWaitedThroughSteer(t *testing.T) {
 	if _, err := f.sendDraft(snapshot, false); err != nil {
 		t.Fatalf("send of the staged draft: %v", err)
 	}
-	if !f.hasUserRow(t, "on codex") {
-		t.Fatal("the person's staged message was queued; want it sent ahead of what waits")
-	}
+	waitfor.Until(t, "the staged message to be confirmed", func() bool { return f.hasUserRow(t, "on codex") })
 	waitfor.Until(t, "the person's turn to run", func() bool {
 		_, active, err := f.app.store.GetActiveTurn(f.caller.ID)
 		return err == nil && active
@@ -1185,8 +1177,8 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, "the opener", opts); !isSessionGone(err) {
 				t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
 			}
-			if landed := f.hasUserRow(t, "the opener"); landed == tc.waiting {
-				t.Fatalf("the opener's row landed = %v; want %v", landed, !tc.waiting)
+			if f.hasUserRow(t, "the opener") {
+				t.Fatal("the opener was never consumed")
 			}
 			requestSent := len(sentContaining(t, f.claudeLog, "Fix the nil check."))
 			release()

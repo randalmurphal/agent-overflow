@@ -471,6 +471,15 @@ export function markItemsFlushed(
   if (!threadId || items.length === 0) return;
   const now = Date.now();
   const removedQueuedItems = removeDispatchedQueueItems(threadId, items);
+  // Stop can combine separate steers into one new input. Replace the
+  // previous previews, including the first whose row id is reused.
+  if (items.length > 1) {
+    const rebound = new Map(items.map(item => [item.queueItemId, item.userItemId]));
+    if (flushedByThread.get(threadId).some(entry =>
+      rebound.has(entry.queueItemId) && rebound.get(entry.queueItemId) !== entry.userItemId)) {
+      filterZoneItems(flushedByThread, threadId, EMPTY_FLUSHED, entry => !rebound.has(entry.queueItemId));
+    }
+  }
   const knownUserItemIds = new Set(
     flushedByThread.get(threadId).map((entry) => entry.userItemId),
   );

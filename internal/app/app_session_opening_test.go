@@ -97,16 +97,21 @@ func TestTheBlockRidesUntilItsProviderAcceptsIt(t *testing.T) {
 	f := newSwitchFixture(t)
 	f.send(t, "first")
 	failed := `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["the build broke"]}`
-	f.claudeScript(t,
-		[]string{mockClaudeInitLine, failed},
-		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), failed},
-		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), mockClaudeResultLine},
-	)
+	f.claudeScript(t, []string{failed})
 	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
-	f.send(t, "fails")
+	f.sendNoWait(t, "fails")
+	waitfor.Until(t, "the provider to release its unconfirmed input", func() bool {
+		draft, err := f.app.GetDraft(f.caller.ID)
+		_, live := f.app.sessionManager().get(f.caller.ID)
+		return !live && err == nil && draft.Content == "fails"
+	})
 	if openingTaken(t, f.app, f.caller.ID) {
 		t.Fatal("a message whose turn ended with no echo took the opening")
 	}
+	f.claudeScript(t,
+		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), failed},
+		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), mockClaudeResultLine},
+	)
 	f.send(t, "retries")
 	if !openingTaken(t, f.app, f.caller.ID) {
 		t.Fatal("an echoed message whose turn failed did not take the opening")
@@ -130,7 +135,7 @@ func TestTheBlockRidesUntilItsProviderAcceptsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := f.caller.ID + "-session-1\n"; string(tasks) != want {
+	if want := strings.Repeat(f.caller.ID+"-session-1\n", 2); string(tasks) != want {
 		t.Fatalf("the next session's Claude task lists %q; want %q", tasks, want)
 	}
 }
@@ -208,8 +213,8 @@ func TestAFailedStartLeavesTheOpeningToTheRetry(t *testing.T) {
 		t.Fatal("the send whose start failed was accepted")
 	}
 	f.app.setStartSessionFn(nil)
-	if !f.hasUserRow(t, "on sonnet") {
-		t.Fatal("the failed send left no row")
+	if f.hasUserRow(t, "on sonnet") {
+		t.Fatal("the failed send reached history")
 	}
 	f.send(t, "the retry")
 	sent := f.claudeSent(t)

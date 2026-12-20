@@ -28,31 +28,13 @@ func TestLiveStateSnapshot_FlushedItemsAreComposerMarkersOnly(t *testing.T) {
 
 	deferred := store.Item{ID: "user:2:flush:1", ThreadID: "t1", Kind: "user_text", Summary: "queued send"}
 	quiet := store.Item{ID: "user:2:flush:2", ThreadID: "t1", Kind: "user_text", Summary: "quiet send"}
-	anchored := store.Item{ID: "user:2:flush:3", ThreadID: "t1", Kind: "user_text", Summary: "anchored send"}
-	// The contradictory shape: a retained DEFERRED copy on an entry that
-	// also claims the interrupt anchor. Neither interrupt path produces it
-	// (the eager persist drops DeferredItem in the same locked step that
-	// sets the claim), but the app marks by AOItemID, and flush ids are
-	// deterministic per sendId: a re-registration under the same id can be
-	// marked alongside the original. The anchor claim only ever follows a
-	// successful persist+emit, so the row is on screen and the entry is a
-	// marker for nothing.
-	anchoredCopy := store.Item{ID: "user:2:flush:5", ThreadID: "t1", Kind: "user_text", Summary: "anchored with a retained copy"}
 	router.mu.Lock()
 	state := router.state("t1")
 	state.pendingSends = append(state.pendingSends,
 		pendingSend{AOItemID: "user:1", Shape: sendShapeDirect},
 		pendingSend{AOItemID: deferred.ID, QueueItemID: "queue:1", Shape: sendShapeFlush, DeferredItem: &deferred},
 		pendingSend{AOItemID: quiet.ID, QueueItemID: "queue:2", Shape: sendShapeFlush, QuietItem: &quiet},
-		pendingSend{AOItemID: anchored.ID, QueueItemID: "queue:3", Shape: sendShapeFlush, QuietItem: &anchored, AnchoredAtInterrupt: true},
 		pendingSend{AOItemID: "user:2:flush:4", QueueItemID: "queue:4", Shape: sendShapeFlush},
-		pendingSend{
-			AOItemID:            anchoredCopy.ID,
-			QueueItemID:         "queue:5",
-			Shape:               sendShapeFlush,
-			DeferredItem:        &anchoredCopy,
-			AnchoredAtInterrupt: true,
-		},
 	)
 	router.mu.Unlock()
 

@@ -168,7 +168,7 @@ func TestAWakeRestoredFromItsTimelineRowReadsDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.app.restoreEagerPersistedFlushesToDraft(f.caller.ID, []triage.EagerPersistedFlush{{
+	f.app.restoreInterruptedFlushesToDraft(f.caller.ID, []triage.InterruptedFlush{{
 		UserItemID: "wake-row-gone", Content: "the cache was cold", Meta: string(meta),
 	}})
 

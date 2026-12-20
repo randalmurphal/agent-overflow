@@ -1053,7 +1053,7 @@ func TestDispatchFlush_ResolveTurnIndex_AccountsForInFlightPendingSends(t *testi
 	}
 
 	// Simulate first flush dispatch: registers pending send at turn 1.
-	app.triageRouter().RegisterPendingFlushResendWithExpectation(thread.ID, "user:1:flush:1", 1, triage.PendingSendExpectation{})
+	app.triageRouter().RegisterPendingFlushTurnStartWithExpectation(thread.ID, "q", store.Item{ID: "user:1:flush:1", TurnIndex: 1}, now, triage.PendingSendExpectation{})
 
 	placement, err := app.resolveUserMessagePlacement(thread, messageFlush)
 	got := placement.responseTurn
@@ -1382,10 +1382,7 @@ func TestDispatchFlush_Claude_EagerPersist_RepositionsAfterContentBeforeEcho(t *
 	}
 }
 
-// TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser verifies
-// that on interrupt, quietly-persisted flush messages are bumped to
-// MAX(item_index)+1 so they sort AFTER the "Stopped by user" marker.
-func TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser(t *testing.T) {
+func TestClaudeInterruptWaitsForConsumption(t *testing.T) {
 	t.Parallel()
 	app, rec := newAppForFlushQueueRPC(t)
 
@@ -1491,29 +1488,26 @@ func TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser(t *testing.T) 
 
 	rec.reset()
 
-	// Promote — should bump flush messages after "Stopped by user".
-	promoted := app.triageRouter().PromoteQuietFlushSends(thread.ID, stampToken)
-	if len(promoted) != 2 {
-		t.Errorf("promoted: got %d, want 2", len(promoted))
+	live, _ := app.sessionManager().get(thread.ID)
+	app.continueAfterInterrupt(thread.ID, live, stampToken, false)
+	if rec.hasEvent("provider:item_event") {
+		t.Fatal("interruption published an unconfirmed row")
 	}
-
-	// provider:item_event must have been emitted for promoted items.
-	if !rec.hasEvent("provider:item_event") {
-		t.Error("provider:item_event not emitted after promote")
+	pending := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
+	if len(pending) != 2 {
+		t.Fatalf("pending after Stop: %+v", pending)
 	}
-
-	// Re-read and verify ordering: both flush rows should now be after
-	// "Stopped by user".
-	items, err = app.store.ListTurnItems(thread.ID, 3)
-	if err != nil {
-		t.Fatalf("ListTurnItems after promote: %v", err)
-	}
-	for _, it := range items {
-		if it.Kind == "user_text" && strings.Contains(it.ID, ":flush:") {
-			if it.ItemIndex <= stoppedItem.ItemIndex {
-				t.Errorf("flush row %s item_index=%d should be > stopped item_index=%d",
-					it.ID, it.ItemIndex, stoppedItem.ItemIndex)
-			}
+	for _, queued := range pending {
+		head, ok := app.triageRouter().PeekPendingSendHeadForTest(thread.ID)
+		if !ok {
+			t.Fatal("no pending message")
+		}
+		if err := app.triageRouter().Handle(claudeMergeEchoEvent(t, thread.ID, head.ExpectedProviderItemID, []string{queued.Message}, true)); err != nil {
+			t.Fatal(err)
+		}
+		row, ok, err := app.store.GetThreadItem(thread.ID, queued.UserItemID)
+		if err != nil || !ok || row.ItemIndex <= stoppedItem.ItemIndex {
+			t.Fatalf("expected echoed row after Stop, got %+v: %v", row, err)
 		}
 	}
 }
@@ -2456,7 +2450,7 @@ func TestCodexResendAfterInterrupt_FailedSendRestoresDraft(t *testing.T) {
 }
 
 // TestCodexResendAfterInterrupt_DraftMergeFailureRequeues pins the
-// fallback inside restoreEagerPersistedFlushesToDraft: the draft write and
+// fallback inside restoreInterruptedFlushesToDraft: the draft write and
 // the eager rows' removal are one write, so when it fails the rows stay and
 // the messages keep a delivery vehicle, requeued with their queue identity
 // and naming their rows for the redispatch to retire. Nothing tells the
@@ -2563,7 +2557,7 @@ func TestResendFailureRequeuesTheRenderedReviewComments(t *testing.T) {
 		t.Fatalf("UpsertThreadDraft: %v", err)
 	}
 
-	app.restoreEagerPersistedFlushesToDraft(thread.ID, []triage.EagerPersistedFlush{{
+	app.restoreInterruptedFlushesToDraft(thread.ID, []triage.InterruptedFlush{{
 		UserItemID: rowID, TurnIndex: 1, Content: resolved.content, Meta: resolved.userMessageMeta, QueueItemID: "queue:q1", EnqueuedAt: 10,
 		QueueMembers: []triage.FlushQueueMember{{QueueItemID: "queue:q1", NoRow: true}},
 	}})

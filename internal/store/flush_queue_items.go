@@ -113,9 +113,9 @@ func writeFlushQueueItem(db interface {
 		payload = []byte(item.Payload)
 	}
 	if _, err := db.Exec(
-		`INSERT INTO flush_queue_items (id, thread_id, send_id, message, payload, enqueued_at)
-		 VALUES (?, ?, ?, ?, ?, ?)`+conflict,
-		item.ID, item.ThreadID, item.SendID, item.Message, payload, item.EnqueuedAt,
+		`INSERT INTO flush_queue_items (id, thread_id, send_id, message, payload, enqueued_at, dispatch_item_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`+conflict,
+		item.ID, item.ThreadID, item.SendID, item.Message, payload, item.EnqueuedAt, item.DispatchItemID,
 	); err != nil {
 		return fmt.Errorf("store: insert flush queue item %s: %w", item.ID, err)
 	}

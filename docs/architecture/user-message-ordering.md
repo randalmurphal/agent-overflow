@@ -86,12 +86,12 @@ thread, and when it speaks for several threads its text names them all.
 
 | Path | Visible placement | Response turn |
 |---|---|---|
-| Direct send | Persisted before provider write; echo attaches identity | Newly allocated turn |
+| Idle composer send | Reserved at dispatch and published on provider confirmation | Newly allocated turn |
 | Explicit Codex steer | Persisted in the active turn; echo attaches identity | Active turn |
 | Queued Codex steer | Deferred until matching provider echo | Active turn |
 | Queued Claude input during activity | Quiet row reserved in the current display turn, revealed on consumption | Fresh logical turn |
 | Queued input without activity | Deferred until matching provider echo | Fresh logical turn |
-| Interrupt promotion | Reveal pending input at the interrupt boundary | Consumption still follows the provider echo |
+| Interrupt | Keep pending input out of history | Publish at provider confirmation |
 
 A dispatch reserves the queue head through the provider write. A definite
 refusal puts the unsent prefix back ahead of later arrivals. A new admission
@@ -165,8 +165,7 @@ restore intact.
 A quiet row is persisted without a `provider:item_event`, so a connected
 client keeps showing the message above its composer until the echo emits one.
 That marker is live state, not an inference: `LiveStateSnapshotForThread`
-lists every unconsumed queued send, deferred or quiet, in `FlushedItems`; a
-send anchored at an interrupt is already a timeline row and is not listed.
+lists every unconsumed deferred or quiet send in `FlushedItems`.
 `GetThreadLiveState` lists a message in exactly one place: in `QueueItems`
 while waiting or reserved, in `FlushedItems`
 once its dispatch hands it over.
@@ -174,12 +173,12 @@ A client renders a flushed message in exactly one place at a time and hands
 it from the marker to the timeline when the row actually renders
 (`docs/architecture/turn-lifecycle.md` § Per-thread send queue). Quiet rows
 carry `pendingFlush: true`; loading one from SQLite does not hand its live
-preview over to the timeline. Confirmation and interrupt promotion remove the
+preview over to the timeline. Confirmation removes the
 key atomically with placement, so a settled row carries no trace of it and
 matches the same row imported from a session file. The live pending-send
 registry owns the preview, so a retained row after session loss still follows
 normal history recovery.
-Rows anchored at an interrupt are revealed deliberately and carry no preview.
+
 
 ## Confirmation
 
@@ -254,11 +253,11 @@ already held is admitted at its new position in the same commit, without
 waiting for a later append. Late page replies also preserve boundary
 corrections received while their request was in flight.
 
-Interrupt display order and provider consumption order can differ: output already
-shown after an interrupted message must stay there even if it preceded that
-message's consumption. The separate promotion boundary preserves the provider
-prefix used by fork/revert. Buffered output that had not yet been displayed can
-instead drain before the confirmed message group. See [revert-modes.md](revert-modes.md).
+Stop leaves Claude inputs with the provider. Codex and ACP discard pending
+steers, so the app submits those steers together as the next turn. An input
+that already opened a turn never joins the resend. Confirmed resends produce
+one history row. Fork and revert still read interrupt boundaries in older
+histories. See [revert-modes.md](revert-modes.md).
 
 A confirmation proves consumption even if SQLite fails. Advance the provider lifecycle
 before processing its next content event, retain the confirmation for cache repair,

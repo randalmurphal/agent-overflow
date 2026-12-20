@@ -447,18 +447,7 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 			t.Fatalf("run %d: handoff: %v", run, err)
 		}
 		f.app.waitAgentNoticeWork()
-		sent := 0
-		for _, id := range []string{f.caller.ID, successor.ID} {
-			items, err := f.app.store.ListItems(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, it := range items {
-				if it.Role == "user" && strings.Contains(it.Summary, "typed note") {
-					sent++
-				}
-			}
-		}
+		sent := sentTexts(t, f.app, f.caller.ID, "typed note") + sentTexts(t, f.app, successor.ID, "typed note")
 		total := sent + strings.Count(draftContent(t, f.app, f.caller.ID), "typed note") + strings.Count(draftContent(t, f.app, successor.ID), "typed note")
 		if total != 1 {
 			t.Errorf("run %d: send err %v; the text is in %d places", run, sendErr, total)
@@ -680,6 +669,17 @@ func sentTexts(t *testing.T, a *App, threadID, text string) int {
 			n++
 		}
 	}
+	// The mock records the write but never replays it. Its durable
+	// dispatch is the only copy until the provider confirms it.
+	rows, err := a.store.ListFlushRecoveryItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.DispatchItemID != "" && strings.Contains(row.Message, text) {
+			n++
+		}
+	}
 	return n
 }
 
@@ -837,6 +837,7 @@ func TestAHandOffOfAnEmptyDraftRecordsNothing(t *testing.T) {
 	if code := sendConsuming(t, f.app, past, "later note", nil); code != "" {
 		t.Fatalf("send refused with %s", code)
 	}
+	acknowledgeMockClaudeSend(t, f.app, past)
 	if n := sentTexts(t, f.app, past, "later note"); n != 1 {
 		t.Fatalf("sent %d times", n)
 	}

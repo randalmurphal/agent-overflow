@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/agentmeta"
-	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/usermessage"
@@ -108,35 +107,6 @@ type pendingSend struct {
 	// text, which a session-death restore splits it by.
 	JoinedParts []agentmeta.JoinedPart
 
-	// AnchoredAtInterrupt marks a flush entry whose row was already
-	// placed at its user-visible timeline position by the interrupt
-	// handler: either bumped to the turn tail (PromoteQuietFlushSends,
-	// quiet eager-persist rows) or persisted at the turn tail
-	// (EagerPersistDeferredFlushSends, deferred rows). The echo-side
-	// reposition in attachProviderItemIDToUserRow must skip these: rows
-	// landing between the interrupt and the echo are the interrupted
-	// turn's post-interrupt tail, which the user already watched stream
-	// BELOW the anchored message; an echo-time bump would leapfrog the
-	// message over them and persist that inverted order.
-	AnchoredAtInterrupt bool
-
-	// AnchorSettling is set with an AnchoredAtInterrupt claim made before
-	// its store write and cleared when the write lands or the claim is
-	// withdrawn. Until then the row is not in the timeline, so the entry
-	// still reads as a pending send (anchoredInTimeline).
-	AnchorSettling bool
-
-	// WasDeferred marks an entry whose row was originally deferred
-	// (persist-at-echo) and reached SQLite only through the interrupt
-	// eager-persist. Its row owns a FRESH turn index, so if its echo
-	// lands with no init having opened that turn (the interrupt raced
-	// the CLI's mid-loop queue drain and the old round is still live)
-	// attachProviderItemIDToUserRow must open the logical turn exactly
-	// like the still-deferred path does. Promoted eager rows (shared
-	// turn) must NOT get that call: their index belongs to an earlier,
-	// possibly settled turn.
-	WasDeferred bool
-
 	// TurnInput marks a flush send that went out as the input of a turn it
 	// starts, not as input waiting in a running turn. Codex discards only
 	// the latter at turn/interrupt, so the post-interrupt resend skips it.
@@ -144,16 +114,9 @@ type pendingSend struct {
 
 	// InterruptedTurnIndex is the logical turn that was open when a
 	// user interrupt claimed this entry (-1 when none has). Stamped
-	// pre-ack by MarkFlushSendsInterrupted: the CLI's mid-loop
-	// queue drain can echo the entry back during the ack wait, before
-	// the eager persist runs, and again by
-	// EagerPersistDeferredFlushSends. The echo's openQueuedEchoTurn
-	// settles its still-open predecessor as "interrupted" only when
-	// that predecessor IS this turn: the one the user provably cut.
-	// When one interrupt eager-persists several deferred rows and the
-	// CLI echoes them back to back, the later echoes settle their
-	// SIBLINGS' turns, which ended naturally as the CLI drained the
-	// next queued message and must settle as "end_turn".
+	// before the interrupt because a provider can echo the input
+	// while the interrupt is in flight.
+	// Only the predecessor cut by this Stop ends as interrupted.
 	InterruptedTurnIndex int
 
 	// EchoConsumed marks an entry that was reinserted after its echo's
@@ -225,6 +188,7 @@ type pendingSend struct {
 
 	// OpensSession is PendingSendExpectation.OpensSession.
 	OpensSession int
+	FirstMessage bool
 
 	Confirmation *userMessageConfirmation
 }
@@ -333,6 +297,7 @@ type PendingSendExpectation struct {
 	// (SendDelivery.OpensSession), and while it is registered the opening
 	// is in flight (OpeningInFlight).
 	OpensSession int
+	FirstMessage bool
 }
 
 // RegisterPendingSendWithExpectation registers a direct send: the
@@ -370,17 +335,6 @@ func (r *Router) RegisterPendingDeferredSteerSendWithExpectation(threadID string
 	r.registerPendingSend(threadID, item.ID, item.TurnIndex, "", 0, &item, nil, expect, sendShapeSteer, false)
 }
 
-// RegisterPendingFlushResendWithExpectation registers a fresh entry for
-// a flush row that is ALREADY persisted at its interrupt position: the
-// Codex post-interrupt re-send (app_session.go). It is the flush shape
-// registered through the direct surface: no queue item id, no retained
-// copy, because the interrupt's eager persist already owns both. The
-// caller pairs it with MarkPendingSendAnchoredAtInterrupt so the echo
-// stamps without re-bumping.
-func (r *Router) RegisterPendingFlushResendWithExpectation(threadID, aoItemID string, turnIndex int, expect PendingSendExpectation) {
-	r.registerPendingSend(threadID, aoItemID, turnIndex, "", 0, nil, nil, expect, sendShapeFlush, false)
-}
-
 // RegisterPendingFlushSendWithExpectation registers a deferred user_text
 // row whose persistence is gated on the wire echo. The row's item_index
 // is recomputed at echo time (persistDeferredUserText) so the queued
@@ -390,12 +344,8 @@ func (r *Router) RegisterPendingFlushSendWithExpectation(threadID, queueItemID s
 	r.registerPendingSend(threadID, item.ID, item.TurnIndex, queueItemID, enqueuedAt, &item, nil, expect, sendShapeFlush, false)
 }
 
-// RegisterPendingFlushTurnStartWithExpectation is the deferred flush
-// registration for a message sent as the input of a turn it starts (Codex
-// `turn/start` after a steer lost the race with the turn's end). The provider
-// holds that input as the turn's own, so an interrupt does not discard it:
-// the interrupt's eager persist still places the row, and reports it as
-// TurnInput so the app does not send it again.
+// RegisterPendingFlushTurnStartWithExpectation reserves the input of a
+// new turn. An interrupt must never resubmit that input as a steer.
 func (r *Router) RegisterPendingFlushTurnStartWithExpectation(threadID, queueItemID string, item store.Item, enqueuedAt int64, expect PendingSendExpectation) {
 	r.registerPendingSend(threadID, item.ID, item.TurnIndex, queueItemID, enqueuedAt, &item, nil, expect, sendShapeFlush, true)
 }
@@ -458,7 +408,7 @@ func (r *Router) registerPendingSend(threadID, aoItemID string, turnIndex int, q
 		WrittenDuringTurn:          writtenDuring,
 		Members:                    expect.Members,
 		QueueMembers:               queueMembersOf(queueItemID, expect.QueueMembers),
-		OpensSession:               expect.OpensSession,
+		OpensSession:               expect.OpensSession, FirstMessage: expect.FirstMessage,
 	})
 	// The ledger outlives the FIFO entry on purpose: a merge is recognised
 	// from the SURVIVOR's echo, by which time the earlier members' entries
@@ -968,6 +918,26 @@ func (r *Router) ClearPendingSendForFailure(threadID, aoItemID string) {
 	}
 }
 
+// returnFailedInput takes back only the unacknowledged input of this
+// turn. Only Codex ties a terminal to that send. Claude can still replay
+// the input after a background turn fails. Steers belong to the interrupt handler.
+func (r *Router) returnFailedInput(evt provider.ProviderEvent, turn int, codexOnly bool) {
+	var notify func(string)
+	r.clearPendingSendsMatching(evt.ThreadID, func(entry pendingSend) bool {
+		if !entry.TurnInput || entry.TurnIndex != turn || entry.Started || entry.EchoConsumed ||
+			(codexOnly && entry.ExpectedClientID == "") || r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
+			return false
+		}
+		st := r.state(evt.ThreadID)
+		st.undeliveredSends = append(st.undeliveredSends, unconfirmedFlushItemFromPending(entry))
+		notify = r.sendUndelivered
+		return true
+	})
+	if notify != nil {
+		notify(evt.ThreadID)
+	}
+}
+
 // RetireFailedPendingSendByProviderItemID settles a single unconfirmed pending
 // send keyed by ExpectedProviderItemID when an async provider RPC rejects a
 // prompt after Send returned nil (e.g. ACP session/prompt JSON-RPC error).
@@ -1019,11 +989,8 @@ func (r *Router) RetireFailedPendingSendByProviderItemID(threadID, providerItemI
 	return nil
 }
 
-// ClearCancelledACPDirectSends clears unconfirmed direct sends and already-visible
-// non-steered sends (including TurnInput flush rows and post-interrupt resends)
-// after an ACP session/cancel settles before any provider update arrived.
-// Steered flush sends (DeferredItem != nil && !TurnInput) are left for
-// EagerPersistDeferredFlushSends + resend. Fenced by tok.threadEpoch.
+// ClearCancelledACPDirectSends leaves deferred input for the interrupt
+// handler, which distinguishes a cancelled prompt from discarded steers.
 func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampToken) {
 	if threadID == "" {
 		return
@@ -1042,10 +1009,7 @@ func (r *Router) ClearCancelledACPDirectSends(threadID string, tok FlushStampTok
 	}
 	filtered := make([]pendingSend, 0, len(st.pendingSends))
 	for _, entry := range st.pendingSends {
-		// Keep still-deferred flush sends (both TurnInput and steered);
-		// EagerPersistDeferredFlushSends will persist them into the timeline
-		// and eagerPersistFlushSendsOnInterrupt clears TurnInput entries while
-		// codexResendAfterInterrupt clears and re-sends steered entries.
+		// TakeInterruptedFlushSends settles deferred inputs and steers.
 		if entry.Shape == sendShapeFlush && entry.DeferredItem != nil {
 			filtered = append(filtered, entry)
 			continue
@@ -1155,44 +1119,33 @@ func (r *Router) reinsertPendingSendHead(threadID string, entry pendingSend) {
 	r.mu.Unlock()
 }
 
-// EagerPersistedFlush describes a deferred flush send that was eagerly
-// persisted during interrupt. The app layer uses it for the Codex
-// re-send; anchor recording happens inside
-// EagerPersistDeferredFlushSends itself via the confirmed hook.
-type EagerPersistedFlush struct {
+// InterruptedFlush carries the pending input claimed at Stop.
+type InterruptedFlush struct {
 	UserItemID string
 	TurnIndex  int
-	// ItemIndex is the store-assigned position within the turn.
-	// Fork/revert slicing is position-ordered, so tests pin that a
-	// real index (not a zero placeholder) was threaded through: a
-	// zero would place a Codex steer persisted mid-turn ahead of the
-	// content it actually followed.
-	ItemIndex int
-	Content   string
-	Meta      string
+	Content    string
+	Meta       string
 	// QueueItemID and EnqueuedAt carry the original queue identity so a
 	// failed Codex resend can return the message to the flush queue
 	// with its Zone 1 identity and FIFO position intact.
 	QueueItemID string
 	EnqueuedAt  int64
-	// TurnInput is the send's pendingSend.TurnInput: it went out as the
-	// input of a turn it starts, which the interrupt did not discard.
-	TurnInput bool
 	// QueueMembers are the pending send's (pendingSend.QueueMembers).
 	QueueMembers []FlushQueueMember
+	JoinedParts  []agentmeta.JoinedPart
 }
 
 // TakeInterruptedFlushSends claims only input discarded by this interrupt.
 // The flush anchor serializes this with confirmation. An echo that won, even
 // one still retrying its store write, must never cause a second delivery.
-func (r *Router) TakeInterruptedFlushSends(threadID string, tok FlushStampToken, cancelTurnInput bool) (steers, cancelled []EagerPersistedFlush) {
+func (r *Router) TakeInterruptedFlushSends(threadID string, tok FlushStampToken, cancelTurnInput bool) (steers, cancelled []InterruptedFlush) {
 	r.clearPendingSendsMatching(threadID, func(entry pendingSend) bool {
 		id := r.identity(threadID)
 		if id.epoch != tok.threadEpoch || id.flushStampEpoch != tok.stampEpoch || entry.Shape != sendShapeFlush || entry.DeferredItem == nil || entry.EchoConsumed || (entry.TurnInput && !cancelTurnInput) {
 			return false
 		}
 		item := entry.DeferredItem
-		flush := EagerPersistedFlush{UserItemID: item.ID, TurnIndex: item.TurnIndex, Content: item.Summary, Meta: item.Meta, QueueItemID: entry.QueueItemID, EnqueuedAt: entry.EnqueuedAt, QueueMembers: entry.QueueMembers}
+		flush := InterruptedFlush{UserItemID: item.ID, TurnIndex: item.TurnIndex, Content: item.Summary, Meta: item.Meta, QueueItemID: entry.QueueItemID, EnqueuedAt: entry.EnqueuedAt, QueueMembers: entry.QueueMembers, JoinedParts: entry.JoinedParts}
 		if entry.TurnInput {
 			cancelled = append(cancelled, flush)
 		} else {
@@ -1201,244 +1154,6 @@ func (r *Router) TakeInterruptedFlushSends(threadID string, tok FlushStampToken,
 		return true
 	})
 	return steers, cancelled
-}
-
-// EagerPersistDeferredFlushSends immediately persists all deferred
-// pending flush sends for threadID into the timeline. Called on user
-// interrupt so queued messages become visible without waiting for the
-// provider echo.
-//
-// interruptedTurnIndex is the turn that was open when the user issued
-// the interrupt (-1 when none), sampled by the caller via
-// SampleInterrupt BEFORE awaiting the provider's interrupt ack. Sampling
-// here instead would race the ack wait: the read loop keeps processing
-// wire events during it, so the cut turn can settle (clearing
-// openTurns) before this runs, and its echo would then settle it
-// "end_turn" instead of "interrupted".
-//
-// The whole transition + persist runs under the thread's flush anchor lock,
-// which the echo path (handleUserText) also holds across its pending-send pop
-// and row write: an echo therefore consumes each entry either strictly
-// before this transition (still DeferredItem; the normal deferred
-// persist; the snapshot loop below then skips the popped entry) or
-// strictly after the persist committed or failed-and-unclaimed (the
-// attach path finds the row, or self-heals from QuietItem on failure).
-// The mid-transition window that stranded a consumed message
-// unstamped cannot be observed.
-//
-// Under r.mu: MOVES each entry's DeferredItem to QuietItem, sets
-// WasDeferred, and claims AnchoredAtInterrupt; all before any store
-// write. Nilling DeferredItem routes the echo path to
-// attachProviderItemIDToUserRow instead of persistDeferredUserText
-// (re-persist); the QuietItem copy keeps the message recoverable when
-// the session dies before the echo (DrainUnconfirmedFlushItems
-// restores the draft from it and the death path deletes the persisted
-// row). If the persist fails, the WHOLE transition is undone
-// (restorePendingSendDeferred), not just the claim: an entry left
-// with QuietItem set but no persisted row would make a second
-// interrupt take the quiet-promote path and bump a row that doesn't
-// exist, so repeated interrupts could never make the message visible.
-// Restored entries retry the eager persist on the next interrupt and route
-// their echo through the normal deferred persist.
-//
-// Each item is persisted via persistItem (UpsertItem + emit) so the
-// frontend receives a provider:item_event upsert immediately.
-//
-// The confirmed hook (message anchor record) runs here for each
-// persisted row, still under the thread's flush anchor lock: this is
-// the rows' baseline record (fork/revert stays offered even if the
-// session dies before the echo) and the echo later fills the anchor's
-// provider ids at the true consumption boundary. The
-// record must commit before the mutex releases, or an echo in the gap
-// would stamp the row while UpdateMessageAnchorProviderIDs no-ops
-// against an anchor that doesn't exist yet, leaving it permanently
-// without provider ids.
-func (r *Router) EagerPersistDeferredFlushSends(threadID string, interruptedTurnIndex int, tok FlushStampToken) []EagerPersistedFlush {
-	if threadID == "" || r.store == nil {
-		return nil
-	}
-	anchor := r.flushAnchor(threadID)
-	anchor.Lock()
-	defer anchor.Unlock()
-
-	r.mu.Lock()
-	// Whole-transition fence, not just the stamp write: a session
-	// replacement recycles deterministic flush IDs, and death recovery
-	// re-registers same-ID entries that a stale interrupt returning
-	// post-ack must not claim, persist, or (Codex) re-send through the
-	// dead session. Replacement registration can
-	// only follow the death drain, which serializes behind this
-	// function's anchor lock, so the epoch check at claim time covers
-	// the store writes below too.
-	id := r.identity(threadID)
-	if id.epoch != tok.threadEpoch {
-		r.mu.Unlock()
-		return nil
-	}
-	pending := r.pendingSendsLocked(threadID)
-	// The stamp re-write covers only entries REGISTERED between this
-	// interrupt's pre-ack Mark and now: Mark already stamped everything
-	// else. It is fenced by the mark token's stamp epoch: a concurrent
-	// interrupt that Marked during the ack wait published a NEWER stamp
-	// that this pass's post-ack value must not clobber.
-	stampCurrent := id.flushStampEpoch == tok.stampEpoch
-	type eagerSnapshot struct {
-		item        store.Item
-		queueItemID string
-		enqueuedAt  int64
-		turnInput   bool
-		members     []FlushQueueMember
-	}
-	var snapshots []eagerSnapshot
-	for i := range pending {
-		if pending[i].DeferredItem != nil && pending[i].QueueItemID != "" {
-			snapshots = append(snapshots, eagerSnapshot{
-				item:        *pending[i].DeferredItem,
-				queueItemID: pending[i].QueueItemID,
-				enqueuedAt:  pending[i].EnqueuedAt,
-				turnInput:   pending[i].TurnInput,
-				members:     slices.Clone(pending[i].QueueMembers),
-			})
-			pending[i].QuietItem = pending[i].DeferredItem
-			pending[i].DeferredItem = nil
-			pending[i].WasDeferred = true
-			pending[i].AnchoredAtInterrupt = true
-			pending[i].AnchorSettling = true
-			if stampCurrent {
-				pending[i].InterruptedTurnIndex = interruptedTurnIndex
-			}
-		}
-	}
-	r.noteSendsPendingLocked(threadID)
-	confirmedHook := r.flushUserTextConfirmed
-	r.mu.Unlock()
-
-	if len(snapshots) == 0 {
-		return nil
-	}
-
-	result := make([]EagerPersistedFlush, 0, len(snapshots))
-	for _, snap := range snapshots {
-		persisted, err := r.persistItemWithEmit(snap.item, nil, nil, true)
-		if err != nil {
-			r.providerWriteFailed(snap.item.ThreadID, fmt.Sprintf("eager persist deferred flush %s/%s", snap.item.ThreadID, snap.item.ID), err)
-			r.restorePendingSendDeferred(threadID, snap.item.ID)
-			continue
-		}
-		r.settlePendingSendAnchor(threadID, snap.item.ID)
-		if confirmedHook != nil {
-			confirmedHook(threadID, persisted)
-		}
-		result = append(result, EagerPersistedFlush{
-			UserItemID:   persisted.ID,
-			TurnIndex:    persisted.TurnIndex,
-			ItemIndex:    persisted.ItemIndex,
-			Content:      persisted.Summary,
-			Meta:         persisted.Meta,
-			QueueItemID:  snap.queueItemID,
-			EnqueuedAt:   snap.enqueuedAt,
-			TurnInput:    snap.turnInput,
-			QueueMembers: snap.members,
-		})
-	}
-	return result
-}
-
-// PromoteQuietFlushSends emits provider:item_event for any
-// non-deferred flush sends already persisted in the store. Called on
-// user interrupt so quietly-persisted flush messages transition from
-// Zone 2 (queued marker) to the timeline immediately, rather than
-// waiting for the provider echo. The pending send entries stay in the
-// FIFO: the echo still stamps provider_item_id via
-// attachProviderItemIDToUserRow.
-//
-// The whole claim + bump-and-mark runs under the thread's flush anchor lock,
-// which the echo path (handleUserText) also holds across its pending-send pop
-// and row write. That makes every popped snapshot truthful: an echo that
-// consumed the entry BEFORE this promote's claim removes it from the
-// pending list (the snapshot loop below skips it; consumed
-// pre-promotion, not promoted-above-tail, correctly unmarked); an echo
-// popping AFTER sees either a committed bump+marker (claim held;
-// stamp-only, boundary derivable from the marker) or a
-// failed-and-unclaimed entry (claim reverted; the echo's own bump is
-// the fallback positioning). The mid-flight windows where a popped
-// claim had no durable marker, or a failed bump could not be unclaimed
-// because the entry was already consumed, cannot be observed.
-//
-// The confirmed hook (message anchor record) runs here for each
-// promoted row, still under the thread's flush anchor lock: this is
-// the promoted rows' baseline record (fork/revert stays offered even
-// if the session dies before the echo) and the echo later fills the
-// anchor's provider ids at the true consumption boundary. The record must
-// commit before the mutex releases, or an echo in the gap would stamp the row
-// while UpdateMessageAnchorProviderIDs no-ops against an anchor that doesn't
-// exist yet, leaving it permanently without provider ids. Returns
-// the promoted rows at their post-bump position.
-//
-// tok is the interrupt's pre-ack mark token; its thread reactivation
-// epoch fences the whole claim + bump against a session replacement
-// that re-registered same-ID entries during the ack wait: a stale
-// interrupt must not promote (or anchor) the replacement's rows.
-func (r *Router) PromoteQuietFlushSends(threadID string, tok FlushStampToken) []store.Item {
-	if threadID == "" || r.store == nil {
-		return nil
-	}
-	anchor := r.flushAnchor(threadID)
-	anchor.Lock()
-	defer anchor.Unlock()
-
-	r.mu.Lock()
-	if r.identity(threadID).epoch != tok.threadEpoch {
-		r.mu.Unlock()
-		return nil
-	}
-	pending := r.pendingSendsLocked(threadID)
-	var ids []string
-	for i := range pending {
-		// Already-anchored entries were promoted (and anchor-recorded) by
-		// an earlier interrupt; a second interrupt before the echo must
-		// not bump them again: the row's anchored position IS the
-		// boundary a later fork/revert slices at, and a re-bump would
-		// move it past content that arrived after the first interrupt.
-		if pending[i].DeferredItem == nil && !pending[i].AnchoredAtInterrupt && pending[i].Shape == sendShapeFlush {
-			ids = append(ids, pending[i].AOItemID)
-			pending[i].AnchoredAtInterrupt = true
-			pending[i].AnchorSettling = true
-		}
-	}
-	r.noteSendsPendingLocked(threadID)
-	r.mu.Unlock()
-
-	if len(ids) == 0 {
-		return nil
-	}
-
-	confirmedHook := r.flushUserTextConfirmed
-
-	promoted := make([]store.Item, 0, len(ids))
-	for _, id := range ids {
-		// Bump and promotion marker land in ONE transaction: the marker is
-		// the durable twin of the AnchoredAtInterrupt claim; the
-		// interrupted round's trailing rows will persist BELOW this row,
-		// yet precede it in the provider transcript (Claude appends the
-		// queued_command attachment only at consumption), and revert /
-		// fork-from-message read the marker to cut at the message in
-		// PROVIDER order. A bump whose marker didn't stick would hand those
-		// paths a repositioned row with display-order semantics.
-		item, err := r.store.BumpItemToTurnEnd(threadID, id, itemmeta.MarkPromotedAtInterrupt, time.Now().UnixMilli())
-		if err != nil {
-			r.providerWriteFailed(threadID, fmt.Sprintf("promote quiet flush %s/%s", threadID, id), err)
-			r.unclaimPendingSendAnchor(threadID, id)
-			continue
-		}
-		r.settlePendingSendAnchor(threadID, id)
-		r.emitItemUpsert(item)
-		if confirmedHook != nil {
-			confirmedHook(threadID, item)
-		}
-		promoted = append(promoted, item)
-	}
-	return promoted
 }
 
 // sendIDs names the messages a flush send carries, from its retained copy:
@@ -1479,58 +1194,12 @@ func sendIDsOf(meta usermessage.Meta) []string {
 	return nil
 }
 
-// restorePendingSendDeferred undoes EagerPersistDeferredFlushSends'
-// deferred→quiet transition after its store persist failed: the
-// retained copy moves back to DeferredItem, and the WasDeferred /
-// AnchoredAtInterrupt claims clear. The entry is then
-// indistinguishable from a never-eager-persisted deferred send: a
-// second interrupt retries the persist instead of quiet-promoting a
-// row that doesn't exist, and the echo routes through
-// persistDeferredUserText. InterruptedTurnIndex is
-// deliberately KEPT: the interrupt that failed to persist still cut
-// its turn, and the echo's predecessor settle needs that fact.
-// Runs under the anchor lock held by the caller, so no echo can
-// observe the mid-restore entry.
-func (r *Router) restorePendingSendDeferred(threadID, aoItemID string) {
-	r.mu.Lock()
-	pending := r.pendingSendsLocked(threadID)
-	for i := range pending {
-		if pending[i].AOItemID == aoItemID {
-			if pending[i].QuietItem != nil {
-				pending[i].DeferredItem = pending[i].QuietItem
-				pending[i].QuietItem = nil
-			}
-			pending[i].WasDeferred = false
-			pending[i].AnchoredAtInterrupt = false
-			pending[i].AnchorSettling = false
-			break
-		}
-	}
-	r.noteSendsPendingLocked(threadID)
-	r.mu.Unlock()
-}
-
-// MarkFlushSendsInterrupted stamps interruptedTurnIndex onto every
-// unconsumed pending flush entry for threadID and returns each stamped
-// entry's PREVIOUS value keyed by AOItemID. Called by the interrupt
-// paths BEFORE awaiting the provider's interrupt ack: the read loop
-// keeps settling wire events during that wait, so the CLI's mid-loop
-// queue drain can consume an entry before the post-ack eager persist
-// ever sees it; the echo would then settle the cut turn "end_turn"
-// instead of "interrupted". Deferred-ORIGIN entries
-// (WasDeferred, eager-persisted by an EARLIER interrupt, awaiting
-// echo) need the refresh too, not just still-deferred ones: a second
-// interrupt cuts the first prompt's response turn, and a stale
-// first-interrupt stamp would settle that turn "end_turn" with the
-// settlement claim blocking the truncated result from correcting it.
-//
 // FlushStampToken fences one MarkFlushSendsInterrupted call's
 // follow-ups (RestoreFlushSendsInterrupted on a failed interrupt and
-// the post-ack eager stamp) against concurrent interrupts (stamp
-// epoch) and session replacement (thread reactivation epoch: death
-// recovery drains the FIFO and deterministic flush IDs let a
+// taking pending steers) against concurrent interrupts and session
+// replacement. Recovery drains the FIFO and deterministic IDs let a
 // replacement session re-register same-ID entries that a stale
-// follow-up must not touch). Opaque to callers.
+// follow-up must not touch.
 type FlushStampToken struct {
 	prev        map[string]int
 	stampEpoch  uint64
@@ -1700,79 +1369,6 @@ func (r *Router) removeInterruptMarkLocked(threadID string, seq uint64) {
 			return
 		}
 	}
-}
-
-// unclaimPendingSendAnchor reverts an AnchoredAtInterrupt claim whose
-// store write failed, restoring the echo-time bump as the row's
-// fallback positioning. No-op when the entry was consumed in the
-// meantime: the echo already handled the row under the claimed
-// (stamp-only) semantics, which is the safe side of the race.
-func (r *Router) unclaimPendingSendAnchor(threadID, aoItemID string) {
-	r.mu.Lock()
-	pending := r.pendingSendsLocked(threadID)
-	for i := range pending {
-		if pending[i].AOItemID == aoItemID {
-			pending[i].AnchoredAtInterrupt = false
-			pending[i].AnchorSettling = false
-			break
-		}
-	}
-	r.noteSendsPendingLocked(threadID)
-	r.mu.Unlock()
-}
-
-// settlePendingSendAnchor records that the store write behind an
-// AnchoredAtInterrupt claim landed: the row is in the timeline, and the
-// entry stops reading as a pending send. The caller holds the thread's
-// flush anchor lock.
-func (r *Router) settlePendingSendAnchor(threadID, aoItemID string) {
-	r.mu.Lock()
-	pending := r.pendingSendsLocked(threadID)
-	for i := range pending {
-		if pending[i].AOItemID == aoItemID {
-			pending[i].AnchorSettling = false
-			break
-		}
-	}
-	r.noteSendsPendingLocked(threadID)
-	r.mu.Unlock()
-}
-
-// anchoredInTimeline reports whether an interrupt placed the entry's row in
-// the timeline: the claim is made and its store write landed.
-func (p *pendingSend) anchoredInTimeline() bool {
-	return p.AnchoredAtInterrupt && !p.AnchorSettling
-}
-
-// markPendingSendsAnchoredAtInterrupt flips AnchoredAtInterrupt on the
-// pending-send entries whose AOItemID appears in ids. Both interrupt
-// eager-persist paths (quiet promote, deferred persist) call this after
-// their store write succeeds; entries whose write failed stay unmarked
-// so the echo-time bump remains their fallback positioning.
-func (r *Router) markPendingSendsAnchoredAtInterrupt(threadID string, ids map[string]struct{}) {
-	if len(ids) == 0 {
-		return
-	}
-	r.mu.Lock()
-	pending := r.pendingSendsLocked(threadID)
-	for i := range pending {
-		if _, ok := ids[pending[i].AOItemID]; ok {
-			pending[i].AnchoredAtInterrupt = true
-		}
-	}
-	r.noteSendsPendingLocked(threadID)
-	r.mu.Unlock()
-}
-
-// MarkPendingSendAnchoredAtInterrupt is the app-layer entry point for
-// pending entries REGISTERED during interrupt handling for a row that
-// is already at its user-visible position: the Codex re-send after
-// interrupt registers a fresh non-deferred entry for the
-// eagerly-persisted flush row, and its echo must stamp without
-// re-bumping, exactly like the entries the triage-internal interrupt
-// paths mark themselves.
-func (r *Router) MarkPendingSendAnchoredAtInterrupt(threadID, aoItemID string) {
-	r.markPendingSendsAnchoredAtInterrupt(threadID, map[string]struct{}{aoItemID: {}})
 }
 
 // ClearPendingSendsByItemIDs removes pending send entries whose

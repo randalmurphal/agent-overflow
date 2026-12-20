@@ -338,7 +338,7 @@ func TestAFailedResendGivesBackItsAnswerAndCompletion(t *testing.T) {
 	// The dispatch took them: their rows went at the write.
 	rows := durableQueueRows(t, f.app, f.caller.ID)
 	f.app.triageRouter().CleanupThread(f.caller.ID)
-	var persisted []triage.EagerPersistedFlush
+	var persisted []triage.InterruptedFlush
 	for i, row := range rows {
 		if _, err := f.app.store.DeleteDispatchedFlushQueueItems([]string{row.ID}); err != nil {
 			t.Fatal(err)
@@ -347,13 +347,13 @@ func TestAFailedResendGivesBackItsAnswerAndCompletion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		persisted = append(persisted, triage.EagerPersistedFlush{
+		persisted = append(persisted, triage.InterruptedFlush{
 			UserItemID: "user:eager:" + row.ID, Content: row.Message, Meta: meta,
 			QueueItemID: row.ID, EnqueuedAt: row.EnqueuedAt + int64(i),
 		})
 	}
 
-	f.app.restoreEagerPersistedFlushesToDraft(f.caller.ID, persisted)
+	f.app.restoreInterruptedFlushesToDraft(f.caller.ID, persisted)
 
 	requireGivenBack(t, f, token, false, w)
 	requireDraft(t, f.app, f.caller.ID, "my own words")
@@ -457,17 +457,17 @@ func TestARestoreWhoseDraftWriteFailsSettlesNothingItRequeues(t *testing.T) {
 					}
 					f.app.restoreFlushItemsToDraftLocked(f.caller.ID, items, queueRestoredReasonSessionDied)
 				} else {
-					var persisted []triage.EagerPersistedFlush
+					var persisted []triage.InterruptedFlush
 					for i, s := range sends {
 						meta, err := usermessage.Marshal(usermessage.Input{SendID: s.sendID})
 						if err != nil {
 							t.Fatal(err)
 						}
-						persisted = append(persisted, triage.EagerPersistedFlush{
+						persisted = append(persisted, triage.InterruptedFlush{
 							QueueItemID: s.queueID, UserItemID: "user:eager:" + s.sendID, Content: s.text, Meta: meta, EnqueuedAt: int64(1000 + i),
 						})
 					}
-					f.app.restoreEagerPersistedFlushesToDraft(f.caller.ID, persisted)
+					f.app.restoreInterruptedFlushesToDraft(f.caller.ID, persisted)
 				}
 
 				notices := noticeRows(t, f.app, f.caller.ID, "A message sent with agent-overflow thread send was not delivered")
@@ -574,7 +574,7 @@ func TestAnUnsplittableJoinGoesToTheComposerWhole(t *testing.T) {
 					{UserItemID: row.ID, Message: content, EnqueuedAt: 1000, QuietItem: &row},
 				}, queueRestoredReasonSessionDied)
 			} else {
-				f.app.restoreEagerPersistedFlushesToDraft(f.caller.ID, []triage.EagerPersistedFlush{
+				f.app.restoreInterruptedFlushesToDraft(f.caller.ID, []triage.InterruptedFlush{
 					{UserItemID: "user:eager:joined", Content: content, Meta: meta, EnqueuedAt: 1000},
 				})
 			}

@@ -634,7 +634,7 @@ func TestARequestARestoreTakesBackIsRequeuedOrSettled(t *testing.T) {
 					{UserItemID: row.ID, Message: row.Summary, EnqueuedAt: 1000, QuietItem: &row},
 				}, queueRestoredReasonSessionDied)
 			} else {
-				f.app.restoreEagerPersistedFlushesToDraft(target.ID, []triage.EagerPersistedFlush{
+				f.app.restoreInterruptedFlushesToDraft(target.ID, []triage.InterruptedFlush{
 					{UserItemID: "user:1:flush:1", Content: text, Meta: meta, EnqueuedAt: 1000},
 				})
 			}

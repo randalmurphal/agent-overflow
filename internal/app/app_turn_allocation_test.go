@@ -75,6 +75,9 @@ func TestWakeAfterDirectSendPersistTakesItsTurn(t *testing.T) {
 			return
 		}
 		app.sendStageFn = nil
+		if !app.triageRouter().HasPendingSendForThread(threadID) {
+			t.Error("provider wake found no reservation for the pending input")
+		}
 		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: threadID, Timestamp: time.Now()}); err != nil {
 			t.Errorf("wake init: %v", err)
 		}
@@ -142,12 +145,12 @@ func startTwoTurnClaudeThread(t *testing.T) (*App, *capturedEventBus, store.Thre
 	}
 	responses := [][]string{
 		{
-			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
+			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`, testutil.MockReplayUserMessage(),
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"turn one"}]}}`,
 			`{"type":"result","subtype":"success","is_error":false}`,
 		},
 		{
-			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
+			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`, testutil.MockReplayUserMessage(),
 			`{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"turn two"}]}}`,
 			`{"type":"result","subtype":"success","is_error":false}`,
 		},

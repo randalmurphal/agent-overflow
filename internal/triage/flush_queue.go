@@ -92,14 +92,16 @@ type QueuedFlushItem struct {
 // gone. A joined message has one per queued message it joined, each deciding
 // for itself whether it is still wanted.
 type FlushQueueMember struct {
-	QueueItemID string
-	SendID      string
-	NoRow       bool
+	// Generated plan prompts carry no user draft to consume or recover.
+	GeneratedPlan bool
+	QueueItemID   string
+	SendID        string
+	NoRow         bool
 }
 
 // KeepsRow reports whether the member has a durable row for as long as it is
 // wanted.
-func (m FlushQueueMember) KeepsRow() bool { return m.QueueItemID != "" && !m.NoRow }
+func (m FlushQueueMember) KeepsRow() bool { return m.QueueItemID != "" && !m.NoRow && !m.GeneratedPlan }
 
 type UnconfirmedFlushItem struct {
 	// Uncertain survives a failed composer restore. Only a provider

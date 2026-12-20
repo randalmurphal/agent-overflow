@@ -819,8 +819,12 @@ func TestE2E_FullCodexSessionHappyPath(t *testing.T) {
 		t.Fatalf("SendMessage: %v", err)
 	}
 
-	// Note: our mock does not send notifications, so no TurnStart/TextDelta
-	// will reach triage. What we can assert is that the user item persisted.
+	// This mock answers the RPC without emitting a userMessage.
+	pending := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
+	if len(pending) != 1 || pending[0].Message != "hi" {
+		t.Fatalf("pending input = %+v", pending)
+	}
+	codexUserEcho(t, app, thread.ID, "codex-input", pending[0].UserItemID, "hi")
 	if err := app.StopSession(thread.ID); err != nil {
 		t.Fatalf("StopSession: %v", err)
 	}
@@ -865,6 +869,7 @@ func TestE2E_MultiTurnClaude(t *testing.T) {
 	responses := [][]string{
 		{
 			`{"type":"system","subtype":"init","session_id":"sess-multi","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
+			testutil.MockReplayUserMessage(),
 			`{"type":"stream_event","event":"content_block_start","data":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}`,
 			`{"type":"stream_event","event":"content_block_delta","data":{"type":"content_block_delta","delta":{"type":"text_delta","text":"turn one"}}}`,
 			`{"type":"stream_event","event":"content_block_stop","data":{"type":"content_block_stop","index":0}}`,
@@ -872,6 +877,7 @@ func TestE2E_MultiTurnClaude(t *testing.T) {
 			`{"type":"result","subtype":"success","is_error":false}`,
 		},
 		{
+			testutil.MockReplayUserMessage(),
 			`{"type":"stream_event","event":"content_block_start","data":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}`,
 			`{"type":"stream_event","event":"content_block_delta","data":{"type":"content_block_delta","delta":{"type":"text_delta","text":"turn two"}}}`,
 			`{"type":"stream_event","event":"content_block_stop","data":{"type":"content_block_stop","index":0}}`,
@@ -1888,6 +1894,7 @@ func TestE2E_SendMessageTouchesThreadUpdatedAt(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "touch", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	after, err := app.store.GetThread(thread.ID)
 	if err != nil {
@@ -2130,7 +2137,7 @@ func TestE2E_ClaudeStoppedThreadPreInitErrorResultSurfaces(t *testing.T) {
 		return false
 	})
 
-	// The retry's user message itself persisted normally.
+	// The failed resume never accepted the retry.
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {
 		t.Fatalf("ListItems: %v", err)
@@ -2144,8 +2151,8 @@ func TestE2E_ClaudeStoppedThreadPreInitErrorResultSurfaces(t *testing.T) {
 			t.Fatalf("session_died banner row persisted — the error item must be the single surface: %+v", it)
 		}
 	}
-	if !sawRetryUserRow {
-		t.Fatalf("retry user row missing; items = %+v", items)
+	if sawRetryUserRow {
+		t.Fatal("retry appeared in history without confirmation")
 	}
 	// Exact attribution: the thread's first send lands on turn 0
 	// (NextTurnIndex starts an empty thread at zero), so the retry's

@@ -230,7 +230,8 @@ func TestMigrationV89IndexesExistingSendIdentities(t *testing.T) {
 			t.Fatalf("insert %s: %v", row.id, err)
 		}
 	}
-	if err := s.InsertFlushQueueItem(FlushQueueItem{ID: "before-queue", ThreadID: "existing-send", SendID: "queued-before-upgrade", Message: "Waiting"}); err != nil {
+	if _, err := db.Exec(`INSERT INTO flush_queue_items (id, thread_id, send_id, message, enqueued_at)
+		VALUES ('before-queue', 'existing-send', 'queued-before-upgrade', 'Waiting', 1)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := applyMigration(db, migrationByVersion(t, 89)); err != nil {

@@ -138,27 +138,21 @@ func TestComposerSendActiveCodexEchoKeepsActualTurn(t *testing.T) {
 // boundary, rather than asking Send to create a turn while the first is pending.
 func acknowledgeMockClaudeSend(t *testing.T, a *App, threadID string) {
 	t.Helper()
-	rows, err := a.store.ListItems(threadID)
-	if err != nil {
+	flushed := a.triageRouter().LiveStateSnapshotForThread(threadID).FlushedItems
+	if len(flushed) != 1 {
+		t.Fatalf("expected one send awaiting confirmation, got %+v", flushed)
+	}
+	item := flushed[0]
+	turn, _ := a.triageRouter().PendingSendTurn(threadID, item.UserItemID)
+	if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: threadID, TurnIndex: turn, ItemID: item.UserItemID, Content: item.Message, Meta: json.RawMessage(item.UserMeta), Timestamp: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	for i := len(rows) - 1; i >= 0; i-- {
-		row := rows[i]
-		if row.Kind != "user_text" {
-			continue
-		}
-		if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: threadID, TurnIndex: row.TurnIndex, ItemID: row.ID, Content: row.Summary, Meta: json.RawMessage(row.Meta), Timestamp: time.Now()}); err != nil {
+	if active, ok := a.triageRouter().ActiveTurnSnapshot(threadID); ok {
+		if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: active.TurnID, TurnIndex: active.TurnIndex, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if active, ok := a.triageRouter().ActiveTurnSnapshot(threadID); ok {
-			if err := a.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: threadID, TurnID: active.TurnID, TurnIndex: active.TurnIndex, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now()}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if a.triageRouter().HasPendingSendForThread(threadID) {
-			t.Fatal("mock send echo did not consume pending send")
-		}
-		return
 	}
-	t.Fatal("mock send has no user row to acknowledge")
+	if a.triageRouter().HasPendingSendForThread(threadID) {
+		t.Fatal("mock send echo did not consume pending send")
+	}
 }

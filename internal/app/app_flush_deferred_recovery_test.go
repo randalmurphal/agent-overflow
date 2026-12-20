@@ -127,9 +127,13 @@ func TestDeferredClaudeEchoBeforeWriteReturns(t *testing.T) {
 
 func TestDeferredInterruptResend(t *testing.T) {
 	t.Parallel()
-	for _, outcome := range []string{"ok", "start-eof"} {
+	for _, outcome := range []string{"ok", "start-eof", "cancel"} {
 		t.Run(outcome, func(t *testing.T) {
-			q := newCodexQueueSteering(t, outcome)
+			wire := outcome
+			if outcome == "cancel" {
+				wire = "ok"
+			}
+			q := newCodexQueueSteering(t, wire)
 			id := q.thread.ID
 			queueHeldPersonMessage(t, q.app, id, "one")
 			queueHeldPersonMessage(t, q.app, id, "two")
@@ -137,7 +141,7 @@ func TestDeferredInterruptResend(t *testing.T) {
 			sess, _ := q.app.sessionManager().get(id)
 			token := q.app.triageRouter().MarkFlushSendsInterrupted(id, 3)
 			q.app.continueAfterInterrupt(id, sess, token, false)
-			if outcome == "ok" {
+			if wire == "ok" {
 				rows, err := q.app.store.ListFlushRecoveryItems(id)
 				if err != nil || len(rows) != 2 || rows[0].DispatchItemID == "" || rows[0].DispatchItemID != rows[1].DispatchItemID {
 					t.Fatalf("resend bindings: %+v %v", rows, err)
@@ -145,14 +149,23 @@ func TestDeferredInterruptResend(t *testing.T) {
 				if _, found, err := q.app.store.GetThreadItem(id, rows[0].DispatchItemID); err != nil || found {
 					t.Errorf("resend in history before consumption: found=%v err=%v", found, err)
 				}
-				if pending := q.app.triageRouter().UnconfirmedFlushSends(id); len(pending) != 1 {
+				if pending := q.app.triageRouter().UnconfirmedFlushSends(id); len(pending) != 1 || len(pending[0].QueueMembers) != 2 || len(pending[0].JoinedParts) != 2 {
 					t.Errorf("pending resend = %+v", pending)
 				}
-				codexUserEcho(t, q.app, id, "merged", rows[0].DispatchItemID, "one\n\ntwo")
-				if item, found, err := q.app.store.GetThreadItem(id, rows[0].DispatchItemID); err != nil || !found || item.Summary != "one"+agentmeta.JoinSeparator+"two" {
-					t.Fatalf("confirmed resend = %+v err=%v", item, err)
+				if outcome == "cancel" {
+					// ACP can cancel the new prompt before it confirms. The
+					// transfer back must retire every member of the group.
+					stamp := q.app.triageRouter().MarkFlushSendsInterrupted(id, 4)
+					_, cancelled := q.app.triageRouter().TakeInterruptedFlushSends(id, stamp, true)
+					q.app.restoreInterruptedFlushesForReason(id, cancelled, queueRestoredReasonSessionDied)
+				} else {
+					codexUserEcho(t, q.app, id, "merged", rows[0].DispatchItemID, "one\n\ntwo")
+					if item, found, err := q.app.store.GetThreadItem(id, rows[0].DispatchItemID); err != nil || !found || item.Summary != "one"+agentmeta.JoinSeparator+"two" {
+						t.Fatalf("confirmed resend = %+v err=%v", item, err)
+					}
 				}
-			} else {
+			}
+			if outcome != "ok" {
 				draft, err := q.app.GetDraft(id)
 				if err != nil || !draft.UnconfirmedSend || draft.Content != "one\n\ntwo" {
 					t.Fatalf("uncertain resend: %+v %v", draft, err)

@@ -9,6 +9,7 @@
 
   interface Props {
     chips: TerminalChip[];
+    readOnly?: boolean;
     onRemove: (id: string) => void;
     /**
      * Hides the row without unmounting it, so which chips the user had
@@ -18,7 +19,7 @@
     visible?: boolean;
   }
 
-  let { chips, onRemove, visible = true }: Props = $props();
+  let { readOnly = false, chips, onRemove, visible = true }: Props = $props();
 
   // Each chip reads only its own id, so toggling one chip re-renders only it.
   const expandedChips = new SvelteSet<string>();
@@ -47,6 +48,7 @@
         {chip}
         expanded={expandedChips.has(chip.id)}
         onToggle={handleToggleChip}
+        {readOnly}
         onRemove={handleRemoveChip}
       />
     {/each}

@@ -88,8 +88,8 @@ func TestASendRefusedForItsDedicatedLoginKeepsTheText(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("SendMessage error = %v, want the refusal", err)
 	}
-	if !threadHasRow(t, rig.app, threadID, "user_text", "still here") || !threadHasRow(t, rig.app, threadID, "error", refusal) {
-		t.Fatal("the thread lacks the person's text or the refusal")
+	if threadHasRow(t, rig.app, threadID, "user_text", "still here") || !threadHasRow(t, rig.app, threadID, "error", refusal) {
+		t.Fatal("expected only the refusal in history")
 	}
 	if _, registered := rig.app.sessionManager().get(threadID); registered {
 		t.Fatal("a refused session was registered")
@@ -156,8 +156,8 @@ func TestARefusedColdResumeReachesNothing(t *testing.T) {
 	if data, err := os.ReadFile(spawns); err != nil || strings.Count(string(data), "--input-format") != 1 {
 		t.Fatalf("runs = %q, %v; want the one session start and no reconnect", data, err)
 	}
-	if !threadHasRow(t, rig.app, thread.ID, "user_text", "still here") {
-		t.Fatal("the person's text is gone")
+	if threadHasRow(t, rig.app, thread.ID, "user_text", "still here") {
+		t.Fatal("an unconsumed message appeared in history")
 	}
 }
 

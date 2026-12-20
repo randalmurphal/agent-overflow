@@ -128,6 +128,10 @@ func holdingAgyBinary(t *testing.T, wireLog string) string {
   fi
 `+idCheck, 1)
 	script = strings.Replace(script, anchor, `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please hold'; then
+    if /bin/echo "$line" | /usr/bin/grep -q 'please hold the turn'; then
+    sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
+    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply"}}}}\n' "$sid"
+    fi
     held="$held $id"
 `+anchor, 1)
 	path := filepath.Join(t.TempDir(), "agy-holding.sh")

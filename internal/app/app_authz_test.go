@@ -299,7 +299,7 @@ var threadDriveBoundaries = map[string]string{
 	"field:agent-overflow/internal/provider/codex.Session.onEvent":         "runs on provider output, for a turn an earlier call started",
 	"param:" + appMethodKey + "subscribeGlobalTurnObserver#0":              "runs when a provider turn ends",
 	appMethodKey + "enqueueFlushDispatch":                                  "dispatches queue rows a checked call accepted",
-	appMethodKey + "codexResendAfterInterrupt":                             "resubmits queue rows a checked call accepted, which Codex dropped on interrupt",
+	appMethodKey + "resendAfterInterrupt":                                  "resubmits queue rows a checked call accepted, which Codex dropped on interrupt",
 	appMethodKey + "deliverThreadWakes":                                    "answers a request the woken thread's own agent made, with the request's outcome as the text",
 	"(*agent-overflow/internal/provider/claude.Session).RenamePeerSession": "a /rename the Claude CLI answers itself, with no model turn",
 	"(*agent-overflow/internal/provider/claude.Session).sendConfigCommand": "a configuration command the Claude CLI answers itself, with no model turn",

@@ -2,7 +2,6 @@ package triage
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,361 +12,6 @@ import (
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/usermessage"
 )
-
-// TestPromotedQuietFlushEcho_StampsProviderOrderBoundary pins the
-// mid-loop consumption of an interrupt-promoted quiet flush row: the
-// echo arrives with the round still open, the row must NOT be re-bumped
-// (the interrupt already placed it), and the echo must stamp the
-// provider-order boundary (the turn's max item_index at echo time) so
-// revert can tell the interrupted tail (provider-order BEFORE the
-// queued_command attachment) from the response that streams below the
-// row afterwards (provider-order AFTER).
-func TestPromotedQuietFlushEcho_StampsProviderOrderBoundary(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn 0 start: %v", err)
-	}
-	now := time.Now().UnixMilli()
-	if err := st.InsertItem(store.Item{
-		ID: "user:0", ThreadID: "t1", TurnIndex: 0, ItemIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatalf("insert prompt: %v", err)
-	}
-	// Partial reply streams before the queue dispatch (text:0:0, idx 1).
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTextDelta, ThreadID: "t1",
-		Content: "partial reply", Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("pre text: %v", err)
-	}
-	if err := router.settleStreamingScope("t1", ""); err != nil {
-		t.Fatalf("pre settle: %v", err)
-	}
-
-	// Eager quiet flush dispatch into the active turn.
-	flushRow := store.Item{
-		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued while streaming", CreatedAt: now + 2, UpdatedAt: now + 2,
-	}
-	if err := router.PersistItemQuiet(flushRow, nil); err != nil {
-		t.Fatalf("quiet persist: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", flushRow, 1, now+2, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-
-	// Interrupt: the promote bumps the row to the turn tail and marks it.
-	promoted := promoteQuietForTest(router, "t1")
-	if len(promoted) != 1 || promoted[0].ID != "user:0:flush:1" {
-		t.Fatalf("promoted = %+v, want the flush row", promoted)
-	}
-	promotedIdx := promoted[0].ItemIndex
-
-	// The interrupted round's tail persists BELOW the promoted row.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTextDelta, ThreadID: "t1",
-		Content: "interrupted tail", Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("tail text: %v", err)
-	}
-	if err := router.settleStreamingScope("t1", ""); err != nil {
-		t.Fatalf("tail settle: %v", err)
-	}
-
-	// Mid-loop echo: the CLI consumed the promoted message with the round
-	// still open; no system.init, no EventTurnStart.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1",
-		Content:   "queued while streaming",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("echo: %v", err)
-	}
-
-	row, found, err := st.GetThreadItem("t1", "user:0:flush:1")
-	if err != nil || !found {
-		t.Fatalf("flush row: found=%v err=%v", found, err)
-	}
-	if row.ItemIndex != promotedIdx {
-		t.Errorf("row item_index = %d, want %d (anchored row must not re-bump at echo)", row.ItemIndex, promotedIdx)
-	}
-	state, err := itemmeta.DecodePromotionState(row.Meta)
-	if err != nil {
-		t.Fatalf("decode promotion state: %v", err)
-	}
-	if !state.Promoted {
-		t.Fatal("promotion marker lost across the echo stamp")
-	}
-	tailRow, found, err := st.GetThreadItem("t1", "text:0:1")
-	if err != nil || !found {
-		t.Fatalf("tail row text:0:1: found=%v err=%v", found, err)
-	}
-	if !state.HasEchoBoundary || state.EchoBoundary != tailRow.ItemIndex {
-		t.Fatalf("echo boundary = (%v, %d), want stamped at the tail row's index %d",
-			state.HasEchoBoundary, state.EchoBoundary, tailRow.ItemIndex)
-	}
-	if usermessage.ReadProviderItemID(row.Meta) != "ao-uuid-1" {
-		t.Errorf("provider_item_id not stamped: %q", row.Meta)
-	}
-
-	// The response streams below the row in the SAME still-open turn.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTextDelta, ThreadID: "t1",
-		Content: "response to queued", Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("response text: %v", err)
-	}
-	if err := router.settleStreamingScope("t1", ""); err != nil {
-		t.Fatalf("response settle: %v", err)
-	}
-
-	// End to end: reverting at the promoted row keeps the interrupted tail
-	// (provider-order before the attachment) and cuts the response
-	// (provider-order after it).
-	if _, _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), "user:0:flush:1"); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	items, err := st.ListItems("t1")
-	if err != nil {
-		t.Fatalf("list items: %v", err)
-	}
-	var got []string
-	for _, it := range items {
-		got = append(got, it.ID)
-	}
-	want := []string{"user:0", "text:0:0", "text:0:1"} // prompt, partial reply, interrupted tail: response text:0:2 cut
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("survivors after revert = %v, want %v", got, want)
-	}
-}
-
-// TestPromoteQuietFlushSends_FailedBumpUnclaimsAnchor pins the
-// promote-failure fallback: when the bump-and-mark store write fails
-// (row missing; the dispatch errored after registration), the
-// AnchoredAtInterrupt claim must be reverted so the echo-time bump
-// remains that row's positioning; entries whose write succeeded keep
-// the claim so their echo stays stamp-only.
-func TestPromoteQuietFlushSends_FailedBumpUnclaimsAnchor(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	now := time.Now().UnixMilli()
-	okRow := store.Item{
-		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "persisted", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := router.PersistItemQuiet(okRow, nil); err != nil {
-		t.Fatalf("quiet persist: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", okRow, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-	missingRow := store.Item{
-		ID: "user:0:flush:2", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "never persisted", CreatedAt: now, UpdatedAt: now,
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q2", missingRow, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
-
-	promoted := promoteQuietForTest(router, "t1")
-	if len(promoted) != 1 || promoted[0].ID != "user:0:flush:1" {
-		t.Fatalf("promoted = %+v, want only the persisted row", promoted)
-	}
-
-	anchors := map[string]bool{}
-	router.mu.Lock()
-	for _, entry := range router.state("t1").pendingSends {
-		anchors[entry.AOItemID] = entry.AnchoredAtInterrupt
-	}
-	router.mu.Unlock()
-	if !anchors["user:0:flush:1"] {
-		t.Error("persisted row's entry lost its anchor claim")
-	}
-	if anchors["user:0:flush:2"] {
-		t.Error("failed bump left the anchor claimed — echo would skip its fallback bump")
-	}
-
-	// The promoted row carries the durable marker; a second interrupt must
-	// not re-bump it (already anchored).
-	row, _, err := st.GetThreadItem("t1", "user:0:flush:1")
-	if err != nil {
-		t.Fatalf("reload row: %v", err)
-	}
-	state, err := itemmeta.DecodePromotionState(row.Meta)
-	if err != nil || !state.Promoted {
-		t.Fatalf("promotion marker: state=%+v err=%v", state, err)
-	}
-	if again := promoteQuietForTest(router, "t1"); len(again) != 0 {
-		t.Fatalf("second promote re-bumped %d rows, want 0", len(again))
-	}
-
-	// The unclaimed entry's echo self-heals: the row was consumed by the
-	// provider (the echo proves it) but never made it to the store, so
-	// the attach path re-persists the retained QuietItem copy and stamps
-	// it; the timeline must not lose a message the provider context
-	// contains.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "never persisted",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-2"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("echo for missing row: %v", err)
-	}
-	healed, found, err := st.GetThreadItem("t1", "user:0:flush:2")
-	if err != nil || !found {
-		t.Fatalf("self-healed row: found=%v err=%v", found, err)
-	}
-	if healed.Summary != "never persisted" {
-		t.Errorf("self-healed summary = %q", healed.Summary)
-	}
-	healedMeta := decodeTriageMetaMap(t, healed.Meta)
-	if healedMeta["provider_item_id"] != "ao-uuid-2" {
-		t.Errorf("self-healed row not stamped: %q", healed.Meta)
-	}
-}
-
-// TestPromoteRacesEcho_ConvergesToALegalState hammers the
-// promote-vs-echo interleaving under the race detector: whichever side
-// wins, the row must end up provider-id-stamped exactly once, never
-// duplicated as injected context, and carrying the promotion marker IFF
-// the promote's bump committed before the echo consumed the entry
-// (the flush anchor lock makes any other combination unobservable).
-func TestPromoteRacesEcho_ConvergesToALegalState(t *testing.T) {
-	for i := 0; i < 12; i++ {
-		router, st, _ := newTestRouter(t)
-		createTestThread(t, st, "t1")
-		now := time.Now().UnixMilli()
-		row := store.Item{
-			ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-			Kind: "user_text", Role: "user", Status: "completed",
-			Summary: "raced", CreatedAt: now, UpdatedAt: now,
-		}
-		if err := router.PersistItemQuiet(row, nil); err != nil {
-			t.Fatalf("quiet persist: %v", err)
-		}
-		router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", row, 1, now, PendingSendExpectation{ProviderItemID: "ao-race"})
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			promoteQuietForTest(router, "t1")
-		}()
-		if err := router.Handle(provider.ProviderEvent{
-			Kind: provider.EventUserText, ThreadID: "t1", Content: "raced",
-			Meta:      json.RawMessage(`{"provider_item_id":"ao-race"}`),
-			Timestamp: time.Now(),
-		}); err != nil {
-			t.Fatalf("echo: %v", err)
-		}
-		<-done
-
-		got, found, err := st.GetThreadItem("t1", "user:0:flush:1")
-		if err != nil || !found {
-			t.Fatalf("row: found=%v err=%v", found, err)
-		}
-		meta := decodeTriageMetaMap(t, got.Meta)
-		if meta["provider_item_id"] != "ao-race" {
-			t.Fatalf("iteration %d: row not stamped: %q", i, got.Meta)
-		}
-		if _, found, _ := st.GetThreadItem("t1", "injected:wire:ao-race"); found {
-			t.Fatalf("iteration %d: race produced an injected duplicate", i)
-		}
-		items, err := st.ListItems("t1")
-		if err != nil {
-			t.Fatalf("list items: %v", err)
-		}
-		if len(items) != 1 {
-			t.Fatalf("iteration %d: %d rows, want exactly the flush row", i, len(items))
-		}
-	}
-}
-
-func decodeTriageMetaMap(t *testing.T, meta string) map[string]any {
-	t.Helper()
-	m := map[string]any{}
-	if err := json.Unmarshal([]byte(meta), &m); err != nil {
-		t.Fatalf("decode meta %q: %v", meta, err)
-	}
-	return m
-}
-
-// TestEagerPersistDeferredFlushSends_DeathRecoveryKeepsQuietItem pins
-// CT3: a deferred flush row the interrupt eagerly persisted must stay
-// recoverable when the session dies before the echo;
-// DrainUnconfirmedFlushItems has to hand the app layer a QuietItem
-// (message text for the draft restore, row id for the timeline delete),
-// not an empty husk.
-//
-// It also covers the deferred path: the confirmed hook
-// (checkpoint capture) fires INSIDE EagerPersistDeferredFlushSends
-// (before the flush anchor lock releases) with the persisted row at its
-// store-assigned position. Captured any later, an echo in the gap
-// would stamp the row while UpdateCheckpointProviderIDs no-ops against
-// a checkpoint that doesn't exist yet. (The promote path's twin is
-// pinned in TestHandleUserText_FlushConfirmedHook_EagerQuietRows.)
-func TestEagerPersistDeferredFlushSends_DeathRecoveryKeepsQuietItem(t *testing.T) {
-	var hookItems []store.Item
-	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushUserTextConfirmed: func(threadID string, item store.Item) {
-		if threadID != "t1" {
-			t.Fatalf("hook threadID = %q, want t1", threadID)
-		}
-		hookItems = append(hookItems, item)
-	}})
-	createTestThread(t, st, "t1")
-
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
-		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued text to recover",
-	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-
-	persisted := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1"))
-	if len(persisted) != 1 {
-		t.Fatalf("eager persist = %+v, want one row", persisted)
-	}
-	if len(hookItems) != 1 {
-		t.Fatalf("hook calls = %d, want 1 (capture must happen inside the eager persist)", len(hookItems))
-	}
-	if hookItems[0].ID != "user:1:flush:1" {
-		t.Errorf("hook item = %s, want user:1:flush:1", hookItems[0].ID)
-	}
-	row, found, err := st.GetThreadItem("t1", "user:1:flush:1")
-	if err != nil || !found {
-		t.Fatalf("persisted row: found=%v err=%v", found, err)
-	}
-	// The snapshot and the hook must carry the STORE-assigned position:
-	// checkpoint capture orders same-turn checkpoints by it.
-	if persisted[0].ItemIndex != row.ItemIndex {
-		t.Errorf("snapshot item_index = %d, want store-assigned %d", persisted[0].ItemIndex, row.ItemIndex)
-	}
-	if hookItems[0].ItemIndex != row.ItemIndex {
-		t.Errorf("hook item_index = %d, want store-assigned %d (previous-checkpoint ordering)", hookItems[0].ItemIndex, row.ItemIndex)
-	}
-
-	drained := router.DrainUnconfirmedFlushItems("t1")
-	if len(drained) != 1 {
-		t.Fatalf("drained = %+v, want one entry", drained)
-	}
-	entry := drained[0]
-	if entry.UserItemID != "user:1:flush:1" || entry.QueueItemID != "queue:q1" {
-		t.Errorf("drained ids = %+v", entry)
-	}
-	if entry.DeferredItem != nil {
-		t.Error("eager-persisted entry still reports DeferredItem — death path would treat the persisted row as never-written")
-	}
-	if entry.QuietItem == nil {
-		t.Fatal("QuietItem lost — death path cannot restore the draft or delete the orphaned row")
-	}
-	if entry.Message != "queued text to recover" {
-		t.Errorf("Message = %q, want the queued text", entry.Message)
-	}
-}
 
 // TestConsumedEchoReplay_DoesNotPersistInjectedRow pins CT5: once an
 // AO-sent user message's echo is consumed (pending entry popped), a
@@ -464,59 +108,6 @@ func TestConsumedEchoReplay_DoesNotPersistInjectedRow(t *testing.T) {
 	})
 }
 
-// TestDrainRacesEagerPersist_ConvergesToALegalState:
-// DrainUnconfirmedFlushItems holds the flush anchor lock, so a
-// session-death drain either runs strictly before the interrupt's
-// eager persist claimed the entry (DeferredItem returned, no store
-// row) or strictly after the persist committed (QuietItem returned,
-// store row present for the death path to delete). The mid-write
-// interleaving (drain restores the draft, then the persist commits
-// after teardown, duplicating the message) must be unobservable.
-// Run with -race.
-func TestDrainRacesEagerPersist_ConvergesToALegalState(t *testing.T) {
-	for i := 0; i < 12; i++ {
-		router, st, _ := newTestRouter(t)
-		threadID := fmt.Sprintf("t-race-%d", i)
-		createTestThread(t, st, threadID)
-		rowID := "user:1:flush:1"
-		router.RegisterPendingFlushSendWithExpectation(threadID, "queue:q1", store.Item{
-			ID: rowID, ThreadID: threadID, TurnIndex: 1,
-			Kind: "user_text", Role: "user", Status: "completed",
-			Summary: "raced queued text",
-		}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-race"})
-
-		var drained []UnconfirmedFlushItem
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			eagerPersistForTest(router, threadID, router.OpenTurnIndex(threadID))
-		}()
-		drained = router.DrainUnconfirmedFlushItems(threadID)
-		<-done
-
-		if len(drained) != 1 {
-			t.Fatalf("iter %d: drained = %+v, want exactly one entry", i, drained)
-		}
-		entry := drained[0]
-		_, rowExists, err := st.GetThreadItem(threadID, rowID)
-		if err != nil {
-			t.Fatalf("iter %d: load row: %v", i, err)
-		}
-		switch {
-		case entry.QuietItem != nil:
-			if !rowExists {
-				t.Fatalf("iter %d: drain reported QuietItem but the store row is missing — death path would delete nothing and the persist could commit after teardown", i)
-			}
-		case entry.DeferredItem != nil:
-			if rowExists {
-				t.Fatalf("iter %d: drain reported DeferredItem but the store row exists — death path would strand the persisted row in the timeline", i)
-			}
-		default:
-			t.Fatalf("iter %d: drained entry carries neither DeferredItem nor QuietItem — message unrecoverable", i)
-		}
-	}
-}
-
 // TestEchoFailurePreDurability_ReinsertsPendingEntry:
 // when echo handling fails before any
 // durable write (here: the deferred item's meta is malformed, so the
@@ -605,7 +196,7 @@ func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {
 		AOItemID: "user:1:flush:1", QueueItemID: "queue:q1", TurnIndex: 1,
 		Shape:        sendShapeFlush,
 		QuietItem:    &quietRow,
-		Confirmation: testConfirmationPlan(quietRow, "", false),
+		Confirmation: testConfirmationPlan(quietRow, ""),
 	})
 
 	// Deferred shape: the retained copy never reached the store (the
@@ -620,7 +211,7 @@ func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {
 		AOItemID: "user:2:flush:1", QueueItemID: "queue:q2", TurnIndex: 2,
 		Shape:        sendShapeFlush,
 		DeferredItem: &deferredRow,
-		Confirmation: testConfirmationPlan(deferredRow, "", false),
+		Confirmation: testConfirmationPlan(deferredRow, ""),
 	})
 
 	drained := router.DrainUnconfirmedFlushItems("t1")
@@ -646,64 +237,6 @@ func TestEchoConsumedEntries_DrainSelfHealsInsteadOfRestoring(t *testing.T) {
 	}
 }
 
-// TestSecondEagerDeferredEcho_SettlesSiblingAsEndTurn:
-// one interrupt eager-persists TWO deferred queued rows;
-// the CLI consumes both mid-loop, echoing them back to back with no
-// init between. The first echo settles the genuinely interrupted turn
-// as "interrupted"; the second echo settles its SIBLING's turn (which
-// ended naturally when the CLI drained the next queued message) as
-// "end_turn", not "interrupted".
-func TestSecondEagerDeferredEcho_SettlesSiblingAsEndTurn(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	seedOpenTurn(t, router, st, "t1", 0)
-
-	now := time.Now().UnixMilli()
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
-		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "first queued",
-	}, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q2", store.Item{
-		ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "second queued",
-	}, now, PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
-
-	if persisted := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1")); len(persisted) != 2 {
-		t.Fatalf("eager persist = %+v, want two rows", persisted)
-	}
-
-	echo := func(uuid, content string) provider.ProviderEvent {
-		return provider.ProviderEvent{
-			Kind: provider.EventUserText, ThreadID: "t1", Content: content,
-			Meta:      json.RawMessage(`{"provider_item_id":"` + uuid + `"}`),
-			Timestamp: time.Now(),
-		}
-	}
-	if err := router.Handle(echo("ao-uuid-1", "first queued")); err != nil {
-		t.Fatalf("first echo: %v", err)
-	}
-	if err := router.Handle(echo("ao-uuid-2", "second queued")); err != nil {
-		t.Fatalf("second echo: %v", err)
-	}
-	router.WaitForPendingSettles()
-
-	turn0, found, err := st.GetTurn("t1:0")
-	if err != nil || !found {
-		t.Fatalf("turns row t1:0: found=%v err=%v", found, err)
-	}
-	if turn0.StopReason != "interrupted" {
-		t.Errorf("turn 0 stop_reason = %q, want interrupted (the turn the user actually cut)", turn0.StopReason)
-	}
-	turn1, found, err := st.GetTurn("t1:1")
-	if err != nil || !found {
-		t.Fatalf("turns row t1:1: found=%v err=%v", found, err)
-	}
-	if turn1.StopReason != "end_turn" {
-		t.Errorf("turn 1 stop_reason = %q, want end_turn (drained naturally by the next queued message)", turn1.StopReason)
-	}
-}
-
 // TestOpenTurnIndex_SamplesLiveTurn pins the sampler: -1 with no
 // turn in flight, the open index otherwise.
 func TestOpenTurnIndex_SamplesLiveTurn(t *testing.T) {
@@ -715,42 +248,6 @@ func TestOpenTurnIndex_SamplesLiveTurn(t *testing.T) {
 	seedOpenTurn(t, router, st, "t1", 3)
 	if got := router.OpenTurnIndex("t1"); got != 3 {
 		t.Fatalf("OpenTurnIndex = %d, want 3", got)
-	}
-}
-
-// TestEagerPersistDeferredFlushSends_UsesCallerSampledInterruptedTurn:
-// the interrupted-turn index is the caller's
-// PRE-ACK OpenTurnIndex sample, used verbatim, never re-sampled from
-// openTurns at persist time. InterruptTurn awaits the provider's
-// interrupt ack between its sample and this call, and the read loop
-// keeps processing wire events during that wait: a re-sample here can
-// miss (turn settled in the gap) or mis-name (a mid-loop drain moved
-// the open turn) the turn the user provably cut.
-func TestEagerPersistDeferredFlushSends_UsesCallerSampledInterruptedTurn(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	// No turn is open at persist time: the cut turn settled during the
-	// ack wait. The caller's earlier sample must still be stamped.
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
-		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "queued",
-	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-
-	if persisted := eagerPersistForTest(router, "t1", 0); len(persisted) != 1 {
-		t.Fatalf("eager persist = %+v, want one row", persisted)
-	}
-
-	got := -2
-	router.mu.Lock()
-	for _, entry := range router.state("t1").pendingSends {
-		if entry.AOItemID == "user:1:flush:1" {
-			got = entry.InterruptedTurnIndex
-		}
-	}
-	router.mu.Unlock()
-	if got != 0 {
-		t.Fatalf("InterruptedTurnIndex = %d, want the caller's pre-ack sample 0", got)
 	}
 }
 
@@ -782,7 +279,7 @@ func TestEchoConsumedDrain_StampsStashedEchoIdentity(t *testing.T) {
 		EchoProviderItemID: "uuid-echo-1",
 		EchoParentUUID:     "uuid-parent-1",
 
-		Confirmation: testConfirmationPlan(quietRow, "", false),
+		Confirmation: testConfirmationPlan(quietRow, ""),
 	})
 
 	if err := router.persistItem(store.Item{ID: "echo-prefix", ThreadID: "t1", TurnIndex: 2, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "prefix"}, nil); err != nil {
@@ -802,7 +299,7 @@ func TestEchoConsumedDrain_StampsStashedEchoIdentity(t *testing.T) {
 		EchoProviderItemID: "uuid-echo-2",
 		EchoParentUUID:     "uuid-parent-2",
 
-		Confirmation: testConfirmationPlan(deferredRow, "echo-prefix", true),
+		Confirmation: testConfirmationPlan(deferredRow, "echo-prefix"),
 	})
 
 	if drained := router.DrainUnconfirmedFlushItems("t1"); len(drained) != 0 {
@@ -830,97 +327,7 @@ func TestEchoConsumedDrain_StampsStashedEchoIdentity(t *testing.T) {
 	if got := usermessage.ReadProviderParentUUID(healed.Meta); got != "uuid-parent-2" {
 		t.Errorf("healed row provider_parent_uuid = %q, want the stashed parent", got)
 	}
-	state, err := itemmeta.DecodePromotionState(healed.Meta)
-	if err != nil {
-		t.Fatalf("decode healed promotion state: %v", err)
-	}
-	if !state.Promoted || !state.HasEchoBoundary || state.EchoBoundary != 0 {
-		t.Errorf("healed promotion state = %+v, want promoted with the stashed echo-time boundary 4", state)
-	}
-}
 
-// TestEagerPersistFailure_RestoresDeferredState:
-// when the interrupt's eager persist fails, the deferred→quiet
-// transition is undone in full, not just the anchor claim. An entry
-// left with QuietItem set but no store row made a second interrupt
-// quiet-promote a nonexistent row (failing forever), and made a
-// session-death drain treat an unconsumed message as unrestorable.
-func TestEagerPersistFailure_RestoresDeferredState(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	// Malformed meta defeats the persist (json_valid CHECK on
-	// items.meta): the transition must roll back.
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
-		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued text", Meta: "{not-json",
-	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-
-	if persisted := eagerPersistForTest(router, "t1", 0); len(persisted) != 0 {
-		t.Fatalf("eager persist of unpersistable row = %+v, want none", persisted)
-	}
-
-	router.mu.Lock()
-	var entry pendingSend
-	for _, e := range router.state("t1").pendingSends {
-		if e.AOItemID == "user:1:flush:1" {
-			entry = e
-		}
-	}
-	router.mu.Unlock()
-	if entry.DeferredItem == nil {
-		t.Fatal("DeferredItem not restored — a second interrupt would quiet-promote a nonexistent row")
-	}
-	if entry.QuietItem != nil {
-		t.Error("QuietItem left set after the rollback")
-	}
-	if entry.WasDeferred {
-		t.Error("WasDeferred left set — the echo would take the attach path against a missing row")
-	}
-	if entry.AnchoredAtInterrupt {
-		t.Error("anchor claim left set after the failed persist")
-	}
-	if entry.InterruptedTurnIndex != 0 {
-		t.Errorf("InterruptedTurnIndex = %d, want the interrupt's sample 0 kept (the turn was still cut)", entry.InterruptedTurnIndex)
-	}
-
-	// A second interrupt retries the eager persist (still failing here)
-	// rather than quiet-promoting; the entry stays deferred throughout.
-	if persisted := eagerPersistForTest(router, "t1", 0); len(persisted) != 0 {
-		t.Fatalf("second eager persist = %+v, want none", persisted)
-	}
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 0 {
-		t.Fatalf("promote picked up the restored deferred entry: %+v", promoted)
-	}
-
-	// No echo ever consumed the message, so the session-death drain must
-	// return it as RESTORABLE: the transition rollback is what keeps
-	// the draft-restore path reachable.
-	drained := router.DrainUnconfirmedFlushItems("t1")
-	if len(drained) != 1 || drained[0].DeferredItem == nil {
-		t.Fatalf("drain after failed eager persist = %+v, want one restorable deferred entry", drained)
-	}
-}
-
-// eagerPersistForTest mirrors the production interrupt sequence: the
-// pre-ack Mark publishes the stamp and returns the token that fences
-// the eager pass.
-func eagerPersistForTest(router *Router, threadID string, interruptedTurn int) []EagerPersistedFlush {
-	tok := router.MarkFlushSendsInterrupted(threadID, interruptedTurn)
-	return router.EagerPersistDeferredFlushSends(threadID, interruptedTurn, tok)
-}
-
-// promoteQuietForTest exercises PromoteQuietFlushSends' promote
-// mechanics in isolation: a bare current-epoch token passes the
-// session-replacement fence without the Mark side effects (FIFO stamps,
-// interrupt-mark entry) the production interrupt path adds around it;
-// those are covered by the interrupt-sequence tests.
-func promoteQuietForTest(router *Router, threadID string) []store.Item {
-	router.mu.Lock()
-	tok := FlushStampToken{threadEpoch: router.identity(threadID).epoch}
-	router.mu.Unlock()
-	return router.PromoteQuietFlushSends(threadID, tok)
 }
 
 // markUserInterruptForTest mirrors the production interrupt sequence:
@@ -1285,87 +692,6 @@ func TestMarkInterrupt_NegativeSampleIsNoOp(t *testing.T) {
 	}
 }
 
-// TestPostAckFlushTransition_FencedAgainstSessionReplacement pins
-// Session replacement recycles deterministic flush
-// IDs; death recovery re-registers same-ID entries. A direct
-// interrupt returning post-ack AFTER MarkThreadActive must not claim,
-// bump, checkpoint, or persist the replacement's entries; before this
-// round only the stamp write was fenced, not the promote /
-// eager-persist transitions themselves.
-func TestPostAckFlushTransition_FencedAgainstSessionReplacement(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	now := time.Now().UnixMilli()
-
-	// Quiet shape: the replacement's re-registered entry has its row
-	// persisted. The stale promote must not claim or mark it.
-	quietRow := store.Item{
-		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := router.PersistItemQuiet(quietRow, nil); err != nil {
-		t.Fatalf("persist quiet row: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", quietRow, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-	tok := router.MarkFlushSendsInterrupted("t1", 0)
-	router.MarkThreadActive("t1", "")
-	if promoted := router.PromoteQuietFlushSends("t1", tok); len(promoted) != 0 {
-		t.Fatalf("stale promote = %+v, want none", promoted)
-	}
-	router.mu.Lock()
-	for _, entry := range router.state("t1").pendingSends {
-		if entry.AnchoredAtInterrupt {
-			t.Error("stale promote claimed the replacement's entry")
-		}
-	}
-	router.mu.Unlock()
-	row, found, err := st.GetThreadItem("t1", "user:1:flush:1")
-	if err != nil || !found {
-		t.Fatalf("quiet row: found=%v err=%v", found, err)
-	}
-	if state, err := itemmeta.DecodePromotionState(row.Meta); err != nil {
-		t.Fatalf("decode promotion state: %v", err)
-	} else if state.Promoted {
-		t.Error("stale promote stamped the promotion marker on the replacement's row")
-	}
-
-	// Deferred shape: the stale eager persist must not transition the
-	// replacement's entry or write its row.
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q2", store.Item{
-		ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "deferred",
-	}, now, PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
-
-	tok = router.MarkFlushSendsInterrupted("t1", 1)
-	router.MarkThreadActive("t1", "")
-	if persisted := router.EagerPersistDeferredFlushSends("t1", 1, tok); len(persisted) != 0 {
-		t.Fatalf("stale eager persist = %+v, want none", persisted)
-	}
-	router.mu.Lock()
-	var deferredEntry *pendingSend
-	for i := range router.state("t1").pendingSends {
-		if router.state("t1").pendingSends[i].AOItemID == "user:2:flush:1" {
-			deferredEntry = &router.state("t1").pendingSends[i]
-		}
-	}
-	if deferredEntry == nil {
-		router.mu.Unlock()
-		t.Fatal("deferred entry vanished from the FIFO")
-	}
-	transitioned := deferredEntry.DeferredItem == nil || deferredEntry.QuietItem != nil ||
-		deferredEntry.WasDeferred || deferredEntry.AnchoredAtInterrupt
-	router.mu.Unlock()
-	if transitioned {
-		t.Error("stale eager persist transitioned the replacement's deferred entry")
-	}
-	if _, found, err := st.GetThreadItem("t1", "user:2:flush:1"); err != nil {
-		t.Fatalf("deferred row lookup: %v", err)
-	} else if found {
-		t.Error("stale eager persist wrote the replacement's row")
-	}
-}
-
 // TestRestoreFlushSendsInterrupted_EpochGuard:
 // interrupt paths are not serialized against each other (a stop press
 // can race the revert path's interrupt), so a failed interrupt's
@@ -1459,36 +785,6 @@ func TestRestoreFlushSendsInterrupted_EpochGuard(t *testing.T) {
 	}
 }
 
-// TestEagerPersistStamp_PreservesNewerInterruptStamp:
-// interrupt A's post-ack eager pass must not overwrite the
-// stamp a concurrent interrupt B published during A's ack wait; B cut
-// a LATER turn, and its echo must settle that turn "interrupted".
-func TestEagerPersistStamp_PreservesNewerInterruptStamp(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
-		ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "queued",
-	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-
-	tokA := router.MarkFlushSendsInterrupted("t1", 0)
-	router.MarkFlushSendsInterrupted("t1", 1)
-	if persisted := router.EagerPersistDeferredFlushSends("t1", 0, tokA); len(persisted) != 1 {
-		t.Fatalf("eager persist = %d rows, want 1", len(persisted))
-	}
-
-	router.mu.Lock()
-	got := router.state("t1").pendingSends[0].InterruptedTurnIndex
-	wasDeferred := router.state("t1").pendingSends[0].WasDeferred
-	router.mu.Unlock()
-	if got != 1 {
-		t.Fatalf("stamp after stale eager pass = %d, want the newer interrupt's 1", got)
-	}
-	if !wasDeferred {
-		t.Fatal("eager pass must still claim the deferred entry — only the stamp is fenced")
-	}
-}
-
 // TestDeferredEchoPersistFailure_StillOpensQueuedTurn:
 // the echo proves the provider advanced to the queued
 // message's turn regardless of AO's write, so a failed deferred persist
@@ -1521,103 +817,6 @@ func TestDeferredEchoPersistFailure_StillOpensQueuedTurn(t *testing.T) {
 	}
 	if _, found, err := st.GetTurn("t1:1"); err != nil || !found {
 		t.Fatalf("turns row t1:1 after failed persist: found=%v err=%v", found, err)
-	}
-}
-
-// TestPromotedEchoBoundary_CoversRowsDeferredBehindMidSettleStream pins
-// A row deferred behind a mid-settle stream
-// (invariant 11) has no item_index when the promoted echo arrives; it
-// arrived on the serial read loop BEFORE the echo, so it precedes the
-// queued_command attachment in provider order, but a naive MAX sample
-// would place it above the boundary and revert would cut it while the
-// session slice retains it. The echo drains the queue first, re-bumps
-// the promoted row past the drained rows (they were never displayed,
-// so no watched order changes), and stamps the boundary to cover them.
-func TestPromotedEchoBoundary_CoversRowsDeferredBehindMidSettleStream(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn 0 start: %v", err)
-	}
-	now := time.Now().UnixMilli()
-
-	// Eager quiet flush dispatch, then the interrupt promotes it.
-	flushRow := store.Item{
-		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued while streaming", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := router.PersistItemQuiet(flushRow, nil); err != nil {
-		t.Fatalf("quiet persist: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", flushRow, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 1 {
-		t.Fatalf("promote = %+v, want the flush row", promoted)
-	}
-
-	// A tool completion dispatched before the echo sits in the interrupt
-	// queue (its same-scope stream is still mid-settle): no item_index
-	// yet.
-	deferredCompletion := store.Item{
-		ID: "tool:0:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "tool_call", Role: "assistant", Status: "completed",
-		Summary: "pre-echo completion", CreatedAt: now + 1, UpdatedAt: now + 1,
-	}
-	router.mu.Lock()
-	router.state("t1").interruptQueue = append(router.state("t1").interruptQueue, queuedPersistence{item: deferredCompletion})
-	router.mu.Unlock()
-
-	// Mid-loop echo of the promoted message.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1",
-		Content:   "queued while streaming",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("echo: %v", err)
-	}
-
-	completion, found, err := st.GetThreadItem("t1", "tool:0:1")
-	if err != nil || !found {
-		t.Fatalf("deferred completion after echo: found=%v err=%v", found, err)
-	}
-	row, found, err := st.GetThreadItem("t1", "user:0:flush:1")
-	if err != nil || !found {
-		t.Fatalf("flush row after echo: found=%v err=%v", found, err)
-	}
-	if row.ItemIndex <= completion.ItemIndex {
-		t.Errorf("promoted row index %d not re-bumped past the drained completion %d — display order diverges from provider order", row.ItemIndex, completion.ItemIndex)
-	}
-	state, err := itemmeta.DecodePromotionState(row.Meta)
-	if err != nil {
-		t.Fatalf("decode promotion state: %v", err)
-	}
-	if !state.HasEchoBoundary || state.EchoBoundary < completion.ItemIndex {
-		t.Fatalf("echo boundary = (%v, %d), must cover the drained completion at %d", state.HasEchoBoundary, state.EchoBoundary, completion.ItemIndex)
-	}
-
-	// End to end: the response persists after the echo; revert at the
-	// promoted row keeps the pre-echo completion and cuts the response.
-	responseRow := store.Item{
-		ID: "text:0:9", ThreadID: "t1", TurnIndex: 0,
-		Kind: "assistant_text", Role: "assistant", Status: "completed",
-		Summary: "response to queued", CreatedAt: now + 3, UpdatedAt: now + 3,
-	}
-	if err := router.persistItem(responseRow, nil); err != nil {
-		t.Fatalf("persist response: %v", err)
-	}
-	if _, _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), "user:0:flush:1"); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	if _, found, _ := st.GetThreadItem("t1", "tool:0:1"); !found {
-		t.Error("revert cut the pre-echo completion — provider-order-before content lost while the session slice retains it")
-	}
-	if _, found, _ := st.GetThreadItem("t1", "text:0:9"); found {
-		t.Error("revert kept the response row — provider-order-after content should be cut")
 	}
 }
 
@@ -1834,7 +1033,7 @@ func TestSelfHealUnanchoredFailureRestoresFrozenPlacement(t *testing.T) {
 		EchoProviderItemID: "uuid-echo-1",
 		EchoParentUUID:     "uuid-parent-1",
 
-		Confirmation: testConfirmationPlan(quietRow, preEchoRow.ID, false),
+		Confirmation: testConfirmationPlan(quietRow, preEchoRow.ID),
 	})
 	response := store.Item{
 		ID: "text:0:9", ThreadID: "t1", TurnIndex: 0,
@@ -1879,284 +1078,6 @@ func TestSelfHealUnanchoredFailureRestoresFrozenPlacement(t *testing.T) {
 	}
 }
 
-// TestRebumpOverDrained_PreservesAnchoredSiblingFIFO:
-// when a promoted echo drains deferred rows and re-bumps its
-// own row past them, later-FIFO anchored quiet siblings in the same
-// turn must re-bump too; in FIFO order. Left in place, a sibling sits
-// below both the drained content and the echoed row: display order
-// inverts provider order, and the user-row cut predicate (item_index >=
-// anchor) KEEPS the sibling on a revert at the echoed message while the
-// session slice removes it.
-func TestRebumpOverDrained_PreservesAnchoredSiblingFIFO(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn 0 start: %v", err)
-	}
-	now := time.Now().UnixMilli()
-
-	// Two quiet flush dispatches, both promoted by one interrupt (FIFO:
-	// q1 then q2).
-	q1 := store.Item{
-		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "first queued", CreatedAt: now, UpdatedAt: now,
-	}
-	q2 := store.Item{
-		ID: "user:0:flush:2", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "second queued", CreatedAt: now + 1, UpdatedAt: now + 1,
-	}
-	for _, row := range []store.Item{q1, q2} {
-		if err := router.PersistItemQuiet(row, nil); err != nil {
-			t.Fatalf("quiet persist %s: %v", row.ID, err)
-		}
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", q1, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q2", q2, 1, now+1, PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 2 {
-		t.Fatalf("promote = %d rows, want 2", len(promoted))
-	}
-
-	// A deferred completion waits in the interrupt queue when q1's echo
-	// arrives.
-	deferredCompletion := store.Item{
-		ID: "tool:0:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "tool_call", Role: "assistant", Status: "completed",
-		Summary: "pre-echo completion", CreatedAt: now + 2, UpdatedAt: now + 2,
-	}
-	router.mu.Lock()
-	router.state("t1").interruptQueue = append(router.state("t1").interruptQueue, queuedPersistence{item: deferredCompletion})
-	router.mu.Unlock()
-
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "first queued",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("q1 echo: %v", err)
-	}
-
-	completion := mustGetItem(t, st, "t1", "tool:0:1")
-	row1 := mustGetItem(t, st, "t1", "user:0:flush:1")
-	row2 := mustGetItem(t, st, "t1", "user:0:flush:2")
-	if completion.ItemIndex >= row1.ItemIndex || row1.ItemIndex >= row2.ItemIndex {
-		t.Fatalf("order after q1 echo = completion %d, q1 %d, q2 %d — want completion < q1 < q2 (provider order)",
-			completion.ItemIndex, row1.ItemIndex, row2.ItemIndex)
-	}
-	state, err := itemmeta.DecodePromotionState(row1.Meta)
-	if err != nil {
-		t.Fatalf("decode q1 promotion state: %v", err)
-	}
-	if !state.HasEchoBoundary || state.EchoBoundary < completion.ItemIndex || state.EchoBoundary >= row2.ItemIndex {
-		t.Fatalf("q1 boundary = (%v, %d): must cover the completion at %d and exclude the re-bumped sibling at %d",
-			state.HasEchoBoundary, state.EchoBoundary, completion.ItemIndex, row2.ItemIndex)
-	}
-
-	// Revert at q1: the drained completion (interrupted tail) survives,
-	// the sibling q2 (consumed after q1 in the provider transcript) is
-	// cut, matching the session slice.
-	if _, _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), "user:0:flush:1"); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	if _, found, _ := st.GetThreadItem("t1", "tool:0:1"); !found {
-		t.Error("revert cut the drained completion — provider-order-before content lost")
-	}
-	if _, found, _ := st.GetThreadItem("t1", "user:0:flush:2"); found {
-		t.Error("revert kept the later-FIFO sibling — the session slice at q1 removes it")
-	}
-}
-
-// A sibling failure rolls back the whole group; the original echo retries
-// that frozen placement instead of leaving a separate sibling repair flag.
-func TestFailedSiblingPlacement_RetriesAtomicGroup(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn 0 start: %v", err)
-	}
-	now := time.Now().UnixMilli()
-
-	q1 := store.Item{
-		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "first queued", CreatedAt: now, UpdatedAt: now,
-	}
-	q2 := store.Item{
-		ID: "user:0:flush:2", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "second queued", CreatedAt: now + 1, UpdatedAt: now + 1,
-	}
-	for _, row := range []store.Item{q1, q2} {
-		if err := router.PersistItemQuiet(row, nil); err != nil {
-			t.Fatalf("quiet persist %s: %v", row.ID, err)
-		}
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", q1, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q2", q2, 1, now+1, PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 2 {
-		t.Fatalf("promote = %d rows, want 2", len(promoted))
-	}
-
-	// Make q2's re-bump fail through the production path: the row is
-	// unreachable while q1's echo runs (deleted here, re-inserted below;
-	// the in-store stand-in for a transient store error).
-	q2Promoted := mustGetItem(t, st, "t1", "user:0:flush:2")
-	if err := st.DeleteThreadItem("t1", "user:0:flush:2"); err != nil {
-		t.Fatalf("delete q2 row: %v", err)
-	}
-	router.mu.Lock()
-	router.state("t1").interruptQueue = append(router.state("t1").interruptQueue, queuedPersistence{item: store.Item{
-		ID: "tool:0:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "tool_call", Role: "assistant", Status: "completed",
-		Summary: "pre-echo completion", CreatedAt: now + 2, UpdatedAt: now + 2,
-	}})
-	router.mu.Unlock()
-	before := mustGetItem(t, st, "t1", "user:0:flush:1")
-	echo := provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", Content: "first queued", Meta: json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`), Timestamp: time.Now()}
-	if err := router.Handle(echo); err == nil {
-		t.Fatal("missing sibling must refuse entire placement")
-	}
-	after := mustGetItem(t, st, "t1", "user:0:flush:1")
-	if after.ItemIndex != before.ItemIndex || after.Meta != before.Meta {
-		t.Fatal("failed group moved or stamped first row")
-	}
-
-	// The transient failure clears: the row is back below both the
-	// drained completion and q1's re-bumped row; the inversion the
-	// failed re-bump left behind. (The delete/re-insert stand-in freed
-	// q2's promote-time index to the drained completion, so the
-	// re-insert uses q2's pre-promote slot; only the relative order
-	// matters here.)
-	q2Promoted.ItemIndex = 1
-	if err := st.InsertItem(q2Promoted); err != nil {
-		t.Fatalf("re-insert q2 row: %v", err)
-	}
-	if err := router.Handle(echo); err != nil {
-		t.Fatalf("retry q1 echo: %v", err)
-	}
-
-	completion := mustGetItem(t, st, "t1", "tool:0:1")
-	row1 := mustGetItem(t, st, "t1", "user:0:flush:1")
-	row2 := mustGetItem(t, st, "t1", "user:0:flush:2")
-	if completion.ItemIndex >= row1.ItemIndex || row1.ItemIndex >= row2.ItemIndex {
-		t.Fatalf("order after repair echo = completion %d, q1 %d, q2 %d — want completion < q1 < q2 (provider order)",
-			completion.ItemIndex, row1.ItemIndex, row2.ItemIndex)
-	}
-
-	// The repaired layout restores the revert semantics the failed
-	// re-bump broke: a revert at q1 cuts q2 (consumed later in the
-	// provider transcript) and keeps the drained completion.
-	if _, _, _, err := st.DeleteConversationFromItem(mustLiveSession(t, st, "t1"), "user:0:flush:1"); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	if _, found, _ := st.GetThreadItem("t1", "tool:0:1"); !found {
-		t.Error("revert cut the drained completion — provider-order-before content lost")
-	}
-	if _, found, _ := st.GetThreadItem("t1", "user:0:flush:2"); found {
-		t.Error("revert kept the repaired sibling — the session slice at q1 removes it")
-	}
-}
-
-// TestPromotedEchoBoundary_WaitsForInFlightDrain:
-// an async settle's drain hands the queue off (map cleared) before its
-// rows commit. The promoted echo must wait for that in-flight drain:
-// sampling MAX in the gap would put the handed-off row above the
-// boundary, where a revert cuts it as "response" although it precedes
-// the queued message in the provider transcript.
-func TestPromotedEchoBoundary_WaitsForInFlightDrain(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn 0 start: %v", err)
-	}
-	now := time.Now().UnixMilli()
-
-	flushRow := store.Item{
-		ID: "user:0:flush:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "user_text", Role: "user", Status: "completed",
-		Summary: "queued while streaming", CreatedAt: now, UpdatedAt: now,
-	}
-	if err := router.PersistItemQuiet(flushRow, nil); err != nil {
-		t.Fatalf("quiet persist: %v", err)
-	}
-	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", flushRow, 1, now, PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 1 {
-		t.Fatalf("promote = %d rows, want 1", len(promoted))
-	}
-
-	deferredCompletion := store.Item{
-		ID: "tool:0:1", ThreadID: "t1", TurnIndex: 0,
-		Kind: "tool_call", Role: "assistant", Status: "completed",
-		Summary: "pre-echo completion", CreatedAt: now + 1, UpdatedAt: now + 1,
-	}
-	router.mu.Lock()
-	router.state("t1").interruptQueue = append(router.state("t1").interruptQueue, queuedPersistence{item: deferredCompletion})
-	router.mu.Unlock()
-
-	// Simulate a settle-goroutine drain mid-flight: the queue is popped
-	// under the drain lock but its row has not committed yet.
-	drainLock := router.drainLock("t1")
-	drainLock.Lock()
-	router.mu.Lock()
-	handedOff := router.state("t1").interruptQueue
-	router.state("t1").interruptQueue = nil
-	router.mu.Unlock()
-
-	echoDone := make(chan error, 1)
-	go func() {
-		echoDone <- router.Handle(provider.ProviderEvent{
-			Kind: provider.EventUserText, ThreadID: "t1",
-			Content:   "queued while streaming",
-			Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-			Timestamp: time.Now(),
-		})
-	}()
-	// With the drain lock held the echo must block at the boundary section
-	// rather than sample MAX.
-	select {
-	case err := <-echoDone:
-		drainLock.Unlock()
-		t.Fatalf("echo finished while the drain lock was held: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	// The in-flight drain commits its row, then releases the lock.
-	for _, queued := range handedOff {
-		if err := router.persistItem(queued.item, queued.payload); err != nil {
-			drainLock.Unlock()
-			t.Fatalf("persist handed-off row: %v", err)
-		}
-	}
-	drainLock.Unlock()
-	if err := <-echoDone; err != nil {
-		t.Fatalf("echo: %v", err)
-	}
-
-	completion := mustGetItem(t, st, "t1", "tool:0:1")
-	row := mustGetItem(t, st, "t1", "user:0:flush:1")
-	state, err := itemmeta.DecodePromotionState(row.Meta)
-	if err != nil {
-		t.Fatalf("decode promotion state: %v", err)
-	}
-	if !state.HasEchoBoundary || state.EchoBoundary < completion.ItemIndex {
-		t.Fatalf("echo boundary = (%v, %d): sampled before the in-flight drain committed its row at %d — revert would cut interrupted-tail content the session slice keeps",
-			state.HasEchoBoundary, state.EchoBoundary, completion.ItemIndex)
-	}
-}
-
 // TestSelfHealDeferredEcho_PersistsPromptAboveItsResponse:
 // a deferred prompt whose turn was EMPTY at its first echo
 // (the empty predecessor was captured) owns that turn, when the first persist
@@ -2193,7 +1114,7 @@ func TestSelfHealDeferredEcho_PersistsPromptAboveItsResponse(t *testing.T) {
 
 		InterruptedTurnIndex: -1,
 
-		Confirmation: testConfirmationPlan(deferredRow, "", false),
+		Confirmation: testConfirmationPlan(deferredRow, ""),
 	})
 
 	if drained := router.DrainUnconfirmedFlushItems("t1"); len(drained) != 0 {
@@ -2239,7 +1160,7 @@ func TestDeferredEchoRetry_PersistsPromptAboveItsResponse(t *testing.T) {
 
 		InterruptedTurnIndex: -1,
 
-		Confirmation: testConfirmationPlan(deferredRow, "", false),
+		Confirmation: testConfirmationPlan(deferredRow, ""),
 	})
 
 	if err := router.Handle(provider.ProviderEvent{
@@ -2257,68 +1178,6 @@ func TestDeferredEchoRetry_PersistsPromptAboveItsResponse(t *testing.T) {
 	}
 	if got := usermessage.ReadProviderItemID(prompt.Meta); got != "uuid-echo-1" {
 		t.Errorf("retried prompt provider_item_id = %q, want the echoed id", got)
-	}
-}
-
-// TestSecondInterrupt_RefreshesDeferredOriginStamp:
-// a deferred-origin entry awaiting its echo (WasDeferred, eager-
-// persisted by an EARLIER interrupt) must have its InterruptedTurnIndex
-// refreshed by a SECOND interrupt. With the stale first-interrupt stamp
-// the second echo settles the provably-cut sibling turn "end_turn", and
-// the settlement claim blocks the truncated result from correcting it.
-func TestSecondInterrupt_RefreshesDeferredOriginStamp(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	seedOpenTurn(t, router, st, "t1", 0)
-
-	for i, id := range []string{"user:1:flush:1", "user:2:flush:1"} {
-		router.RegisterPendingFlushSendWithExpectation("t1", fmt.Sprintf("queue:q%d", i+1), store.Item{
-			ID: id, ThreadID: "t1", TurnIndex: i + 1,
-			Kind: "user_text", Role: "user", Status: "completed",
-			Summary: fmt.Sprintf("queued %d", i+1),
-		}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: fmt.Sprintf("ao-uuid-%d", i+1)})
-
-	}
-
-	// First interrupt cuts turn 0 and eager-persists both entries.
-	router.MarkFlushSendsInterrupted("t1", 0)
-	if persisted := eagerPersistForTest(router, "t1", 0); len(persisted) != 2 {
-		t.Fatalf("eager persist = %d rows, want 2", len(persisted))
-	}
-	// First echo opens turn 1 and settles turn 0 "interrupted".
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "queued 1",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("first echo: %v", err)
-	}
-
-	// Second interrupt cuts turn 1 (the first prompt's response turn)
-	// while the second entry still awaits its echo.
-	router.MarkFlushSendsInterrupted("t1", 1)
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "queued 2",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-2"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("second echo: %v", err)
-	}
-	router.WaitForPendingSettles()
-
-	turn0, found, err := st.GetTurn("t1:0")
-	if err != nil || !found {
-		t.Fatalf("turns row t1:0: found=%v err=%v", found, err)
-	}
-	if turn0.StopReason != "interrupted" {
-		t.Errorf("turn 0 stop_reason = %q, want interrupted", turn0.StopReason)
-	}
-	turn1, found, err := st.GetTurn("t1:1")
-	if err != nil || !found {
-		t.Fatalf("turns row t1:1: found=%v err=%v", found, err)
-	}
-	if turn1.StopReason != "interrupted" {
-		t.Errorf("turn 1 stop_reason = %q, want interrupted (second interrupt provably cut it; a stale first-interrupt stamp settles it end_turn)", turn1.StopReason)
 	}
 }
 
@@ -2347,7 +1206,7 @@ func TestSelfHealFoundRow_EmitsUpsert(t *testing.T) {
 		EchoProviderItemID:   "uuid-echo-1",
 		InterruptedTurnIndex: -1,
 
-		Confirmation: testConfirmationPlan(quietRow, "", false),
+		Confirmation: testConfirmationPlan(quietRow, ""),
 	})
 
 	emissions.reset()
@@ -2458,10 +1317,39 @@ func TestDeferredEchoCaptureFailureRemainsExplicitForOpenTurn(t *testing.T) {
 	}
 }
 
-func testConfirmationPlan(row store.Item, boundary string, promoted bool) *userMessageConfirmation {
+func testConfirmationPlan(row store.Item, boundary string) *userMessageConfirmation {
 	if row.CreatedAt == 0 {
 		row.CreatedAt = time.Now().UnixMilli()
 	}
 	row.UpdatedAt = row.CreatedAt
-	return &userMessageConfirmation{Row: row, Placement: true, Promoted: promoted, BoundaryID: boundary, Group: []store.Item{row}}
+	return &userMessageConfirmation{Row: row, Placement: true, BoundaryID: boundary}
+}
+
+func TestFailedBackgroundTurnLeavesClaudeInputForItsEcho(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	now := time.Now()
+	row := store.Item{
+		ID: "user:0:flush:1", ThreadID: "t1", Kind: "user_text", Role: "user",
+		Status: "completed", Summary: "prompt", CreatedAt: now.UnixMilli(), UpdatedAt: now.UnixMilli(),
+	}
+	r.RegisterPendingFlushTurnStartWithExpectation("t1", "queued", row, now.UnixMilli(), PendingSendExpectation{ProviderItemID: "prompt-id"})
+	// A task notification can open and fail before Claude reads stdin.
+	for _, event := range []provider.ProviderEvent{
+		{Kind: provider.EventTurnStart},
+		{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{ErrorMessage: "background failure"}},
+		{Kind: provider.EventTurnStart, TurnIndex: 1},
+		{Kind: provider.EventUserText, TurnIndex: 1, Content: "prompt", Meta: json.RawMessage(`{"provider_item_id":"prompt-id"}`)},
+	} {
+		event.ThreadID, event.Timestamp = "t1", now
+		if err := r.Handle(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.PeekUndeliveredSends("t1")) != 0 {
+		t.Fatal("background failure returned a prompt still held by Claude")
+	}
+	if item, found, err := st.GetThreadItem("t1", row.ID); err != nil || !found || item.TurnIndex != 1 {
+		t.Fatalf("prompt should be in the second turn, found=%v turn=%d err=%v", found, item.TurnIndex, err)
+	}
 }

@@ -6,7 +6,7 @@ const (
 )
 
 // SetPendingFlush marks a reserved user row that has not entered the visible
-// timeline. Echo confirmation and interrupt promotion clear it in the same
+// timeline. Echo confirmation clears it in the same
 // transaction that places the row. The live pending-send registry owns whether
 // the message still has a queue preview; this marker distinguishes its quiet
 // stored copy from a confirmed row waiting behind a client's reveal gate.
@@ -14,7 +14,7 @@ const (
 // The marker means exactly one thing: a row carries it while it is pending,
 // that is while its send is in the live pending-send registry. The send
 // leaves that registry in exactly one way, and the mark with it: the
-// provider confirms it, an interrupt promotes it, or its session's teardown
+// provider confirms it or its session's teardown
 // takes it back, to the composer or with a Stop's dropped queue
 // (app settleQueueForTeardown). A mark found at boot is residue only in its
 // thread's last turn (store unconfirmedUserRowResidueSQL).

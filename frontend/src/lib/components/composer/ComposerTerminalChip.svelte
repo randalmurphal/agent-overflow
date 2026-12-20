@@ -4,11 +4,12 @@
   interface Props {
     chip: TerminalChip;
     expanded?: boolean;
+    readOnly?: boolean;
     onRemove: (id: string) => void;
     onToggle?: (id: string) => void;
   }
 
-  let { chip, expanded = false, onRemove, onToggle }: Props = $props();
+  let { readOnly = false, chip, expanded = false, onRemove, onToggle }: Props = $props();
 </script>
 
 <div
@@ -31,7 +32,8 @@
       type="button"
       aria-label="Remove Terminal Context"
       class="rounded p-0.5 text-text-secondary hover:text-text-primary hover:bg-surface-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-      onclick={() => onRemove(chip.id)}
+      disabled={readOnly}
+            onclick={() => onRemove(chip.id)}
     >
       <span aria-hidden="true">x</span>
     </button>

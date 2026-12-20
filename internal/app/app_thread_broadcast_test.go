@@ -7,13 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/provider"
 	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/triage"
-
-	"github.com/google/uuid"
 )
 
 // threadBroadcasts captures the `thread:updated` frames one mutation
@@ -512,18 +509,9 @@ func TestProposedPlanStateChangesBroadcastTheThreadRow(t *testing.T) {
 		if _, err := app.store.EnsureProposedPlanState(thread.ID, "plan-item", time.Now().UnixMilli()); err != nil {
 			t.Fatalf("EnsureProposedPlanState: %v", err)
 		}
-		// A session with no provider: applyProposedPlanAcceptance runs
-		// synchronously before sendToProvider, so the mark — and its
-		// broadcast — are observable without a provider write.
-		app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "no-provider"})
 		broadcasts := captureThreadBroadcasts(t, app)
-
-		if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", SendMessageOptions{
-			SendID:             uuid.NewString(),
-			SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
-		}); err == nil {
-			t.Fatal("SendMessageWithOptions() error = nil, want session-has-no-provider failure")
-		}
+		app.applyProposedPlanAcceptance(thread.ID, store.Item{ID: "implementation", ThreadID: thread.ID},
+			resolvedUserMessage{sourcePlan: &SourceProposedPlan{ThreadID: thread.ID, ItemID: "plan-item"}})
 
 		var last *store.Thread
 		for i := range broadcasts.events {

@@ -88,6 +88,7 @@
   } from '../../stores/worktreeIntent.svelte';
   import { prepareThreadWorktreeIntent } from '../../stores/worktreeIntentMaterialize';
   import { providerHasFeature, providerSupports } from '../../providers/catalog';
+  import { draftSnapshotMatchesPersistedState } from '../../stores/composerDraftSnapshots';
   import { personPendingMessages, registerQueueItem } from '../../stores/sendQueue.svelte';
   import { buildSendOptions } from '../../utils/sendOptions';
   import { registerComposerDraft } from '../../stores/composerDraftRegistry.svelte';
@@ -127,6 +128,8 @@
   let focusInitialized = false;
   let focusThreadId: string | null = null;
   let emptyDraftCleanupKey: string | null = null;
+
+  const holding = $derived(pane.sendAwaitingConfirmation);
 
   let isDisabled = $derived(!pane.canCompose || draft.moving);
   // Sending rides `threads:operate`, answering a prompt rides
@@ -199,7 +202,7 @@
   // An engine that cannot capture for any source the computer has on shows
   // no mic rather than one that fails.
   let showDictation = $derived(
-    !isDisabled && access.send === 'granted' && !askCopy && dictationMachine !== null
+    !isDisabled && !holding && access.send === 'granted' && !askCopy && dictationMachine !== null
       && dictationSource(dictationMachine, dictationEngine) !== null,
   );
   // Hiding the mic mid-recording (a sign-out, a lost grant) abandons the
@@ -327,7 +330,7 @@
     sendAccess: access.send,
     askCopy,
     sending: false,
-    sendSuspended: sendSuspended || interruptPending,
+    sendSuspended: sendSuspended || interruptPending || holding,
     hasBlockingPrompt,
     hasUserInputPrompt,
     hasDraftContent,
@@ -821,8 +824,6 @@
     preparingSend = false;
     pane.setSendInFlight(true);
     const draftReady = draft.prepareForSend();
-    draft.clearLocalForSend();
-    resetSubmittedInput();
 
     // The pane this send belongs to, captured alongside `threadId`: the
     // settle below runs after an await, and the pane binding can have
@@ -830,25 +831,30 @@
     const sendPane = pane;
     // No row is drawn for the message here. The Send button reads as
     // pending until the backend's row or queue entry for it arrives.
-    sendPane.awaitSendConfirmation(sendOptions.sendId);
+    sendPane.awaitSendConfirmation(sendOptions.sendId, () => {
+      if (draft.threadId === threadId && draftSnapshotMatchesPersistedState(draft.snapshot(), snapshot)) {
+        draft.clearLocalForSend();
+        resetSubmittedInput();
+      }
+    });
 
     try {
-      try {
-        await dispatchSend({
-          draftReady,
-          threadId,
-          message,
-          options: sendOptions,
-          snapshot,
-          restoreDraft: (tid, snap) => draft.restoreUnsentDraftFor(tid, snap),
-          draftThreadId: () => draft.threadId,
-          reportError: (msg, err) => sendPane.setGeneralError(msg, err),
-        });
-      } finally {
-        // The reply settles the wait whatever it said: an accepted send
-        // has its row or queue entry, a refused one has its draft back.
-        sendPane.confirmSend(threadId, sendOptions.sendId);
-      }
+      const consume = await dispatchSend({
+        draftReady,
+        threadId,
+        message,
+        options: sendOptions,
+        snapshot,
+        restoreDraft: async (tid, snap) => {
+          if (draft.hasPendingSave || draft.threadId !== tid || !draftSnapshotMatchesPersistedState(draft.snapshot(), snapshot)) {
+            await draft.restoreUnsentDraftFor(tid, snap);
+          }
+        },
+        draftThreadId: () => draft.threadId,
+        reportError: (msg, err) => sendPane.setGeneralError(msg, err),
+      });
+      if (consume) sendPane.confirmSend(threadId, sendOptions.sendId);
+      else sendPane.cancelSendConfirmation(sendOptions.sendId);
       if (diffReviewSourceForSend) {
         await refreshDiffReviewComments(threadId, diffReviewSourceForSend.scope, diffReviewSourceForSend.sourceKey);
       }
@@ -1202,6 +1208,7 @@
       {draft}
       value={inputValue}
       disabled={inputDisabled}
+      readOnly={holding && !hasUserInputPrompt}
       {placeholder}
       oninput={handleInputValue}
       onSubmitEnter={submitFromEnter}
@@ -1256,7 +1263,7 @@
           {canSend}
           {isTurnActive}
           sendInFlight={isSendInFlight(pane.threadId, pane.sendInFlight)}
-          sendPending={pane.sendAwaitingConfirmation}
+          sendPending={holding && !isTurnActive}
           {sendAction}
           {sendLabel}
           sendDisabledReason={preparingSend

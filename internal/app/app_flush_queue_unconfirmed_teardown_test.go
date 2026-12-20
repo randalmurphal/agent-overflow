@@ -171,8 +171,8 @@ func TestAnUnconfirmedSendNeverOutlivesItsSessionMarked(t *testing.T) {
 			if err := f.app.InterruptTurn(f.thread.ID, nil); err != nil {
 				t.Fatalf("InterruptTurn: %v", err)
 			}
-			if !f.rowFound(t) || rowMarkedPending(t, f.app, f.thread.ID, f.row.ID) {
-				t.Fatal("the interrupt did not promote the row")
+			if !rowMarkedPending(t, f.app, f.thread.ID, f.row.ID) {
+				t.Fatal("interrupt exposed the unconfirmed row")
 			}
 			stop(t, f)
 			dropped(t, f)

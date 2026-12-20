@@ -66,7 +66,7 @@
   // The person's messages only: an agent's queued message is listed as
   // incoming in the Agents rail segment, never as if the person typed it.
   let queued = $derived(getQueueForThread(pane.threadId ?? '').filter(isPersonQueueEntry));
-  let flushed = $derived(getFlushedForThread(pane.threadId ?? '').filter(isPersonQueueEntry));
+  let flushed = $derived(getFlushedForThread(pane.threadId ?? '').filter(item => isPersonQueueEntry(item) && (!item.sendId || item.sendId !== pane.composerSendId)));
   let pending = $derived([
     ...flushed.map((item) => ({
       key: item.userItemId,

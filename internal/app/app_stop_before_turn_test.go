@@ -133,19 +133,11 @@ func TestStopBeforeAClaudeTurnOpensEndsInOneOutcome(t *testing.T) {
 			if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, message, pageSendOptions(uuid.NewString())); err != nil {
 				t.Fatalf("SendMessage: %v", err)
 			}
-			turnIndex := -1
-			items, err := app.store.ListItems(thread.ID)
-			if err != nil {
-				t.Fatalf("ListItems: %v", err)
+			pending := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
+			if len(pending) != 1 || pending[0].Message != message {
+				t.Fatalf("waiting for the first turn: %+v", pending)
 			}
-			for _, item := range items {
-				if item.Kind == "user_text" && item.Summary == message {
-					turnIndex = item.TurnIndex
-				}
-			}
-			if turnIndex < 0 {
-				t.Fatalf("items = %+v, want the sent message's row", items)
-			}
+			turnIndex, _ := app.triageRouter().PendingSendTurn(thread.ID, pending[0].UserItemID)
 			if sample := app.triageRouter().SampleInterrupt(thread.ID); sample.Turn != -1 || sample.CutTurn() != turnIndex {
 				t.Fatalf("sample = open %d cut %d, want the message waiting for turn %d", sample.Turn, sample.CutTurn(), turnIndex)
 			}

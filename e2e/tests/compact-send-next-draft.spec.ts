@@ -1,4 +1,4 @@
-// Hold an outbound send while its cleared composer saves the next draft.
+// The phone holds the message through dispatch, then accepts the next draft.
 // The real wire/host must consume the captured draft, never this newer one.
 import { expect, test } from './base-test.js';
 import { holdNextSend } from './send-wire.js';
@@ -30,6 +30,11 @@ test('the next draft survives earlier send acceptance and reopening the paired p
     await send.wait();
     const saved = () => harness.rpc<{ content: string }>('GetDraft', thread);
     expect((await saved()).content).toBe('First message.');
+    await expect(input).toHaveValue('First message.');
+    await expect(input).not.toBeEditable();
+    send.release();
+    await waitForGate(harness, 'finish');
+    await expect(input).toBeEditable();
     // Reserving the first draft's space must still let the next draft shrink.
     const overlayHeight = () => page.getByTestId('composer-overlay').evaluate(el => el.clientHeight);
     const initial = await overlayHeight();
@@ -38,8 +43,6 @@ test('the next draft survives earlier send acceptance and reopening the paired p
     await input.fill('Keep this next draft.');
     await expect.poll(async () => (await saved()).content).toBe('Keep this next draft.');
     await expect.poll(overlayHeight).toBe(initial);
-    send.release();
-    await waitForGate(harness, 'finish');
     expect((await saved()).content).toBe('Keep this next draft.');
     await advance(harness, mock, 'finish');
     await harness.waitForEvent('provider:turn_completed');

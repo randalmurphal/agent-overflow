@@ -1335,8 +1335,7 @@ func (a *App) interruptTurnAtIndex(ctx context.Context, threadID string, expectT
 	// interrupt that entered before or during the cut must not wake afterward
 	// and hit the reloaded thread. The provider fence also covers direct
 	// Session callers that do not know about this lock.
-	// The whole interrupt — session capture, pre-ack Mark, ack wait,
-	// and the post-ack bookkeeping/promote/eager block — runs under the
+	// Sampling, the interrupt and any resend run under the
 	// thread action lock: the same lock the session-start funnel holds
 	// across MarkThreadActive + spawn, the death drain holds across its
 	// restore, and the dispatch worker holds per batch. Without it a
@@ -1431,17 +1430,9 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 	if err := a.refuseBackgroundKill(threadID, sess, consent); err != nil {
 		return false, err
 	}
-	// Sampled BEFORE the interrupt ack: the event worker keeps handling
-	// wire events while it is awaited, so the cut turn can settle in the gap and
-	// a later sample would miss it (round-5, R5-4). The sample is also
-	// PUBLISHED onto the unconsumed pending flush entries pre-ack: the
-	// CLI's mid-loop queue drain can echo one back during the ack wait,
-	// and a post-ack stamp would let that echo settle the cut turn
-	// "end_turn" (round-6, R6-4; broadened past still-deferred entries
-	// in round-7, R7-5). If the interrupt request itself fails the
-	// previous stamps are RESTORED — not wiped: an entry eager-persisted
-	// by an earlier interrupt still carries that interrupt's valid
-	// stamp.
+	// Stamp unconfirmed sends before waiting for the interrupt. The worker
+	// can receive their echoes during the wait. A failed interrupt restores
+	// the previous stamps because an earlier Stop can still own the cut.
 	pendingTUISendTurn := a.claudeTUIPendingSendTurn(threadID, sess)
 	sample := triage.InterruptSample{Turn: anyOpenTurn}
 	if a.triageRouter() != nil {
@@ -1512,13 +1503,10 @@ func (a *App) interruptTurnHoldingLock(threadID string, expectTurnIndex int, sto
 			log.Printf("app: interrupt turn: mark interrupt: %v", err)
 			a.emitErrorToThread(threadID, fmt.Sprintf("The turn stopped, but recording the stop failed: %v", err))
 		}
+		if sess.ACP != nil || sess.Codex != nil {
+			a.drainProviderEvents(threadID, "interrupt before resend")
+		}
 		if sess.ACP != nil {
-			// Drain queued provider events (confirmations + EventTurnComplete)
-			// emitted during sess.ACP.Interrupt before clearing cancelled
-			// unconfirmed sends or eagerly persisting/resending steered items.
-			if drainErr := a.providerEvents.drain(threadID); drainErr != nil {
-				log.Printf("app: interrupt turn: drain provider events for %s: %v", threadID, drainErr)
-			}
 			a.triageRouter().ClearCancelledACPDirectSends(threadID, stampToken)
 		}
 		if stop.consent != nil && !stop.endsSession {
@@ -1540,7 +1528,7 @@ func (a *App) continueAfterInterrupt(threadID string, sess session, stampToken t
 	}
 	persisted, cancelled := a.triageRouter().TakeInterruptedFlushSends(threadID, stampToken, sess.ACP != nil)
 	if len(cancelled) > 0 {
-		a.restoreEagerPersistedFlushesForReason(threadID, cancelled, queueRestoredReasonSessionDied)
+		a.restoreInterruptedFlushesForReason(threadID, cancelled, queueRestoredReasonSessionDied)
 	}
 	if len(persisted) == 0 {
 		return
@@ -1548,7 +1536,7 @@ func (a *App) continueAfterInterrupt(threadID string, sess session, stampToken t
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
 		log.Printf("app: interrupt resend: load thread %s: %v", threadID, err)
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 		return
 	}
 	a.resendAfterInterrupt(threadID, persisted, thread)
@@ -1556,7 +1544,7 @@ func (a *App) continueAfterInterrupt(threadID string, sess session, stampToken t
 
 // Codex and ACP drop unconsumed steers on interrupt. Resubmit them
 // together as one turn input with one row at provider confirmation.
-func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPersistedFlush, thread store.Thread) {
+func (a *App) resendAfterInterrupt(threadID string, persisted []triage.InterruptedFlush, thread store.Thread) {
 	// Each row goes back on the wire as its dispatch first sent it: marked
 	// with its sender and with its composer command expanded, neither of
 	// which the stored row holds.
@@ -1565,7 +1553,7 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 		content, err := a.rowWireText(threadID, p.Content, p.Meta)
 		if err != nil {
 			log.Printf("app: codex interrupt re-send: rebuild %s/%s: %v", threadID, p.UserItemID, err)
-			a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+			a.restoreInterruptedFlushesToDraft(threadID, persisted)
 			return
 		}
 		contents[i] = content
@@ -1588,7 +1576,7 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 	attachments, err := a.resolveSendMessageAttachments(threadID, attachmentIDs)
 	if err != nil {
 		log.Printf("app: codex interrupt re-send: resolve attachments for %s: %v", threadID, err)
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 		return
 	}
 
@@ -1601,13 +1589,13 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 	// so it runs at the thread's access now, through the session that has it.
 	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		log.Printf("app: interrupt re-send for thread %s: %v", threadID, err)
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 		return
 	}
 	current, ok := a.sessionManager().get(threadID)
 	if !ok {
 		log.Printf("app: interrupt re-send for thread %s: the session is gone", threadID)
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 		return
 	}
 	sess := current
@@ -1618,27 +1606,21 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 	if sess.ACP != nil {
 		resendUUID = uuid.NewString()
 	}
-	resendClientID, resendExpect := providerSendIdentity(sess, persisted[0].UserItemID, persisted[0].Meta, resendUUID)
-	sendOpts := provider.SendOptions{
-		InteractionMode:     provider.NormalizeInteractionMode(thread.Mode),
-		Attachments:         attachments.images,
-		UserMessageUUID:     resendUUID,
-		ClientUserMessageID: resendClientID,
-	}
-
 	turnIndex, _, err := a.nextSendTurnIndex(threadID)
 	if err != nil {
 		log.Printf("app: interrupt re-send: resolve turn index for %s: %v", threadID, err)
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 		return
 	}
 
 	item := store.Item{ThreadID: threadID, ID: persisted[0].UserItemID, Kind: "user_text", Role: "user", Status: "completed", TurnIndex: turnIndex, Summary: persisted[0].Content, Meta: persisted[0].Meta}
 	var queueIDs []string
 	var joined []usermessage.JoinMember
+	var members []triage.FlushQueueMember
+	parts := persisted[0].JoinedParts
 	for _, p := range persisted {
 		for _, m := range p.QueueMembers {
-			resendExpect.QueueMembers = append(resendExpect.QueueMembers, m)
+			members = append(members, m)
 			if m.KeepsRow() {
 				queueIDs = append(queueIDs, m.QueueItemID)
 			}
@@ -1647,7 +1629,7 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 			meta, err := usermessage.FromItem(store.Item{Meta: p.Meta, Summary: p.Content, Kind: "user_text"})
 			if err != nil {
 				log.Printf("app: interrupt resend: %v", err)
-				a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+				a.restoreInterruptedFlushesToDraft(threadID, persisted)
 				return
 			}
 			joined = append(joined, usermessage.JoinMember{Meta: meta, Text: p.Content, ImageCount: usermessage.ImageAttachmentCount(meta.Attachments)})
@@ -1656,6 +1638,7 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 	if len(joined) > 0 {
 		text, meta := usermessage.Join(joined)
 		item.Summary = text
+		parts = meta.JoinedParts
 		item.Meta, err = usermessage.MarshalMeta(meta)
 	}
 	if err == nil {
@@ -1663,10 +1646,27 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 	}
 	if err != nil {
 		log.Printf("app: interrupt resend for %s: %v", threadID, err)
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 		return
 	}
+	resendClientID, resendExpect := providerSendIdentity(sess, item.ID, item.Meta, resendUUID)
+	sendOpts := provider.SendOptions{
+		InteractionMode:     provider.NormalizeInteractionMode(thread.Mode),
+		Attachments:         attachments.images,
+		UserMessageUUID:     resendUUID,
+		ClientUserMessageID: resendClientID,
+	}
+
+	resendExpect.QueueMembers = members
+	resendExpect.JoinedParts = parts
 	a.triageRouter().RegisterPendingFlushTurnStartWithExpectation(threadID, persisted[0].QueueItemID, item, persisted[0].EnqueuedAt, resendExpect)
+	if len(persisted) > 1 {
+		items := make([]QueueFlushedItem, 0, len(members))
+		for _, m := range members {
+			items = append(items, QueueFlushedItem{QueueItemID: m.QueueItemID, UserItemID: item.ID, Message: item.Summary, SendID: m.SendID})
+		}
+		a.emit(providerQueueFlushedChannel.With(QueueFlushedEvent{ThreadID: threadID, Items: items}))
+	}
 	a.emitQueueStateChanged(threadID)
 	sess.Liveness.BumpActivity(time.Now())
 
@@ -1686,7 +1686,7 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 			if err := a.resolveDirectSendError(first, sendErr); err != nil {
 				log.Printf("app: interrupt re-send for %s: %v", threadID, err)
 				if !codex.IsAmbiguousTurnStartTimeout(sendErr) {
-					a.restoreEagerPersistedFlushesForReason(threadID, persisted, queueRestoredReasonSessionDied)
+					a.restoreInterruptedFlushesForReason(threadID, persisted, queueRestoredReasonSessionDied)
 				}
 			}
 			return
@@ -1697,7 +1697,7 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.EagerPers
 		// resend was its only delivery — the rows would sit in the
 		// timeline looking sent. Delete them and hand the content back
 		// to the composer.
-		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 	}
 }
 

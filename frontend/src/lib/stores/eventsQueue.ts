@@ -4,6 +4,7 @@
 // setupEventListeners.
 import {
   applyFlushedLifecycle,
+  getFlushedForThread,
   flushMarkAt,
   markItemsFlushed,
   noteQueueFrame,
@@ -126,6 +127,12 @@ export function applyQueueFlushed(
 
 export function applyQueueRestored(evt: QueueRestoredPayload | undefined): void {
   if (!evt || !evt.threadId) return;
+  for (const item of getFlushedForThread(evt.threadId)) {
+    if (!item.sendId || !(evt.queueItemIds?.includes(item.queueItemId) || evt.userItemIds?.includes(item.userItemId))) continue;
+    for (const pane of ingestPanes()) {
+      if (pane.threadId === evt.threadId) pane.cancelSendConfirmation(item.sendId);
+    }
+  }
   removeRestoredQueueItems(evt.threadId, {
     queueItemIds: evt.queueItemIds ?? [],
     userItemIds: evt.userItemIds ?? [],

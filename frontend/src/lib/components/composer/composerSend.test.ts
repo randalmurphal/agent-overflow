@@ -133,7 +133,7 @@ describe('dispatchSend', () => {
     });
     const opts = sendOptions();
 
-    expect(await dispatchSend(opts)).toBe(false);
+    expect(await dispatchSend(opts)).toBe(true);
     expect(opts.restoreDraft).not.toHaveBeenCalled();
     expect(opts.reportError).not.toHaveBeenCalled();
     expect(getToasts()).toEqual([expect.objectContaining({ type: 'info', message })]);
@@ -196,7 +196,7 @@ describe('dispatchSend', () => {
       await vi.waitFor(() => expect(hasPendingUnsentMessageConfirmation()).toBe(true));
 
       resolveUnsentMessageConfirmation(false);
-      expect(await pending).toBe(false);
+      expect(await pending).toBe(true);
 
       expect(restoreDraft).not.toHaveBeenCalled();
       // Nothing further is reported: the person was shown the ambiguity and

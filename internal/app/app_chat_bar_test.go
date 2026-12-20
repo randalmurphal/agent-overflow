@@ -278,6 +278,7 @@ func TestSendMessageExpandsComposerCommandOnTheWireOnly(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, plainText, pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("send plain message: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	_ = sess.Close()
 
 	sent := readCapturedUserTexts(t, capturePath, 2)
