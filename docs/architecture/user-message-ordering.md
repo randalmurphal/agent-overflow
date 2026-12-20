@@ -28,16 +28,16 @@ derive an opaque row ID from the send ID. Internal sends without a send ID keep 
 message does not rename it; numeric IDs in stored history remain valid. Only
 row coordinates determine ordering.
 
-A direct send is on screen only as the Send button's pending state until the
-backend shows evidence of it. The originating pane holds the send ID
-(`awaitSendConfirmation` in `thread.svelte.ts`) and releases it on the first
-of: the pushed `user_text` row carrying that send ID, whether or not the
-loaded window admits the row; that row installed in the window by a history
-read, which covers a lost row frame; a `provider:queue_state_changed` or
-`provider:queue_flushed` entry naming it; a live-state read listing it, which
-covers a missed queue event; or the send's reply, accepted or refused. A
-thread switch abandons the wait. Another frontend's send and another thread's
-events are never a match.
+For an idle send, the originating pane keeps the submitted text and
+attachments visible and read-only in the composer. It tracks the send ID
+with `awaitSendConfirmation`. Other panes show the shared pending preview.
+A provider write or a `queue_flushed` frame alone leaves the message
+pending, even after the RPC returns. A matching user row from a live event
+or history read clears the matching submission. Refusal or recovery releases
+the editor without clearing the text. Switching threads ends the local wait.
+
+A message admitted to the waiting queue moves into the queue preview.
+A live-state read can restore the preview after a missed queue event.
 
 Same-ID public admissions serialize before their thread/action locks. The
 existing history row, durable queue row, or pending provider-echo entry answers
@@ -46,9 +46,10 @@ across those homes so echo pop/persist cannot create an acceptance gap.
 
 Frontend process death does not replay unacknowledged sends: accepted messages
 hydrate from their host-owned history/queue/live state. Draft consumption also
-belongs to the accepting backend operation. The frontend clears only its local
-composer and sends its captured raw `consumeDraft` snapshot; acceptance deletes
-only a still-matching persisted draft. New edits on any frontend survive, and
+belongs to the accepting backend operation. The frontend sends its
+captured raw `consumeDraft` snapshot. The host writes the recovery row and
+consumes the matching stored draft in one transaction. The submitting pane
+clears only the matching local snapshot on confirmation. New edits survive and
 queue dispatch never consumes the draft again. Dirty pending edits are saved
 before admission through the per-thread draft writer; ordinary autosaves
 coalesce, but cannot overtake a captured send preparation. Failure to prepare

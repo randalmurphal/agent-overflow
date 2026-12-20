@@ -350,9 +350,7 @@ func (r *Router) RegisterPendingFlushTurnStartWithExpectation(threadID, queueIte
 	r.registerPendingSend(threadID, item.ID, item.TurnIndex, queueItemID, enqueuedAt, &item, nil, expect, sendShapeFlush, true)
 }
 
-// RegisterPendingQuietFlushSendWithExpectation is the quiet-flush
-// registration: the row was already persisted (eager persist) and the
-// echo only confirms it, at the caller-chosen turnIndex.
+// A quiet row already exists. Its echo confirms placement.
 func (r *Router) RegisterPendingQuietFlushSendWithExpectation(threadID, queueItemID string, item store.Item, turnIndex int, enqueuedAt int64, expect PendingSendExpectation) {
 	r.registerPendingSend(threadID, item.ID, turnIndex, queueItemID, enqueuedAt, nil, &item, expect, sendShapeFlush, false)
 }

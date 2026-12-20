@@ -716,16 +716,8 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 		return nil
 	}
 
-	// Serialize with the interrupt anchor transitions and the echo
-	// pop+write (lock order: flush anchor before r.mu, always). Without
-	// this a session-death drain could slip between an eager persist's
-	// claim (DeferredItem moved to QuietItem under r.mu) and its store
-	// write: the drain would restore the message to the draft and try to
-	// delete a row that doesn't exist yet, then the persist would commit
-	// AFTER teardown; the next session shows the message in both the
-	// draft and the timeline. Under the mutex an
-	// in-flight transition fully commits (or unclaims) before the drain
-	// snapshots, so a returned QuietItem always reflects the store.
+	// Take the anchor before r.mu so a drain cannot restore an input
+	// between its echo taking the entry and committing the row.
 	anchor := r.flushAnchor(threadID)
 	anchor.Lock()
 	defer anchor.Unlock()

@@ -765,12 +765,6 @@ func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	}
 }
 
-// TestSendMessageDoesNotPreStampProviderItemIDForCodex pins the Claude
-// gate on the send-time-uuid mint. Codex assigns its own item ids and
-// ignores a supplied uuid; stamping a fabricated id on a Codex row would
-// mis-seed it and trip attachProviderItemIDToUserRow's drift log on every
-// echo. The no-provider Codex session makes sendToProvider fail AFTER the
-// user row is persisted, so the persisted row reflects the send-time state.
 func TestSendMessageGeneratesClaudeThreadTitleOnFirstTurn(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)

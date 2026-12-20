@@ -1559,11 +1559,8 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.Interrupt
 		contents[i] = content
 	}
 
-	// The original dispatch delivered the turn's attachments alongside the
-	// steer; this resend is the content's only remaining delivery, so it
-	// must carry them too (round-14, CT14-2) — images in the provider
-	// slice, files as prompt lines. IDs come from the persisted rows'
-	// meta — the same source the requeue payload uses.
+	// The discarded steer carried images and file references. Rebuild
+	// both from the original message metadata.
 	var attachmentIDs []string
 	for _, p := range persisted {
 		ids, err := attachmentIDsFromUserMeta(p.Meta)
@@ -1693,10 +1690,6 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.Interrupt
 		}
 		log.Printf("app: interrupt re-send for thread %s: %v", threadID, sendErr)
 		a.triageRouter().ClearPendingSendForFailure(threadID, persisted[0].UserItemID)
-		// The provider discarded the queued input on interrupt and this
-		// resend was its only delivery — the rows would sit in the
-		// timeline looking sent. Delete them and hand the content back
-		// to the composer.
 		a.restoreInterruptedFlushesToDraft(threadID, persisted)
 	}
 }

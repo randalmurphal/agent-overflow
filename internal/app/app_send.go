@@ -1984,14 +1984,6 @@ func providerSendIdentity(sess session, rowID, rowMeta, sendUUID string) (client
 	return "", triage.PendingSendExpectation{ProviderItemID: sendUUID, Members: members, OpensSession: opens}
 }
 
-// sendToProvider forwards the user content to the active provider
-// session. Extracted so sendMessage keeps the provider routing and
-// logging in one place after persisting the optimistic user item.
-//
-// Takes the assembled provider.SendOptions rather than its fields so a new
-// per-turn option cannot reach one send entry point and miss another — the
-// flush dispatcher's dispatchFlushToProvider has the same shape for the same
-// reason.
 func (a *App) sendToProvider(sess session, threadID string, content string, opts provider.SendOptions) error {
 	providerSess := sess.ProviderSession()
 	if providerSess == nil {

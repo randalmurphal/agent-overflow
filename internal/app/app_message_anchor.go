@@ -22,14 +22,8 @@ func (a *App) recordMessageAnchor(userItem store.Item) {
 		ThreadID:   userItem.ThreadID,
 		UserItemID: userItem.ID,
 		TurnIndex:  userItem.TurnIndex,
-		// Mirror the row's provider ids onto the anchor at record time.
-		// For a direct send the row meta already carries the minted send
-		// uuid (app_send.go stamps it before this call), so the anchor
-		// is slice-ready before Claude's replay echo. A row confirmed by
-		// its echo also carries the parent uuid (stamped in the same tx
-		// as the item id, round-5 R5-8). Empty when the meta has none
-		// yet (eager-persist-on-interrupt rows); the echo then fills
-		// both via UpdateMessageAnchorProviderIDs as before.
+		// Copy known provider IDs. Confirmation fills any that were absent
+		// when the anchor was recorded.
 		ProviderUserMessageID: usermessage.ReadProviderItemID(userItem.Meta),
 		ProviderParentUUID:    usermessage.ReadProviderParentUUID(userItem.Meta),
 		CreatedAt:             time.Now().UnixMilli(),
