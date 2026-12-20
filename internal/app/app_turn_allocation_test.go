@@ -95,11 +95,9 @@ func TestWakeAfterDirectSendPersistTakesItsTurn(t *testing.T) {
 	stopSessionChecked(t, app, thread.ID)
 }
 
-// A session torn down and replaced after a send registered with its row
-// (an account switch reconnects Codex before dispatch) cleared the
-// registry. The send registers again before its provider write, so the
-// replacement session's turn start still finds it.
-func TestSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
+// An internal direct send registers with its row, before an account
+// reconnect can clear the registry. The replacement needs the entry too.
+func TestInternalSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
 	t.Parallel()
 	app, bus, thread := startTwoTurnClaudeThread(t)
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "first", pageSendOptions(uuid.NewString())); err != nil {
@@ -120,7 +118,7 @@ func TestSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
 		app.triageRouter().CleanupThread(threadID)
 		app.triageRouter().MarkThreadActive(threadID, sess.Token)
 	}
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "second", pageSendOptions(uuid.NewString())); err != nil {
+	if _, err := app.sendMessageWithOptions(context.Background(), thread.ID, "second", sendMessageOptions{SendID: uuid.NewString(), Admission: admitDirect}); err != nil {
 		t.Fatalf("SendMessage 2: %v", err)
 	}
 	bus.nextProviderEventOfKind(t, provider.EventTurnComplete, 5*time.Second)
