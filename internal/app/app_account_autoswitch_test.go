@@ -561,9 +561,9 @@ func TestAutoSwitchReconcileFailureIsAFailedSwitch(t *testing.T) {
 	if err := os.Mkdir(canonical, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	needsLogin, err := app.accountSwitchDeps().Switch(string(provider.Claude), "a")
-	if needsLogin || err == nil || !strings.Contains(err.Error(), "before switch") {
-		t.Fatalf("Switch = needsLogin %v, err %v; want the reconcile failure", needsLogin, err)
+	outcome, err := app.accountSwitchDeps().Switch(string(provider.Claude), "c", "a")
+	if outcome == accountswitch.NeedsLogin || err == nil || !strings.Contains(err.Error(), "before switch") {
+		t.Fatalf("Switch = %v, err %v; want the reconcile failure", outcome, err)
 	}
 	app.accountSwitch().BeforeSend(string(provider.Claude), "idle", "claude-opus-5", false)
 	reports := rig.reported()
@@ -594,7 +594,7 @@ func TestAutoSwitchRefusalMarksTheSessionAccount(t *testing.T) {
 	// that would return to first stays on second.
 	rig.settings(t, map[string]any{"accountAutoSwitchStrategy": "account-order"})
 	for _, id := range []string{"first", "second"} {
-		if _, err := app.switchProviderAccount(string(provider.Claude), id, true); err != nil {
+		if _, err := app.accountSwitchDeps().Switch(string(provider.Claude), rig.selected(), id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -700,11 +700,11 @@ func TestAutoSwitchCodexListingChangeKeepsClaudeNeedsLogin(t *testing.T) {
 	app.accountSwitcherOnce.Do(func() {
 		deps := app.accountSwitchDeps()
 		inner := deps.Switch
-		deps.Switch = func(providerName, accountID string) (bool, error) {
+		deps.Switch = func(providerName, fromID, accountID string) (accountswitch.SwitchOutcome, error) {
 			attemptsMu.Lock()
 			attempts[accountID]++
 			attemptsMu.Unlock()
-			return inner(providerName, accountID)
+			return inner(providerName, fromID, accountID)
 		}
 		app.accountSwitcher = accountswitch.New(deps)
 	})
@@ -834,4 +834,50 @@ func TestAutoSwitchSubagentRefusalUsesFailureModel(t *testing.T) {
 		reports := rig.reported()
 		return rig.selected() == "b" && len(reports) == 1 && reports[0].Model == "claude-fable-5-2"
 	})
+}
+
+// A limit decision for A can discover an outside login to C during activation.
+// Only a fresh decision for C may move it to B.
+func TestAutoSwitchReconsidersAnOutsideLogin(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		usage   float64
+		want    string
+	}{
+		{"excluded", false, 100, "c"},
+		{"healthy", true, 5, "c"},
+		{"exhausted", true, 100, "b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := newTestAppWithStore(t)
+			app.ensureTriageRouter()
+			rig := newAutoSwitchRig(t, app, "claude", "b", "c", "a")
+			rig.settings(t, map[string]any{"claudeBinaryPath": writeProbeMockBinary(t, `{"email":"c@example.com","tokenSource":"oauth","apiProvider":"firstParty"}`)})
+			rig.setPool(t, "c", tc.enabled)
+			rig.reading("a", usageLimit("session", 100, time.Hour))
+			rig.reading("b", usageLimit("session", 5, time.Hour))
+			rig.reading("c", usageLimit("session", tc.usage, time.Hour))
+			if err := app.store.CreateThread(autoSwitchThread("idle", "claude", "claude-opus-5")); err != nil {
+				t.Fatal(err)
+			}
+			login := []byte(`{"claudeAiOauth":{"accessToken":"` + claudefake.AccessToken("c@example.com", "org", "1") + `","scopes":["user:inference","user:profile"]}}`)
+			if err := providerCredentialsForTest(t, app).WriteNativeCredentialForTest("claude", login); err != nil {
+				t.Fatal(err)
+			}
+			app.accountSwitch().BeforeSend("claude", "idle", "claude-opus-5", false)
+			if got := rig.selected(); got != tc.want {
+				t.Fatalf("selected %s, want %s", got, tc.want)
+			}
+			reports := rig.reported()
+			if tc.want == "c" {
+				if len(reports) != 0 {
+					t.Fatalf("stale switch reported: %+v", reports)
+				}
+			} else if len(reports) != 1 || reports[0].FromAccountID != "c" || reports[0].ToAccountID != "b" || reports[0].Error != "" {
+				t.Fatalf("want one switch from C to B, got %+v", reports)
+			}
+		})
+	}
 }

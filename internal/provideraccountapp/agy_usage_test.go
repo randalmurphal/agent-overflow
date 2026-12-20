@@ -294,7 +294,7 @@ func TestSingleAccountAgyRefusesMultiAccountVaultOperations(t *testing.T) {
 
 	_, err := rig.manager.SwitchProviderAccount(agyName, rig.devID)
 	wantSingleAccount(t, "SwitchProviderAccount", err)
-	_, err = rig.manager.AutoSwitchProviderAccount(agyName, rig.devID)
+	_, err = rig.manager.AutoSwitchProviderAccount(agyName, rig.devID, rig.devID)
 	wantSingleAccount(t, "AutoSwitchProviderAccount", err)
 	wantSingleAccount(t, "ReorderProviderAccounts", rig.manager.ReorderProviderAccounts(agyName, []string{rig.devID}))
 	wantSingleAccount(t, "SetProviderAccountAutoSwitch", rig.manager.SetProviderAccountAutoSwitch(agyName, rig.devID, true))

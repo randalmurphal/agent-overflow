@@ -95,6 +95,10 @@ demand, the next decision moves on. A stale reading therefore costs at most
 one switch per account: the reading taken after the switch, or a refusal
 mark, records what it missed.
 
+An automatic switch rechecks the source account and both pool memberships
+after checking the native login. If either changed, it decides again from
+the current selection. An automatic switch leaves an unidentified login alone.
+
 A target that turns out to need a sign-in is skipped. A switch that fails for
 any other reason is reported and the send continues on the selected account.
 

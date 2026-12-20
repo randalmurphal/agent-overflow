@@ -556,16 +556,21 @@ func (c *Coordinator) candidates(prov string, pool Pool) []candidate {
 }
 
 // switchLocked performs d while the provider lock is held. It reports
-// whether the caller should decide again (the target needed a sign-in).
+// whether the caller should decide again.
 func (c *Coordinator) switchLocked(prov string, d decision, noticeThreads []string) bool {
 	c.mu.Lock()
 	c.switching[prov] = true
 	c.mu.Unlock()
-	needsLogin, err := c.deps.Switch(prov, d.to.ID)
+	outcome, err := c.deps.Switch(prov, d.from.ID, d.to.ID)
 	c.mu.Lock()
 	delete(c.switching, prov)
 	c.mu.Unlock()
-	if needsLogin {
+	switch outcome {
+	case Switched:
+		// Report the result of the activation below.
+	case SelectionMoved:
+		return true
+	case NeedsLogin:
 		c.mu.Lock()
 		c.needsLogin[accountKey{prov, d.to.ID}] = true
 		c.mu.Unlock()

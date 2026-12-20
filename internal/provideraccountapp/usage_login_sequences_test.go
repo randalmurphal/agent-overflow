@@ -746,7 +746,7 @@ func TestASlotHoldingAnotherWorkspacesLoginIsNeverActivated(t *testing.T) {
 	})
 	t.Run("auto-switch", func(t *testing.T) {
 		rig, aLogin, foreign, _ := foreignSlotRig(t)
-		_, err := rig.manager.AutoSwitchProviderAccount(codexName, "acct-c")
+		_, err := rig.manager.AutoSwitchProviderAccount(codexName, "acct-a", "acct-c")
 		if !IsNeedsLogin(err) {
 			t.Fatalf("auto-switch = %v, want an account that needs a sign-in", err)
 		}

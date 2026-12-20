@@ -336,17 +336,17 @@ func (k switchKind) String() string {
 
 // SwitchProviderAccount selects a saved account for the person.
 func (m *Manager) SwitchProviderAccount(providerName, accountID string) (ManagedAccount, error) {
-	return m.switchProviderAccount(providerName, accountID, manualSwitch)
+	return m.switchProviderAccount(providerName, "", accountID, manualSwitch)
 }
 
-// AutoSwitchProviderAccount is SwitchProviderAccount for auto-switch: it
-// records the switch as automatic in the account audit log.
-func (m *Manager) AutoSwitchProviderAccount(providerName, accountID string) (ManagedAccount, error) {
-	return m.switchProviderAccount(providerName, accountID, automaticSwitch)
+// AutoSwitchProviderAccount applies a decision only while its source is
+// still selected and both accounts still participate in automatic switching.
+func (m *Manager) AutoSwitchProviderAccount(providerName, fromID, accountID string) (ManagedAccount, error) {
+	return m.switchProviderAccount(providerName, fromID, accountID, automaticSwitch)
 }
 
 func (m *Manager) switchProviderAccount(
-	providerName, accountID string,
+	providerName, fromID, accountID string,
 	kind switchKind,
 ) (ManagedAccount, error) {
 	if m.shuttingDown() {
@@ -388,8 +388,11 @@ func (m *Manager) switchProviderAccount(
 		if err != nil {
 			return ManagedAccount{}, fmt.Errorf("check current %s account before switch: %w", providerName, err)
 		}
+		if kind == automaticSwitch && errors.As(state.refusal, new(unresolvedLoginError)) {
+			return ManagedAccount{}, state.refusal
+		}
 		m.mu.Lock()
-		plan, err = m.planSwitchLocked(providerName, accountID, kind)
+		plan, err = m.planSwitchLocked(providerName, fromID, accountID, kind)
 		if err != nil || plan.answer != nil {
 			m.mu.Unlock()
 			if err != nil {
@@ -480,8 +483,12 @@ type switchPlan struct {
 
 // planSwitchLocked decides a switch to accountID. A refusal is its error.
 // The caller holds mu.
-func (m *Manager) planSwitchLocked(providerName, accountID string, kind switchKind) (switchPlan, error) {
+func (m *Manager) planSwitchLocked(providerName, fromID, accountID string, kind switchKind) (switchPlan, error) {
 	current, hasCurrent := m.store.Active(providerName, time.Now())
+	if kind == automaticSwitch && (!hasCurrent || current.ID != fromID ||
+		!m.store.AutoSwitch(providerName, fromID) || !m.store.AutoSwitch(providerName, accountID)) {
+		return switchPlan{}, ErrSelectionMoved
+	}
 	if hasCurrent && current.ID == accountID {
 		return switchPlan{answer: &ManagedAccount{
 			Account:    current,

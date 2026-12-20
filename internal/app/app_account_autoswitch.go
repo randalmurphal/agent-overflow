@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -84,15 +85,17 @@ func (a *App) accountSwitchDeps() accountswitch.Deps {
 		},
 		RequestReading: a.providerLifecycleService().RequestReading,
 		InFlight:       a.providerActiveWork,
-		Switch: func(providerName, accountID string) (bool, error) {
-			account, err := a.switchProviderAccount(providerName, accountID, true)
-			if provideraccountapp.IsNeedsLogin(err) {
-				return true, nil
+		Switch: func(providerName, fromID, accountID string) (accountswitch.SwitchOutcome, error) {
+			account, err := a.providerAccounts.AutoSwitchProviderAccount(providerName, fromID, accountID)
+			switch {
+			case errors.Is(err, provideraccountapp.ErrSelectionMoved):
+				return accountswitch.SelectionMoved, nil
+			case provideraccountapp.IsNeedsLogin(err), account.SignInRequired:
+				return accountswitch.NeedsLogin, nil
+			case err == nil:
+				a.afterProviderAccountSwitch(providerName)
 			}
-			if err != nil {
-				return false, err
-			}
-			return account.SignInRequired, nil
+			return accountswitch.Switched, err
 		},
 		// A Claude session rereads the shared credential on its next request
 		// (applyProviderAccountSelectionToSessions). A Codex app-server keeps

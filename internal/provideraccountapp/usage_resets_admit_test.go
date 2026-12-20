@@ -506,6 +506,10 @@ func TestARefreshUnderAnAmbiguousOutsideLoginReadsNothing(t *testing.T) {
 		t.Fatalf("A's list = %+v, want it as it was", after)
 	}
 
+	_, err = rig.manager.AutoSwitchProviderAccount(codexName, "a", "b")
+	if code, _, _ := errorsx.PublicDetails(err); code != "account_login_unresolved" || rig.credential(t, "", true) != bLogin {
+		t.Fatalf("automatic switch under an unresolved login: %v", err)
+	}
 	if _, err := rig.manager.SwitchProviderAccount(codexName, "b"); err != nil {
 		t.Fatalf("switch to B under the unattributed login: %v", err)
 	}
