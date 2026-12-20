@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/usermessage"
 
 	"github.com/google/uuid"
 )
@@ -762,6 +763,27 @@ func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	}
 	if _, ok, err := app.store.GetMessageAnchor(thread.ID, second.ID); err != nil || !ok {
 		t.Fatalf("anchor for second user item missing after second send: ok=%v err=%v", ok, err)
+	}
+}
+
+// Internal direct sends still write a row before dispatch. Only an
+// actual Codex echo can give that row a provider item ID.
+func TestSendMessageDoesNotPreStampProviderItemIDForCodex(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	thread := testThread("codex-direct")
+	thread.Provider = string(provider.Codex)
+	if err := app.store.CreateThread(thread); err != nil {
+		t.Fatal(err)
+	}
+	app.sessionManager().put(thread.ID, session{Provider: thread.Provider, Token: "no-provider"})
+	opts := sendMessageOptions{SendID: uuid.NewString(), Admission: admitDirect}
+	if _, err := app.sendMessageWithOptions(context.Background(), thread.ID, "hello", opts); err == nil {
+		t.Fatal("expected the session without a provider to fail")
+	}
+	row, found, err := app.store.FindUserTextItemBySendID(thread.ID, opts.SendID)
+	if err != nil || !found || usermessage.ReadProviderItemID(row.Meta) != "" {
+		t.Fatalf("want a direct row without a provider ID, found=%v meta=%s err=%v", found, row.Meta, err)
 	}
 }
 
