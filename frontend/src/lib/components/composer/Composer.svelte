@@ -1160,7 +1160,7 @@
     bind:this={composerRoot}
     inert={draft.moving}
     aria-busy={draft.moving}
-    class="composer-root pointer-events-auto w-full"
+    class="composer-root pointer-events-none w-full"
     role="region"
     aria-label="Message Composer"
     data-testid="composer-root"
@@ -1318,6 +1318,29 @@
 <style>
   :global(.layout-compact) .composer-frame {
     padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+  }
+  /* Fail-safe hit-testing inside the floating composer overlay: direct
+     children of composer-root catch input by default (opaque hints, errors,
+     pickers, render-boundary fallbacks, and future children). Only the
+     transparent strip containers pass through to the timeline, opting their
+     opaque panels and interactive controls back in. Layered in `components`
+     so Tailwind `pointer-events-*` utilities always win when a control opts
+     out (note: `main.ts` imports `App` before `app.css`, so this layer sits
+     below Tailwind's `base`, which is safe here because preflight sets no
+     `pointer-events`). */
+  @layer components {
+    .composer-root > :global(:is(div, section, p, form, aside)) {
+      pointer-events: auto;
+    }
+    .composer-root > :global(:is([data-testid='activity-rail'], .composer-grid, [data-stopping-turn])) {
+      pointer-events: none;
+    }
+    .composer-root :global([data-testid='activity-rail'] > [data-activity-rail-panel]) {
+      pointer-events: auto;
+    }
+    .composer-root :global(:is(.composer-controls, [data-stopping-turn]) :is(button, a, [role='button'])) {
+      pointer-events: auto;
+    }
   }
   /* Give controls and populated clusters their own shade, even when
      wrapped. An empty cluster would still cast a shadow with spread. */

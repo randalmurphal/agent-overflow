@@ -73,7 +73,7 @@
 </script>
 
 {#if open}
-  <div {@attach trackViewport} class={surface === 'thread' ? 'overflow-hidden rounded-t-[var(--radius-composer)] border-x border-t border-border-subtle bg-card' : undefined}>
+  <div {@attach trackViewport} data-activity-rail-panel={surface === 'thread' ? '' : undefined} class={surface === 'thread' ? 'overflow-hidden rounded-t-[var(--radius-composer)] border-x border-t border-border-subtle bg-card' : undefined}>
     {#if contentHeight > minimum && maximum > minimum}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (focusable window splitter) -->
       <div

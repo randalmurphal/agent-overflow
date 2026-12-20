@@ -308,7 +308,7 @@
     {/snippet}
   </Popover>
 {:else if lifetime.error && usageEnabled}
-  <span role="status" class="text-xs text-fg-hint" title={lifetime.error}>Usage unavailable</span>
+  <span role="status" class="pointer-events-auto compact:pointer-events-none text-xs text-fg-hint" title={lifetime.error}>Usage unavailable</span>
 {/if}
 
 <style>

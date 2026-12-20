@@ -534,7 +534,7 @@
   ? 'composer-grid grid grid-cols-[minmax(0,1fr)_auto] items-end'
   : 'flex items-end gap-1 pl-4 pr-2.5 py-1.5 compact:pl-2 compact:pr-1 compact:py-1']}>
   {#if trailing}
-    <div class="draft-extras relative col-start-1 col-end-3 row-start-1 min-w-0 overflow-hidden rounded-t-[var(--radius-composer)]">
+    <div class="draft-extras pointer-events-auto relative col-start-1 col-end-3 row-start-1 min-w-0 overflow-hidden rounded-t-[var(--radius-composer)]">
       {@render extras()}
     </div>
   {/if}
@@ -543,7 +543,7 @@
   <div
     class={[
       'relative min-w-0',
-      trailing ? 'col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:mr-0 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
+      trailing ? 'pointer-events-auto col-start-1 row-start-2 ml-3 mr-1 py-2 compact:ml-2 compact:mr-0 compact:py-1.5 compact:[--draft-inset:0.375rem]' : 'flex-1 compact:[--draft-inset:calc((2.5rem_-_1.55_*_0.8125rem)_/_2)]',
       shellPrefix && 'font-mono',
     ]}
     data-shell-input={shellPrefix ? '' : undefined}
@@ -647,7 +647,7 @@
     content: '';
     grid-area: 1 / 1 / 3 / -1;
     align-self: stretch;
-    pointer-events: none;
+    pointer-events: auto;
     background: linear-gradient(var(--color-card), var(--color-card)) var(--color-surface-0);
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-composer);

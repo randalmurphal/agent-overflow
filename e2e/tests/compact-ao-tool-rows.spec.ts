@@ -62,7 +62,7 @@ test(`claude: AO tool rows read on the compact thread screen`, async ({ harness,
     // The last row, with every row above it open, as the turn leaves it
     // when the reader has opened the rest: the timeline has the room to
     // bring it down to the composer.
-    if (name === 'run-status') await atOverlayEdge(row, page.getByTestId('composer-root'), () => expandRow(row));
+    if (name === 'run-status') await atOverlayEdge(row, page.locator('[data-testid="composer-root"] .composer-grid'), () => expandRow(row));
     else await expandRow(row);
     await opened[name](row);
     await fits(row);

@@ -3308,24 +3308,27 @@ describe('<Composer>', () => {
   });
 
   it('scopes pointer-events and drag-and-drop to the visible card', async () => {
-    // The outer wrapper is pointer-events-none so the transparent
-    // moat around the visible card is click-through. Clicks on the
-    // scrollbar gutter and on transcript rows visible through the
-    // moat hit the timeline behind, instead of being silently
-    // absorbed. Drag-and-drop handlers move to the card itself for
-    // the same reason — users drop where they see the composer.
+    // The outer wrappers and composer-root are pointer-events-none so the
+    // transparent moat and the empty gaps in the activity rail and toolbar
+    // are click-through and pass touch/wheel scrolls to the timeline behind.
+    // The visible card surfaces inside composer-root opt back into
+    // pointer-events-auto, and drag-and-drop bubbles up to composer-root.
     const pane = await buildPane();
     const draft = await buildDraft();
 
-    const { getByTestId, queryByText } = render(Composer, { props: { pane, draft } });
+    const { getByTestId, getByLabelText, queryByText } = render(Composer, { props: { pane, draft } });
     await tick();
 
     const card = getByTestId('composer-root');
-    expect(card.className).toContain('pointer-events-auto');
+    expect(card.className).toContain('pointer-events-none');
 
     const outer = card.parentElement as HTMLElement | null;
     expect(outer).not.toBeNull();
     expect(outer!.className).toContain('pointer-events-none');
+
+    const textarea = getByLabelText('Message Input');
+    expect(textarea.closest('.pointer-events-auto')).not.toBeNull();
+    expect(getByTestId('composer-actions').className).toContain('pointer-events-auto');
 
     // No drop hint before any drag activity.
     expect(queryByText('Drop an image to attach')).toBeNull();
@@ -3341,11 +3344,9 @@ describe('<Composer>', () => {
       setDragImage: () => {},
     } as unknown as DataTransfer;
 
-    // Dispatch dragenter on the card — the new handler home. The
-    // drop hint becomes visible (rendered by ComposerAttachmentRow
-    // when uploads.dragActive flips true), proving the handler
-    // moved off the outer wrapper.
-    await fireEvent.dragEnter(card, { dataTransfer: fileDataTransfer });
+    // Dispatch dragenter inside the visible card; it bubbles to composer-root
+    // and flips uploads.dragActive so ComposerAttachmentRow shows the drop hint.
+    await fireEvent.dragEnter(textarea, { dataTransfer: fileDataTransfer });
     await tick();
     expect(queryByText('Drop files to attach')).not.toBeNull();
   });

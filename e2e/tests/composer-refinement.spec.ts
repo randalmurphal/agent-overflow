@@ -8,12 +8,14 @@
 //   3. Settings -> Appearance -> Chat live meter customization, separator
 //      hiding, and widest-config geometry on a narrow desktop split pane.
 //   4. Split panes keep the project and open individual pickers directly.
+//   5. Transparent activity rail and toolbar gaps wheel-scroll the timeline
+//      while SendQueuePreview tooltips and interactive controls stay live.
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { composerTransmission, expectClearToolbar } from './composer-contrast.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
-import { advance, claudeScenario, claudeUsageResult, emit, RESULT_LINE, startMock, waitForGate } from './agent-visibility-helpers.js';
+import { advance, claudeScenario, claudeUsageResult, emit, RESULT_LINE, startMock, toolResultLine, toolUseLine, waitForGate } from './agent-visibility-helpers.js';
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
 
@@ -346,4 +348,130 @@ test('split headers keep the project visible and open branch and worktree picker
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
   }
+});
+
+test('desktop composer rail and toolbar gaps wheel-scroll the timeline while keeping queue tooltips and controls live', async ({
+  harness,
+  page,
+}) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'desktop-passthrough',
+        repo: { commits: [{ message: 'init', files: { 'README.md': '# fixture\n' } }] },
+        threads: [
+          {
+            title: 'Desktop scroll behind composer',
+            provider: 'claude',
+            turns: Array.from({ length: 24 }, (_, i) => ({
+              userText: `Desktop question ${i + 1}`,
+              items: [{ kind: 'assistant_text', summary: `Desktop answer paragraph ${i + 1} with enough content to scroll cleanly.` }],
+            })),
+          },
+        ],
+      },
+    ],
+  });
+  const threadId = seed.projects[0].threadIds[0];
+  await harness.rpc('HarnessSetScenario', {
+    scenario: {
+      ...(claudeScenario('desktop-passthrough', [
+        emit([
+          toolUseLine('msg-todo', 'todo', 'TodoWrite', {
+            todos: [{ content: 'Check desktop scroll', activeForm: 'Checking desktop scroll', status: 'in_progress' }],
+          }),
+          toolResultLine('todo', 'Todos updated'),
+        ]),
+        { waitSignal: { name: 'hold' } },
+        { drainQueuedInput: true },
+        emit([RESULT_LINE]),
+      ]) as object),
+      claude: { holdQueuedInput: true },
+    },
+  });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const mock = await startMock(harness, threadId);
+  await harness.send(threadId, 'Start desktop turn');
+  await waitForGate(harness, 'hold');
+
+  const input = page.getByLabel('Message Input');
+  await input.fill('Queued desktop follow-up');
+  await input.press('Enter');
+
+  const queuePreview = page.getByTestId('send-queue-preview');
+  const working = page.getByTestId('activity-rail-working');
+  const todos = page.getByTestId('activity-rail-todos-toggle');
+  const attach = page.getByTestId('composer-attach');
+  const telemetry = page.getByTestId('composer-telemetry');
+  const scroller = page.getByTestId('message-timeline-scroll');
+  await expect(queuePreview).toBeVisible();
+  await expect(working).toBeVisible();
+  await expect(todos).toBeVisible();
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(200);
+
+  const hitAt = (x: number, y: number) => page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    const scrollerEl = document.querySelector('[data-testid="message-timeline-scroll"]');
+    const overlayEl = document.querySelector('[data-composer-overlay]');
+    return {
+      inScroller: Boolean(el && scrollerEl?.contains(el)),
+      inOverlay: Boolean(el && overlayEl?.contains(el)),
+      testId: el?.closest<HTMLElement>('[data-testid]')?.getAttribute('data-testid') ?? null,
+    };
+  }, { x, y });
+
+  const workingBox = (await working.boundingBox())!;
+  const todosBox = (await todos.boundingBox())!;
+  const queueBox = (await queuePreview.boundingBox())!;
+  const attachBox = (await attach.boundingBox())!;
+  const telemetryBox = (await telemetry.boundingBox())!;
+  const railGapX = (workingBox.x + workingBox.width + todosBox.x) / 2;
+  const railGapY = workingBox.y + workingBox.height / 2;
+  const toolbarGapX = (attachBox.x + attachBox.width + telemetryBox.x) / 2;
+  const toolbarGapY = attachBox.y + attachBox.height / 2;
+
+  // Transparent rail gap, passive working chip, and toolbar gap hit the scroller.
+  for (const [label, x, y] of [
+    ['desktop activity rail gap', railGapX, railGapY],
+    ['desktop passive working chip', workingBox.x + workingBox.width / 2, railGapY],
+    ['desktop toolbar gap', toolbarGapX, toolbarGapY],
+  ] as const) {
+    const hit = await hitAt(x, y);
+    expect(hit.inScroller, `${label} should hit timeline scroller (got ${JSON.stringify(hit)})`).toBe(true);
+    expect(hit.inOverlay, `${label} should not hit composer overlay`).toBe(false);
+  }
+
+  // SendQueuePreview stays hit-testable on desktop so its delivery-state title tooltip works.
+  const queueHit = await hitAt(queueBox.x + queueBox.width / 2, queueBox.y + queueBox.height / 2);
+  expect(queueHit.inOverlay, `desktop queue preview should stay hit-testable (got ${JSON.stringify(queueHit)})`).toBe(true);
+  expect(queueHit.inScroller).toBe(false);
+
+  // Real wheel scrolling over the transparent activity rail gap and toolbar gap scrolls the timeline.
+  const beforeRailWheel = await scroller.evaluate(el => el.scrollTop);
+  await page.mouse.move(railGapX, railGapY);
+  await page.mouse.wheel(0, -240);
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeLessThan(beforeRailWheel - 40);
+
+  const beforeToolbarWheel = await scroller.evaluate(el => el.scrollTop);
+  await page.mouse.move(toolbarGapX, toolbarGapY);
+  await page.mouse.wheel(0, -240);
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeLessThan(beforeToolbarWheel - 40);
+
+  // Structural guard on desktop: every enabled visible interactive control under the overlay stays clickable.
+  const deadControls = await page.evaluate(() => {
+    const overlay = document.querySelector('[data-composer-overlay]');
+    if (!overlay) return ['missing composer-overlay'];
+    const dead: string[] = [];
+    for (const el of overlay.querySelectorAll<HTMLElement>('button, textarea, input, [role="button"], a')) {
+      if (el.hidden || el.matches(':disabled') || el.getBoundingClientRect().width === 0) continue;
+      if (getComputedStyle(el).pointerEvents === 'none') {
+        dead.push(el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.tagName);
+      }
+    }
+    return dead;
+  });
+  expect(deadControls).toEqual([]);
+
+  await advance(harness, mock, 'hold');
 });

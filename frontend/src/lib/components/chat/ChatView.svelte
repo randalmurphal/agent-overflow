@@ -459,7 +459,7 @@
         data-testid="composer-overlay"
         {@attach publishComposerHeight}
       >
-        <div class="pointer-events-auto mx-auto w-full" style={overlayColumnStyle}>
+        <div class="mx-auto w-full" style={overlayColumnStyle}>
           <SendQueuePreview {pane} />
           <ShellRunCard {pane} />
         </div>
@@ -485,8 +485,8 @@
           </div>
         {/if}
         {#if assistantsOff}
-          <div class="pointer-events-auto mx-auto w-full pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]" style={overlayColumnStyle}>
-            <p class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-3 py-2 text-xs text-fg-muted" data-testid="assistants-off-note">
+          <div class="mx-auto w-full pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]" style={overlayColumnStyle}>
+            <p class="pointer-events-auto rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-3 py-2 text-xs text-fg-muted" data-testid="assistants-off-note">
               {assistantsOffNote(threadComputer(pane.thread?.id ?? ''))}
             </p>
           </div>

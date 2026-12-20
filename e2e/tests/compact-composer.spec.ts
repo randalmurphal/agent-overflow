@@ -1,9 +1,10 @@
 // Compact composer and workspace picker geometry as a soft keyboard shrinks
-// the viewport. The draft remains editable and the caret stays in view.
+// the viewport, plus touch pass-through from transparent overlay regions to
+// the timeline scroller. The draft remains editable and the caret stays in view.
 import { composerTransmission, expectClearToolbar } from './composer-contrast.js';
 import { swipe } from './background-tray-digest-helpers.js';
 import { screenshot } from '../src/screenshot.js';
-import { test, expect } from './fixtures.js';
+import { test, expect, type SeedResult } from './fixtures.js';
 import { seedAgentThread, startMock, claudeScenario, emit, RESULT_LINE, toolUseLine, toolResultLine, waitForGate, advance } from './agent-visibility-helpers.js';
 
 test('a short viewport preserves room for chat and the full draft', async ({ harness, page }) => {
@@ -198,4 +199,176 @@ test('approval and attachment rows share the draft outline with pinned activity'
   await page.getByTestId('approval-allow').click();
   await expect(page.getByTestId('composer-pending-approval')).toBeHidden();
   await expect(page.getByTestId('composer-attachment-row')).toBeVisible();
+});
+
+test('non-interactive composer overlay regions pass touches through to scroll the timeline', async ({
+  harness,
+  page,
+  browserName,
+}) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'composer-passthrough',
+        repo: { commits: [{ message: 'init', files: { 'README.md': '# fixture\n' } }] },
+        threads: [
+          {
+            title: 'Scroll behind composer',
+            provider: 'claude',
+            turns: Array.from({ length: 24 }, (_, i) => ({
+              userText: `Question ${i + 1}`,
+              items: [{ kind: 'assistant_text', summary: `Detailed answer paragraph ${i + 1} with enough content to fill the phone viewport.` }],
+            })),
+          },
+        ],
+      },
+    ],
+  });
+  const id = seed.projects[0].threadIds[0];
+  await harness.rpc('HarnessSetScenario', {
+    scenario: {
+      ...(claudeScenario('composer-passthrough', [
+        emit([
+          toolUseLine('msg-todo', 'todo', 'TodoWrite', {
+            todos: [{ content: 'Inspect hit targets', activeForm: 'Inspecting hit targets', status: 'in_progress' }],
+          }),
+          toolResultLine('todo', 'Todos updated'),
+        ]),
+        { waitSignal: { name: 'hold' } },
+        { drainQueuedInput: true },
+        emit([RESULT_LINE]),
+      ]) as object),
+      claude: { holdQueuedInput: true },
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const mock = await startMock(harness, id);
+  await harness.send(id, 'Start working');
+  await waitForGate(harness, 'hold');
+
+  // Queue a second message while working so SendQueuePreview renders above the rail.
+  const input = page.getByLabel('Message Input');
+  await input.fill('Queued follow-up note');
+  await page.getByTestId('composer-send').tap();
+  const queuePreview = page.getByTestId('send-queue-preview');
+  const working = page.getByTestId('activity-rail-working');
+  const todos = page.getByTestId('activity-rail-todos-toggle');
+  const attach = page.getByTestId('composer-attach');
+  const telemetry = page.getByTestId('composer-telemetry');
+  const model = page.getByTestId('composer-model-menu-trigger');
+  const stop = page.getByTestId('composer-interrupt');
+  const scroller = page.getByTestId('message-timeline-scroll');
+  await expect(queuePreview).toBeVisible();
+  await expect(working).toBeVisible();
+  await expect(todos).toBeVisible();
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(200);
+
+  const hitAt = (x: number, y: number, expectedTestId?: string) => page.evaluate(({ x, y, expectedTestId }) => {
+    const el = document.elementFromPoint(x, y);
+    const scrollerEl = document.querySelector('[data-testid="message-timeline-scroll"]');
+    const overlayEl = document.querySelector('[data-composer-overlay]');
+    const composerRoot = document.querySelector('[data-testid="composer-root"]');
+    return {
+      inScroller: Boolean(el && scrollerEl?.contains(el)),
+      inOverlay: Boolean(el && overlayEl?.contains(el)),
+      inComposerRoot: Boolean(el && composerRoot?.contains(el)),
+      inExpected: expectedTestId ? Boolean(el?.closest(`[data-testid="${expectedTestId}"]`)) : false,
+      testId: el?.closest<HTMLElement>('[data-testid]')?.getAttribute('data-testid') ?? null,
+    };
+  }, { x, y, expectedTestId });
+
+  const workingBox = (await working.boundingBox())!;
+  const todosBox = (await todos.boundingBox())!;
+  const queueBox = (await queuePreview.boundingBox())!;
+  const attachBox = (await attach.boundingBox())!;
+  const telemetryBox = (await telemetry.boundingBox())!;
+  const modelBox = (await model.boundingBox())!;
+  const stopBox = (await stop.boundingBox())!;
+  const gridBox = (await page.locator('.composer-grid').boundingBox())!;
+  const inputBox = (await input.boundingBox())!;
+
+  const railGapX = (workingBox.x + workingBox.width + todosBox.x) / 2;
+  const railGapY = workingBox.y + workingBox.height / 2;
+  const toolbarGapX = (attachBox.x + attachBox.width + telemetryBox.x) / 2;
+  const toolbarGapY = attachBox.y + attachBox.height / 2;
+
+  // Transparent gaps and passive text above/below the composer pass through to the timeline.
+  for (const [label, x, y] of [
+    ['activity rail gap', railGapX, railGapY],
+    ['passive working chip', workingBox.x + workingBox.width / 2, railGapY],
+    ['send queue preview', queueBox.x + queueBox.width / 2, queueBox.y + queueBox.height / 2],
+    ['toolbar gap', toolbarGapX, toolbarGapY],
+  ] as const) {
+    const hit = await hitAt(x, y);
+    expect(hit.inScroller, `${label} should hit the timeline scroller (got ${JSON.stringify(hit)})`).toBe(true);
+    expect(hit.inOverlay, `${label} should not hit the composer overlay`).toBe(false);
+  }
+
+  // Interactive controls and the opaque card surface (including ::before left padding) stay hit-testable.
+  for (const [label, x, y, expectedTestId] of [
+    ['todos toggle', todosBox.x + todosBox.width / 2, todosBox.y + todosBox.height / 2, 'activity-rail-todos-toggle'],
+    ['model trigger', modelBox.x + modelBox.width / 2, modelBox.y + modelBox.height / 2, 'composer-model-menu-trigger'],
+    ['attach button', attachBox.x + attachBox.width / 2, attachBox.y + attachBox.height / 2, 'composer-attach'],
+    ['stop button', stopBox.x + stopBox.width / 2, stopBox.y + stopBox.height / 2, 'composer-interrupt'],
+    ['composer card left padding', gridBox.x + 3, inputBox.y + inputBox.height / 2, 'composer-root'],
+  ] as const) {
+    const hit = await hitAt(x, y, expectedTestId);
+    expect(hit.inComposerRoot, `${label} should hit composer-root (got ${JSON.stringify(hit)})`).toBe(true);
+    expect(hit.inScroller, `${label} should not fall through to timeline`).toBe(false);
+    expect(hit.inExpected, `${label} should resolve inside ${expectedTestId} (got ${JSON.stringify(hit)})`).toBe(true);
+  }
+
+  // Structural guard: no enabled visible interactive control under the composer overlay is left pointer-events: none.
+  const deadControls = await page.evaluate(() => {
+    const overlay = document.querySelector('[data-composer-overlay]');
+    if (!overlay) return ['missing composer-overlay'];
+    const dead: string[] = [];
+    for (const el of overlay.querySelectorAll<HTMLElement>('button, textarea, input, [role="button"], a')) {
+      if (el.hidden || el.matches(':disabled') || el.getBoundingClientRect().width === 0) continue;
+      if (getComputedStyle(el).pointerEvents === 'none') {
+        dead.push(el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.tagName);
+      }
+    }
+    return dead;
+  });
+  expect(deadControls, 'enabled interactive controls inside composer overlay must stay clickable').toEqual([]);
+
+  // Opaque direct-child bars under composer-root (e.g. shell hint) stay opaque to pointer hits.
+  await input.fill('!echo hi');
+  const shellHint = page.getByTestId('composer-shell-hint');
+  await expect(shellHint).toBeVisible();
+  const shellHintBox = (await shellHint.boundingBox())!;
+  const shellHintHit = await hitAt(shellHintBox.x + shellHintBox.width / 2, shellHintBox.y + shellHintBox.height / 2, 'composer-shell-hint');
+  expect(shellHintHit.inComposerRoot, `shell hint should hit composer-root (got ${JSON.stringify(shellHintHit)})`).toBe(true);
+  expect(shellHintHit.inScroller, 'shell hint should not fall through to timeline').toBe(false);
+  expect(shellHintHit.inExpected, 'shell hint should resolve inside composer-shell-hint').toBe(true);
+  await input.fill('');
+  await expect(shellHint).toBeHidden();
+
+  // Expanded ActivityRailDetails stays opaque and interactive, then collapses cleanly.
+  await todos.tap();
+  await page.getByTestId('pin-todos').tap();
+  const details = page.getByTestId('activity-rail-details');
+  await expect(details).toBeVisible();
+  const detailsBox = (await details.boundingBox())!;
+  const detailsHit = await hitAt(detailsBox.x + detailsBox.width / 2, detailsBox.y + detailsBox.height / 2);
+  expect(detailsHit.inComposerRoot).toBe(true);
+  expect(detailsHit.inScroller).toBe(false);
+  await todos.tap();
+  await expect(details).toBeHidden();
+
+  // Real touch drag starting inside the transparent strip above the composer scrolls the timeline.
+  if (browserName === 'chromium') {
+    const freshWorking = (await working.boundingBox())!;
+    const freshTodos = (await todos.boundingBox())!;
+    const swipeX = (freshWorking.x + freshWorking.width + freshTodos.x) / 2;
+    const swipeY = freshWorking.y + freshWorking.height / 2;
+    const before = await scroller.evaluate(el => el.scrollTop);
+    await swipe(page, swipeX, swipeY, swipeY + 180);
+    await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeLessThan(before - 40);
+  }
+
+  await advance(harness, mock, 'hold');
 });
