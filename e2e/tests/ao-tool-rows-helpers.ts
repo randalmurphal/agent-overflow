@@ -272,16 +272,17 @@ export async function atOverlayEdge(row: Locator, overlay: Locator, press: () =>
     }
     expect(at.x, where).toBeGreaterThan(edge.x);
     expect(at.x, where).toBeLessThan(edge.x + edge.width);
-    const overlayTestId = (await overlay.getAttribute('data-testid'))!;
     const found = (point: { x: number; y: number }) =>
-      toggle.evaluate((button, { point, overlayTestId }) => {
-        const el = document.elementFromPoint(point.x, point.y);
-        return {
-          toggle: el !== null && button.contains(el),
-          overlay: el?.closest(`[data-testid="${overlayTestId}"]`) != null,
-          testId: el?.closest('[data-testid]')?.getAttribute('data-testid'),
-        };
-      }, { point, overlayTestId });
+      Promise.all([
+        toggle.evaluate((button, p) => {
+          const el = document.elementFromPoint(p.x, p.y);
+          return {
+            toggle: el !== null && button.contains(el),
+            testId: el?.closest('[data-testid]')?.getAttribute('data-testid'),
+          };
+        }, point),
+        overlay.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point),
+      ]).then(([res, inOverlay]) => ({ ...res, overlay: inOverlay }));
     const there = await found(at);
     expect(there.toggle, `elementFromPoint at the ${where} finds ${there.testId}, not the toggle`).toBe(true);
     if (touch) {

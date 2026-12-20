@@ -114,7 +114,7 @@
   {@render attachment?.()}
   <ComposerTelemetry {pane} embedded />
 </div>
-<div class="relative col-start-2 row-start-2 flex items-center gap-1 p-2 pl-0 compact:p-0 compact:gap-0" data-testid="composer-actions" {@attach keepInputFocusOnTap}>
+<div class="pointer-events-auto relative col-start-2 row-start-2 flex items-center gap-1 p-2 pl-0 compact:p-0 compact:gap-0" data-testid="composer-actions" {@attach keepInputFocusOnTap}>
   {#if dictation}
     <DictationButton session={dictation} />
   {/if}

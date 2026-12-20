@@ -33,7 +33,7 @@
 </script>
 
 {#if visible}
-<div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-fg-muted">
+<div data-stopping-turn class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-fg-muted">
   <span role="status">Stopping… Waiting for the provider to finish.</span>
   {#if showAction && canTerminate}
     <Button size="sm" variant="danger-outline" disabled={terminating} onclick={terminate}>

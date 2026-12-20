@@ -144,7 +144,7 @@
 
 {#if run && pane.threadId}
   <div
-    class="mb-2 overflow-hidden rounded-lg border bg-card shadow-sheet {running ? 'border-border' : 'border-error/40'}"
+    class="pointer-events-auto mb-2 overflow-hidden rounded-lg border bg-card shadow-sheet {running ? 'border-border' : 'border-error/40'}"
     role="group"
     aria-label={running ? 'Running command' : 'Command failed'}
     data-testid="shell-run-card"
