@@ -69,8 +69,9 @@ alive. Rate-limit persistence and emission enter through narrow
   changed identity or a removal forgets it. Until then no reconciliation
   identifies those bytes again, every reading and spend of the selected
   account answers with its sentence, a send is refused with it before
-  anything is dispatched (`ReconcileBeforeSend`), and a switch, removal or
-  sign-in goes through and preserves nothing from them.
+  anything is dispatched (`ReconcileBeforeSend`), and automatic switches
+  are refused. A manual switch, removal or sign-in proceeds without saving
+  the unresolved login.
 - One resolver (`resolveObservedLoginLocked`) attributes an unrecorded
   canonical login of any managed provider, for reconciliation and for the
   selected Claude refresh. An account saved without an email takes an
