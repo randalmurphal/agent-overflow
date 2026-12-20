@@ -405,13 +405,13 @@ const (
 // workflow:* carries the workflows engine's run/phase/unit state, plus its
 // error toasts.
 const (
-	WorkflowWorktreeRetained   Channel = "workflow:worktree-retained"
 	WorkflowDefinitionsChanged Channel = "workflow:definitions-changed"
 	WorkflowEngineState        Channel = "workflow:engine-state"
 	WorkflowError              Channel = "workflow:error"
 	WorkflowItemState          Channel = "workflow:item-state"
 	WorkflowPhaseState         Channel = "workflow:phase-state"
 	WorkflowSoftStop           Channel = "workflow:soft-stop"
+	WorkflowWorktreeRetained   Channel = "workflow:worktree-retained"
 )
 
 // worktree:* channels: per-project worktree lifecycle.

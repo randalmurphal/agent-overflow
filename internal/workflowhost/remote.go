@@ -1078,9 +1078,8 @@ func (r *Runner) writeRemoteNarrative(attempt *remoteAttempt, receipt RemoteRece
 // collectRemote tells the destination it may retire the dispatch's checkout,
 // once any commit the dispatch made is kept here. A commit already here,
 // adopted onto the run branch or pinned when the outcome settled, is not
-// pinned again. The debt is cleared only by the destination's answer, or by
-// the pairing being gone, so a collect that cannot be sent is retried by the
-// reconciler.
+// pinned again. The reconciler retries until the destination answers,
+// the pairing is gone or the deleted project cannot take the commit.
 func (r *Runner) collectRemote(computerID, dispatchID string) {
 	ctx, cancel := context.WithTimeout(r.host.LifeCtx(), remoteStopWait)
 	defer cancel()

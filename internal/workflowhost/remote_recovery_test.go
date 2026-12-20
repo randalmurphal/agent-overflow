@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
@@ -655,5 +656,35 @@ func TestRemoteStopAfterProjectDeletion(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestRemoteCollectionRefreshesTheMapOnlyForRetainedWork(t *testing.T) {
+	for _, result := range []RemoteCollectResult{{}, {Branch: "ao/remote", Changes: 2}} {
+		f := newRemoteFixture(t)
+		f.destination.collectResult = result
+		signals := 0
+		f.host.emit = func(channel eventchan.Channel, _ any) {
+			if channel == eventchan.WorkflowWorktreeRetained {
+				signals++
+			}
+		}
+		if err := f.start(t, f.request(1, false)); err != nil {
+			t.Fatal(err)
+		}
+		id := f.destination.onlyDispatchID(t)
+		f.destination.finish(id, remoteDoneEnvelope, false)
+		if got := f.outcome(t); got.Kind != engine.OutcomeDone {
+			t.Fatalf("outcome = %+v", got)
+		}
+		f.runner.StopRemotes()
+		row := f.dispatch(t, id)
+		want := 0
+		if result.Changes > 0 {
+			want = 1
+		}
+		if row.RetainedChanges != result.Changes || row.RetainedBranch != result.Branch || signals != want {
+			t.Fatalf("collect = %+v, signals=%d, dispatch = %+v", result, signals, row)
+		}
 	}
 }

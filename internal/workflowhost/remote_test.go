@@ -33,9 +33,10 @@ const (
 // fakeDestination is a paired computer: a real clone of the source repository
 // that only has what was pushed to it, and receipts keyed by dispatch ID.
 type fakeDestination struct {
-	t    *testing.T
-	core *gitops.Core
-	repo string
+	collectResult RemoteCollectResult
+	t             *testing.T
+	core          *gitops.Core
+	repo          string
 
 	mu        sync.Mutex
 	receipts  map[string]*RemoteReceipt
@@ -229,7 +230,7 @@ func (d *fakeDestination) Collect(_ context.Context, _ string, dispatchID string
 		return RemoteCollectResult{}, d.collectRefuse
 	}
 	d.collected = append(d.collected, dispatchID)
-	return RemoteCollectResult{}, nil
+	return d.collectResult, nil
 }
 
 func (d *fakeDestination) SendObjects(ctx context.Context, _ string, repositoryID string, pack io.Reader) error {
