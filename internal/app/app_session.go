@@ -1611,11 +1611,12 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.Interrupt
 	}
 
 	item := store.Item{ThreadID: threadID, ID: persisted[0].UserItemID, Kind: "user_text", Role: "user", Status: "completed", TurnIndex: turnIndex, Summary: persisted[0].Content, Meta: persisted[0].Meta}
-	var queueIDs []string
+	var queueIDs, itemIDs []string
 	var joined []usermessage.JoinMember
 	var members []triage.FlushQueueMember
 	parts := persisted[0].JoinedParts
 	for _, p := range persisted {
+		itemIDs = append(itemIDs, p.UserItemID)
 		for _, m := range p.QueueMembers {
 			members = append(members, m)
 			if m.KeepsRow() {
@@ -1640,6 +1641,9 @@ func (a *App) resendAfterInterrupt(threadID string, persisted []triage.Interrupt
 	}
 	if err == nil {
 		err = a.store.SetFlushDispatch(threadID, queueIDs, item.ID)
+	}
+	if err == nil {
+		err = a.store.RebindReviewClaims(threadID, itemIDs, item.ID, diffReviewSentTurnID(threadID, turnIndex))
 	}
 	if err != nil {
 		log.Printf("app: interrupt resend for %s: %v", threadID, err)
