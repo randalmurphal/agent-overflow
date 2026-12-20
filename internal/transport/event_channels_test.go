@@ -143,6 +143,7 @@ var (
 		// service:update-status.
 		"updater:restart",
 		"workflow:definitions-changed",
+		"workflow:worktree-retained",
 		"workflow:engine-state", // 2026-08-25 pass
 		// 2026-09-03 (the convergence wave): each an UNKEYED whole-answer or
 		// payload-less refetch nudge, so N retained frames would be N

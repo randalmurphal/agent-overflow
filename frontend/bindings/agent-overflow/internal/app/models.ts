@@ -11750,6 +11750,8 @@ export class WorkflowRunMapPhaseAttempt {
     "threadId"?: string;
     "startedAt": number;
     "endedAt"?: number;
+    "retainedBranch"?: string;
+    "retainedChanges"?: number;
     "computer"?: string;
     "computerName"?: string;
 
@@ -12061,6 +12063,8 @@ export class WorkflowRunMapUnit {
     "threadId"?: string;
     "startedAt"?: number;
     "endedAt"?: number;
+    "retainedBranch"?: string;
+    "retainedChanges"?: number;
     "computer"?: string;
     "computerName"?: string;
 

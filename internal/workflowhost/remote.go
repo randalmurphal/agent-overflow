@@ -21,6 +21,7 @@ import (
 
 	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/atomicfile"
+	"agent-overflow/internal/eventchan"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/workflow/def"
@@ -1092,6 +1093,7 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 		return
 	}
 	detail := ""
+	var result RemoteCollectResult
 	err = r.keepCollectedOutput(ctx, computerID, dispatch)
 	if errors.Is(err, errOutputProjectRemoved) {
 		// Collect would delete the only branch holding the output.
@@ -1099,7 +1101,7 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 		log.Printf("workflow runner: dispatch %s: %s", dispatchID, detail)
 		err = nil
 	} else if err == nil {
-		err = r.remote.Collect(ctx, computerID, dispatchID)
+		result, err = r.remote.Collect(ctx, computerID, dispatchID)
 	}
 	if err != nil {
 		if kind, _ := remoteFailureKind(err); kind != RemoteNotPaired {
@@ -1111,9 +1113,11 @@ func (r *Runner) collectRemote(computerID, dispatchID string) {
 	collected := false
 	if _, _, err := r.store.AdvanceWorkflowRemoteDispatch(dispatchID, store.WorkflowRemoteDispatchAdvance{
 		From:        []string{store.WorkflowDispatchSettled, store.WorkflowDispatchStopped, store.WorkflowDispatchAbandoned},
-		CollectOwed: &collected, Detail: detail,
+		CollectOwed: &collected, Detail: detail, RetainedBranch: result.Branch, RetainedChanges: result.Changes,
 	}); err != nil {
 		log.Printf("workflow runner: record the collect of dispatch %s: %v", dispatchID, err)
+	} else if result.Changes > 0 {
+		r.host.Emit(eventchan.WorkflowWorktreeRetainedSignal.Event())
 	}
 }
 

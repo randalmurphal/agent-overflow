@@ -1806,6 +1806,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: sessionOpeningTurnMigrationVersion, Name: "session_opening_turn", SQL: sessionOpeningTurnV195SQL},
 	{Version: draftNextSessionMigrationVersion, Name: "draft_next_session", SQL: draftNextSessionV196SQL},
 	{Version: flushRecoveryMigrationVersion, Name: "flush_recovery", SQL: flushRecoveryV197SQL},
+	{Version: 198, Name: "remote_retention", SQL: remoteRetentionV198SQL},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

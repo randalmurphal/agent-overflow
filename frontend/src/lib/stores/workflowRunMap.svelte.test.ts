@@ -8,7 +8,7 @@ import {
   attachWorkflowRunMap,
   peekWorkflowRunMap,
   peekWorkflowRunMapError,
-  resyncWorkflowRunMapAfterGap,
+  resyncWorkflowRunMaps,
   INVALIDATE_DEBOUNCE_MS,
 } from './workflowRunMap.svelte';
 import { applyTransportGap } from './eventsTransportGap';
@@ -313,7 +313,7 @@ describe('workflowRunMap — patch equals refetch', () => {
 
     // The engine's own write, then the answer the server would give for it.
     persist(backing);
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
     expect(patched).toEqual(peekWorkflowRunMap(ROOT));
   });
@@ -497,7 +497,7 @@ describe('workflowRunMap — the member index', () => {
     // A re-source whose answer no longer contains wave 2 (discarded run):
     // events for it must stop reaching this key.
     view = { rootItemId: ROOT, runs: [run(ROOT)] };
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
     expect(peekWorkflowRunMap(ROOT)!.runs).toHaveLength(1);
 
@@ -518,7 +518,7 @@ describe('workflowRunMap — the member index', () => {
 
     // A gap re-sources while the first fetch is still out; the second answers
     // first and installs the routing.
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
     expect(pending).toHaveLength(2);
     pending[1]!(campaign());
@@ -576,7 +576,7 @@ describe('workflowRunMap — events during an outstanding fetch', () => {
     // in that window was dropped with nothing to notice it.
     await attached();
     const mock = deferredMock();
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
     expect(mock.pending).toBe(1);
 
@@ -587,7 +587,7 @@ describe('workflowRunMap — events during an outstanding fetch', () => {
   it('re-sources after an answer that may have buried a patch it predates', async () => {
     await attached();
     const mock = deferredMock();
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
 
     // The park lands while the fetch is out; the answer, read before it
@@ -614,7 +614,7 @@ describe('workflowRunMap — events during an outstanding fetch', () => {
     await attached();
     const backing = campaign();
     const mock = deferredMock();
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
 
     applyWorkflowRunMapItemState(itemEvent({ to: 'needs-human', reason: 'gate' }));
@@ -653,7 +653,7 @@ describe('workflowRunMap — events during an outstanding fetch', () => {
 
     // A third fetch goes out, and only now does the abandoned one settle. Its
     // `finally` belongs to counters that no longer exist.
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
     abandoned?.(campaign());
     await flush();
@@ -739,7 +739,7 @@ describe('workflowRunMap — events during an outstanding fetch', () => {
     // deferredMock installs a fresh spy, so the count below is the re-source
     // and whatever it decides to do afterwards — and nothing raced it.
     const mock = deferredMock();
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
     mock.resolve(campaign());
     await flush();
@@ -792,7 +792,7 @@ describe('workflowRunMap — refusals', () => {
     setBindingMock('WorkflowGetRunMap', () => new Promise<WorkflowRunMapView>((res) => {
       waiting.push(res);
     }));
-    resyncWorkflowRunMapAfterGap();
+    resyncWorkflowRunMaps();
     await flush();
 
     applyWorkflowRunMapSoftStop({ itemId: WAVE_2, armed: true });

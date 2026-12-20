@@ -8482,8 +8482,10 @@ export function WorkflowPauseItemAndEndSessions(itemID: string): $CancellablePro
  * its caller holds the answer. It is marked collected only after the cleanup,
  * so a cleanup a crash interrupted runs again on the caller's next collect.
  */
-export function WorkflowRemoteCollect(dispatchID: string): $CancellablePromise<void> {
-    return $Call.ByID(611089272, dispatchID);
+export function WorkflowRemoteCollect(dispatchID: string): $CancellablePromise<workflowhost$0.RemoteCollectResult> {
+    return $Call.ByID(611089272, dispatchID).then(($result: any) => {
+        return $$createType341($result);
+    });
 }
 
 /**
@@ -8493,7 +8495,7 @@ export function WorkflowRemoteCollect(dispatchID: string): $CancellablePromise<v
  */
 export function WorkflowRemoteDispatch(request: workflowhost$0.RemoteDispatchRequest): $CancellablePromise<workflowhost$0.RemoteDispatchReply> {
     return $Call.ByID(3430394608, request).then(($result: any) => {
-        return $$createType341($result);
+        return $$createType342($result);
     });
 }
 
@@ -8503,7 +8505,7 @@ export function WorkflowRemoteDispatch(request: workflowhost$0.RemoteDispatchReq
  */
 export function WorkflowRemoteDownload(request: app$0.WorkflowRemoteDownloadRequest): $CancellablePromise<app$0.WorkflowRemoteChunk> {
     return $Call.ByID(652915726, request).then(($result: any) => {
-        return $$createType342($result);
+        return $$createType343($result);
     });
 }
 
@@ -8515,7 +8517,7 @@ export function WorkflowRemoteDownload(request: app$0.WorkflowRemoteDownloadRequ
  */
 export function WorkflowRemoteObjects(chunk: app$0.WorkflowRemoteObjectChunk): $CancellablePromise<app$0.WorkflowRemoteObjectAck> {
     return $Call.ByID(561303554, chunk).then(($result: any) => {
-        return $$createType343($result);
+        return $$createType344($result);
     });
 }
 
@@ -8524,7 +8526,7 @@ export function WorkflowRemoteObjects(chunk: app$0.WorkflowRemoteObjectChunk): $
  */
 export function WorkflowRemoteStatus(dispatchID: string): $CancellablePromise<workflowhost$0.RemoteReceipt> {
     return $Call.ByID(1478449704, dispatchID).then(($result: any) => {
-        return $$createType344($result);
+        return $$createType345($result);
     });
 }
 
@@ -8535,7 +8537,7 @@ export function WorkflowRemoteStatus(dispatchID: string): $CancellablePromise<wo
  */
 export function WorkflowRemoteStop(dispatchID: string): $CancellablePromise<workflowhost$0.RemoteReceipt> {
     return $Call.ByID(2141025934, dispatchID).then(($result: any) => {
-        return $$createType344($result);
+        return $$createType345($result);
     });
 }
 
@@ -9037,7 +9039,8 @@ const $$createType337 = app$0.WorkflowRunMapView.createFrom;
 const $$createType338 = app$0.WorkflowDefinitionCatalog.createFrom;
 const $$createType339 = $Create.Map($Create.Any, $Create.Any);
 const $$createType340 = $Create.Array($$createType330);
-const $$createType341 = workflowhost$0.RemoteDispatchReply.createFrom;
-const $$createType342 = app$0.WorkflowRemoteChunk.createFrom;
-const $$createType343 = app$0.WorkflowRemoteObjectAck.createFrom;
-const $$createType344 = workflowhost$0.RemoteReceipt.createFrom;
+const $$createType341 = workflowhost$0.RemoteCollectResult.createFrom;
+const $$createType342 = workflowhost$0.RemoteDispatchReply.createFrom;
+const $$createType343 = app$0.WorkflowRemoteChunk.createFrom;
+const $$createType344 = app$0.WorkflowRemoteObjectAck.createFrom;
+const $$createType345 = workflowhost$0.RemoteReceipt.createFrom;

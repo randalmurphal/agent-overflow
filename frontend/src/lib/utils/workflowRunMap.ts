@@ -599,7 +599,7 @@ function unitChip(
     struck: status.kind === 'dropped',
     unitAttempt: unit.unitAttempt,
     threadId: unit.threadId ?? '',
-    placement: placementOf(unit.computer, unit.computerName),
+    placement: attemptPlacement(unit, null),
     childRunCount,
     startedAt: unit.startedAt ?? 0,
     endedAt: unit.endedAt ?? 0,

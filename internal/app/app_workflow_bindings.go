@@ -955,8 +955,10 @@ type WorkflowRunMapPhaseAttempt struct {
 // runs or ran on, and its name as this computer knows it. Its thread is on
 // that computer.
 type WorkflowRunMapRemote struct {
-	Computer     string `json:"computer,omitempty"`
-	ComputerName string `json:"computerName,omitempty"`
+	RetainedBranch  string `json:"retainedBranch,omitempty"`
+	RetainedChanges int    `json:"retainedChanges,omitempty"`
+	Computer        string `json:"computer,omitempty"`
+	ComputerName    string `json:"computerName,omitempty"`
 }
 
 // WorkflowRunMapUnit is one fan-out unit (or join) of one phase attempt. A unit
@@ -1191,17 +1193,21 @@ func (a *App) placeWorkflowRunMap(tree *workflowRunTree) error {
 		item, phase, unit string
 		attempt, try      int
 	}
-	dispatched := make(map[element]string, len(dispatches))
+	dispatched := make(map[element]WorkflowRunMapRemote, len(dispatches))
 	for _, dispatch := range dispatches {
-		dispatched[element{dispatch.ItemID, dispatch.PhaseID, dispatch.UnitID, dispatch.Attempt, dispatch.UnitTry}] = dispatch.ComputerID
+		dispatched[element{dispatch.ItemID, dispatch.PhaseID, dispatch.UnitID, dispatch.Attempt, dispatch.UnitTry}] = WorkflowRunMapRemote{
+			Computer: dispatch.ComputerID, RetainedBranch: dispatch.RetainedBranch, RetainedChanges: dispatch.RetainedChanges,
+		}
 	}
 	place := func(remote *WorkflowRunMapRemote, key element, ended bool, declared string) {
-		computer, ok := dispatched[key]
+		placement, ok := dispatched[key]
+		computer := placement.Computer
 		if !ok && !ended {
 			computer = declared
 		}
 		if computer = here(computer); computer != "" {
-			remote.Computer, remote.ComputerName = computer, name(computer)
+			placement.Computer, placement.ComputerName = computer, name(computer)
+			*remote = placement
 		}
 	}
 	for runIndex := range tree.runs {

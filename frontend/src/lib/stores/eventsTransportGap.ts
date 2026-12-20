@@ -83,7 +83,7 @@ import { resyncWorkspaceChangeLockAfterGap } from './workspaceChangeLock.svelte'
 import { refreshBrowserPreviews } from './browserPreview.svelte';
 import { loadDevServers } from './devServers.svelte';
 import { loadMachineUpdate } from './serviceUpdate.svelte';
-import { resyncWorkflowRunMapAfterGap } from './workflowRunMap.svelte';
+import { resyncWorkflowRunMaps } from './workflowRunMap.svelte';
 import { resourceBackgroundTaskOutput } from './backgroundTaskOutput.svelte';
 import {
   applyWorkflowDefinitionsChanged,
@@ -126,7 +126,7 @@ function dropStampsAfterGap(backend: BackendKey): void {
 
 /** Run-record channels: a dropped frame means some run's rows moved. */
 function resyncWorkflowRunRecords(): void {
-  resyncWorkflowRunMapAfterGap();
+  resyncWorkflowRunMaps();
   refreshWorkflowRunsSoon();
 }
 
@@ -220,6 +220,9 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     case 'workflow:phase-state':
     case 'workflow:soft-stop':
       resyncWorkflowRunRecords();
+      return;
+    case 'workflow:worktree-retained':
+      resyncWorkflowRunMaps();
       return;
     case 'workflow:engine-state':
       void resyncWorkflowEngineState(backend);

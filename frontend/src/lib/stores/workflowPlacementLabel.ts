@@ -18,6 +18,13 @@ export function placementLabel(placement: RunMapPlacement): string {
   return `computer ${placement.computerId.slice(0, 8)} (not paired)`;
 }
 
+export function placementSummary(placement: RunMapPlacement): string {
+  const name = placementLabel(placement);
+  const count = placement.retainedChanges;
+  if (!count) return name;
+  return `${name} · Kept ${count} uncommitted ${count === 1 ? 'change' : 'changes'} in the worktree on branch ${placement.retainedBranch}`;
+}
+
 /** Why a placed phase or unit's thread does not open from here. */
 export function placedThreadReason(placement: RunMapPlacement): string {
   return `Runs on ${placementLabel(placement)}; open it from that computer`;

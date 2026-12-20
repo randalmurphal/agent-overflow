@@ -41,25 +41,27 @@ type WorkflowRemoteDispatch struct {
 	ItemID     string `json:"itemId"`
 	PhaseID    string `json:"phaseId"`
 	// Attempt and UnitTry name the element attempt the dispatch serves now.
-	Attempt        int             `json:"attempt"`
-	UnitID         string          `json:"unitId,omitempty"`
-	UnitTry        int             `json:"unitTry,omitempty"`
-	ComputerID     string          `json:"computerId"`
-	State          string          `json:"state"`
-	StopOwed       bool            `json:"stopOwed,omitempty"`
-	CollectOwed    bool            `json:"collectOwed,omitempty"`
-	UsageRecorded  bool            `json:"usageRecorded,omitempty"`
-	ProjectID      string          `json:"projectId,omitempty"`
-	Provider       string          `json:"provider,omitempty"`
-	InputCommit    string          `json:"inputCommit,omitempty"`
-	ElementDigest  string          `json:"-"`
-	DeliveryDigest string          `json:"-"`
-	OutputCommit   string          `json:"outputCommit,omitempty"`
-	RemoteThreadID string          `json:"remoteThreadId,omitempty"`
-	Outcome        json.RawMessage `json:"outcome,omitempty"`
-	Detail         string          `json:"detail,omitempty"`
-	CreatedAt      int64           `json:"createdAt"`
-	UpdatedAt      int64           `json:"updatedAt"`
+	Attempt         int             `json:"attempt"`
+	UnitID          string          `json:"unitId,omitempty"`
+	UnitTry         int             `json:"unitTry,omitempty"`
+	ComputerID      string          `json:"computerId"`
+	State           string          `json:"state"`
+	StopOwed        bool            `json:"stopOwed,omitempty"`
+	CollectOwed     bool            `json:"collectOwed,omitempty"`
+	UsageRecorded   bool            `json:"usageRecorded,omitempty"`
+	ProjectID       string          `json:"projectId,omitempty"`
+	Provider        string          `json:"provider,omitempty"`
+	InputCommit     string          `json:"inputCommit,omitempty"`
+	ElementDigest   string          `json:"-"`
+	DeliveryDigest  string          `json:"-"`
+	OutputCommit    string          `json:"outputCommit,omitempty"`
+	RemoteThreadID  string          `json:"remoteThreadId,omitempty"`
+	Outcome         json.RawMessage `json:"outcome,omitempty"`
+	Detail          string          `json:"detail,omitempty"`
+	RetainedBranch  string          `json:"retainedBranch,omitempty"`
+	RetainedChanges int             `json:"retainedChanges,omitempty"`
+	CreatedAt       int64           `json:"createdAt"`
+	UpdatedAt       int64           `json:"updatedAt"`
 }
 
 // Live reports whether the destination may still be running the dispatch or
@@ -76,7 +78,7 @@ var ErrWorkflowRemoteDispatchNotFound = errors.New("workflow remote dispatch not
 
 const workflowRemoteDispatchColumns = `dispatch_id, item_id, phase_id, attempt, unit_id, unit_try,
  computer_id, state, stop_owed, collect_owed, usage_recorded, project_id, provider,
- input_commit, element_digest, delivery_digest, output_commit, remote_thread_id, outcome, detail, created_at, updated_at`
+ input_commit, element_digest, delivery_digest, output_commit, remote_thread_id, outcome, detail, created_at, updated_at, retained_branch, retained_changes`
 
 func scanWorkflowRemoteDispatch(row interface{ Scan(...any) error }) (WorkflowRemoteDispatch, error) {
 	var dispatch WorkflowRemoteDispatch
@@ -84,7 +86,7 @@ func scanWorkflowRemoteDispatch(row interface{ Scan(...any) error }) (WorkflowRe
 	err := row.Scan(&dispatch.DispatchID, &dispatch.ItemID, &dispatch.PhaseID, &dispatch.Attempt,
 		&dispatch.UnitID, &dispatch.UnitTry, &dispatch.ComputerID, &dispatch.State, &dispatch.StopOwed,
 		&dispatch.CollectOwed, &dispatch.UsageRecorded, &dispatch.ProjectID, &dispatch.Provider, &dispatch.InputCommit, &dispatch.ElementDigest, &dispatch.DeliveryDigest, &dispatch.OutputCommit, &dispatch.RemoteThreadID, &outcome, &dispatch.Detail,
-		&dispatch.CreatedAt, &dispatch.UpdatedAt)
+		&dispatch.CreatedAt, &dispatch.UpdatedAt, &dispatch.RetainedBranch, &dispatch.RetainedChanges)
 	if err != nil {
 		return WorkflowRemoteDispatch{}, err
 	}
@@ -113,9 +115,10 @@ func (s *Store) CreateWorkflowRemoteDispatch(dispatch WorkflowRemoteDispatch) (W
 	now := time.Now().UnixMilli()
 	dispatch.State, dispatch.StopOwed, dispatch.CollectOwed, dispatch.UsageRecorded = WorkflowDispatchPrepared, false, false, false
 	dispatch.CreatedAt, dispatch.UpdatedAt = now, now
+	dispatch.RetainedBranch, dispatch.RetainedChanges = "", 0
 	dispatch.OutputCommit, dispatch.RemoteThreadID, dispatch.Outcome, dispatch.Detail = "", "", nil, ""
 	_, err := s.db.Exec(`INSERT INTO workflow_remote_dispatches (`+workflowRemoteDispatchColumns+`)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, '', '', '', '', ?, ?)`,
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, '', '', '', '', ?, ?, '', 0)`,
 		dispatch.DispatchID, dispatch.ItemID, dispatch.PhaseID, dispatch.Attempt, dispatch.UnitID, dispatch.UnitTry,
 		dispatch.ComputerID, dispatch.State, dispatch.ProjectID, dispatch.Provider, dispatch.InputCommit, dispatch.ElementDigest,
 		dispatch.DeliveryDigest, now, now)
@@ -205,15 +208,17 @@ func (s *Store) queryWorkflowRemoteDispatches(query string, args ...any) ([]Work
 // ledger in the same transaction when this call moves the dispatch and its
 // spend was not counted before.
 type WorkflowRemoteDispatchAdvance struct {
-	From           []string
-	State          string
-	StopOwed       *bool
-	CollectOwed    *bool
-	OutputCommit   string
-	RemoteThreadID string
-	Outcome        json.RawMessage
-	Detail         string
-	Usage          []UsageLedgerRow
+	From            []string
+	State           string
+	StopOwed        *bool
+	CollectOwed     *bool
+	OutputCommit    string
+	RemoteThreadID  string
+	Outcome         json.RawMessage
+	Detail          string
+	RetainedBranch  string
+	RetainedChanges int
+	Usage           []UsageLedgerRow
 	// Fence, when set, moves the dispatch only while it still serves that
 	// element attempt and unit try, so a settlement for an attempt a resume
 	// replaced never settles the dispatch the replacement now serves.
@@ -270,11 +275,13 @@ func (s *Store) AdvanceWorkflowRemoteDispatch(dispatchID string, advance Workflo
  remote_thread_id = CASE WHEN ?4 = '' THEN remote_thread_id ELSE ?4 END,
  outcome = CASE WHEN ?5 = '' THEN outcome ELSE ?5 END,
  detail = CASE WHEN ?6 = '' THEN detail ELSE ?6 END,
+ retained_branch = CASE WHEN ?14 > 0 THEN ?15 ELSE retained_branch END,
+ retained_changes = CASE WHEN ?14 > 0 THEN ?14 ELSE retained_changes END,
  updated_at = ?7
  WHERE dispatch_id = ?8 AND state IN (SELECT value FROM json_each(?9))
    AND (?11 = 0 OR (attempt = ?12 AND unit_try = ?13))`,
 		advance.State, stopOwed, advance.OutputCommit, advance.RemoteThreadID, jsonText(advance.Outcome),
-		advance.Detail, time.Now().UnixMilli(), dispatchID, string(from), collectOwed, fenced, fenceAttempt, fenceTry)
+		advance.Detail, time.Now().UnixMilli(), dispatchID, string(from), collectOwed, fenced, fenceAttempt, fenceTry, advance.RetainedChanges, advance.RetainedBranch)
 	if err != nil {
 		return WorkflowRemoteDispatch{}, false, fmt.Errorf("store: advance workflow remote dispatch %s: %w", dispatchID, err)
 	}
@@ -385,6 +392,7 @@ type WorkflowRemoteReceipt struct {
 	OutputCommit     string                     `json:"outputCommit,omitempty"`
 	Artifacts        json.RawMessage            `json:"artifacts,omitempty"`
 	Collected        bool                       `json:"collected,omitempty"`
+	RetainedChanges  int                        `json:"retainedChanges,omitempty"`
 	CreatedAt        int64                      `json:"createdAt"`
 	UpdatedAt        int64                      `json:"updatedAt"`
 }
@@ -416,7 +424,7 @@ const WorkflowRemoteNarrativeLimit = 256 << 10
 
 const workflowRemoteReceiptColumns = `caller_device_id, dispatch_id, request_digest, project_id, origin,
  input_commit, worktree_path, branch, join_branches, state, stop_requested, thread_id, feedback_rendered, outcome, narrative,
- output_commit, artifacts, collected, created_at, updated_at`
+ output_commit, artifacts, collected, created_at, updated_at, retained_changes`
 
 func scanWorkflowRemoteReceipt(row interface{ Scan(...any) error }) (WorkflowRemoteReceipt, error) {
 	var receipt WorkflowRemoteReceipt
@@ -424,7 +432,7 @@ func scanWorkflowRemoteReceipt(row interface{ Scan(...any) error }) (WorkflowRem
 	err := row.Scan(&receipt.CallerDeviceID, &receipt.DispatchID, &receipt.RequestDigest, &receipt.ProjectID,
 		&origin, &receipt.InputCommit, &receipt.WorktreePath, &receipt.Branch, &joins, &receipt.State,
 		&receipt.StopRequested, &receipt.ThreadID, &receipt.FeedbackRendered, &outcome, &receipt.Narrative, &receipt.OutputCommit,
-		&artifacts, &receipt.Collected, &receipt.CreatedAt, &receipt.UpdatedAt)
+		&artifacts, &receipt.Collected, &receipt.CreatedAt, &receipt.UpdatedAt, &receipt.RetainedChanges)
 	if err != nil {
 		return WorkflowRemoteReceipt{}, err
 	}
@@ -478,10 +486,11 @@ func (s *Store) AcceptWorkflowRemoteReceipt(receipt WorkflowRemoteReceipt) (Work
 	now := time.Now().UnixMilli()
 	receipt.State, receipt.CreatedAt, receipt.UpdatedAt = WorkflowReceiptAccepted, now, now
 	receipt.WorktreePath, receipt.Branch, receipt.ThreadID, receipt.Narrative, receipt.OutputCommit = "", "", "", "", ""
+	receipt.RetainedChanges = 0
 	receipt.Outcome, receipt.Artifacts, receipt.StopRequested, receipt.Collected = nil, nil, false, false
 	receipt.JoinBranches, receipt.FeedbackRendered = nil, false
 	_, err = tx.Exec(`INSERT INTO workflow_remote_receipts (`+workflowRemoteReceiptColumns+`)
- VALUES (?, ?, ?, ?, ?, ?, '', '', '', ?, 0, '', 0, '', '', '', '', 0, ?, ?)`,
+ VALUES (?, ?, ?, ?, ?, ?, '', '', '', ?, 0, '', 0, '', '', '', '', 0, ?, ?, 0)`,
 		receipt.CallerDeviceID, receipt.DispatchID, receipt.RequestDigest, receipt.ProjectID, jsonText(receipt.Origin),
 		receipt.InputCommit, receipt.State, now, now)
 	if err != nil {
@@ -557,7 +566,7 @@ func (s *Store) RecordWorkflowRemoteStopTombstone(callerDeviceID, dispatchID str
 	}
 	now := time.Now().UnixMilli()
 	if _, err := s.db.Exec(`INSERT INTO workflow_remote_receipts (`+workflowRemoteReceiptColumns+`)
- VALUES (?, ?, '', '', '', '', '', '', '', 'stopped', 1, '', 0, '', '', '', '', 1, ?, ?)
+ VALUES (?, ?, '', '', '', '', '', '', '', 'stopped', 1, '', 0, '', '', '', '', 1, ?, ?, 0)
  ON CONFLICT(caller_device_id, dispatch_id) DO NOTHING`, callerDeviceID, dispatchID, now, now); err != nil {
 		return WorkflowRemoteReceipt{}, fmt.Errorf("store: record workflow remote stop %s: %w", dispatchID, err)
 	}
@@ -636,10 +645,10 @@ func (s *Store) FinishWorkflowRemoteReceipt(callerDeviceID, dispatchID string, r
 // MarkWorkflowRemoteReceiptCollected records that a final receipt's
 // workspace was retired after its caller took the answer. The caller marks it
 // only once the cleanup is done, so a cleanup a crash interrupted runs again.
-func (s *Store) MarkWorkflowRemoteReceiptCollected(callerDeviceID, dispatchID string) (bool, error) {
-	result, err := s.db.Exec(`UPDATE workflow_remote_receipts SET collected = 1, updated_at = ?
+func (s *Store) MarkWorkflowRemoteReceiptCollected(callerDeviceID, dispatchID string, retainedChanges int) (bool, error) {
+	result, err := s.db.Exec(`UPDATE workflow_remote_receipts SET collected = 1, retained_changes = ?, updated_at = ?
  WHERE caller_device_id = ? AND dispatch_id = ? AND state IN ('finished','stopped') AND collected = 0`,
-		time.Now().UnixMilli(), callerDeviceID, dispatchID)
+		retainedChanges, time.Now().UnixMilli(), callerDeviceID, dispatchID)
 	if err != nil {
 		return false, fmt.Errorf("store: collect workflow remote receipt %s: %w", dispatchID, err)
 	}

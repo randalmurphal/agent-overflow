@@ -9,7 +9,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { truncateMiddle } from '../../utils/truncate';
-  import { placedThreadReason, placementLabel } from '../../stores/workflowPlacementLabel';
+  import { placedThreadReason, placementSummary } from '../../stores/workflowPlacementLabel';
   import type { RunMapBranch } from '../../utils/workflowRunMap';
   import {
     runMapNodeStyle,
@@ -32,7 +32,7 @@
   let style = $derived(runMapNodeStyle(chip.signal));
   let isNow = $derived(chip.key === nowKey);
   let folded = $derived(lane.collapsed);
-  let computer = $derived(chip.placement ? placementLabel(chip.placement) : '');
+  let computer = $derived(chip.placement ? placementSummary(chip.placement) : '');
 </script>
 
 <div

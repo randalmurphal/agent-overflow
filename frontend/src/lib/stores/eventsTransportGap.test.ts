@@ -417,7 +417,7 @@ describe('transport gap — workflow channels', () => {
     for (let index = 0; index < 8; index += 1) await Promise.resolve();
   }
 
-  const RECORD_CHANNELS = ['workflow:item-state', 'workflow:phase-state', 'workflow:soft-stop'];
+  const RECORD_CHANNELS = ['workflow:item-state', 'workflow:phase-state', 'workflow:soft-stop', 'workflow:worktree-retained'];
 
   it.each(RECORD_CHANNELS)('%s re-sources the run maps', async (channel) => {
     setBindingMock('WorkflowGetRunMap', async () => mapView([mapRun('root')]));
