@@ -63,6 +63,15 @@ type Report struct {
 	Error         string  `json:"error,omitempty"`
 }
 
+// SwitchOutcome tells the coordinator when to decide again.
+type SwitchOutcome int
+
+const (
+	Switched SwitchOutcome = iota
+	NeedsLogin
+	SelectionMoved
+)
+
 // Deps are the capabilities the coordinator acts through. Provider names are
 // the usage family: `claude`, `codex` or `agy`. Every field is required.
 type Deps struct {
@@ -84,10 +93,8 @@ type Deps struct {
 	// InFlight lists the provider's live threads with active work and the
 	// models currently running in them. May read SQLite; makes no network call.
 	InFlight func(provider string) []ThreadModel
-	// Switch selects the account as an automatic selection and requests a
-	// reading of it. needsLogin is true when the account needs a sign-in; it
-	// is then skipped.
-	Switch func(provider, accountID string) (needsLogin bool, err error)
+	// Switch rechecks the selection before activating the target.
+	Switch func(provider, fromID, toID string) (SwitchOutcome, error)
 	// ReachesRunningTurns is true when a running session follows a switch.
 	ReachesRunningTurns func(provider string) bool
 	// ContinueModel returns the model a continue of the thread would run on.

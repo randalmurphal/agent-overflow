@@ -229,8 +229,12 @@ func TestFailedRemovalDoesNotUndoANewerSlotWrite(t *testing.T) {
 // Hold the CLI refresh lock until the switch has saved its verified
 // outgoing credential, then complete the native write.
 func TestSwitchReconcilesALoginThatChangesDuringActivation(t *testing.T) {
-	for _, owner := range []string{"current", "other"} {
-		t.Run(owner, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner string
+		automatic   bool
+	}{{"current", "current", false}, {"other", "other", false}, {"outside login during auto-switch", "other", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := tc.owner
 			m, _, _ := selectionRig(t)
 			want := readCredential(t, m.credentials, "")
 			next := claudeLoginAs(owner+"@example.com", "new", time.Now().Add(25*24*time.Hour))
@@ -249,7 +253,15 @@ func TestSwitchReconcilesALoginThatChangesDuringActivation(t *testing.T) {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
-			go func() { _, err := m.SwitchProviderAccount("claude", "other"); done <- err }()
+			go func() {
+				if tc.automatic {
+					_, err := m.AutoSwitchProviderAccount("claude", "current", "other")
+					done <- err
+					return
+				}
+				_, err := m.SwitchProviderAccount("claude", "other")
+				done <- err
+			}()
 			waitfor.Within(t, 5*time.Second, "switch to save the outgoing login", func() bool {
 				_, err := m.credentials.ReadCredential("claude", "current", false)
 				return err == nil
@@ -260,7 +272,14 @@ func TestSwitchReconcilesALoginThatChangesDuringActivation(t *testing.T) {
 			if err := os.Remove(lock); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-done; err != nil {
+			err = <-done
+			if tc.automatic {
+				if !errors.Is(err, ErrSelectionMoved) || activeID(t, m.store) != "other" || !bytes.Equal(readCredential(t, m.credentials, ""), next) {
+					t.Fatalf("outside selection was not preserved on retry: %v", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := m.SwitchProviderAccount("claude", "current"); err != nil {
@@ -272,6 +291,21 @@ func TestSwitchReconcilesALoginThatChangesDuringActivation(t *testing.T) {
 			if activeID(t, m.store) != "current" || !bytes.Equal(readCredential(t, m.credentials, ""), want) {
 				t.Fatal("switch back installed the wrong login")
 			}
+		})
+	}
+}
+
+func TestAutoSwitchRechecksBothPoolMemberships(t *testing.T) {
+	for _, id := range []string{"current", "other"} {
+		t.Run(id, func(t *testing.T) {
+			m, moves, _ := selectionRig(t)
+			if err := m.SetProviderAccountAutoSwitch("claude", id, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.AutoSwitchProviderAccount("claude", "current", "other"); !errors.Is(err, ErrSelectionMoved) {
+				t.Fatalf("switch with %s excluded: %v", id, err)
+			}
+			wantMoves(t, moves)
 		})
 	}
 }

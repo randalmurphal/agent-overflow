@@ -42,9 +42,9 @@ func watchAccountSwitch(app *App) *switchWatch {
 		deps := app.accountSwitchDeps()
 		deps.Now = w.now
 		switchFn := deps.Switch
-		deps.Switch = func(providerName, accountID string) (bool, error) {
+		deps.Switch = func(providerName, fromID, accountID string) (accountswitch.SwitchOutcome, error) {
 			w.switches.Add(1)
-			return switchFn(providerName, accountID)
+			return switchFn(providerName, fromID, accountID)
 		}
 		app.accountSwitcher = accountswitch.New(deps, accountswitch.WithCheckInterval(app.accountSwitchCheckInterval))
 	})

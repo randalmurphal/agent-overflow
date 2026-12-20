@@ -64,7 +64,7 @@ func TestAutoSwitchProviderAccountSelectsTarget(t *testing.T) {
 		claudeLogin("current", time.Now().Add(time.Hour)),
 		"other", claudeLogin("other", time.Now().Add(time.Hour)))
 
-	result, err := manager.AutoSwitchProviderAccount(claudeName, "other")
+	result, err := manager.AutoSwitchProviderAccount(claudeName, "current", "other")
 	if err != nil {
 		t.Fatal(err)
 	}

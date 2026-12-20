@@ -54,34 +54,19 @@ func (a *App) ListProviderAccounts() ([]ManagedProviderAccount, error) {
 //ao:scope access:admin
 //ao:route home
 func (a *App) SwitchProviderAccount(providerName, accountID string) (ManagedProviderAccount, error) {
-	account, err := a.switchProviderAccount(providerName, accountID, false)
+	if a.providerAccounts == nil {
+		return ManagedProviderAccount{}, errors.New("provider account storage is unavailable")
+	}
+	account, err := a.providerAccounts.SwitchProviderAccount(providerName, accountID)
+	if err == nil && !account.SignInRequired {
+		a.afterProviderAccountSwitch(providerName)
+	}
 	return managedProviderAccount(account), err
 }
 
-// switchProviderAccount selects a saved account, as the person's choice or as
-// an automatic one, and runs what follows every switch.
-func (a *App) switchProviderAccount(
-	providerName, accountID string,
-	automatic bool,
-) (provideraccountapp.ManagedAccount, error) {
-	if a.providerAccounts == nil {
-		return provideraccountapp.ManagedAccount{}, errors.New("provider account storage is unavailable")
-	}
-	selectAccount := a.providerAccounts.SwitchProviderAccount
-	if automatic {
-		selectAccount = a.providerAccounts.AutoSwitchProviderAccount
-	}
-	account, err := selectAccount(providerName, accountID)
-	// A declined switch activated nothing, so there is no new identity to
-	// learn — and the catalog probe would spawn the CLI for an answer the
-	// canonical home already gave.
-	if err == nil && !account.SignInRequired {
-		a.probeSwitchedProviderAccount(providerName)
-		// The meters and auto-switch otherwise hold this account's last
-		// reading until the next poll.
-		a.providerLifecycleService().RequestReading(providerName)
-	}
-	return account, err
+func (a *App) afterProviderAccountSwitch(providerName string) {
+	a.probeSwitchedProviderAccount(providerName)
+	a.providerLifecycleService().RequestReading(providerName)
 }
 
 // ReorderProviderAccounts sets the order one provider's saved accounts are

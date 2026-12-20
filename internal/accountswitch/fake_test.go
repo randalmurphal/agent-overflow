@@ -2,7 +2,6 @@ package accountswitch
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -145,7 +144,7 @@ func (f *fakeApp) deps() Deps {
 			defer f.mu.Unlock()
 			return append([]ThreadModel(nil), f.inflight[prov]...)
 		},
-		Switch: func(prov, id string) (bool, error) {
+		Switch: func(prov, from, id string) (SwitchOutcome, error) {
 			if f.beforeSwitch != nil {
 				f.beforeSwitch(id)
 			}
@@ -153,13 +152,12 @@ func (f *fakeApp) deps() Deps {
 			if f.needsLogin[id] {
 				f.needsLoginAttempts[id]++
 				f.mu.Unlock()
-				return true, errors.New("sign in required")
+				return NeedsLogin, nil
 			}
 			if err := f.switchErr[id]; err != nil {
 				f.mu.Unlock()
-				return false, err
+				return Switched, err
 			}
-			from := f.pools[prov].SelectedID
 			f.switches = append(f.switches, id)
 			f.pools[prov].SelectedID = id
 			switched := f.switched
@@ -167,7 +165,7 @@ func (f *fakeApp) deps() Deps {
 			if switched != nil {
 				switched(prov, from, id)
 			}
-			return false, nil
+			return Switched, nil
 		},
 		ReachesRunningTurns: func(prov string) bool {
 			f.mu.Lock()

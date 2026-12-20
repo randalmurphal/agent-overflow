@@ -9,9 +9,8 @@ import (
 	"agent-overflow/internal/provider"
 )
 
-// ErrSelectionMoved refuses a credential use whose selection generation is no
-// longer the provider's: the account it was chosen for is not the one in the
-// canonical home any more.
+// ErrSelectionMoved refuses a credential use or automatic switch whose
+// selection is no longer current.
 var ErrSelectionMoved = errors.New("the provider account changed after the work was chosen for it")
 
 // credentialUses is one provider's registry of processes that run against its
