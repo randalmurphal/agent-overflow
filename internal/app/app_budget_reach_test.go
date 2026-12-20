@@ -70,6 +70,9 @@ var budgetReachBoundaries = map[string]string{
 // budgetReachMethodBoundaries stop one method's walk where the graph joins
 // it to work the method never runs: a branch its own arguments rule out.
 var budgetReachMethodBoundaries = map[string]map[string]string{
+	"WorkflowRemoteStop": {
+		"(*agent-overflow/internal/workflowhost.Runner).sendRemoteStop": "stopRemote records the stop and schedules its delivery on remoteWork without waiting",
+	},
 	"WorkflowDiscardItem": {
 		"(*agent-overflow/internal/workflowapp.Service).landDisposition": "lands a merge or a PR; a discard removes the worktree instead",
 	},
