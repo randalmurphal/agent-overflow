@@ -36,12 +36,6 @@ type SavedCredential struct {
 	capturedForSlot bool
 }
 
-// Only replacement and explicit removal can treat a saved primary without
-// its companion as having no login to restore. Other read errors abort both.
-func noSavedLogin(err error) bool {
-	return IsCredentialMissing(err) || errors.Is(err, errMissingSavedCompanion)
-}
-
 // CaptureAccountCredential records the current state of one saved
 // account slot. A slot with no credential, and a slot that does not
 // exist at all, are both valid captures — the distinction is what makes
@@ -80,7 +74,7 @@ func (c *Credentials) CaptureAccountCredential(providerName, accountID string) (
 			break
 		}
 		saved.hadCredential = true
-	case noSavedLogin(readErr):
+	case IsCredentialMissing(readErr):
 	default:
 		return SavedCredential{}, fmt.Errorf(
 			"provideraccounts: capture saved %s credentials before change: %w",
@@ -184,7 +178,7 @@ func (c *Credentials) RemoveSavedLogin(providerName, accountID string) (undo fun
 	}
 	defer func() { retErr = errors.Join(retErr, releaseSlot(lock)) }()
 	saved, err := c.ReadCredentialSnapshot(providerName, accountID, false)
-	if err != nil && !noSavedLogin(err) {
+	if err != nil && !IsCredentialMissing(err) {
 		return nil, err
 	}
 	if err == nil && !c.credentialSignedOut(providerName, saved.Bytes()) {

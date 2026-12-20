@@ -437,14 +437,30 @@ func TestSecurityMovesSplitLogin(t *testing.T) {
 	// Older AO versions copied only the primary into the saved service.
 	// Only a definite absence permits replacing that copy. It remains unusable.
 	t.Setenv("FAKE_OVERFLOW_EXIT", "44")
-	if _, err := kc.read(home, false); err == nil || IsCredentialMissing(err) || !noSavedLogin(err) {
+	if _, err := kc.read(home, false); !errors.Is(err, errMissingClaudeCompanion) || IsCredentialMissing(err) {
 		t.Fatalf("saved primary without its companion: %v", err)
 	}
-	if _, err := kc.read(home, true); err == nil || noSavedLogin(err) {
+	if _, err := kc.read(home, true); err == nil || errors.Is(err, errMissingClaudeCompanion) || IsCredentialMissing(err) {
 		t.Fatalf("native primary without its companion: %v", err)
 	}
+	if runtime.GOOS == "darwin" {
+		c, err := NewCredentialsWithFileKeychain(home, Policy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.keychain = kc
+		if usable, err := c.CredentialUsable("claude", "saved", false); err != nil || usable {
+			t.Fatalf("incomplete saved login usable=%t err=%v", usable, err)
+		}
+		if saved, err := c.CaptureAccountCredential("claude", "saved"); err != nil || saved.HadCredential() {
+			t.Fatalf("capture of incomplete copy: had login=%t err=%v", saved.HadCredential(), err)
+		}
+		if _, err := c.ReadCredentialAtHome("claude", home); err == nil || IsCredentialMissing(err) {
+			t.Fatalf("incomplete temporary login: %v", err)
+		}
+	}
 	t.Setenv("FAKE_OVERFLOW_EXIT", "1")
-	if _, err := kc.read(home, false); err == nil || noSavedLogin(err) {
+	if _, err := kc.read(home, false); err == nil || errors.Is(err, errMissingClaudeCompanion) || IsCredentialMissing(err) {
 		t.Fatalf("unreadable saved companion: %v", err)
 	}
 	t.Setenv("FAKE_OVERFLOW_EXIT", "")

@@ -172,9 +172,7 @@ func (s securityClaudeKeychain) readContext(ctx context.Context, configHome stri
 	return data, err
 }
 
-// Older AO versions saved only the primary item. This copy cannot be
-// activated, but a verified login can replace it.
-var errMissingSavedCompanion = fmt.Errorf("%w: saved companion is missing", errIncompleteLogin)
+var errMissingClaudeCompanion = fmt.Errorf("%w: companion is missing", errIncompleteLogin)
 
 // readWith is read, whose security(1) commands command builds.
 func (securityClaudeKeychain) readWith(command func(args ...string) (*exec.Cmd, error), configHome string, active bool) ([]byte, error) {
@@ -196,7 +194,7 @@ func (securityClaudeKeychain) readWith(command func(args ...string) (*exec.Cmd, 
 	}
 	sealed, err := readClaudeItem(command, service+"-overflow-"+pointer.Slot, username)
 	if !active && errors.Is(err, ErrCredentialMissing) {
-		return nil, errMissingSavedCompanion
+		return nil, errMissingClaudeCompanion
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errIncompleteLogin, err)
