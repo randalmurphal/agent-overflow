@@ -94,7 +94,7 @@
     if (needsInstall && !canInstall) return probe.install.manual ?? '';
     if (!needsInstall && probe.executable !== 'ready') return executableProblem(probe);
     if (!probe.backend && probe.service === 'running') {
-      return `Agent Overflow's service runs on ${host} but does not answer. Restart it there (agent-overflow service stop, then agent-overflow service start), then check again.`;
+      return `Agent Overflow's service is running on ${host} but did not answer the check. If you replaced the binary, run agent-overflow service update there. Otherwise, restart the service (agent-overflow service stop, then agent-overflow service start). Then check again.`;
     }
     if (!probe.backend && probe.service === 'unknown' && !needsInstall) {
       return `Agent Overflow is installed on ${host} but is not running, and its service manager did not answer. Start it there with agent-overflow serve, then check again.`;

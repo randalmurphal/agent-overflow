@@ -215,7 +215,10 @@ it('hides lingering it cannot read and names a service that does not answer', as
   expect(unknown.queryByLabelText(/Keep it running after I log out/)).toBeNull();
   cleanup();
   const stuck = await review({ ...ready, backend: false, service: 'running', route: '' });
-  expect(stuck.getByRole('alert').textContent).toContain('agent-overflow service stop');
+  // The updated CLI can also be talking to a service still running the old version.
+  const advice = stuck.getByRole('alert').textContent;
+  expect(advice).toContain('agent-overflow service update');
+  expect(advice).toContain('agent-overflow service stop');
   cleanup();
   const mac = await review({ ...ready, os: 'darwin', arch: 'arm64', linger: 'unknown' });
   expect(mac.getByTestId('ssh-lifetime').textContent).toContain('logged in on gpu');
