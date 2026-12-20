@@ -172,6 +172,8 @@ func (s securityClaudeKeychain) readContext(ctx context.Context, configHome stri
 	return data, err
 }
 
+var errMissingClaudeCompanion = fmt.Errorf("%w: companion is missing", errIncompleteLogin)
+
 // readWith is read, whose security(1) commands command builds.
 func (securityClaudeKeychain) readWith(command func(args ...string) (*exec.Cmd, error), configHome string, active bool) ([]byte, error) {
 	service, username := claudeKeychainIdentity(configHome, active)
@@ -191,6 +193,9 @@ func (securityClaudeKeychain) readWith(command func(args ...string) (*exec.Cmd, 
 		return data, err
 	}
 	sealed, err := readClaudeItem(command, service+"-overflow-"+pointer.Slot, username)
+	if !active && errors.Is(err, ErrCredentialMissing) {
+		return nil, errMissingClaudeCompanion
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errIncompleteLogin, err)
 	}

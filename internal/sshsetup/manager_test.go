@@ -507,7 +507,8 @@ func TestHostsSetupCannotInstallOnGetInstructions(t *testing.T) {
 		"no consent":  {"os=Linux\narch=x86_64\nbinary=missing\n", nil, "sh -s -- --headless"},
 		"loader":      {"os=Linux\narch=x86_64\npath=/x\nexec=127\ncli=no\ndetail=error while loading shared libraries: libgtk-3.so.0\n", release{}, "cannot start"},
 		"permissions": {"os=Linux\narch=x86_64\npath=/x\nbinary=permission_denied\n", release{}, "chmod"},
-		"older":       {"os=Linux\narch=x86_64\npath=/x\nexec=2\ncli=no\ndetail=unknown command\n", release{}, "service stop"},
+		"older":       {"os=Linux\narch=x86_64\npath=/x\nexec=2\ncli=no\ndetail=unknown command\n", release{}, "service update"},
+		"older mac":   {"os=Darwin\narch=arm64\npath=/x\nexec=2\ncli=no\n", release{}, "reopen the app"},
 	} {
 		r := &remote{t: t, probe: tc.probe}
 		m := newManager(t, r, newAttacher("123456"), tc.release)
@@ -528,6 +529,13 @@ func TestHostsSetupCannotInstallOnGetInstructions(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := awaitState(t, m, status.ID, StateError)
+		if probe.Executable == ExecutableUnsupportedCLI {
+			for _, advice := range []string{probe.Install.Manual, got.Error} {
+				if !strings.Contains(advice, "agent-overflow service update") || strings.Contains(advice, "service stop") || !strings.Contains(advice, "reopen the app") {
+					t.Fatalf("%s: wrong upgrade instructions: %q", name, advice)
+				}
+			}
+		}
 		if !strings.Contains(got.Error, tc.want) && !strings.Contains(probe.Install.Manual, tc.want) {
 			t.Fatalf("%s: %+v / %+v", name, got, probe.Install)
 		}

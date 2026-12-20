@@ -202,12 +202,23 @@ it('chooses a ready tailnet for a host that answers itself alone, and sends it',
   expect((bare.getByLabelText(/Join Tailscale/) as HTMLInputElement).checked).toBe(false);
 });
 
+it('points an older executable at the service update command or the desktop app', async () => {
+  const view = await review({ ...ready, executable: 'unsupported_cli', backend: false });
+  const advice = view.getByRole('alert').textContent;
+  expect(advice).toContain('agent-overflow service update');
+  expect(advice).toContain('reopen the app');
+  expect(advice).not.toContain('service stop');
+});
+
 it('hides lingering it cannot read and names a service that does not answer', async () => {
   const unknown = await review({ ...ready, linger: 'unknown' });
   expect(unknown.queryByLabelText(/Keep it running after I log out/)).toBeNull();
   cleanup();
   const stuck = await review({ ...ready, backend: false, service: 'running', route: '' });
-  expect(stuck.getByRole('alert').textContent).toContain('agent-overflow service stop');
+  // The updated CLI can also be talking to a service still running the old version.
+  const advice = stuck.getByRole('alert').textContent;
+  expect(advice).toContain('agent-overflow service update');
+  expect(advice).toContain('agent-overflow service stop');
   cleanup();
   const mac = await review({ ...ready, os: 'darwin', arch: 'arm64', linger: 'unknown' });
   expect(mac.getByTestId('ssh-lifetime').textContent).toContain('logged in on gpu');

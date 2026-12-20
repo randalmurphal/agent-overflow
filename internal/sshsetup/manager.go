@@ -194,8 +194,8 @@ func (m *Manager) offerInstall(ctx context.Context, probe *Probe) {
 		probe.Install.Manual = fmt.Sprintf("Install the headless build on %s by running this there, then check again: %s", probe.Target, InstallCommand)
 		return
 	}
-	if probe.Executable == ExecutableUnsupportedCLI && probe.OS == "linux" && !probe.WSL {
-		probe.Install.Manual = updateInstructions(probe.Target)
+	if probe.Executable == ExecutableUnsupportedCLI {
+		probe.Install.Manual = updateInstructions(*probe)
 		return
 	}
 	if probe.Executable != ExecutableMissing {
@@ -541,10 +541,7 @@ func executableProblem(probe Probe) error {
 	case ExecutablePermissionDenied:
 		return fmt.Errorf("%s does not allow running %s. Make it executable (chmod 0755) or name another executable", probe.Target, detailOr(probe.Path, "the Agent Overflow executable"))
 	}
-	if probe.OS == "linux" && !probe.WSL {
-		return errors.New(strings.TrimSuffix(updateInstructions(probe.Target), "."))
-	}
-	return fmt.Errorf("Agent Overflow on %s is older than this computer's and cannot be set up over SSH. Update it on %s, restart it there (agent-overflow service stop, then agent-overflow service start, or reopen the app), then check again", probe.Target, probe.Target) //nolint:staticcheck // ST1005: the user sees this sentence as written.
+	return errors.New(strings.TrimSuffix(updateInstructions(probe), "."))
 }
 
 func detailOr(detail, fallback string) string {
@@ -867,7 +864,10 @@ func sentence(text string) string {
 	return text + "."
 }
 
-// updateInstructions is how to bring an older Linux install up to date.
-func updateInstructions(target string) string {
-	return fmt.Sprintf("Agent Overflow on %s is older than this computer's and cannot be set up over SSH. Update it there (on a computer without a desktop: %s), restart it (agent-overflow service stop, then agent-overflow service start, or reopen the app), then check again.", target, InstallCommand)
+func updateInstructions(probe Probe) string {
+	service := "For a service, install the new binary there, then run agent-overflow service update."
+	if probe.OS == "linux" && !probe.WSL {
+		service = fmt.Sprintf("For a headless service, install the latest binary (%s), then run agent-overflow service update.", InstallCommand)
+	}
+	return fmt.Sprintf("Agent Overflow on %s is too old for SSH setup. %s On a desktop, update and reopen the app. Then check again.", probe.Target, service)
 }

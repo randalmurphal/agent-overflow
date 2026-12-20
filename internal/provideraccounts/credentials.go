@@ -488,7 +488,14 @@ func (c *Credentials) ReadCredentialSnapshot(
 	if err != nil {
 		return CredentialSnapshot{}, err
 	}
-	return c.readCredentialAt(providerName, home, active)
+	snapshot, err := c.readCredentialAt(providerName, home, active)
+	// Older AO versions saved only the primary Keychain item. Treat a
+	// definitively missing companion as a missing login in a saved slot
+	// only. Native, dedicated and temporary homes must still fail closed.
+	if !active && errors.Is(err, errMissingClaudeCompanion) {
+		return CredentialSnapshot{}, ErrCredentialMissing
+	}
+	return snapshot, err
 }
 
 // ReadCredentialAtHome reads the credential a provider process would

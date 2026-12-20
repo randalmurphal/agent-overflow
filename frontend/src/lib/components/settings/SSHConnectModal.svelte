@@ -94,7 +94,7 @@
     if (needsInstall && !canInstall) return probe.install.manual ?? '';
     if (!needsInstall && probe.executable !== 'ready') return executableProblem(probe);
     if (!probe.backend && probe.service === 'running') {
-      return `Agent Overflow's service runs on ${host} but does not answer. Restart it there (agent-overflow service stop, then agent-overflow service start), then check again.`;
+      return `Agent Overflow's service is running on ${host} but did not answer the check. If you replaced the binary, run agent-overflow service update there. Otherwise, restart the service (agent-overflow service stop, then agent-overflow service start). Then check again.`;
     }
     if (!probe.backend && probe.service === 'unknown' && !needsInstall) {
       return `Agent Overflow is installed on ${host} but is not running, and its service manager did not answer. Start it there with agent-overflow serve, then check again.`;
@@ -109,7 +109,7 @@
     switch (p.executable) {
       case 'loader_error': return `Agent Overflow on ${host} is installed but cannot start${p.detail ? ` (${p.detail})` : ''}. ${p.install.manual ?? ''}`.trim();
       case 'permission_denied': return `${host} does not allow running ${p.path || 'the Agent Overflow executable'}. Make it executable (chmod 0755), then check again.`;
-      default: return p.install.manual || `Agent Overflow on ${host} is older than this computer's. Update it there and restart it (agent-overflow service stop, then agent-overflow service start, or reopen the app), then check again.`;
+      default: return p.install.manual || `Agent Overflow on ${host} is too old for SSH setup. For a service, install the new binary there, then run agent-overflow service update. On a desktop, update and reopen the app. Then check again.`;
     }
   }
   function routeLine(p: Probe): string {
