@@ -250,7 +250,7 @@ func TestCodexResendAfterInterruptRebuildsTheWireText(t *testing.T) {
 		app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, fmt.Sprintf("queue:q%d", i), row, int64(10+i), triage.PendingSendExpectation{})
 	}
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
+	app.continueAfterInterrupt(thread.ID, appSess, tok, false)
 
 	var texts []string
 	waitUntil(t, 5*time.Second, func() bool {

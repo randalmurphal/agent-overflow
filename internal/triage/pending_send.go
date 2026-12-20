@@ -1182,6 +1182,27 @@ type EagerPersistedFlush struct {
 	QueueMembers []FlushQueueMember
 }
 
+// TakeInterruptedFlushSends claims only input discarded by this interrupt.
+// The flush anchor serializes this with confirmation. An echo that won, even
+// one still retrying its store write, must never cause a second delivery.
+func (r *Router) TakeInterruptedFlushSends(threadID string, tok FlushStampToken, cancelTurnInput bool) (steers, cancelled []EagerPersistedFlush) {
+	r.clearPendingSendsMatching(threadID, func(entry pendingSend) bool {
+		id := r.identity(threadID)
+		if id.epoch != tok.threadEpoch || id.flushStampEpoch != tok.stampEpoch || entry.Shape != sendShapeFlush || entry.DeferredItem == nil || entry.EchoConsumed || (entry.TurnInput && !cancelTurnInput) {
+			return false
+		}
+		item := entry.DeferredItem
+		flush := EagerPersistedFlush{UserItemID: item.ID, TurnIndex: item.TurnIndex, Content: item.Summary, Meta: item.Meta, QueueItemID: entry.QueueItemID, EnqueuedAt: entry.EnqueuedAt, QueueMembers: entry.QueueMembers}
+		if entry.TurnInput {
+			cancelled = append(cancelled, flush)
+		} else {
+			steers = append(steers, flush)
+		}
+		return true
+	})
+	return steers, cancelled
+}
+
 // EagerPersistDeferredFlushSends immediately persists all deferred
 // pending flush sends for threadID into the timeline. Called on user
 // interrupt so queued messages become visible without waiting for the

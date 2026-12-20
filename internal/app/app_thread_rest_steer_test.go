@@ -649,8 +649,8 @@ func seedRunningRequest(t *testing.T, f *requestFixture, kind, target string, tu
 // worker's row is bringing it to rest, after the requests on it settled and
 // before its session ends, stops only the turn, as the composer's Stop
 // does: the steer goes out again as a new turn, and the rest then cuts that
-// turn and ends the session. The steer keeps its row as the prompt of the
-// turn it went out in, and nothing of it stays pending.
+// turn and ends the session. The provider never confirmed the resend,
+// so the steered text goes back to the worker’s draft.
 func TestAComposerStopDuringAWorkerStopKeepsTheSteer(t *testing.T) {
 	t.Parallel()
 	for _, p := range steerProviders {
@@ -696,8 +696,8 @@ func TestAComposerStopDuringAWorkerStopKeepsTheSteer(t *testing.T) {
 					rows++
 				}
 			}
-			if rows != 1 {
-				t.Errorf("the steer has %d rows in the timeline, want the one of the turn it went out in", rows)
+			if rows != 0 || !draftHolds(t, f.app, worker.ID) {
+				t.Errorf("the unconfirmed steer should be in the draft alone, found %d timeline rows", rows)
 			}
 		})
 	}

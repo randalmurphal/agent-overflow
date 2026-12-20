@@ -2411,7 +2411,7 @@ func TestCodexResendAfterInterrupt_FailedSendRestoresDraft(t *testing.T) {
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
+	app.continueAfterInterrupt(thread.ID, appSess, tok, false)
 
 	// The eager row is deleted — the timeline must not show a message
 	// the provider never received...
@@ -2503,15 +2503,12 @@ func TestCodexResendAfterInterrupt_DraftMergeFailureRequeues(t *testing.T) {
 	app.triageRouter().NoteFlushRowRetired(thread.ID, "queue:q1")
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
+	app.continueAfterInterrupt(thread.ID, appSess, tok, false)
 
-	// The failed write removed nothing...
-	if _, found, err := app.store.GetThreadItem(thread.ID, "user:1:flush:1"); err != nil {
-		t.Fatalf("GetThreadItem: %v", err)
-	} else if !found {
-		t.Error("eager row deleted by a restore whose draft write failed")
+	// The draft failed, so the unsent text stays on the queue.
+	if _, found, err := app.store.GetThreadItem(thread.ID, "user:1:flush:1"); err != nil || found {
+		t.Fatalf("unconfirmed row found=%v err=%v", found, err)
 	}
-	// ...so the message falls back to the queue with its identity intact...
 	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {
 		t.Fatalf("requeued items: got %d, want 1", len(requeued))
@@ -2524,7 +2521,7 @@ func TestCodexResendAfterInterrupt_DraftMergeFailureRequeues(t *testing.T) {
 		// The redispatch retires the row before it persists a fresh one.
 		t.Errorf("requeued StaleUserItemID = %q, want user:1:flush:1", got.StaleUserItemID)
 	}
-	// ...and the frontend keeps the row the store still has.
+	// No restore was published.
 	if restored := emittedQueueRestored(rec); len(restored) != 0 {
 		t.Fatalf("queue restored events = %+v, want none", restored)
 	}
@@ -3135,10 +3132,10 @@ func TestCodexResendAfterInterrupt_AmbiguousTimeoutKeepsPendingConfirmation(t *t
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
+	app.continueAfterInterrupt(thread.ID, appSess, tok, false)
 
-	if _, found, err := app.store.GetThreadItem(thread.ID, "user:1:flush:1"); err != nil || !found {
-		t.Fatalf("eager row user:1:flush:1: found=%v err=%v", found, err)
+	if _, found, err := app.store.GetThreadItem(thread.ID, "user:1:flush:1"); err != nil || found {
+		t.Fatalf("unconfirmed row user:1:flush:1: found=%v err=%v", found, err)
 	}
 	// The pending confirmation survives the ambiguous timeout...
 	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
@@ -3192,7 +3189,7 @@ func TestCodexResendAfterInterrupt_MissingAttachmentRestoresDraft(t *testing.T) 
 	app.triageRouter().RegisterPendingFlushSendWithExpectation(thread.ID, "queue:q1", deferred, 10, triage.PendingSendExpectation{ProviderItemID: ""})
 	tok := app.triageRouter().MarkFlushSendsInterrupted(thread.ID, -1)
 
-	app.eagerPersistFlushSendsOnInterrupt(thread.ID, appSess, -1, tok, false)
+	app.continueAfterInterrupt(thread.ID, appSess, tok, false)
 
 	// The unresolvable attachment must abort into the draft restore,
 	// not produce a successful text-only send.
