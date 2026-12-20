@@ -524,6 +524,17 @@ export function advance(harness: HarnessApp, mockId: string, name: string): Prom
   return harness.rpc('HarnessMockCommand', mockId, { type: 'advance', name });
 }
 
+// The opening prompt can flush on this thread before the queued follow-up.
+export async function waitForMessageFlush(harness: HarnessApp, threadId: string, message: string) {
+  type FlushedItem = { message: string; userItemId: string };
+  const matches = (item: FlushedItem) => item.message === message;
+  const { items } = await harness.waitForEvent<{ threadId: string; items: FlushedItem[] }>(
+    'provider:queue_flushed',
+    (ev) => ev.threadId === threadId && ev.items.some(matches),
+  );
+  return items.find(matches)!;
+}
+
 export function waitForGate(harness: HarnessApp, name: string): Promise<unknown> {
   return harness.waitForEvent(
     'harness:mock',

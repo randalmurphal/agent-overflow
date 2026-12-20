@@ -17,6 +17,7 @@ import {
   startMock,
   textLines,
   waitForGate,
+  waitForMessageFlush,
 } from './agent-visibility-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 
@@ -47,10 +48,9 @@ test('a session that dies with a queued message returns it to the composer and r
   await send(page, 'Update the tree.');
   await waitForGate(harness, 'hold');
   const input = page.getByLabel('Message Input');
-  const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
   await input.fill(queued);
   await input.press('Enter');
-  await flushed;
+  await waitForMessageFlush(harness, threadId, queued);
   await expect(page.getByTestId('send-queue-preview-row').filter({ hasText: queued })).toBeVisible();
 
   const restored = harness.waitForEvent('provider:queue_restored', (ev: any) => ev.threadId === threadId);
