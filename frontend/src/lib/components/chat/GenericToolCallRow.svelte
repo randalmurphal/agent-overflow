@@ -23,7 +23,7 @@
   import ExpandablePayloadBody from './ExpandablePayloadBody.svelte';
   import EditorLink from '../common/EditorLink.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
-  import { formatDurationMs, formatTimeOfDay } from '../../utils/format';
+  import { formatDurationMs } from '../../utils/format';
   import { isCodexSubagentLaunchItem } from '../../utils/subagentLaunch';
   import ToolHeaderMeta from './ToolHeaderMeta.svelte';
   import ToolRowStatusIndicator from './ToolRowStatusIndicator.svelte';
@@ -232,8 +232,6 @@
       : effectiveStatusItem,
   );
 
-  let time = $derived(formatTimeOfDay(effectiveStatusItem.createdAt));
-
   let preview = $derived(
     presentToolCardInputPreview(effectiveDisplayItem, summaryMeta, displayMeta, paneWorkspacePath(pane), aoNames),
   );
@@ -333,7 +331,6 @@
     }
   });
 
-
   const ticker = createRunningElapsed(
     () => isRunning && durationLabel === '' && !isBackgroundedLaunch,
     () => item.createdAt,
@@ -342,9 +339,6 @@
     testId: 'tool-call-card-duration',
     label: durationLabel || (durationMs !== null ? formatDurationMs(durationMs) : ticker.label),
   });
-  let timestampMeta = $derived(
-    showTimestamp ? { testId: 'tool-call-card-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
-  );
 
   let deferredOutputState = $derived.by(() => {
     if (!itemMeta) return '';
@@ -424,7 +418,6 @@
   <ToolHeaderMeta
     statusSlotTestId="tool-call-card-status-slot"
     duration={durationMeta}
-    timestamp={timestampMeta}
     actions={hostActions}
   >
     {#snippet status()}
@@ -439,6 +432,8 @@
   data-tool-kind={classification.icon}
 >
   <TranscriptDisclosureHeader
+    createdAt={showTimestamp ? effectiveStatusItem.createdAt : undefined}
+    timeTestId="tool-call-card-time"
     expanded={expansion.expanded}
     expandable={hasExpandableBody}
     controls={hasExpandableBody ? bodyDomId : undefined}

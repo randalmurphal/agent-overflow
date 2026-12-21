@@ -19,7 +19,6 @@
     TimelineSource,
     ScrollHost,
   } from '../../stores/threadPaneRoles';
-  import { formatTimeOfDay } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { importUnavailableLabel } from '../../utils/importUnavailable';
   import {
@@ -252,11 +251,7 @@
     await expansion.toggle();
   }
 
-  let time = $derived(formatTimeOfDay(effectiveStatusItem.createdAt));
   let durationMeta = $derived({ testId: 'collab-tool-row-duration', label: durationLabel });
-  let timestampMeta = $derived(
-    showTimestamp ? { testId: 'collab-tool-row-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
-  );
 
   // The one approved change to a Codex spawn row (user ruling
   // 2026-08-23): the open-in-pane door. Everything else on the row is the
@@ -303,7 +298,6 @@
   <ToolHeaderMeta
     statusSlotTestId="collab-tool-row-status-slot"
     duration={durationMeta}
-    timestamp={timestampMeta}
     actions={hostActions ?? (opensAgentPane ? openPaneAction : undefined)}
   >
     {#snippet status()}
@@ -318,6 +312,8 @@
 
 <div class="ao-tool-row px-1 py-1 text-[0.75rem] text-fg-muted" data-testid="collab-tool-row">
   <TranscriptDisclosureHeader
+    createdAt={showTimestamp ? effectiveStatusItem.createdAt : undefined}
+    timeTestId="collab-tool-row-time"
     {agentLayout}
     metrics={headerMetrics}
     details={headerDetails}

@@ -506,7 +506,7 @@ describe('<DiffFileBlock>', () => {
     const { getByTestId, queryByTestId } = render(DiffFileBlock, {
       props: { file: makePatchFile(), threadId: 'thread-1', toolName: 'Edit', createdAt: Number.NaN },
     });
-    // Row still renders; ToolHeaderMeta suppresses the <time> rather than
+    // Row still renders; the header suppresses the <time> rather than
     // throwing on Invalid Date toISOString().
     expect(getByTestId('diff-file-label').textContent).toBe('edit');
     expect(queryByTestId('diff-file-time')).toBeNull();

@@ -36,7 +36,6 @@
     ScrollHost,
   } from '../../stores/threadPaneRoles';
   import { deriveCompletionStatus } from '../../utils/toolCompletionStatus';
-  import { formatTimeOfDay } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
@@ -145,9 +144,6 @@
     };
   });
 
-  let time = $derived(formatTimeOfDay(item.createdAt));
-  let timestampMeta = $derived({ testId: 'ask-user-question-time', value: item.createdAt, label: time });
-
   function answersForQuestion(q: AskQuestion): string[] {
     return answersForQuestionFromMap(q, answersByQuestion);
   }
@@ -160,6 +156,8 @@
   data-status={item.status}
 >
   <TranscriptDisclosureHeader
+    createdAt={item.createdAt}
+    timeTestId="ask-user-question-time"
     expanded={expansion.expanded}
     controls={bodyDomId}
     testId="ask-user-question-toggle"
@@ -177,7 +175,6 @@
       <ToolHeaderMeta
         statusSlotTestId="ask-user-question-status-slot"
         duration={{ testId: 'ask-user-question-duration', label: '' }}
-        timestamp={timestampMeta}
       >
         {#snippet status()}
           <ToolRowStatusIndicator

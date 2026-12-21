@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { formatTimeOfDay } from '../../utils/format';
   import Icon from '../primitives/Icon.svelte';
 
   interface Props {
@@ -10,6 +12,8 @@
     ariaLabel?: string;
     testId: string;
     headerTestId?: string;
+    createdAt?: number;
+    timeTestId?: string;
     class?: string;
     buttonClass?: string;
     interactiveBody?: boolean;
@@ -33,6 +37,8 @@
     ariaLabel,
     testId,
     headerTestId,
+    createdAt,
+    timeTestId,
     class: className = '',
     buttonClass = '',
     interactiveBody = false,
@@ -48,6 +54,17 @@
     onToggle,
   }: Props = $props();
 
+  // An invalid date would throw in toISOString and take down the row.
+  const clock = $derived.by(() => {
+    if (createdAt === undefined) return null;
+    const date = new Date(createdAt);
+    if (!Number.isFinite(date.getTime())) return null;
+    return { iso: date.toISOString(), label: formatTimeOfDay(createdAt) };
+  });
+  // Keep the time out of the button name, including when it has its own aria-label.
+  const clockId = $props.id();
+  const stackClock = $derived(clock !== null && !!label && !agentLayout && isCompactLayout());
+
   function handleToggle(event: MouseEvent): void {
     if (onActivate) {
       onActivate();
@@ -60,6 +77,27 @@
     void onToggle?.(event);
   }
 </script>
+
+{#snippet toolLabel()}
+  <span class="flex size-3.5 shrink-0 items-center justify-center" data-testid="{testId}-icon-slot">
+    {#if icon}{@render icon()}{/if}
+  </span>
+  <span class={agentLayout ? "sr-only" : "w-12 compact:w-9 shrink-0 truncate text-[0.6875rem] text-fg-hint"} data-testid="{testId}-label-slot">
+    {#if label}{@render label()}{/if}
+  </span>
+{/snippet}
+
+{#snippet timestamp()}
+  {#if clock}
+    <time
+      class="col-span-2 shrink-0 whitespace-nowrap tabular-nums text-[0.625rem] text-fg-hint"
+      datetime={clock.iso}
+      id={stackClock ? clockId : undefined}
+      aria-hidden={stackClock || undefined}
+      data-testid={timeTestId}
+    >{clock.label}</time>
+  {/if}
+{/snippet}
 
 <div
   class={[
@@ -84,6 +122,7 @@
     aria-expanded={onActivate ? undefined : expandable ? expanded : false}
     aria-controls={expandable ? controls : undefined}
     aria-label={ariaLabel}
+    aria-describedby={stackClock ? clockId : undefined}
     data-testid={testId}
   >
     <!-- The chevron SNAPS between states — no transition-transform. A CSS
@@ -103,12 +142,14 @@
       <Icon icon={ChevronRight} size={12} strokeWidth={2} class="opacity-70" />
     </span>
     {#if icon || label || (body && !interactiveBody)}
-      <span class="flex size-3.5 shrink-0 items-center justify-center" data-testid="{testId}-icon-slot">
-        {#if icon}{@render icon()}{/if}
-      </span>
-      <span class={agentLayout ? "sr-only" : "w-12 compact:w-9 shrink-0 truncate text-[0.6875rem] text-fg-hint"} data-testid="{testId}-label-slot">
-        {#if label}{@render label()}{/if}
-      </span>
+      {#if stackClock}
+        <span class="grid shrink-0 grid-cols-[auto_auto] items-center gap-x-1 leading-[0.875rem]">
+          {@render toolLabel()}
+          {@render timestamp()}
+        </span>
+      {:else}
+        {@render toolLabel()}
+      {/if}
       {#if !interactiveBody}
         <!--
           The body slot is a flex container so its child (a single inner
@@ -151,5 +192,8 @@
     {/if}
   {:else if actions}
     {@render actions()}
+  {/if}
+  {#if !stackClock}
+    {@render timestamp()}
   {/if}
 </div>

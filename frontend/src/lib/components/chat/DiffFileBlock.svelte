@@ -59,7 +59,6 @@
   import { openReviewForItem, isPromoteModifier } from './reviewTrigger';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
   import { classifyToolName } from './toolCardHeader';
-  import { formatTimeOfDay } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { indicatorStateForItem, rowErrorWithFallback } from '../../utils/chatRowState';
 
@@ -77,8 +76,7 @@
      *  MultiEdit / NotebookEdit / fileChange). Drives the icon +
      *  category label. Falls back to a generic "diff" label. */
     toolName?: string;
-    /** Owning item's creation time (ms epoch). Renders the right-edge
-     *  clock time every other tool row shows; omitted → no timestamp. */
+    /** Owning item's creation time (ms epoch). Omit to hide the clock. */
     createdAt?: number;
     /** Owning item status. When present, the diff row reserves the same
      *  status slot as generic tool rows so pending/completed/error edits
@@ -159,12 +157,7 @@
     `${encodeURIComponent(itemId ?? payloadId ?? 'local')}:${encodeURIComponent(file.path)}`,
   ));
 
-  let timestampSlot = $derived(
-    createdAt === undefined
-      ? undefined
-      : { testId: 'diff-file-time', value: createdAt, label: formatTimeOfDay(createdAt) },
-  );
-  let showHeaderMeta = $derived(statusItem !== undefined || timestampSlot !== undefined);
+  let showHeaderMeta = $derived(statusItem !== undefined || createdAt !== undefined);
   let statusPayloadMeta = $derived(parseJsonObject(statusItem?.payloadMeta));
   let indicatorState = $derived(
     statusItem ? indicatorStateForItem(statusItem, { payloadMeta: statusPayloadMeta }) : null,
@@ -293,6 +286,8 @@
   -->
   <div class="ao-tool-header-wrap" onclick={onHeaderClick} role="presentation" data-testid="diff-file-header">
     <TranscriptDisclosureHeader
+      {createdAt}
+      timeTestId="diff-file-time"
       expanded={effectiveExpanded}
       expandable={canToggle}
       controls={canToggle ? regionDomId : undefined}
@@ -340,9 +335,7 @@
           </button>
         {/if}
         {#if showHeaderMeta}
-          <!-- Last in the actions row so the clock time column-aligns
-               with every other tool row's right-edge timestamp. -->
-          <ToolHeaderMeta statusSlotTestId="diff-file-status-slot" timestamp={timestampSlot}>
+          <ToolHeaderMeta statusSlotTestId="diff-file-status-slot">
             {#snippet status()}
               {#if statusItem}
                 <ToolRowStatusIndicator item={statusItem} state={indicatorState} testId="diff-file-status" />
