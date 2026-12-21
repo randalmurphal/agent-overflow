@@ -28,7 +28,7 @@ import {
   waitForActiveDraftSaves,
 } from './composerDraftSnapshots';
 import { TransportError } from '../transport/wsClient';
-import { addErrorToast, addToast } from './toast.svelte';
+import { addErrorToast } from './toast.svelte';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { ensureImagePlaceholders } from '../utils/imagePlaceholders';
@@ -91,6 +91,8 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
 
   let threadId: string | null = $state(null);
   let content: string = $state('');
+  // History recall can temporarily paint other text without editing the draft.
+  let unconfirmedContent = $state<string | null>(null);
   let attachments: Attachment[] = $state.raw([]);
   let terminalChips: TerminalChip[] = $state.raw([]);
   // sourceProposedPlan links the draft back to a proposed-plan item when the
@@ -335,13 +337,9 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
       const loaded = await fetchPersistedSnapshot(id);
       if (threadId !== id || switchGeneration !== expectedGeneration) return; // thread switched while loading
       const currentCached = peekSnapshot(id);
-      if (currentCached) {
-        applySnapshot(currentCached);
-        return;
-      }
-      applySnapshot(loaded);
-      if (loaded.unconfirmedSend) {
-        addToast('warning', 'Some text restored to this draft may already have been sent. Check for a reply before sending it again.');
+      applySnapshot(currentCached ?? loaded);
+      if (loaded.unconfirmedSend && (!currentCached || draftSnapshotMatchesPersistedState(currentCached, loaded))) {
+        unconfirmedContent = loaded.content;
       }
     } catch (err) {
       if (isPassiveConnectionFailure(err)) return;
@@ -405,6 +403,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
   function applySnapshot(snapshot: ComposerDraftSnapshot): void {
     const cloned = cloneDraftSnapshot(snapshot);
     content = cloned.content;
+    unconfirmedContent = null;
     attachments = cloned.attachments;
     terminalChips = cloned.terminalChips;
     sourceProposedPlan = cloned.sourceProposedPlan;
@@ -413,6 +412,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
   // Called on every mutation, so it checks `persists` itself rather than
   // building a snapshot per keystroke for `rememberSnapshot` to discard.
   function rememberCurrentDraft(): void {
+    unconfirmedContent = null;
     ownsEmptyThreadCleanup = true;
     if (!persists || !threadId) return;
     rememberSnapshot(threadId, buildSnapshot());
@@ -436,6 +436,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     threadId = id;
     ownsEmptyThreadCleanup = false;
     content = '';
+    unconfirmedContent = null;
     attachments = [];
     terminalChips = [];
     sourceProposedPlan = null;
@@ -542,6 +543,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     get threadId() { return threadId; },
     get contextKey() { return contextKey; },
     get content() { return content; },
+    get showRecoveryWarning() { return unconfirmedContent === content; },
     get attachments() { return attachments; },
     get terminalChips() { return terminalChips; },
     get sourceProposedPlan() { return sourceProposedPlan; },
@@ -707,6 +709,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
     },
 
     // ---- content mutations ----
+    dismissRecoveryWarning() { unconfirmedContent = null; },
     setContent(next: string): void {
       content = next;
       rememberCurrentDraft();
@@ -760,6 +763,7 @@ export function createComposerDraftStore(options: DraftStoreOptions = {}) {
       debouncedSave.cancel();
       pendingSaveGeneration++;
       content = '';
+      unconfirmedContent = null;
       attachments = [];
       terminalChips = [];
       sourceProposedPlan = null;

@@ -15,6 +15,9 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { paneWorkspacePath, type ThreadPane } from '../../stores/thread.svelte';
   import type { ComposerDraftStore, EmptyThreadCleanup } from '../../stores/composerDraft.svelte';
+  import X from '@lucide/svelte/icons/x';
+  import Icon from '../primitives/Icon.svelte';
+  import IconButton from '../primitives/IconButton.svelte';
   import ComposerInputSurface from './ComposerInputSurface.svelte';
   import type {
     ComposerInputSurfaceHandle,
@@ -1200,6 +1203,15 @@
         onToggleInput={() => pane.toggleActivityRailInputCollapsed()}
       />
       {/key}
+    {/if}
+
+    {#if !hasInteractivePrompt && draft.showRecoveryWarning}
+      <div class="mb-1 flex items-center gap-2 rounded-lg border border-warning/30 bg-surface-0 pl-3 pr-1 py-1 text-xs text-warning">
+        <span class="flex-1" role="status">Some of this draft may already have been sent. Check for a reply before resending.</span>
+        <IconButton label="Dismiss recovery warning" size="xs" onClick={draft.dismissRecoveryWarning}>
+          <Icon icon={X} size={14} />
+        </IconButton>
+      </div>
     {/if}
 
     <ComposerInputSurface

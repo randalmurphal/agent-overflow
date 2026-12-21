@@ -5,7 +5,7 @@ import { composerTransmission, expectClearToolbar } from './composer-contrast.js
 import { swipe } from './background-tray-digest-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 import { test, expect, type SeedResult } from './fixtures.js';
-import { seedAgentThread, startMock, claudeScenario, emit, RESULT_LINE, toolUseLine, toolResultLine, waitForGate, advance } from './agent-visibility-helpers.js';
+import { seedAgentThread, startMock, claudeScenario, claudeTurnsScenario, waitForMessageFlush, emit, RESULT_LINE, toolUseLine, toolResultLine, waitForGate, advance } from './agent-visibility-helpers.js';
 
 test('a short viewport preserves room for chat and the full draft', async ({ harness, page }) => {
   await seedAgentThread(harness, 'phone-composer', 'Check the retry queue', 'codex');
@@ -69,6 +69,33 @@ test('compact controls leave the timeline clear between them', async ({ harness,
   // once there is room for both edges to fade out.
   await page.setViewportSize({ width: 390 - Math.round(gapWidth) + 32, height: 440 });
   expect(await expectClearToolbar(page)).toBeLessThan(48);
+});
+
+test('the recovery warning leaves the restored draft tappable', async ({ harness, page }) => {
+  const thread = await seedAgentThread(harness, 'recover', 'Recovered draft');
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeTurnsScenario('recover', [[{ waitSignal: { name: 'hold' } }, { exit: { code: 1 } }]], { holdQueuedInput: true }),
+  });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const mock = await startMock(harness, thread);
+  await harness.send(thread, 'Start the task.');
+  await waitForGate(harness, 'hold');
+  const text = 'Check the changelog.';
+  await harness.rpc('RegisterQueueItem', thread, text, {});
+  await waitForMessageFlush(harness, thread, text);
+  await advance(harness, mock, 'hold');
+
+  const input = page.getByLabel('Message Input');
+  const warning = page.getByText('may already have been sent');
+  await expect(input).toHaveValue(text);
+  await expect(warning).toBeVisible();
+  // A locator tap alone can wait out a toast that blocks the field.
+  await input.tap();
+  await expect(input).toBeFocused();
+  await expect(warning).toBeVisible();
+  await input.fill('Check the revised changelog.');
+  await expect(warning).toHaveCount(0);
 });
 
 test('a tap near the draft edge sends once and releases the keyboard', async ({ harness, page }) => {
