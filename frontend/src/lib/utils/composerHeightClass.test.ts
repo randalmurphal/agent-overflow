@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityHeightClass, composerHeightClass } from './composerHeightClass';
+import { activityHeightClass, composerHeightClass, composerJumpHeightClass } from './composerHeightClass';
 
 describe('composerHeightClass', () => {
   it('registers one shared stylesheet rule per rounded pixel height and reuses it', () => {
@@ -21,13 +21,18 @@ describe('composerHeightClass', () => {
     expect(text.split(rule0).length).toBe(2);
   });
 
-  it('keeps activity limits independent from a composer of the same height', () => {
+  it('keeps composer, jump, and activity limits independent at the same pixel height', () => {
     const composer = composerHeightClass(180);
+    const jump = composerJumpHeightClass(180);
     const activity = activityHeightClass(180);
     expect(activity).not.toBe(composer);
+    expect(jump).not.toBe(composer);
+    expect(jump).not.toBe(activity);
+    expect(composerJumpHeightClass(180.3)).toBe(jump);
     expect(activityHeightClass(180.3)).toBe(activity);
     const css = document.querySelector('style[data-composer-height-styles]')!.textContent!;
     expect(css.split(`.${activity}{--activity-height:180px}`)).toHaveLength(2);
+    expect(css.split(`.${jump}{--composer-jump-height:180px}`)).toHaveLength(2);
     expect(css).toContain(`.${composer}{--composer-height:180px}`);
   });
 

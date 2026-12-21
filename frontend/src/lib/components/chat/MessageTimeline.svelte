@@ -778,17 +778,17 @@
            `visibility: visible` would override the inherited hidden that
            the compact screen swap keys on and paint the timeline over the
            thread list (found on-device 2026-09-04). -->
-      <!-- `--composer-height` is inherited, and ChatView updates it on an
-           ancestor whenever the composer overlay resizes. Pinning it on its
-           own untouched static wrapper (separate from BOTH `w-[100cqw]` above,
-           which WebKit excludes from MatchedDeclarationsCache because of the
-           container-query unit, and the inner warmup wrapper whose inline
-           `visibility:hidden` toggles on every thread switch) keeps composer
-           resizes from restyling mounted rows AND keeps WebKit from allocating
-           a fresh StyleCustomPropertyData pointer per switch (which would miss
-           MatchedDeclarationsCache across the entire timeline subtree). Only
-           the scroller, nav rail, and scroll-to-bottom button read
-           `--composer-height`, and all three sit outside here. -->
+      <!-- `--composer-height` and `--composer-jump-height` are inherited, and
+           ChatView updates them on an ancestor whenever the composer overlay
+           resizes. Pinning them on their own untouched static wrapper (separate
+           from BOTH `w-[100cqw]` above, which WebKit excludes from
+           MatchedDeclarationsCache because of the container-query unit, and the
+           inner warmup wrapper whose inline `visibility:hidden` toggles on
+           every thread switch) keeps composer resizes from restyling mounted
+           rows AND keeps WebKit from allocating a fresh StyleCustomPropertyData
+           pointer per switch (which would miss MatchedDeclarationsCache across
+           the entire timeline subtree). Only the scroller, nav rail, and
+           scroll-to-bottom button read them, and all three sit outside here. -->
       <div class="w-[100cqw]">
         <div class="ao-reset-composer-height">
           <div style={hideContentForWarmup ? 'visibility:hidden' : undefined}>

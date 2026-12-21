@@ -1,6 +1,7 @@
 // Compact composer and workspace picker geometry as a soft keyboard shrinks
-// the viewport, plus touch pass-through from transparent overlay regions to
-// the timeline scroller. The draft remains editable and the caret stays in view.
+// the viewport, touch pass-through from transparent overlay regions to the
+// timeline scroller, and compact bottom-right jump-to-bottom placement. The
+// draft remains editable and the caret stays in view.
 import { composerTransmission, expectClearToolbar } from './composer-contrast.js';
 import { swipe } from './background-tray-digest-helpers.js';
 import { screenshot } from '../src/screenshot.js';
@@ -398,4 +399,114 @@ test('non-interactive composer overlay regions pass touches through to scroll th
   }
 
   await advance(harness, mock, 'hold');
+});
+
+test('compact jump-to-bottom is a bottom-right circle that hugs the card and lifts for right-side rail chips', async ({
+  harness,
+  page,
+  browserName,
+}) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'compact-jump-placement',
+        repo: { commits: [{ message: 'init', files: { 'README.md': '# fixture\n' } }] },
+        threads: [
+          {
+            title: 'Compact jump placement',
+            provider: 'claude',
+            turns: Array.from({ length: 24 }, (_, i) => ({
+              userText: `Turn ${i + 1}`,
+              items: [{ kind: 'assistant_text', summary: `Paragraph ${i + 1} with enough content to fill the phone viewport.` }],
+            })),
+          },
+        ],
+      },
+    ],
+  });
+  const id = seed.projects[0].threadIds[0];
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeScenario('compact-jump-placement', [
+      { waitSignal: { name: 'add-todos' } },
+      emit([
+        toolUseLine('msg-todo', 'todo', 'TodoWrite', {
+          todos: [{ content: 'Check right-side lift', activeForm: 'Checking right-side lift', status: 'in_progress' }],
+        }),
+        toolResultLine('todo', 'Todos updated'),
+      ]),
+      { waitSignal: { name: 'finish' } },
+      emit([RESULT_LINE]),
+    ]),
+  });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const scroller = page.getByTestId('message-timeline-scroll');
+  const grid = page.locator('.composer-grid');
+  const jump = page.getByTestId('scroll-to-bottom');
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(200);
+
+  // Scroll up to detach from bottom (real swipe on Chromium; synthetic wheel
+  // fallback on WebKit where Playwright lacks touch-drag automation).
+  if (browserName === 'chromium') {
+    await swipe(page, 195, 220, 520);
+  } else {
+    await scroller.evaluate(el => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -320, bubbles: true }));
+      el.scrollTop = Math.max(0, el.scrollTop - 320);
+    });
+  }
+  await expect(jump).toBeVisible();
+  await expect(jump).toHaveAccessibleName('Jump to bottom');
+
+  // Idle: compact 36x36 circle tucked near the right edge, ~8px above the composer card.
+  const idleJump = (await jump.boundingBox())!;
+  const idleGrid = (await grid.boundingBox())!;
+  expect(idleJump.width).toBeCloseTo(36, 0);
+  expect(idleJump.height).toBeCloseTo(36, 0);
+  expect(390 - (idleJump.x + idleJump.width)).toBeLessThanOrEqual(16);
+  expect(idleGrid.y - (idleJump.y + idleJump.height)).toBeGreaterThanOrEqual(6);
+  expect(idleGrid.y - (idleJump.y + idleJump.height)).toBeLessThanOrEqual(12);
+
+  // Active turn with left-side Working chip only: wait two frames so any
+  // MutationObserver + rAF re-measure settles, then confirm the circle stayed snug.
+  const mock = await startMock(harness, id);
+  await harness.send(id, 'Run work');
+  await waitForGate(harness, 'add-todos');
+  await expect(page.getByTestId('activity-rail-working')).toBeVisible();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const workingJump = (await jump.boundingBox())!;
+  const workingGrid = (await grid.boundingBox())!;
+  expect(workingGrid.y - (workingJump.y + workingJump.height)).toBeGreaterThanOrEqual(6);
+  expect(workingGrid.y - (workingJump.y + workingJump.height)).toBeLessThanOrEqual(12);
+
+  // Right-side Todos + menu chips appear: circle lifts cleanly above the rail row with zero overlap.
+  await advance(harness, mock, 'add-todos');
+  const railRow = page.locator('[data-activity-rail-row]');
+  await expect(page.getByTestId('activity-rail-todos-toggle')).toBeVisible();
+  await expect.poll(async () => {
+    const jb = (await jump.boundingBox())!;
+    const rb = (await railRow.boundingBox())!;
+    return rb.y - (jb.y + jb.height);
+  }).toBeGreaterThanOrEqual(6);
+
+  // Wait for any momentum fling from the swipe to finish before tapping
+  // (Chromium swallows a tap during an active fling to cancel momentum).
+  await scroller.evaluate(el => new Promise<void>(resolve => {
+    let last = el.scrollTop;
+    const check = () => {
+      const now = el.scrollTop;
+      if (Math.abs(now - last) < 0.5) resolve();
+      else {
+        last = now;
+        requestAnimationFrame(check);
+      }
+    };
+    requestAnimationFrame(check);
+  }));
+
+  // Tapping the circle returns to the bottom and hides it.
+  await jump.tap();
+  await expect(jump).toBeHidden();
+  await advance(harness, mock, 'finish');
 });
