@@ -938,6 +938,8 @@ while IFS= read -r line; do
     if [ "$turn" -eq 1 ]; then
       text='{"status":"question","outputs":null,"question":"Take over?","reason":null}'
     elif [ "$turn" -eq 2 ]; then
+      client=$(printf '%%s' "$line" | /usr/bin/grep -o '"clientUserMessageId":"[^"]*"' | /usr/bin/cut -d'"' -f4)
+      printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"takeover-provider-thread","turnId":"turn-%%s","item":{"id":"input-%%s","type":"userMessage","clientId":"%%s","content":[{"type":"text","text":"I fixed the workspace; prepare to finalize."}]}}}\n' "$turn" "$turn" "$client"
       text='Steering acknowledged.'
     else
       text='{"status":"done","outputs":{"complete":true},"question":null,"reason":null}'

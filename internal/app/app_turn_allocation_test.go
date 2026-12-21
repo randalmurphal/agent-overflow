@@ -75,6 +75,9 @@ func TestWakeAfterDirectSendPersistTakesItsTurn(t *testing.T) {
 			return
 		}
 		app.sendStageFn = nil
+		if !app.triageRouter().HasPendingSendForThread(threadID) {
+			t.Error("provider wake found no reservation for the pending input")
+		}
 		if err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventInit, ThreadID: threadID, Timestamp: time.Now()}); err != nil {
 			t.Errorf("wake init: %v", err)
 		}
@@ -92,11 +95,9 @@ func TestWakeAfterDirectSendPersistTakesItsTurn(t *testing.T) {
 	stopSessionChecked(t, app, thread.ID)
 }
 
-// A session torn down and replaced after a send registered with its row
-// (an account switch reconnects Codex before dispatch) cleared the
-// registry. The send registers again before its provider write, so the
-// replacement session's turn start still finds it.
-func TestSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
+// An internal direct send registers with its row, before an account
+// reconnect can clear the registry. The replacement needs the entry too.
+func TestInternalSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
 	t.Parallel()
 	app, bus, thread := startTwoTurnClaudeThread(t)
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "first", pageSendOptions(uuid.NewString())); err != nil {
@@ -117,7 +118,7 @@ func TestSendRegistersAgainAfterSessionReplacedBeforeDispatch(t *testing.T) {
 		app.triageRouter().CleanupThread(threadID)
 		app.triageRouter().MarkThreadActive(threadID, sess.Token)
 	}
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "second", pageSendOptions(uuid.NewString())); err != nil {
+	if _, err := app.sendMessageWithOptions(context.Background(), thread.ID, "second", sendMessageOptions{SendID: uuid.NewString(), Admission: admitDirect}); err != nil {
 		t.Fatalf("SendMessage 2: %v", err)
 	}
 	bus.nextProviderEventOfKind(t, provider.EventTurnComplete, 5*time.Second)
@@ -142,12 +143,12 @@ func startTwoTurnClaudeThread(t *testing.T) (*App, *capturedEventBus, store.Thre
 	}
 	responses := [][]string{
 		{
-			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
+			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`, testutil.MockReplayUserMessage(),
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"turn one"}]}}`,
 			`{"type":"result","subtype":"success","is_error":false}`,
 		},
 		{
-			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`,
+			`{"type":"system","subtype":"init","session_id":"sess-alloc","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}`, testutil.MockReplayUserMessage(),
 			`{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"turn two"}]}}`,
 			`{"type":"result","subtype":"success","is_error":false}`,
 		},

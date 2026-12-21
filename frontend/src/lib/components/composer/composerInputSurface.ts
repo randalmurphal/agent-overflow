@@ -43,6 +43,7 @@ export interface ComposerInputSurfaceProps {
   // ---- textarea state, derived by the host ----
   value: string;
   disabled: boolean;
+  readOnly?: boolean;
   placeholder: string;
   /** The textarea's value changed. See `ComposerInputValueInfo`. */
   oninput: (value: string, info: ComposerInputValueInfo) => void;

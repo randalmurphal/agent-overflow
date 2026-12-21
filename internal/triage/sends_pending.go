@@ -31,7 +31,7 @@ func (r *Router) sendsPendingLocked(threadID string) bool {
 		return true
 	}
 	for _, pending := range st.pendingSends {
-		if pending.Shape == sendShapeFlush && !pending.anchoredInTimeline() &&
+		if pending.Shape == sendShapeFlush &&
 			(pending.DeferredItem != nil || pending.QuietItem != nil) {
 			return true
 		}

@@ -20,6 +20,7 @@ import {
   emit,
   textLines,
   waitForGate,
+  waitForMessageFlush,
 } from './agent-visibility-helpers.js';
 import {
   attachWorktree,
@@ -70,10 +71,9 @@ test('removing a busy thread\'s worktree outside the app interrupts the turn, mo
   await waitForGate(harness, 'hold');
   await expect(page.getByText('Working on the long job.')).toBeVisible();
 
-  const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
   await input.fill(QUEUED);
   await input.press('Enter');
-  await flushed;
+  await waitForMessageFlush(harness, threadId, QUEUED);
   const queuedPreview = page.getByTestId('send-queue-preview-row').filter({ hasText: QUEUED });
   await expect(queuedPreview).toBeVisible();
 

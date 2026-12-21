@@ -829,6 +829,7 @@ while IFS= read -r line; do
       ;;
   esac
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fanout-takeover","model":"claude-opus-4-7","cwd":"/tmp","tools":[],"claude_code_version":"1.0"}'
+  printf '{"isReplay":true,%s\n' "${line#\{}"
   if [[ "$line" == *BETA-UNIT* && ! -f ` + stringsx.ShellQuote(hangMarker) + ` ]]; then
     : > ` + stringsx.ShellQuote(hangMarker) + `
     continue

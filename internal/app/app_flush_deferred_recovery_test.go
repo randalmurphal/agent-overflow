@@ -7,21 +7,30 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
 )
 
 func TestDeferredWriteAtRestart(t *testing.T) {
 	t.Parallel()
-	for _, outcome := range []string{"ok", "timeout", "no-active-turn+start-timeout", "not-steerable"} {
+	for _, outcome := range []string{"ok", "interrupt", "timeout", "no-active-turn+start-timeout", "not-steerable"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Parallel()
-			q := newCodexQueueSteering(t, outcome)
+			kind := outcome
+			if kind == "interrupt" {
+				kind = "ok"
+			}
+			q := newCodexQueueSteering(t, kind)
 			thread := q.thread.ID
 			sess, _ := q.app.sessionManager().get(thread)
 			codex.SetRequestTimeoutForTest(sess.Codex, 500*time.Millisecond)
 			id, sendID := queueHeldPersonMessage(t, q.app, thread, "keep this")
 			q.flush(t)
+			if outcome == "interrupt" {
+				token := q.app.triageRouter().MarkFlushSendsInterrupted(thread, 3)
+				q.app.continueAfterInterrupt(thread, sess, token, false)
+			}
 			written := outcome != "not-steerable"
 			if q.sent(id) != written {
 				t.Fatalf("pending echo = %t, want %t", q.sent(id), written)
@@ -118,23 +127,45 @@ func TestDeferredClaudeEchoBeforeWriteReturns(t *testing.T) {
 
 func TestDeferredInterruptResend(t *testing.T) {
 	t.Parallel()
-	for _, outcome := range []string{"ok", "start-eof"} {
+	for _, outcome := range []string{"ok", "start-eof", "cancel"} {
 		t.Run(outcome, func(t *testing.T) {
-			q := newCodexQueueSteering(t, outcome)
+			wire := outcome
+			if outcome == "cancel" {
+				wire = "ok"
+			}
+			q := newCodexQueueSteering(t, wire)
 			id := q.thread.ID
 			queueHeldPersonMessage(t, q.app, id, "one")
 			queueHeldPersonMessage(t, q.app, id, "two")
 			q.flush(t)
 			sess, _ := q.app.sessionManager().get(id)
 			token := q.app.triageRouter().MarkFlushSendsInterrupted(id, 3)
-			q.app.eagerPersistFlushSendsOnInterrupt(id, sess, 3, token, false)
-			if outcome == "ok" {
+			q.app.continueAfterInterrupt(id, sess, token, false)
+			if wire == "ok" {
 				rows, err := q.app.store.ListFlushRecoveryItems(id)
 				if err != nil || len(rows) != 2 || rows[0].DispatchItemID == "" || rows[0].DispatchItemID != rows[1].DispatchItemID {
 					t.Fatalf("resend bindings: %+v %v", rows, err)
 				}
-				codexUserEcho(t, q.app, id, "merged", rows[0].DispatchItemID, "one\n\ntwo")
-			} else {
+				if _, found, err := q.app.store.GetThreadItem(id, rows[0].DispatchItemID); err != nil || found {
+					t.Errorf("resend in history before consumption: found=%v err=%v", found, err)
+				}
+				if pending := q.app.triageRouter().UnconfirmedFlushSends(id); len(pending) != 1 || len(pending[0].QueueMembers) != 2 || len(pending[0].JoinedParts) != 2 {
+					t.Errorf("pending resend = %+v", pending)
+				}
+				if outcome == "cancel" {
+					// ACP can cancel the new prompt before it confirms. The
+					// transfer back must retire every member of the group.
+					stamp := q.app.triageRouter().MarkFlushSendsInterrupted(id, 4)
+					_, cancelled := q.app.triageRouter().TakeInterruptedFlushSends(id, stamp, true)
+					q.app.restoreInterruptedFlushesForReason(id, cancelled, queueRestoredReasonSessionDied)
+				} else {
+					codexUserEcho(t, q.app, id, "merged", rows[0].DispatchItemID, "one\n\ntwo")
+					if item, found, err := q.app.store.GetThreadItem(id, rows[0].DispatchItemID); err != nil || !found || item.Summary != "one"+agentmeta.JoinSeparator+"two" {
+						t.Fatalf("confirmed resend = %+v err=%v", item, err)
+					}
+				}
+			}
+			if outcome != "ok" {
 				draft, err := q.app.GetDraft(id)
 				if err != nil || !draft.UnconfirmedSend || draft.Content != "one\n\ntwo" {
 					t.Fatalf("uncertain resend: %+v %v", draft, err)

@@ -43,17 +43,11 @@ func TestQuietFlushVisibilityTransitions(t *testing.T) {
 				t.Fatal("missing pending preview")
 			}
 			if interrupt {
-				if len(promoteQuietForTest(router, "t1")) != 1 {
-					t.Fatal("promotion failed")
-				}
-			} else {
-				if err := router.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", TurnIndex: 1, Content: "queued", Meta: json.RawMessage(`{"provider_item_id":"echo-1"}`), Timestamp: time.Now()}); err != nil {
-					t.Fatal(err)
-				}
+				router.MarkFlushSendsInterrupted("t1", 0)
+				assertPending(true)
 			}
-			assertPending(false)
-			if interrupt && len(promoteQuietForTest(router, "t1")) != 0 {
-				t.Fatal("repeat interrupt promoted the row twice")
+			if err := router.Handle(provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", TurnIndex: 1, Content: "queued", Meta: json.RawMessage(`{"provider_item_id":"echo-1"}`), Timestamp: time.Now()}); err != nil {
+				t.Fatal(err)
 			}
 			assertPending(false)
 			if len(router.LiveStateSnapshotForThread("t1").FlushedItems) != 0 {

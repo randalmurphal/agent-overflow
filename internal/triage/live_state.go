@@ -92,24 +92,12 @@ func (r *Router) LiveStateSnapshotForThread(threadID string) LiveStateSnapshot {
 	//     position, but it was persisted without a provider:item_event and
 	//     is revealed on consumption, so it is still the composer's
 	//     marker, not a timeline row, until the echo lands.
-	//   - Anchored at an interrupt: the row is persisted AND emitted, so
-	//     the user is already reading it in the timeline. No marker. The
-	//     claim is only ever set after the store write succeeds:
-	//     EagerPersistDeferredFlushSends persists
-	//     with an emit and drops DeferredItem in the same locked step,
-	//     PromoteQuietFlushSends bumps an already-persisted quiet row and
-	//     emits it, and both restore paths clear the claim when their
-	//     write fails, so it outranks a retained copy on the same entry,
-	//     which a same-id re-registration marked alongside it can leave
-	//     behind. Checked FIRST for that reason.
-	//   - A flush resend carries neither copy: its row was persisted and
-	//     emitted by the interrupt that produced it. No marker.
 	snapshot.TurnOwed = st.turnOpenings > 0
 	for _, pending := range st.pendingSends {
 		if pending.canOpenTurn() {
 			snapshot.TurnOwed = true
 		}
-		if pending.Shape != sendShapeFlush || pending.AnchoredAtInterrupt {
+		if pending.Shape != sendShapeFlush {
 			continue
 		}
 		row := pending.DeferredItem

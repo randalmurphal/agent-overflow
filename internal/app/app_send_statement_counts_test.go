@@ -107,7 +107,7 @@ func TestWhatAPersonsSendReadsOnAThreadThatNeverStaged(t *testing.T) {
 		{"queued", queued, 10, queuedBy, 1, 0},
 		{"while a message waits", waiting, 26, waitingBy, 2, 1},
 		{"while a turn runs", working, 25, workingBy, 2, 0},
-		{"direct", directly, 25, directBy, 1, 0},
+		{"direct", directly, 23, directBy, 1, 0},
 	} {
 		if path.total != path.want || path.by["store.(*Store).StagedNextSession"] != path.staged || path.by["store.(*Store).LiveSessionStart"] != path.start {
 			t.Errorf("%s: %d reads %v; want %d, %d of the staged session and %d of the live session's start", path.name, path.total, path.by, path.want, path.staged, path.start)

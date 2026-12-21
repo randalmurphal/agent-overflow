@@ -493,8 +493,8 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 	// that has not opened a turn yet when one exists (the
 	// dispatcher-stamped index for the send that provoked the failing
 	// start; deferred flush items are not in SQLite yet, so LastTurnIndex
-	// would point one turn early). The entry is NOT consumed:
-	// CleanupThread or its confirmation owns the pop.
+	// would point one turn early). Return the failed input before
+	// publishing the error.
 	//
 	// A retired session's result is no orphan of the replacement's, whose
 	// empty ledger only makes it look like one, and writes nothing
@@ -508,6 +508,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			// A session that just reported a hard failure cannot serve
 			// queued sends: leave the flush queue for the next session.
 			flushQueueAtBoundary = false
+			r.returnFailedInput(evt, attributedTurn, false)
 			return false, r.persistProviderErrorItem(evt.ThreadID, attributedTurn, meta.Error, nil, "", "", now)
 		case orphanErrorNone:
 		}
@@ -726,6 +727,12 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 		}
 	}
 	persistErr = errors.Join(persistErr, settleErr, scopeErr, stopErr)
+
+	// A failed opening can end without replaying the input, including
+	// when a provider rejects the prompt after writing its RPC reply.
+	if !softClose && (meta.Error != "" || canonicalStopReason(meta) == "error" || cut) {
+		r.returnFailedInput(evt, turnIndex, true)
+	}
 
 	// If a resumed turn (turnIndex > 0) closed empty with no stop_reason, no
 	// error, no assistant message, and no persisted assistant/error output while
@@ -1319,7 +1326,7 @@ func (r *Router) IsStoppingRound(threadID, session, roundID string) bool {
 //
 // Interrupt paths sample this BEFORE awaiting the provider's interrupt
 // ack and pass Turn to MarkFlushSendsInterrupted and
-// EagerPersistDeferredFlushSends and the sample to MarkInterrupt: the ack
+// the sample to MarkInterrupt. The ack
 // wait processes wire events, so the turn the user cut can settle during
 // it, and a post-ack sample would report -1 for exactly that turn; its
 // echo would then settle it "end_turn" instead of "interrupted".
@@ -1528,7 +1535,7 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 // to roll the open turn BACKWARD or reopen a settled turn: rows are
 // already persisted under those indexes and a reopen would reset their
 // id-allocating context, so new rows would collide with them. Both guards protect the attachProviderItemIDToUserRow
-// caller, which fires on every WasDeferred echo including replays.
+// caller, which handles deferred sends including replays.
 //
 // When an UNSETTLED earlier turn is open (a second queued message
 // consumed in the same wire round, or an interrupt that raced the CLI's
@@ -1537,15 +1544,8 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken, provi
 // turn), so it is settled here before the new turn replaces it.
 // interruptedTurnIndex names the ONE turn a user interrupt provably cut
 // short (the turn open when the interrupt was issued: stamped onto
-// the pending entry pre-ack by MarkFlushSendsInterrupted and
-// again by the eager persist; -1 when none): the settle records
-// "interrupted" only when the predecessor IS that turn, "end_turn"
-// otherwise, including the sibling case where one interrupt
-// eager-persisted several deferred rows and a later echo settles an
-// earlier queued message's turn, which ended naturally as the CLI
-// drained the next message. The settlement claim blocks the eventual
-// wire result from correcting the reason later, so it must be right
-// here.
+// the pending entry by MarkFlushSendsInterrupted before the ack).
+// Other predecessors end normally as the CLI drains more messages.
 func (r *Router) openQueuedEchoTurn(threadID string, turnIndex int, startedAt int64, interruptedTurnIndex int, sessionToken string) {
 	r.openQueuedEchoTurnWithReopen(threadID, turnIndex, startedAt, interruptedTurnIndex, sessionToken, "", false)
 }

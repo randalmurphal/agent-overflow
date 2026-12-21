@@ -519,6 +519,7 @@ func TestSendMessageAnswersARepeatedSendFromItsItem(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("repeated send: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	if got := userTextRowCount(t, app, thread.ID); got != 1 {
 		t.Fatalf("user_text rows: got %d, want 1 — the repeat started a second turn", got)
@@ -528,8 +529,6 @@ func TestSendMessageAnswersARepeatedSendFromItsItem(t *testing.T) {
 		t.Fatalf("accepted message: %v, %v", found, err)
 	}
 
-	acknowledgeMockClaudeSend(t, app, thread.ID)
-
 	// A DIFFERENT id on the same text is a different message: somebody typed
 	// the same thing twice, which is theirs to do.
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "one message", SendMessageOptions{
@@ -537,6 +536,7 @@ func TestSendMessageAnswersARepeatedSendFromItsItem(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("second distinct send: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	if got := userTextRowCount(t, app, thread.ID); got != 2 {
 		t.Fatalf("user_text rows: got %d, want 2", got)
 	}

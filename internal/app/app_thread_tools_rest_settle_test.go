@@ -147,7 +147,7 @@ func TestAHeldSpawnsWorkerIsNotAtRestWhileATurnStarts(t *testing.T) {
 	f := newRequestFixture(t)
 	f.watchAgentRows()
 	f.holdCallerSession()
-	later := append(restShellDone("bg-6", "task-6"), mockClaudeInitLine,
+	later := append(restShellDone("bg-6", "task-6"), mockClaudeInitLine, testutil.MockReplayUserMessage(),
 		`{"type":"assistant","message":{"id":"msg-started","role":"assistant","content":[{"type":"text","text":"Answered."}]}}`,
 		mockClaudeResultLine)
 	installMockClaudeTurns(t, f.app, [][]string{
@@ -203,7 +203,7 @@ func TestAHeldSpawnsWorkerIsNotAtRestWhileATurnStarts(t *testing.T) {
 // exists, so the test can arm what the worker waits on mid-turn.
 func gatedTurn(gate, text string) []string {
 	return []string{
-		mockClaudeInitLine,
+		mockClaudeInitLine, testutil.MockReplayUserMessage(),
 		`{"type":"assistant","message":{"id":"msg-gated","role":"assistant","content":[{"type":"text","text":` + quoteJSON(text) + `}]}}`,
 		testutil.MockWaitForFile(gate),
 		mockClaudeResultLine,

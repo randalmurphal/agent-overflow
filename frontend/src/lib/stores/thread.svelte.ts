@@ -190,19 +190,24 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
   // clears the prompt during the dispatch window. Cleared on thread switch
   // in clear() so the pane doesn't carry sending state into the next thread.
   let sendInFlight: boolean = $state(false);
-  // The send this pane dispatched and holds no evidence for yet: no row,
-  // no queue entry and no reply. The Send button shows it as pending. The
-  // message is nowhere on screen until one of those arrives.
-  let awaitedSendId: string | null = $state(null);
+  // A write to the provider still awaits its echo. Only the submitting
+  // pane holds the submitted draft in place of the shared preview.
+  let awaitedSend = $state.raw<{id: string, accepted?: () => void} | null>(null);
+  function finishSend(accepted: boolean): void {
+    const send = awaitedSend;
+    awaitedSend = null;
+    if (accepted) send?.accepted?.();
+  }
   function confirmSend(threadId: string, sendId: string | undefined): void {
-    if (sendId && sendId === awaitedSendId && thread?.id === threadId) awaitedSendId = null;
+    if (!sendId || sendId !== awaitedSend?.id || thread?.id !== threadId) return;
+    if (!getFlushedForThread(threadId).some(item => item.sendId === sendId)) finishSend(true);
   }
   function isAwaitedSendRow(row: Item): boolean {
-    return awaitedSendId !== null && row.threadId === thread?.id && row.kind === 'user_text' &&
-      parseUserMessageMeta(row.meta).sendId === awaitedSendId;
+    return awaitedSend !== null && row.threadId === thread?.id && row.kind === 'user_text' &&
+      parseUserMessageMeta(row.meta).sendId === awaitedSend.id;
   }
   function confirmSendFromRows(rows: readonly Item[]): void {
-    if (untrack(() => awaitedSendId !== null && rows.some(isAwaitedSendRow))) awaitedSendId = null;
+    if (untrack(() => awaitedSend !== null && rows.some(isAwaitedSendRow))) untrack(() => finishSend(true));
   }
   /**
    * Generation counter for switchThread. Incremented on every switchThread
@@ -657,7 +662,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       showTerminal = value;
     },
     setEffectiveModel: updateEffectiveModel,
-    clearAwaitedSend: () => { awaitedSendId = null; },
+    clearAwaitedSend: () => { awaitedSend = null; },
     timelineWindow,
     rowUiState,
     activityRuns,
@@ -725,7 +730,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     paneErrors.clear();
     loading = false;
     sendInFlight = false;
-    awaitedSendId = null;
+    awaitedSend = null;
     showTerminal = false;
     // activeTurn lives in the global registry (threadStatuses) and is
     // cleared by projectTurnCompleted; clearing it from a pane.clear()
@@ -924,12 +929,12 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       return sendInFlight;
     },
     /**
-     * True from a direct send's dispatch until the backend's first
-     * evidence of it: its row, its queue entry, or the reply. The Send
-     * button shows it as pending.
+     * The submitting pane keeps the draft visible while its message
+     * awaits confirmation. Other panes show the shared preview.
      */
+    get composerSendId() { return awaitedSend?.id; },
     get sendAwaitingConfirmation() {
-      return awaitedSendId !== null;
+      return awaitedSend !== null;
     },
     get showTerminal() {
       return showTerminal;
@@ -1444,8 +1449,11 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     },
 
     /** Start waiting on the direct send the composer just dispatched. */
-    awaitSendConfirmation(sendId: string): void {
-      awaitedSendId = sendId;
+    awaitSendConfirmation(id: string, accepted?: () => void): void {
+      awaitedSend = { id, accepted };
+    },
+    cancelSendConfirmation(id: string): void {
+      if (awaitedSend?.id === id) finishSend(false);
     },
 
     confirmSend,

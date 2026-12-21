@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/agentmeta"
-	"agent-overflow/internal/itemmeta"
+
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
@@ -230,7 +230,7 @@ func TestPostsTurnPlacedWakeIsMarked(t *testing.T) {
 // A queued message the interrupt promoted in place is confirmed without a
 // placement (UpdateItemMetaAtBoundary). In a posts turn it takes the
 // turn's value there, as a placed one does.
-func TestPostsTurnPromotedMessageIsMarked(t *testing.T) {
+func TestPostsTurnQuietMessageIsMarked(t *testing.T) {
 	router, st, _ := newTestRouter(t)
 	createTestThread(t, st, "t1")
 	handlePostsEvent(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, TurnIndex: 0})
@@ -243,9 +243,6 @@ func TestPostsTurnPromotedMessageIsMarked(t *testing.T) {
 		t.Fatalf("quiet persist: %v", err)
 	}
 	router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:q1", row, 1, now, PendingSendExpectation{ProviderItemID: "uuid-1"})
-	if promoted := promoteQuietForTest(router, "t1"); len(promoted) != 1 || promoted[0].ID != row.ID {
-		t.Fatalf("promoted = %+v, want the queued row", promoted)
-	}
 	index := assertPosts(t, st, row.ID, store.PostsNone).ItemIndex
 	setPostsTurn(router, "t1", 0)
 	handlePostsEvent(t, router, provider.ProviderEvent{
@@ -254,12 +251,10 @@ func TestPostsTurnPromotedMessageIsMarked(t *testing.T) {
 
 	confirmed := assertPosts(t, st, row.ID, store.PostsTurn)
 	if confirmed.ItemIndex != index || usermessage.ReadProviderItemID(confirmed.Meta) != "uuid-1" {
-		t.Fatalf("the echo placed the promoted row (index %d, was %d) or did not confirm it: %s",
+		t.Fatalf("the echo placed the queued row (index %d, was %d) or did not confirm it: %s",
 			confirmed.ItemIndex, index, confirmed.Meta)
 	}
-	if state, err := itemmeta.DecodePromotionState(confirmed.Meta); err != nil || !state.Promoted {
-		t.Fatalf("the promoted row lost its promotion: %+v %v", state, err)
-	}
+
 }
 
 // A generated image takes its launch's posts value, so a failed import is

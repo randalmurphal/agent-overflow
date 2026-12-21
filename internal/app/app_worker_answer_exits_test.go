@@ -168,7 +168,7 @@ func TestAFailedResendReturnsASpawnerAnswer(t *testing.T) {
 	sendID := f.answered(t)
 	rows := durableQueueRows(t, f.app, f.worker.ID)
 	f.app.triageRouter().CleanupThread(f.worker.ID)
-	var persisted []triage.EagerPersistedFlush
+	var persisted []triage.InterruptedFlush
 	for _, row := range rows {
 		// The dispatch took it: the provider write keeps an answer's row
 		// until its echo.
@@ -179,11 +179,11 @@ func TestAFailedResendReturnsASpawnerAnswer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		persisted = append(persisted, triage.EagerPersistedFlush{
+		persisted = append(persisted, triage.InterruptedFlush{
 			UserItemID: "user:eager:" + row.ID, Content: row.Message, Meta: meta, QueueItemID: row.ID, EnqueuedAt: row.EnqueuedAt,
 		})
 	}
-	f.app.restoreEagerPersistedFlushesToDraft(f.worker.ID, persisted)
+	f.app.restoreInterruptedFlushesToDraft(f.worker.ID, persisted)
 	f.drain(t)
 	f.requireReturned(t, sendID)
 	f.requireRoutedAgain(t, sendID)

@@ -306,6 +306,7 @@ func TestComposer_SendMessageWithAttachmentPersistsOnItem(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, msg, SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: []string{record.ID}}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {

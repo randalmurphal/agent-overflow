@@ -28,6 +28,7 @@ import {
   startMock,
   textLines,
   waitForGate,
+  waitForMessageFlush,
 } from './agent-visibility-helpers.js';
 import {
   awaitToolAnswer,
@@ -250,10 +251,12 @@ test('a queued message the CLI cancels before running returns to the composer an
   await send(page, 'Update the tree.');
   await waitForGate(harness, 'hold');
   const input = page.getByLabel('Message Input');
-  const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
   await input.fill(queued);
   await input.press('Enter');
-  await flushed;
+  // Cancel only once the CLI holds this follow-up.
+  const held = await waitForMessageFlush(harness, threadId, queued);
+  await harness.waitForEvent('provider:command_lifecycle', (ev: any) =>
+    ev.threadId === threadId && ev.userItemId === held.userItemId && ev.state === 'queued');
   await expect(page.getByTestId('send-queue-preview-row').filter({ hasText: queued })).toBeVisible();
 
   const restored = harness.waitForEvent('provider:queue_restored', (ev: any) => ev.threadId === threadId);

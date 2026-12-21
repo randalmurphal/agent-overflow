@@ -36,6 +36,18 @@ function makeItem(overrides: Partial<QueueItem> & { message: string; threadId: s
 
 describe('sendQueue store', () => {
 
+  it('replaces separate steers with the single input sent after Stop', () => {
+    const one = { queueItemId: 'q1', userItemId: 'u1', message: 'one' };
+    const two = { queueItemId: 'q2', userItemId: 'u2', message: 'two' };
+    markItemsFlushed('t1', [one, two]);
+    const joined = [one, two].map(item => ({ ...item, userItemId: 'u1', message: 'one and two' }));
+    markItemsFlushed('t1', joined);
+    markItemsFlushed('t1', joined);
+    expect(personPendingMessages('t1')).toEqual(['one and two']);
+    confirmFlushedByUserItemId('t1', 'u1');
+    expect(personPendingMessages('t1')).toEqual([]);
+  });
+
   describe('Zone 1 (queued)', () => {
     it('replaceQueueForThread sets the snapshot', () => {
       const item = makeItem({ threadId: 't1', message: 'hi' });

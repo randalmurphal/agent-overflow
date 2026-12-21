@@ -72,7 +72,7 @@ type SendDelivery struct {
 // its row's turn as the floor. A message flushed into a running turn has no
 // floor: it can be drained into it.
 func deliveryFloor(send *pendingSend) int {
-	if send.DeferredItem != nil || send.WasDeferred || send.Shape != sendShapeFlush {
+	if send.DeferredItem != nil || send.Shape != sendShapeFlush {
 		return send.TurnIndex
 	}
 	return -1

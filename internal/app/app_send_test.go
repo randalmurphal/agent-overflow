@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/usermessage"
 
 	"github.com/google/uuid"
 )
@@ -93,7 +94,7 @@ func TestSendMessageLazyStartsSession(t *testing.T) {
 	}
 }
 
-func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
+func TestSendMessageWaitsForDeliveryBeforeShowingTheUserItem(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	thread := testThread("thread-send-visible-before-start")
@@ -154,8 +155,8 @@ func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
 
 	select {
 	case <-userItemUpserted:
+		t.Fatal("the provider is still starting")
 	default:
-		t.Fatal("user_text upsert should emit before lazy start completes")
 	}
 
 	releaseStart()
@@ -169,7 +170,7 @@ func TestSendMessagePersistsUserItemBeforeLazyStartCompletes(t *testing.T) {
 	}
 }
 
-func TestSendMessagePersistsUserItemAndErrorWhenLazyStartFails(t *testing.T) {
+func TestSendMessagePersistsOnlyTheErrorWhenLazyStartFails(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	thread := testThread("thread-send-start-fail")
@@ -199,8 +200,8 @@ func TestSendMessagePersistsUserItemAndErrorWhenLazyStartFails(t *testing.T) {
 			errorFound = true
 		}
 	}
-	if !userFound || !errorFound {
-		t.Fatalf("expected user_text + error after lazy-start failure, got %+v", items)
+	if userFound || !errorFound {
+		t.Fatalf("expected only an error after lazy-start failure, got %+v", items)
 	}
 }
 
@@ -258,13 +259,7 @@ func TestSendMessageWithOptionsAppliesRuntimeModeBeforeLazyStart(t *testing.T) {
 	}
 }
 
-// Pins the click-time mark contract: once SendMessageWithOptions
-// persists the user_text row, the plan is implemented even if the
-// downstream sendToProvider call fails. The mark is sticky on
-// failure — the user already committed to the implementation by
-// clicking, and the sibling failed-send error row makes the failure
-// visible for a retry. Also confirms the mode flip stays committed.
-func TestSendMessageWithOptionsImplementSendFailureKeepsPlanAccepted(t *testing.T) {
+func TestFailedImplementationPreservesPlanAndDraft(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	thread := testThread("thread-implement-mode-revert")
@@ -300,15 +295,15 @@ func TestSendMessageWithOptionsImplementSendFailureKeepsPlanAccepted(t *testing.
 	if _, err := app.store.EnsureProposedPlanState(thread.ID, "plan-item", now); err != nil {
 		t.Fatalf("ensure plan state: %v", err)
 	}
-	// Codex session with no provider: sendToProvider trips
-	// "session has no provider" so the helper-then-send order is
-	// observable — the plan-implemented mark from
-	// applyProposedPlanAcceptance must already be durable when the
-	// provider write fails.
+	if err := app.SaveDraft(context.Background(), thread.ID, "wip", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A generated prompt has no draft to restore if the provider refuses it.
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "no-provider"})
 
 	_, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", SendMessageOptions{
 		SendID:             "implement-plan",
+		ConsumeDraft:       &DraftSnapshot{},
 		SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 	})
 	if err == nil {
@@ -319,8 +314,11 @@ func TestSendMessageWithOptionsImplementSendFailureKeepsPlanAccepted(t *testing.
 	if err != nil {
 		t.Fatalf("GetThread: %v", err)
 	}
-	if stored.Mode != "chat" {
-		t.Errorf("stored mode = %q, want chat (mode flip stays committed once user message persists)", stored.Mode)
+	if stored.Mode != "plan" {
+		t.Errorf("stored mode = %q, want plan", stored.Mode)
+	}
+	if draft, err := app.GetDraft(thread.ID); err != nil || draft.Content != "wip" {
+		t.Errorf("draft = %+v, %v", draft, err)
 	}
 	state, found, err := app.store.GetProposedPlanState(thread.ID, "plan-item")
 	if err != nil {
@@ -329,15 +327,11 @@ func TestSendMessageWithOptionsImplementSendFailureKeepsPlanAccepted(t *testing.
 	if !found {
 		t.Fatal("plan state missing")
 	}
-	if state.ImplementedAt == 0 {
-		t.Error("ImplementedAt = 0, want > 0 (mark is sticky once SendMessageWithOptions persists the user_text — provider failure must not revert)")
+	if state.ImplementedAt != 0 {
+		t.Error("failed delivery marked the plan implemented")
 	}
-	row, found, err := app.store.FindUserTextItemBySendID(thread.ID, "implement-plan")
-	if err != nil || !found {
-		t.Fatalf("the implement send's row: found=%v err=%v", found, err)
-	}
-	if state.ImplementedByItemID != row.ID {
-		t.Errorf("ImplementedByItemID = %q, want %q (the persisted user_text row id)", state.ImplementedByItemID, row.ID)
+	if f, found, err := app.store.FindUserTextItemBySendID(thread.ID, "implement-plan"); err != nil || found {
+		t.Fatalf("unexpected row %v: %v", f, err)
 	}
 }
 
@@ -401,11 +395,16 @@ func TestSendMessageWithOptionsPersistsSourceProposedPlan(t *testing.T) {
 
 	updated, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", SendMessageOptions{
 		SendID:             "first-implementation",
+		ConsumeDraft:       &DraftSnapshot{},
 		SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 	})
 	if err != nil {
 		t.Fatalf("SendMessageWithOptions() error = %v", err)
 	}
+	if rows, err := app.store.ListFlushRecoveryItems(thread.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("generated prompt became a recoverable draft: %+v, %v", rows, err)
+	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	if updated.Mode != "chat" {
 		t.Errorf("returned thread mode = %q, want chat", updated.Mode)
 	}
@@ -467,13 +466,13 @@ func TestSendMessageWithOptionsPersistsSourceProposedPlan(t *testing.T) {
 	// The passthrough mock emits no echoes/results. Complete its first input
 	// so the second click exercises persisted plan attribution, not only
 	// queue admission while the first implementation is still pending.
-	acknowledgeMockClaudeSend(t, app, thread.ID)
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan again.", SendMessageOptions{
 		SendID:             "second-implementation",
 		SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 	}); err != nil {
 		t.Fatalf("second SendMessageWithOptions() error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	if _, found, err := app.store.FindUserTextItemBySendID(thread.ID, "second-implementation"); err != nil || !found {
 		t.Fatalf("second implementation did not persist: found=%v err=%v", found, err)
 	}
@@ -584,6 +583,7 @@ func TestSendMessageWithOptionsPersistsCrossThreadSourceProposedPlan(t *testing.
 	if err != nil {
 		t.Fatalf("SendMessageWithOptions() error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, targetThread.ID)
 
 	state, found, err := app.store.GetProposedPlanState(sourceThread.ID, "plan-item")
 	if err != nil {
@@ -649,6 +649,7 @@ func TestSendMessageIncrementsTurnIndex(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Next message", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage() error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {
@@ -676,7 +677,7 @@ func TestSendMessageIncrementsTurnIndex(t *testing.T) {
 func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	workspace := t.TempDir()
 	thread := testThread("thread-send-first-anchor")
@@ -711,6 +712,7 @@ func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "first turn", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage() error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {
@@ -751,10 +753,10 @@ func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 		t.Fatalf("anchor ProviderUserMessageID = %q, want %q (must mirror the pre-stamped row meta so an early rollback keys on the UUID-slice path)", anchor.ProviderUserMessageID, rowID)
 	}
 
-	acknowledgeMockClaudeSend(t, app, thread.ID)
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "second turn", pageSendOptions("second-turn")); err != nil {
 		t.Fatalf("SendMessage(second) error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	second, found, err := app.store.FindUserTextItemBySendID(thread.ID, "second-turn")
 	if err != nil || !found || second.TurnIndex != 1 {
 		t.Fatalf("second user row = %+v, found=%v err=%v, want turn 1", second, found, err)
@@ -764,48 +766,24 @@ func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 	}
 }
 
-// TestSendMessageDoesNotPreStampProviderItemIDForCodex pins the Claude
-// gate on the send-time-uuid mint. Codex assigns its own item ids and
-// ignores a supplied uuid; stamping a fabricated id on a Codex row would
-// mis-seed it and trip attachProviderItemIDToUserRow's drift log on every
-// echo. The no-provider Codex session makes sendToProvider fail AFTER the
-// user row is persisted, so the persisted row reflects the send-time state.
+// Internal direct sends still write a row before dispatch. Only an
+// actual Codex echo can give that row a provider item ID.
 func TestSendMessageDoesNotPreStampProviderItemIDForCodex(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	thread := testThread("thread-send-codex-no-prestamp")
+	thread := testThread("codex-direct")
 	thread.Provider = string(provider.Codex)
 	if err := app.store.CreateThread(thread); err != nil {
-		t.Fatalf("CreateThread: %v", err)
+		t.Fatal(err)
 	}
-	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "no-provider"})
-
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "hello codex", pageSendOptions(uuid.NewString())); err == nil {
-		t.Fatal("SendMessageWithOptions on no-provider Codex session returned nil, want failure")
+	app.sessionManager().put(thread.ID, session{Provider: thread.Provider, Token: "no-provider"})
+	opts := sendMessageOptions{SendID: uuid.NewString(), Admission: admitDirect}
+	if _, err := app.sendMessageWithOptions(context.Background(), thread.ID, "hello", opts); err == nil {
+		t.Fatal("expected the session without a provider to fail")
 	}
-
-	items, err := app.store.ListItems(thread.ID)
-	if err != nil {
-		t.Fatalf("ListItems: %v", err)
-	}
-	var userItem store.Item
-	for _, it := range items {
-		if it.Role == "user" {
-			userItem = it
-			break
-		}
-	}
-	if userItem.ID == "" {
-		t.Fatal("expected persisted user item even on send failure")
-	}
-	if userItem.Meta != "" {
-		var meta map[string]any
-		if err := json.Unmarshal([]byte(userItem.Meta), &meta); err != nil {
-			t.Fatalf("decode meta %q: %v", userItem.Meta, err)
-		}
-		if id, _ := meta["provider_item_id"].(string); id != "" {
-			t.Fatalf("Codex user row carries provider_item_id %q at send time — pre-stamp must be gated on Claude", id)
-		}
+	row, found, err := app.store.FindUserTextItemBySendID(thread.ID, opts.SendID)
+	if err != nil || !found || usermessage.ReadProviderItemID(row.Meta) != "" {
+		t.Fatalf("want a direct row without a provider ID, found=%v meta=%s err=%v", found, row.Meta, err)
 	}
 }
 
@@ -1596,6 +1574,8 @@ func TestSendMessageParallelDifferentThreads(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), threadB.ID, "b", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("send B: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, threadA.ID)
+	acknowledgeMockClaudeSend(t, app, threadB.ID)
 
 	itemsA, _ := app.store.ListItems(threadA.ID)
 	itemsB, _ := app.store.ListItems(threadB.ID)
@@ -1604,7 +1584,7 @@ func TestSendMessageParallelDifferentThreads(t *testing.T) {
 	}
 }
 
-// TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails exercises the
+// TestSendMessagePersistsOnlyTheErrorWhenProviderSendFails exercises the
 // optimistic-send contract on a failed provider send: the user_text lands
 // first so the turn is visible immediately, and a follow-up error row records
 // the failure. Both flow through triage.Router.PersistItem (the single
@@ -1614,7 +1594,7 @@ func TestSendMessageParallelDifferentThreads(t *testing.T) {
 // marker via ClearPendingSendForFailure; a leaked marker would let a later
 // wire init for a different (or orphaned) send mis-route through the
 // handleTurnStart path on stale state.
-func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) {
+func TestSendMessagePersistsOnlyTheErrorWhenProviderSendFails(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	thread := testThread("thread-send-fail")
@@ -1673,18 +1653,18 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 		t.Fatalf("ListItems: %v", err)
 	}
 	var userFound, errorFound bool
-	var userID string
+
 	for _, item := range items {
 		if item.Role == "user" && item.Kind == "user_text" {
 			userFound = true
-			userID = item.ID
+
 		}
 		if item.Kind == "error" {
 			errorFound = true
 		}
 	}
-	if !userFound || !errorFound {
-		t.Fatalf("expected user_text + error after provider send failure, got %+v", items)
+	if userFound || !errorFound {
+		t.Fatalf("expected only an error after provider send failure, got %+v", items)
 	}
 
 	// The send-failure error id uses the router's sequence counter: first
@@ -1694,15 +1674,15 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 	mu.Unlock()
 	sawUser, sendFailureID := false, ""
 	for _, id := range ids {
-		if id == userID {
+		if strings.HasPrefix(id, "user:") {
 			sawUser = true
 		}
 		if sendFailureID == "" && strings.HasPrefix(id, "error:") {
 			sendFailureID = id
 		}
 	}
-	if !sawUser {
-		t.Errorf("router did not emit user item upsert (ids=%v)", ids)
+	if sawUser {
+		t.Errorf("router emitted an undelivered user item (ids=%v)", ids)
 	}
 	if sendFailureID != "error:0:0" {
 		t.Errorf("first send-failure error upsert = %q, want error:0:0 (ids=%v)", sendFailureID, ids)
@@ -1769,6 +1749,17 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "hello world", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
+	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
+		t.Fatal("no pending send before the echo")
+	}
+	mu.Lock()
+	for _, name := range emissions {
+		if name == "provider:turn_started" {
+			t.Error("turn started before the wire event")
+		}
+	}
+	mu.Unlock()
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {
@@ -1785,16 +1776,6 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 	}
 	if userItem.Summary != "hello world" {
 		t.Fatalf("summary = %q, want hello world", userItem.Summary)
-	}
-	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
-		t.Fatalf("RegisterPendingSend was not called by the send path — the wire-driven turn-start can't run without the marker")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, name := range emissions {
-		if name == "provider:turn_started" {
-			t.Fatalf("provider:turn_started emitted on bare send — turn-start must wait for wire system/init (emissions=%v)", emissions)
-		}
 	}
 }
 
@@ -1814,7 +1795,7 @@ func TestSendMessageBroadcastsListedRowOnFirstItem(t *testing.T) {
 
 	var mu sync.Mutex
 	var listed []store.Thread
-	app.emitEventFn = func(name string, data any) {
+	app.setTestEmitHook(func(name string, data any) {
 		if name != "thread:updated" {
 			return
 		}
@@ -1828,7 +1809,7 @@ func TestSendMessageBroadcastsListedRowOnFirstItem(t *testing.T) {
 		mu.Lock()
 		listed = append(listed, *evt.Thread)
 		mu.Unlock()
-	}
+	})
 
 	sess, err := claude.NewSession(
 		context.Background(),
@@ -1855,6 +1836,7 @@ func TestSendMessageBroadcastsListedRowOnFirstItem(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "first", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage() error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	mu.Lock()
 	got := append([]store.Thread(nil), listed...)
 	mu.Unlock()

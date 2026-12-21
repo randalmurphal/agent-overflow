@@ -41,6 +41,9 @@ import (
 // person's by its attribution: it is dropped, as the Stop's drop of the
 // whole queue dropped it, and nothing is told it was delivered.
 func (a *App) agentPartsNotTakenIn(threadID string, item triage.UnconfirmedFlushItem, part composerdraft.Part, reason string) (composerdraft.Part, bool, notTakenIn) {
+	if len(item.QueueMembers) == 1 && item.QueueMembers[0].GeneratedPlan {
+		return composerdraft.Part{}, false, notTakenIn{}
+	}
 	stopped := reason == queueRestoredReasonStopped
 	wakeOutcome, sendWhy := agentWakeOutcomeSessionEnded, "the session ended before the agent took it in"
 	if reason != queueRestoredReasonSessionDied && reason != queueRestoredReasonNotDelivered && !stopped {
@@ -376,7 +379,11 @@ func (a *App) settleNotTakenInWithLock(threadID string, owed []notTakenIn, mutat
 				}
 			default:
 				if wakeID, _, ok := agentWakeFromSendID(m.sendID); ok {
-					a.noteAgentWakeUndelivered(threadID, wakeID, m.wakeOutcome, m.message.Text())
+					if _, moved := a.assistantCurrentThread(threadID); moved && m.message.Text() != "" {
+						a.redeliverMovedAgentWake(threadID, returnedWake{sendID: m.sendID, message: m.message})
+					} else {
+						a.noteAgentWakeUndelivered(threadID, wakeID, m.wakeOutcome, m.message.Text())
+					}
 				}
 			}
 		}

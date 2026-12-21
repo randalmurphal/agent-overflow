@@ -97,16 +97,21 @@ func TestTheBlockRidesUntilItsProviderAcceptsIt(t *testing.T) {
 	f := newSwitchFixture(t)
 	f.send(t, "first")
 	failed := `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["the build broke"]}`
-	f.claudeScript(t,
-		[]string{mockClaudeInitLine, failed},
-		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), failed},
-		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), mockClaudeResultLine},
-	)
+	f.claudeScript(t, []string{failed})
 	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
-	f.send(t, "fails")
+	f.sendNoWait(t, "fails")
+	waitfor.Until(t, "the provider to release its unconfirmed input", func() bool {
+		draft, err := f.app.GetDraft(f.caller.ID)
+		_, live := f.app.sessionManager().get(f.caller.ID)
+		return !live && err == nil && draft.Content == "fails"
+	})
 	if openingTaken(t, f.app, f.caller.ID) {
 		t.Fatal("a message whose turn ended with no echo took the opening")
 	}
+	f.claudeScript(t,
+		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), failed},
+		[]string{mockClaudeInitLine, testutil.MockReplayUserMessage(), mockClaudeResultLine},
+	)
 	f.send(t, "retries")
 	if !openingTaken(t, f.app, f.caller.ID) {
 		t.Fatal("an echoed message whose turn failed did not take the opening")
@@ -130,7 +135,7 @@ func TestTheBlockRidesUntilItsProviderAcceptsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := f.caller.ID + "-session-1\n"; string(tasks) != want {
+	if want := strings.Repeat(f.caller.ID+"-session-1\n", 2); string(tasks) != want {
 		t.Fatalf("the next session's Claude task lists %q; want %q", tasks, want)
 	}
 }
@@ -138,7 +143,7 @@ func TestTheBlockRidesUntilItsProviderAcceptsIt(t *testing.T) {
 // A crash ends a message that carried the opening wherever it was. After
 // the restart, and boot recovery of the turn the crash left open, the next
 // message carries the opening unless the provider had accepted the message
-// before the crash: a row with no turn, and a turn its provider opened
+// before the crash: a write with no turn, and a turn its provider opened
 // without echoing the message, took nothing.
 func TestACrashLeavesTheOpeningToWhatTheProviderAccepted(t *testing.T) {
 	t.Parallel()
@@ -147,7 +152,7 @@ func TestACrashLeavesTheOpeningToWhatTheProviderAccepted(t *testing.T) {
 		batch    []string
 		accepted bool
 	}{
-		{"a row and no turn", nil, false},
+		{"a write and no turn", nil, false},
 		{"a turn that did not echo the message", []string{mockClaudeInitLine}, false},
 		{"a turn that echoed the message", []string{mockClaudeInitLine, testutil.MockReplayUserMessage()}, true},
 	} {
@@ -158,7 +163,19 @@ func TestACrashLeavesTheOpeningToWhatTheProviderAccepted(t *testing.T) {
 			f.claudeScript(t, tc.batch)
 			f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
 			liveFirst := mustLiveSession(t, f.app.store, f.caller.ID).FirstTurn()
-			f.sendNoWait(t, "before the crash")
+			const text = "before the crash"
+			id := f.caller.ID
+			if err := f.app.SaveDraft(context.Background(), id, text, nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			opts := pageSendOptions(uuid.NewString())
+			opts.ConsumeDraft.Content = text
+			// A retried RPC must find the accepted send even before the echo.
+			for range 2 {
+				if _, err := f.app.SendMessageWithOptions(context.Background(), id, text, opts); err != nil {
+					t.Fatal(err)
+				}
+			}
 			waitfor.Until(t, "claude to be written the message", func() bool {
 				sent := f.claudeSent(t)
 				return len(sent) == 2 && opens(sent[1])
@@ -184,19 +201,32 @@ func TestACrashLeavesTheOpeningToWhatTheProviderAccepted(t *testing.T) {
 			if want := len(tc.batch) > 0; (settled > 0) != want {
 				t.Fatalf("boot recovery settled %d turns; want a turn settled = %v", settled, want)
 			}
+			after.app.restoreDurableFlushQueueAtBoot()
+			after.app.restoreDurableFlushQueueAtBoot()
+			draft, err := after.app.GetDraft(id)
+			wantDraft := text
+			if tc.accepted {
+				wantDraft = ""
+			}
+			if err != nil || draft.UnconfirmedSend != !tc.accepted || draft.Content != wantDraft {
+				t.Fatalf("accepted=%v, recovered draft=%+v, err=%v", tc.accepted, draft, err)
+			}
+			if f.hasUserRow(t, text) != tc.accepted {
+				t.Fatalf("history disagrees with confirmation, accepted=%v", tc.accepted)
+			}
 			log := f.mockClaudeRecordingEchoes(t, "done")
 			if _, err := after.app.SendMessageWithOptions(context.Background(), f.caller.ID, "after the restart", pageSendOptions(uuid.NewString())); err != nil {
 				t.Fatal(err)
 			}
-			text := awaitSent(t, log, func(text string) bool { return strings.HasSuffix(text, "after the restart") })
-			if opens(text) == tc.accepted {
-				t.Fatalf("the message after the restart %q; want it to carry the opening = %v", text, !tc.accepted)
+			retry := awaitSent(t, log, func(text string) bool { return strings.HasSuffix(text, "after the restart") })
+			if opens(retry) == tc.accepted {
+				t.Fatalf("the message after the restart %q; want it to carry the opening = %v", retry, !tc.accepted)
 			}
 		})
 	}
 }
 
-// A send whose session does not start writes its row and a failed turn,
+// A send whose session does not start records the failure,
 // and no provider had it: the retry carries the opening.
 func TestAFailedStartLeavesTheOpeningToTheRetry(t *testing.T) {
 	t.Parallel()
@@ -208,8 +238,8 @@ func TestAFailedStartLeavesTheOpeningToTheRetry(t *testing.T) {
 		t.Fatal("the send whose start failed was accepted")
 	}
 	f.app.setStartSessionFn(nil)
-	if !f.hasUserRow(t, "on sonnet") {
-		t.Fatal("the failed send left no row")
+	if f.hasUserRow(t, "on sonnet") {
+		t.Fatal("the failed send reached history")
 	}
 	f.send(t, "the retry")
 	sent := f.claudeSent(t)

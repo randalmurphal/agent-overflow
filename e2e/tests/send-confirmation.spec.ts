@@ -1,5 +1,5 @@
 // A sent message is drawn only from the backend's own evidence of it. This
-// holds the send RPC before it reaches the host: the composer is empty, the
+// holds the send RPC before it reaches the host: the composer holds the read-only message, the
 // Send button reads as pending, and the timeline has no row for the message.
 // Once the host has the send, its row arrives and the button leaves pending.
 //
@@ -83,8 +83,9 @@ for (const { reducedMotion, length } of [
     await expect(button).toHaveAccessibleName('Sending message');
     await expect(button).toBeDisabled();
     await expect(page.getByTestId('composer-interrupt')).toHaveCount(0);
-    await expect(input).toHaveValue('');
-    // The emptied composer must not pull the old conversation down just
+    await expect(input).toHaveValue(message);
+    await expect(input).not.toBeEditable();
+    // A pending composer must not pull the old conversation down just
     // before the incoming message starts moving it in the other direction.
     await waitForScrollSettle(timeline);
     expect(await timeline.evaluate(el => el.scrollTop)).toBeCloseTo(before, 0);
@@ -112,6 +113,8 @@ for (const { reducedMotion, length } of [
     });
     send.release();
     await expect(bubble).toHaveCount(1);
+    await expect(input).toHaveValue('');
+    await expect(input).toBeEditable();
     await expect(page.locator('[data-testid="composer-send"][data-pending]')).toHaveCount(0);
     await waitForGate(harness, 'finish');
     await expect(page.getByRole('button', { name: 'Interrupt current turn', exact: true })).toBeVisible();
@@ -148,6 +151,8 @@ for (const { reducedMotion, length } of [
     expect(backwards).toBeLessThanOrEqual(reclaim + 1);
     expect(backwards - terminalDrop).toBeLessThanOrEqual(1);
     await expect(bubble).toHaveCount(1);
+    await expect(input).toHaveValue('');
+    await expect(input).toBeEditable();
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
   });
 }

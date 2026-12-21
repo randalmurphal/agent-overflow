@@ -205,6 +205,8 @@ export function createAgentScopeView(
     get generalErrorKind() { return sourcePane.generalErrorKind; },
     get paneErrorList() { return sourcePane.paneErrorList; },
     get sendInFlight() { return sourcePane.sendInFlight; },
+    get composerSendId() { return sourcePane.composerSendId; },
+    get cancelSendConfirmation() { return sourcePane.cancelSendConfirmation; },
     get sendAwaitingConfirmation() { return sourcePane.sendAwaitingConfirmation; },
     get showTerminal() { return sourcePane.showTerminal; },
     get gitStatus() { return sourcePane.gitStatus; },

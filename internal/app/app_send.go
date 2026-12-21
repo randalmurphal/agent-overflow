@@ -836,10 +836,22 @@ func (a *App) sendMessageLocked(
 	// A message that goes ahead of the queue starts its session before its
 	// row lands: a start that fails leaves no turn whose end would hand
 	// the queue to a start of its own, so the queue waits for the retry.
-	if opts.onUserMessageReady != nil || placement.aheadOfQueue {
+	composerTurn := intent == messagePerson && !isCodexReview && opts.onUserMessageReady == nil
+	if composerTurn || opts.onUserMessageReady != nil || placement.aheadOfQueue {
 		if _, live := a.sessionManager().get(threadID); !live {
 			if startErr := a.startSession(ctx, threadID); startErr != nil {
+				if composerTurn && !placement.aheadOfQueue {
+					a.recordSendFailureAndCompleteTurn(threadID, placement.displayTurn, fmt.Errorf("start session: %w", startErr))
+				}
 				message := store.Item{ThreadID: threadID, Kind: "user_text", Role: "user", Status: "completed", Summary: content, Meta: userMeta}
+				if composerTurn && !placement.aheadOfQueue && errors.Is(startErr, errAssistantSessionGone) && a.assistantHandOffs.add(threadID, message) {
+					if opts.ConsumeDraft != nil {
+						if e := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); e != nil {
+							return store.Item{}, e
+						}
+					}
+					return store.Item{}, errorsx.Public(transport.ErrCodeAssistantSessionGone, assistantSessionGoneMessage, startErr)
+				}
 				err = a.sendStartFailed(ctx, threadID, opts, message, false, startErr)
 				return store.Item{}, err
 			}
@@ -857,6 +869,18 @@ func (a *App) sendMessageLocked(
 	// names the branch.
 	if !isCodexReview && !resolved.shellCommand {
 		a.maybeRenameTemporaryWorktreeBranch(threadID, namingText)
+	}
+
+	// Account reconciliation can replace a live provider. Finish it before
+	// binding a composer send, or teardown would recover an unwritten input.
+	var sess session
+	var unlockAccount func()
+	if composerTurn {
+		sess, unlockAccount, err = a.lockProviderAccountForSendLocked(thread)
+		if err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
+		defer unlockAccount()
 	}
 
 	// The index is final once the row lands. Until then a turn the
@@ -879,6 +903,9 @@ func (a *App) sendMessageLocked(
 		return store.Item{}, fmt.Errorf("send message: resolve turn index: %w", err)
 	} else if next > turnIndex {
 		turnIndex = next
+	}
+	if composerTurn {
+		intent = messageFlushFallback
 	}
 	userItemID, err := a.userMessageItemID(threadID, opts.SendID, turnIndex, intent)
 	if err != nil {
@@ -915,7 +942,7 @@ func (a *App) sendMessageLocked(
 	// fails the send here, before anything is delivered. A failure before
 	// the row lands hands them back; the row's insert settles the claim.
 	var claim diffReviewClaims
-	if claim, err = a.claimDiffReviewDelivery(threadID, turnIndex, userItemID, resolved, false); err != nil {
+	if claim, err = a.claimDiffReviewDelivery(threadID, turnIndex, userItemID, resolved, composerTurn); err != nil {
 		return store.Item{}, fmt.Errorf("send message: %w", err)
 	}
 	defer func() {
@@ -937,96 +964,117 @@ func (a *App) sendMessageLocked(
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	// Route through the triage chokepoint so parent_id validation,
-	// emit order, and ItemsPersisted metric stay consistent with
-	// provider-sourced items.
-	if opts.onUserMessageReady != nil {
-		userItem, err = a.triageRouter().PersistItemForPublication(userItem, nil)
-	} else {
-		err = a.triageRouter().PersistItem(userItem, nil)
-	}
-	if err != nil {
-		return store.Item{}, fmt.Errorf("send message: persist user message: %w", err)
-	}
-	// A live session can start a turn of its own before this send reaches
-	// its provider write. Registering the pending send with the row, under
-	// the same lock, makes that turn find the message and take its turn
-	// rather than open one past it. A cold session registers below, after
-	// it starts: no turn of its own can come first.
-	if !isCodexReview {
-		if live, ok := a.sessionManager().get(threadID); ok {
-			_, earlyExpect := providerSendIdentity(live, userItem.ID, userItem.Meta, sendUUID)
-			a.triageRouter().RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, earlyExpect)
+	var recovery triage.FlushQueueMember
+	if composerTurn {
+		recovery, err = a.beginComposerSend(ctx, userItem, opts)
+		if err != nil {
+			return store.Item{}, err
 		}
+		_, expect := providerSendIdentity(sess, userItem.ID, userItem.Meta, sendUUID)
+		expect.FirstMessage = !hasPriorItems
+		expect.QueueMembers = []triage.FlushQueueMember{recovery}
+		a.triageRouter().RegisterPendingFlushTurnStartWithExpectation(threadID, recovery.QueueItemID, userItem, now, expect)
+		a.emit(providerQueueFlushedChannel.With(QueueFlushedEvent{ThreadID: threadID, Items: []QueueFlushedItem{{
+			QueueItemID: recovery.QueueItemID, UserItemID: userItem.ID, SendID: opts.SendID, Message: content,
+		}}}))
+	} else {
+		// Route through the triage chokepoint so parent_id validation,
+		// emit order, and ItemsPersisted metric stay consistent with
+		// provider-sourced items.
+		if opts.onUserMessageReady != nil {
+			userItem, err = a.triageRouter().PersistItemForPublication(userItem, nil)
+		} else {
+			err = a.triageRouter().PersistItem(userItem, nil)
+		}
+		if err != nil {
+			return store.Item{}, fmt.Errorf("send message: persist user message: %w", err)
+		}
+		// A live session can start a turn of its own before this send reaches
+		// its provider write. Registering the pending send with the row, under
+		// the same lock, makes that turn find the message and take its turn
+		// rather than open one past it. A cold session registers below, after
+		// it starts: no turn of its own can come first.
+		if !isCodexReview {
+			if live, ok := a.sessionManager().get(threadID); ok {
+				_, earlyExpect := providerSendIdentity(live, userItem.ID, userItem.Meta, sendUUID)
+				a.triageRouter().RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, earlyExpect)
+			}
+		}
+
 	}
+	userMsgKept = !composerTurn
 	releaseAllocation()
 	if a.sendStageFn != nil {
 		a.sendStageFn(threadID, "persisted")
 	}
-	userMsgKept = true
-	if opts.onUserMessageReady != nil {
-		opts.onUserMessageReady(userItem)
-		a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(userItem)))
-	}
-	if !hasPriorItems {
-		// The first item admits the row to the sidebar list and flips its
-		// derived isDraft, and nothing else on this path re-sends the row: a
-		// send the user did not make from this screen (an agent's spawn, a
-		// queued dispatch, a workflow) would otherwise keep the draft icon in
-		// every sidebar, or never reach one that had not listed the draft.
-		// An owned worker's row goes out `full`: it has no sidebar row.
-		a.announcePlaced(threadID)
-	}
-	if !opts.PreserveDraft {
-		// Attributed to the screen that sent: it has already cleared its
-		// composer, and an anonymous frame would make it re-read the row it
-		// just consumed. A saga or queue dispatch reaching here carries no
-		// identity, and every screen re-reads, as before.
-		if draftErr := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); draftErr != nil {
-			log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
+	if !composerTurn {
+		if opts.onUserMessageReady != nil {
+			opts.onUserMessageReady(userItem)
+			a.emit(triage.ItemStreamChannel.With(triage.NewItemStreamUpsert(userItem)))
 		}
-	}
-	a.recordMessageAnchor(userItem)
-	// Click-time plan/diff-review acceptance. Sticky: a subsequent
-	// sendToProvider failure does NOT revert the marks — the user
-	// committed to send and the on-screen badge reflects that, while
-	// the failed-send sibling error stays available for retry. See
-	// applyProposedPlanAcceptance.
-	a.applyProposedPlanAcceptance(threadID, userItem, resolved)
-	claim.announce(a)
-
-	// A thread is session-less until the first message is sent — we don't
-	// spawn the provider subprocess at thread creation. Lazy-start only
-	// after the user row has landed so a cold provider startup cannot leave
-	// the visible transcript looking idle while the app is already trying to
-	// send. runSessionStart dedupes with any in-flight start kicked off by
-	// SwitchThread auto-resume.
-	sess, ok := a.sessionManager().get(threadID)
-	if !ok {
-		if startErr := a.startSession(ctx, threadID); startErr != nil {
-			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, fmt.Errorf("start session: %w", startErr))
-			err = a.sendStartFailed(ctx, threadID, opts, userItem, true, startErr)
-			return store.Item{}, err
+		if !hasPriorItems {
+			// The first item admits the row to the sidebar list and flips its
+			// derived isDraft, and nothing else on this path re-sends the row: a
+			// send the user did not make from this screen (an agent's spawn, a
+			// queued dispatch, a workflow) would otherwise keep the draft icon in
+			// every sidebar, or never reach one that had not listed the draft.
+			// An owned worker's row goes out `full`: it has no sidebar row.
+			a.announcePlaced(threadID)
 		}
-		sess, ok = a.sessionManager().get(threadID)
-		if !ok {
-			err = fmt.Errorf("session unavailable after start for thread %s", threadID)
+		if !opts.PreserveDraft {
+			// Attributed to the screen that sent: it has already cleared its
+			// composer, and an anonymous frame would make it re-read the row it
+			// just consumed. A saga or queue dispatch reaching here carries no
+			// identity, and every screen re-reads, as before.
+			if draftErr := a.removeThreadDraft(clientOf(ctx), threadID, opts.ConsumeDraft); draftErr != nil {
+				log.Printf("send message: delete draft for thread %s: %v", threadID, draftErr)
+			}
+		}
+		a.recordMessageAnchor(userItem)
+		// Click-time plan/diff-review acceptance. Sticky: a subsequent
+		// sendToProvider failure does NOT revert the marks — the user
+		// committed to send and the on-screen badge reflects that, while
+		// the failed-send sibling error stays available for retry. See
+		// applyProposedPlanAcceptance.
+		a.applyProposedPlanAcceptance(threadID, userItem, resolved)
+		claim.announce(a)
+	}
+	defer func() {
+		if composerTurn && err != nil && !codex.IsAmbiguousTurnStartTimeout(err) {
+			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
+			failed := triage.InterruptedFlush{
+				UserItemID: userItem.ID, Content: userItem.Summary, Meta: userItem.Meta, EnqueuedAt: now,
+				QueueItemID: recovery.QueueItemID, QueueMembers: []triage.FlushQueueMember{recovery},
+			}
+			a.restoreInterruptedFlushesForReason(threadID, []triage.InterruptedFlush{failed}, composerRestoreReason(err))
+		}
+	}()
+	if !composerTurn {
+		if _, ok := a.sessionManager().get(threadID); !ok {
+			if startErr := a.startSession(ctx, threadID); startErr != nil {
+				a.recordSendFailureAndCompleteTurn(threadID, turnIndex, fmt.Errorf("start session: %w", startErr))
+				err = a.sendStartFailed(ctx, threadID, opts, userItem, true, startErr)
+				return store.Item{}, err
+			}
+			if _, ok := a.sessionManager().get(threadID); !ok {
+				err = fmt.Errorf("session unavailable after start for thread %s", threadID)
+				a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
+				return store.Item{}, fmt.Errorf("send message: %w", err)
+			}
+		}
+		// A cold session can finish starting while the user switches accounts in
+		// Settings. Its immutable credential snapshot is intentionally allowed to
+		// finish, but it must be rechecked before this first turn is dispatched.
+		var accountErr error
+		sess, unlockAccount, accountErr = a.lockProviderAccountForSendLocked(thread)
+		if accountErr != nil {
+			err = accountErr
+			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
 			a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
 			return store.Item{}, fmt.Errorf("send message: %w", err)
 		}
+		defer unlockAccount()
 	}
-	// A cold session can finish starting while the user switches accounts in
-	// Settings. Its immutable credential snapshot is intentionally allowed to
-	// finish, but it must be rechecked before this first turn is dispatched.
-	sess, unlockAccount, accountErr := a.lockProviderAccountForSendLocked(thread)
-	if accountErr != nil {
-		err = accountErr
-		a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
-		a.recordSendFailureAndCompleteTurn(threadID, turnIndex, err)
-		return store.Item{}, fmt.Errorf("send message: %w", err)
-	}
-	defer unlockAccount()
-
 	if opts.onProviderDispatch != nil {
 		opts.onProviderDispatch(workflowhost.DispatchIdentity{
 			Provider: sess.Provider, AccountID: sess.CredentialAccountID,
@@ -1072,7 +1120,7 @@ func (a *App) sendMessageLocked(
 	// it was registered against was torn down since (an account switch
 	// reconnects Codex here), since teardown clears the registry.
 	clientUserMessageID, sendExpect := providerSendIdentity(sess, userItem.ID, userItem.Meta, sendUUID)
-	if !a.triageRouter().HasPendingSend(threadID, userItem.ID) {
+	if !composerTurn && !a.triageRouter().HasPendingSend(threadID, userItem.ID) {
 		a.triageRouter().RegisterPendingSendWithExpectation(threadID, userItem.ID, turnIndex, sendExpect)
 	}
 
@@ -1093,6 +1141,11 @@ func (a *App) sendMessageLocked(
 			return store.Item{}, sendErr
 		}
 	}
+	if composerTurn {
+		userMsgKept = true
+		a.applyProposedPlanAcceptance(threadID, userItem, resolved)
+		claim.announce(a)
+	}
 	if sess.ACP != nil {
 		a.syncSessionLaunchInteractionMode(threadID, sess.Token, sendInteractionMode)
 	}
@@ -1107,6 +1160,48 @@ func (a *App) sendMessageLocked(
 		a.maybeGenerateThreadTitleWithAttachments(thread, namingText, persistedAttachments, hasPriorItems)
 	}
 	return userItem, nil
+}
+
+func composerRestoreReason(err error) string {
+	if startWriteUnconfirmed(err) {
+		return queueRestoredReasonSessionDied
+	}
+	return queueRestoredReasonNotDelivered
+}
+
+func (a *App) beginComposerSend(ctx context.Context, item store.Item, opts sendMessageOptions) (triage.FlushQueueMember, error) {
+	member := triage.FlushQueueMember{QueueItemID: "queue:" + uuid.NewString(), SendID: opts.SendID}
+	if d := opts.ConsumeDraft; opts.SourceProposedPlan != nil && d != nil && d.Content == "" &&
+		len(d.AttachmentIDs) == 0 && len(d.TerminalChips) == 0 && d.SourceProposedPlan == nil {
+		member.GeneratedPlan = true
+		return member, nil
+	}
+	meta, err := usermessage.FromItem(item)
+	if err != nil {
+		return member, err
+	}
+	payload, err := json.Marshal(requeuePayloadFromMeta(meta))
+	if err != nil {
+		return member, err
+	}
+	row := store.FlushQueueItem{
+		ID: member.QueueItemID, ThreadID: item.ThreadID, SendID: opts.SendID, Message: item.Summary,
+		Payload: payload, EnqueuedAt: item.CreatedAt, DispatchItemID: item.ID,
+	}
+	var expected *store.ThreadDraft
+	if opts.ConsumeDraft != nil {
+		draft, e := encodeThreadDraft(item.ThreadID, *opts.ConsumeDraft)
+		if e != nil {
+			return member, e
+		}
+		expected = &draft
+	}
+	write, err := a.store.BeginComposerSend(row, expected)
+	if err != nil {
+		return member, err
+	}
+	a.announceDraftWrite(clientOf(ctx), item.ThreadID, item.CreatedAt, write)
+	return member, nil
 }
 
 // errWorkflowRunning refuses a send admitted only at rest to the thread of a
@@ -1889,14 +1984,6 @@ func providerSendIdentity(sess session, rowID, rowMeta, sendUUID string) (client
 	return "", triage.PendingSendExpectation{ProviderItemID: sendUUID, Members: members, OpensSession: opens}
 }
 
-// sendToProvider forwards the user content to the active provider
-// session. Extracted so sendMessage keeps the provider routing and
-// logging in one place after persisting the optimistic user item.
-//
-// Takes the assembled provider.SendOptions rather than its fields so a new
-// per-turn option cannot reach one send entry point and miss another — the
-// flush dispatcher's dispatchFlushToProvider has the same shape for the same
-// reason.
 func (a *App) sendToProvider(sess session, threadID string, content string, opts provider.SendOptions) error {
 	providerSess := sess.ProviderSession()
 	if providerSess == nil {

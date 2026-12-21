@@ -207,11 +207,11 @@ func TestDirectStartMissingReply(t *testing.T) {
 				t.Errorf("pending = %t after %s", got, outcome)
 			}
 			if timeout {
-				item, found, err := app.store.FindUserTextItemBySendID(thread.ID, sendID)
-				if err != nil || !found {
-					t.Fatalf("missing user row: %v", err)
+				_, found, err := app.store.FindUserTextItemBySendID(thread.ID, sendID)
+				if err != nil || found != echoed {
+					t.Fatalf("user row present = %t, echoed = %t: %v", found, echoed, err)
 				}
-				turn, found, err := app.store.GetTurnByThreadIndex(thread.ID, item.TurnIndex)
+				turn, found, err := app.store.GetTurnByThreadIndex(thread.ID, 0)
 				if err != nil || found != (outcome != "start-timeout") || turn.CompletedAt != nil {
 					t.Errorf("provider turn changed: %+v found=%t err=%v", turn, found, err)
 				}

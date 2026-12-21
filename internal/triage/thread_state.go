@@ -401,16 +401,9 @@ type threadIdentity struct {
 	// Pending echoes survive cleanup until their handler finishes (under r.mu).
 	pendingEchoes int
 
-	// anchorLock serializes, per thread, every pending-send mutation paired
-	// with a store write: echo-time pop and attach/deferred-persist
-	// (handleUserText), interrupt-time bump-and-mark or transition-and-persist
-	// (PromoteQuietFlushSends, EagerPersistDeferredFlushSends), session-death
-	// drain (DrainUnconfirmedFlushItems), and pending-send sweeps
-	// (cleanupThread, ClearPendingSendsByItemIDs, ClearPendingSendForFailure).
-	// r.mu alone is insufficient because interrupt paths release it before
-	// store writes; without anchorLock, a concurrent echo can read an
-	// unpersisted AnchoredAtInterrupt claim, and a sweep can race an
-	// echo-failure reinsert.
+	// anchorLock serializes confirmation, interrupt claims and teardown.
+	// The lock spans store writes so a sweep cannot miss an entry that
+	// confirmation must put back after a failed write.
 	//
 	// Kept per thread rather than router-wide because the confirmed hook
 	// records message anchors inside the lock and one slow thread must not

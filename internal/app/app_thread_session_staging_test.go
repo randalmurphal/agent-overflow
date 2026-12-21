@@ -53,17 +53,29 @@ func (f *switchFixture) stageDraft(t *testing.T, text string, choice sessionswit
 	return DraftSnapshot{Content: draft.Content, AttachmentIDs: draft.AttachmentIDs, TerminalChips: draft.TerminalChips, NextSession: draft.NextSession}
 }
 
-// sendDraft sends the draft as the composer does, consuming snapshot, and
-// returns the turn its message opened.
-func (f *switchFixture) sendDraft(snapshot DraftSnapshot, kill bool) (int, error) {
+// sendDraft sends the draft as the composer does, consuming snapshot.
+func (f *switchFixture) sendDraft(snapshot DraftSnapshot, kill bool) (string, error) {
 	opts := pageSendOptions(uuid.NewString())
 	opts.ConsumeDraft = &snapshot
 	opts.KillRunningBackgroundTasks = kill
-	if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts); err != nil {
-		return 0, err
-	}
-	next, err := f.app.store.NextTurnIndex(f.caller.ID)
-	return next - 1, err
+	_, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, snapshot.Content, opts)
+	return opts.SendID, err
+}
+
+// A switch can insert its own boundary and confirmation can race the send
+// reply. Wait for the actual message to name its turn.
+func (f *switchFixture) awaitDraftTurnEnd(t *testing.T, sendID string) {
+	t.Helper()
+	var turn int
+	waitfor.Until(t, "the staged message to be confirmed", func() bool {
+		item, found, err := f.app.store.FindUserTextItemBySendID(f.caller.ID, sendID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn = item.TurnIndex
+		return found
+	})
+	f.awaitTurnEnd(t, turn)
 }
 
 // storedDraft is the thread's draft row; found is false when there is none.
@@ -130,11 +142,11 @@ func TestAPersonsSendStartsTheSessionItsDraftStaged(t *testing.T) {
 	}
 	snapshot := f.stageDraft(t, "on codex", differentWork)
 
-	turn, err := f.sendDraft(snapshot, false)
+	sendID, err := f.sendDraft(snapshot, false)
 	if err != nil {
 		t.Fatalf("send of the staged draft: %v", err)
 	}
-	f.awaitTurnEnd(t, turn)
+	f.awaitDraftTurnEnd(t, sendID)
 	thread, err := f.app.store.GetThread(f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -172,11 +184,11 @@ func TestASnapshotNamesTheStagedSessionByItsValue(t *testing.T) {
 		"nextSession":{"model":"gpt-5.4","provider":"codex","kind":"different"}}`), &snapshot); err != nil {
 		t.Fatal(err)
 	}
-	turn, err := f.sendDraft(snapshot, false)
+	sendID, err := f.sendDraft(snapshot, false)
 	if err != nil {
 		t.Fatalf("send of a snapshot naming the staged session in another key order: %v", err)
 	}
-	f.awaitTurnEnd(t, turn)
+	f.awaitDraftTurnEnd(t, sendID)
 	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Provider != string(provider.Codex) {
 		t.Fatalf("after the send the thread runs %s, %v; want the staged Codex session", thread.Provider, err)
 	}
@@ -288,11 +300,11 @@ func TestAStagedCommandStartsTheSessionAndGoesAsTyped(t *testing.T) {
 	f := newSwitchFixture(t)
 	f.send(t, "first")
 	snapshot := f.stageDraft(t, "/release-notes now", sessionswitch.Choice{Kind: sessionswitch.KindDifferent, Provider: string(provider.Claude), Model: "claude-sonnet-4-6"})
-	turn, err := f.sendDraft(snapshot, false)
+	sendID, err := f.sendDraft(snapshot, false)
 	if err != nil {
 		t.Fatalf("send of the staged command: %v", err)
 	}
-	f.awaitTurnEnd(t, turn)
+	f.awaitDraftTurnEnd(t, sendID)
 	if thread, err := f.app.store.GetThread(f.caller.ID); err != nil || thread.Model != "claude-sonnet-4-6" {
 		t.Fatalf("after the staged command the thread runs %s, %v; want the staged claude-sonnet-4-6", thread.Model, err)
 	}
@@ -353,11 +365,11 @@ func TestAnAppSendNeitherSwitchesNorTakesTheStagedSession(t *testing.T) {
 		t.Fatalf("the app's send changed the draft from %+v to %+v", draftBefore, draft)
 	}
 
-	turn, err := f.sendDraft(snapshot, false)
+	sendID, err := f.sendDraft(snapshot, false)
 	if err != nil {
 		t.Fatalf("the person's send after the app's: %v", err)
 	}
-	f.awaitTurnEnd(t, turn)
+	f.awaitDraftTurnEnd(t, sendID)
 	if inputs := codexTurnInputs(t, f.codexLog); len(inputs) != 1 || !strings.Contains(inputs[0], switchBlockOpening) {
 		t.Fatalf("codex inputs %q; want the person's message opened by the block", inputs)
 	}
@@ -384,7 +396,7 @@ func TestASendOfAStagedDraftRefusesBeforeItStopsAnything(t *testing.T) {
 		}
 		waitfor.Until(t, "the turn to run", func() bool {
 			_, active, err := f.app.store.GetActiveTurn(f.caller.ID)
-			return err == nil && active
+			return err == nil && active && f.hasUserRow(t, "hold")
 		})
 		snapshot := f.stageDraft(t, "after the turn", differentWork)
 		f.refusedSend(t, snapshot, false, "a turn is running")
@@ -419,11 +431,11 @@ func TestASendOfAStagedDraftRefusesBeforeItStopsAnything(t *testing.T) {
 		snapshot := f.stageDraft(t, "on codex", differentWork)
 		f.refusedSend(t, snapshot, false, "running background tasks must be killed first")
 
-		turn, err := f.sendDraft(snapshot, true)
+		sendID, err := f.sendDraft(snapshot, true)
 		if err != nil {
 			t.Fatalf("send with consent: %v", err)
 		}
-		f.awaitTurnEnd(t, turn)
+		f.awaitDraftTurnEnd(t, sendID)
 		if running, err := f.app.countRunningBackgroundTasks(f.caller.ID); err != nil || running != 0 {
 			t.Fatalf("running background tasks after the send %d, %v; want none", running, err)
 		}
@@ -787,10 +799,6 @@ func TestAMessageQueuedDuringAStagedSendGoesBehindIt(t *testing.T) {
 	requireInOrder(t, strings.Join(sent[2:], "\n"), "Fix the nil check.", "my earlier words", "from the other screen")
 }
 
-// A staged send with nothing waiting writes its row before its start, as
-// any send does: a start that fails leaves the row and its failure in the
-// thread and consumes the draft, nothing took the opening, and the retry
-// carries the block.
 func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
@@ -804,17 +812,13 @@ func TestARetryAfterAFailedStartCarriesTheOpening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := slices.IndexFunc(items, func(item store.Item) bool { return item.Kind == "user_text" && item.Summary == "on sonnet" })
-	if row < 0 {
-		t.Fatal("the failed send left no row")
-	}
-	if !slices.ContainsFunc(items, func(item store.Item) bool {
-		return item.Kind == "error" && item.TurnIndex == items[row].TurnIndex && strings.HasPrefix(item.Summary, "Failed to send")
+	if f.hasUserRow(t, "on sonnet") || !slices.ContainsFunc(items, func(item store.Item) bool {
+		return item.Kind == "error" && strings.HasPrefix(item.Summary, "Failed to send")
 	}) {
-		t.Fatalf("the failed send's turn %d shows no failure: %+v", items[row].TurnIndex, items)
+		t.Fatalf("expected just an error for the failed start: %+v", items)
 	}
-	if draft, found := f.storedDraft(t); found && !draftIsEmpty(draft) {
-		t.Fatalf("the draft after the failed send = %+v; want it consumed", draft)
+	if draft, found := f.storedDraft(t); !found || draft.Content != "on sonnet" {
+		t.Fatalf("lost the unsent draft: %+v", draft)
 	}
 	f.app.setStartSessionFn(nil)
 	f.send(t, "the retry")
@@ -877,9 +881,7 @@ func TestAStagedSendOnCodexIsFollowedByWhatWaitedThroughSteer(t *testing.T) {
 	if _, err := f.sendDraft(snapshot, false); err != nil {
 		t.Fatalf("send of the staged draft: %v", err)
 	}
-	if !f.hasUserRow(t, "on codex") {
-		t.Fatal("the person's staged message was queued; want it sent ahead of what waits")
-	}
+	waitfor.Until(t, "the staged message to be confirmed", func() bool { return f.hasUserRow(t, "on codex") })
 	waitfor.Until(t, "the person's turn to run", func() bool {
 		_, active, err := f.app.store.GetActiveTurn(f.caller.ID)
 		return err == nil && active
@@ -1185,8 +1187,8 @@ func TestAnOpenerThatFindsTheAssistantsSessionGoneIsCarriedOnce(t *testing.T) {
 			if _, err := f.app.SendMessageWithOptions(context.Background(), f.caller.ID, "the opener", opts); !isSessionGone(err) {
 				t.Fatalf("the opener's send = %v; want %s", err, transport.ErrCodeAssistantSessionGone)
 			}
-			if landed := f.hasUserRow(t, "the opener"); landed == tc.waiting {
-				t.Fatalf("the opener's row landed = %v; want %v", landed, !tc.waiting)
+			if f.hasUserRow(t, "the opener") {
+				t.Fatal("the opener was never consumed")
 			}
 			requestSent := len(sentContaining(t, f.claudeLog, "Fix the nil check."))
 			release()

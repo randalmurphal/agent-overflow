@@ -181,102 +181,6 @@ func TestCleanupThread_SweepsPendingSendAndWireOnlySeen(t *testing.T) {
 	}
 }
 
-func TestEagerPersistDeferredFlushSends_PersistsAndNilsDeferred(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	item1 := store.Item{
-		ID:        "user:0:flush:1",
-		ThreadID:  "t1",
-		TurnIndex: 0,
-		Kind:      "user_text",
-		Role:      "user",
-		Status:    "completed",
-		Summary:   "first queued message",
-		Meta:      `{"attachmentIds":[]}`,
-		CreatedAt: 1,
-		UpdatedAt: 1,
-	}
-	item2 := store.Item{
-		ID:        "user:0:flush:2",
-		ThreadID:  "t1",
-		TurnIndex: 0,
-		Kind:      "user_text",
-		Role:      "user",
-		Status:    "completed",
-		Summary:   "second queued message",
-		CreatedAt: 2,
-		UpdatedAt: 2,
-	}
-	router.RegisterPendingFlushSendWithExpectation("t1", "q-1", item1, 0, PendingSendExpectation{})
-	router.RegisterPendingFlushSendWithExpectation("t1", "q-2", item2, 0, PendingSendExpectation{})
-
-	result := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1"))
-	if len(result) != 2 {
-		t.Fatalf("expected 2 eagerly persisted items, got %d", len(result))
-	}
-	if result[0].UserItemID != "user:0:flush:1" || result[0].Content != "first queued message" {
-		t.Fatalf("unexpected first result: %+v", result[0])
-	}
-	if result[1].UserItemID != "user:0:flush:2" || result[1].Content != "second queued message" {
-		t.Fatalf("unexpected second result: %+v", result[1])
-	}
-
-	// Items should be persisted in the store.
-	row1, found, err := st.GetThreadItem("t1", "user:0:flush:1")
-	if err != nil || !found {
-		t.Fatalf("item 1 not found in store: found=%v err=%v", found, err)
-	}
-	if row1.Summary != "first queued message" {
-		t.Fatalf("unexpected summary: %s", row1.Summary)
-	}
-	_, found2, err := st.GetThreadItem("t1", "user:0:flush:2")
-	if err != nil || !found2 {
-		t.Fatalf("item 2 not found in store: found=%v err=%v", found2, err)
-	}
-
-	// DeferredItem should be nil'd: echo takes stamp-only branch.
-	head, ok := router.consumeMatchingPendingSend("t1", "", "")
-	if !ok {
-		t.Fatalf("expected pending send to be consumable")
-	}
-	if head.DeferredItem != nil {
-		t.Fatalf("DeferredItem should be nil after eager persist")
-	}
-	if head.QueueItemID != "q-1" {
-		t.Fatalf("QueueItemID should be preserved: got %s", head.QueueItemID)
-	}
-
-	// Should have emitted provider:item_event upserts.
-	upsertCount := 0
-	for _, e := range emissions.snapshot() {
-		if e.eventName == "provider:item_event" {
-			upsertCount++
-		}
-	}
-	if upsertCount < 2 {
-		t.Fatalf("expected at least 2 item_event emissions, got %d", upsertCount)
-	}
-}
-
-func TestEagerPersistDeferredFlushSends_SkipsNonFlushPendingSends(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
-	// Direct send (non-flush): has no QueueItemID.
-	router.RegisterPendingSendWithExpectation("t1", "user:0", 0, PendingSendExpectation{})
-
-	result := eagerPersistForTest(router, "t1", router.OpenTurnIndex("t1"))
-	if len(result) != 0 {
-		t.Fatalf("should not eagerly persist non-flush pending sends, got %d", len(result))
-	}
-
-	// The non-flush entry should still be consumable.
-	if _, ok := router.consumeMatchingPendingSend("t1", "", ""); !ok {
-		t.Fatalf("non-flush pending send should survive eager persist")
-	}
-}
-
 func TestClearPendingSendsByItemIDs(t *testing.T) {
 	router, _, _ := newTestRouter(t)
 
@@ -660,4 +564,9 @@ func TestPeekAndRemoveUndeliveredSendsPreservesUncommittedItems(t *testing.T) {
 	if len(remaining["t1"]) != 1 || remaining["t1"][0].QuietItem == nil || remaining["t1"][0].QuietItem.ID != item2.ID {
 		t.Fatalf("DrainAllUndeliveredSends = %+v, want only %s", remaining, item2.ID)
 	}
+}
+
+// Seed a flush whose provider supplied only a marker.
+func (r *Router) RegisterPendingFlushResendWithExpectation(threadID, aoItemID string, turnIndex int, expect PendingSendExpectation) {
+	r.registerPendingSend(threadID, aoItemID, turnIndex, "", 0, nil, nil, expect, sendShapeFlush, false)
 }

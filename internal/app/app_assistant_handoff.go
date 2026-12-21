@@ -444,7 +444,9 @@ func (a *App) handOffAssistantLocked(oldThreadID, newThreadID string, moveCompos
 	unlockMutable()
 	interrupted := a.settleReadRequestsForHandOff(oldThreadID)
 	if sess, ok := a.sessionManager().take(oldThreadID); ok {
-		if err := a.teardownAndCloseSession(oldThreadID, sess); err != nil {
+		// The old provider can still hold the person's first message.
+		// Recover it before the remaining composer move.
+		if err := a.teardownAndCloseSessionRestoringQueue(oldThreadID, sess); err != nil {
 			log.Printf("assistants: hand off %s: close its provider session: %v", oldThreadID, err)
 		}
 	}

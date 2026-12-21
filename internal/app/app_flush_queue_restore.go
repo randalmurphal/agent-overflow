@@ -1019,37 +1019,12 @@ func (a *App) noteUnconfirmedAppMessagesDropped(threadID string, item triage.Unc
 	}
 }
 
-// restoreEagerPersistedFlushesToDraft returns eagerly-persisted
-// interrupt rows to the composer draft after a definite Codex resend
-// failure: the store rows are deleted and
-// the content lands back in the composer, merged ahead of any draft
-// text the user already typed. This mirrors the Codex TUI, whose
-// recovery posture for input the model never consumed is
-// restore-to-composer, not leave-as-history (input_restore.rs
-// drain_pending_messages_for_restore).
-//
-// The composer write and the retire of the rows are one store transaction
-// (restoreQueuedDraft), as in the session-death restore: a message is never
-// in the draft while its row still sits in the timeline (round-10 R10-5),
-// nor in neither after a crash. When the write fails nothing changed, and
-// the messages fall back to the stale-marker requeue so the redispatch
-// retires the rows.
-func (a *App) restoreEagerPersistedFlushesToDraft(threadID string, persisted []triage.EagerPersistedFlush) {
-	a.restoreEagerPersistedFlushesForReason(threadID, persisted, queueRestoredReasonResendFailed)
+// A definite resend failure returns the messages ahead of newer draft text.
+// Retiring the queue rows also releases review claims in the same transaction.
+func (a *App) restoreInterruptedFlushesToDraft(threadID string, persisted []triage.InterruptedFlush) {
+	a.restoreInterruptedFlushesForReason(threadID, persisted, queueRestoredReasonResendFailed)
 }
 
-// The three `provider:queue_restored` reasons this restore emits.
-//
-// They are not interchangeable labels for one event. The first says a send AO
-// attempted came back as a definite failure; the second says nothing will
-// ever run the message — a legacy row an older build left with the Codex
-// queue, which a session start has now taken back out (or which that queue
-// never had); the third says the provider DID have it and a
-// rollback took it back out before refusing, so the message the user typed
-// exists nowhere else. The frontend does the same thing with all three today,
-// but a user asking "why is this back in my composer" has different answers,
-// and folding them would make the others indistinguishable from a provider
-// that refused the message.
 const (
 	queueRestoredReasonSessionDied  = "session_died"
 	queueRestoredReasonNotDelivered = "not_delivered"
@@ -1074,12 +1049,12 @@ const (
 	queueRestoredReasonRequestRequeued = "request_requeued"
 )
 
-// restoreEagerPersistedFlushesForReason is the body, parameterised by the
+// restoreInterruptedFlushesForReason is the body, parameterised by the
 // reason that reaches the frontend. What the app wrote is settled as a
 // session end settles it (agentPartsNotTakenIn), once the draft has
 // committed.
-func (a *App) restoreEagerPersistedFlushesForReason(
-	threadID string, persisted []triage.EagerPersistedFlush, reason string,
+func (a *App) restoreInterruptedFlushesForReason(
+	threadID string, persisted []triage.InterruptedFlush, reason string,
 ) {
 	if len(persisted) == 0 {
 		return
@@ -1091,14 +1066,22 @@ func (a *App) restoreEagerPersistedFlushesForReason(
 	for _, p := range persisted {
 		if p.QueueItemID != "" {
 			queueItemIDs = append(queueItemIDs, p.QueueItemID)
+			for _, member := range p.QueueMembers {
+				if member.KeepsRow() && member.QueueItemID != p.QueueItemID {
+					queueItemIDs = append(queueItemIDs, member.QueueItemID)
+				}
+			}
 		}
 		userItemIDs = append(userItemIDs, p.UserItemID)
 		row := store.Item{ThreadID: threadID, ID: p.UserItemID, Summary: p.Content, Meta: p.Meta}
 		part, restore, itemOwed := a.agentPartsNotTakenIn(threadID, triage.UnconfirmedFlushItem{
-			QueueItemID: p.QueueItemID, UserItemID: p.UserItemID, EnqueuedAt: p.EnqueuedAt, QuietItem: &row,
+			QueueItemID: p.QueueItemID, UserItemID: p.UserItemID, EnqueuedAt: p.EnqueuedAt, QuietItem: &row, QueueMembers: p.QueueMembers, JoinedParts: p.JoinedParts,
 		}, draftPartFromUserItem(row), reason)
 		owed = append(owed, itemOwed)
 		if restore && !emptyDraftPart(part) {
+			if texts, ok := agentmeta.SplitJoinedParts(part.Content, p.JoinedParts); ok && len(texts) > 1 {
+				part.Content = strings.Join(texts, "\n\n")
+			}
 			parts = append(parts, part)
 		}
 	}
@@ -1114,7 +1097,7 @@ func (a *App) restoreEagerPersistedFlushesForReason(
 		// Nothing was written: every row and its review comments are as
 		// they were, so the messages go back on the queue naming their rows.
 		log.Printf("flush queue: restore draft after failed resend for %s: %v — requeueing the messages", threadID, err)
-		a.requeueEagerPersistedFlushes(threadID, persisted)
+		a.requeueInterruptedFlushes(threadID, persisted)
 		return
 	}
 	a.settleNotTakenIn(threadID, owed)
@@ -1126,29 +1109,15 @@ func (a *App) restoreEagerPersistedFlushesForReason(
 	}))
 }
 
-// requeueEagerPersistedFlushes returns eagerly-persisted interrupt
-// rows to the flush queue. Since the composer-restore became the
-// primary recovery for a failed Codex resend
-// (restoreEagerPersistedFlushesToDraft), this is its fallback: rows
-// whose restore failed keep a delivery vehicle here (round-13, CT13-2).
-// Each item carries StaleUserItemID = its persisted row id so the
-// redispatch's cleanup removes the eager row, and returns the review
-// comments it claimed for the resend to claim again, before persisting
-// again — the timeline never shows the message twice — and the payload is
-// rebuilt from the row's usermessage meta so attachments and plan/diff
-// provenance survive the round trip. Queue identity (QueueItemID,
-// EnqueuedAt) is preserved so the Zone 1 entry reappears as the same
-// message the user queued.
-func (a *App) requeueEagerPersistedFlushes(threadID string, persisted []triage.EagerPersistedFlush) {
+// If draft restoration fails after a definite refusal, retry from the queue.
+// The stale item ID releases review claims and retires any legacy provider
+// queue row. Deferred messages have no history row.
+func (a *App) requeueInterruptedFlushes(threadID string, persisted []triage.InterruptedFlush) {
 	if a.triageRouter() == nil || len(persisted) == 0 {
 		return
 	}
-	// The provider was handed these. One whose write kept its row (an
-	// answer awaiting its echo) is withdrawn once the row is gone, and is
-	// read under the mutation lock a withdrawal takes; the rest have none.
-	// A withdrawn one's eager row leaves the timeline. Codex sends each
-	// queued message alone, so each carries one.
-	rowKept := func(p triage.EagerPersistedFlush) bool {
+	// Read retained queue rows under the same lock as withdrawal.
+	rowKept := func(p triage.InterruptedFlush) bool {
 		return slices.ContainsFunc(p.QueueMembers, triage.FlushQueueMember.KeepsRow)
 	}
 	var ids []string

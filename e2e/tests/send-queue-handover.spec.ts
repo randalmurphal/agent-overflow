@@ -27,6 +27,7 @@ import {
   toolResultLine,
   toolUseLine,
   waitForGate,
+  waitForMessageFlush,
 } from './agent-visibility-helpers.js';
 
 // ~1.6KB of prose. MAX_ADAPTIVE_CHARS_PER_SEC is 320, so the reveal gate
@@ -151,10 +152,7 @@ test('a message queued mid-turn is in the preview or the timeline, never neither
   // it immediately: queue_flushed, then the row's item_event.
   await input.fill(QUEUED);
   await input.press('Enter');
-  await harness.waitForEvent(
-    'provider:queue_flushed',
-    (ev: any) => ev.threadId === threadId,
-  );
+  await waitForMessageFlush(harness, threadId, QUEUED);
 
   // Wait for the handover to complete: the timeline has the row and the
   // preview has let it go.
@@ -216,10 +214,9 @@ test('a queued message the pane already holds hands over when Claude picks it up
   // Queue while the turn is out at its tool. Claude's active turn makes the
   // backend flush at once (a quiet row at the provisional tail); the mock
   // acks `queued` and holds the envelope for the boundary.
-  const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
   await input.fill(QUEUED);
   await input.press('Enter');
-  await flushed;
+  await waitForMessageFlush(harness, threadId, QUEUED);
   const preview = page.getByTestId('send-queue-preview-row').filter({ hasText: QUEUED });
   const bubble = page.getByTestId('user-message-bubble').filter({ hasText: QUEUED });
   await expect(preview).toBeVisible();
@@ -312,10 +309,9 @@ test('a message sent while the previous turn is still revealing stays in the pre
 
   // The send is accepted into the queue (and dispatched at once by the
   // idle backend) rather than sent directly.
-  const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
   await input.fill(QUEUED);
   await input.press('Enter');
-  await flushed;
+  await waitForMessageFlush(harness, threadId, QUEUED);
   await waitForGate(harness, 'reply');
 
   await expect.poll(lastZoneSample(page), { timeout: 30_000 }).toBe('0/1');
@@ -345,6 +341,7 @@ for (const loseDispatch of [false, true]) {
         const frame = JSON.parse(String(message));
         const lose = (event: any) => {
           if (!loseDispatch || event.channel !== 'provider:queue_flushed') return event;
+          if (!event.data.items.some((item: any) => item.message === QUEUED)) return event;
           droppedDispatches++;
           return { type: 'event', channel: event.channel, seq: event.seq, gap: true };
         };
@@ -374,10 +371,9 @@ for (const loseDispatch of [false, true]) {
     expect(pid).toBeGreaterThan(0);
     process.kill(pid!, 'SIGSTOP');
     try {
-      const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
       await input.fill(QUEUED);
       await input.press('Enter');
-      await flushed;
+      await waitForMessageFlush(harness, threadId, QUEUED);
       if (loseDispatch) await expect.poll(() => droppedDispatches).toBeGreaterThan(0);
       await expect.poll(async () => {
         const rows = await harness.items<{ summary: string }>(threadId, false);
@@ -451,7 +447,7 @@ test('a message queued after an edit-and-resend shows in the preview', async ({
   await waitForGate(harness, 'tool-1');
   await input.fill('Queued during step 1.');
   await input.press('Enter');
-  await harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
+  await waitForMessageFlush(harness, threadId, 'Queued during step 1.');
   await expect(previewRows.filter({ hasText: 'Queued during step 1.' })).toBeVisible();
   await advance(harness, firstMock, 'tool-1');
   await harness.waitForEvent('provider:turn_completed', (ev: any) => ev.threadId === threadId);
@@ -480,10 +476,7 @@ test('a message queued after an edit-and-resend shows in the preview', async ({
   await startZoneSampler(page, QUEUED_AFTER_RESEND);
   await input.fill(QUEUED_AFTER_RESEND);
   await input.press('Enter');
-  // This message's own flush: a send made while the previous turn's text
-  // was still revealing is queued too, and its flush frame is older.
-  await harness.waitForEvent('provider:queue_flushed', (ev: any) =>
-    ev.threadId === threadId && ev.items.some((item: any) => item.message === QUEUED_AFTER_RESEND));
+  await waitForMessageFlush(harness, threadId, QUEUED_AFTER_RESEND);
   const live = await harness.rpc<{ flushedItems: Array<{ message: string }> }>('GetThreadLiveState', threadId);
   expect(live.flushedItems.map((item) => item.message)).toEqual([QUEUED_AFTER_RESEND]);
   await expect(previewRows.filter({ hasText: QUEUED_AFTER_RESEND })).toBeVisible();

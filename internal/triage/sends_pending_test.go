@@ -127,7 +127,6 @@ func TestSendsPendingCountsOnlyFlushMarkers(t *testing.T) {
 		{"deferred flush", pendingSend{AOItemID: "f:1", Shape: sendShapeFlush, DeferredItem: row("f:1")}, true},
 		{"quiet flush", pendingSend{AOItemID: "f:2", Shape: sendShapeFlush, QuietItem: row("f:2")}, true},
 		{"flush with its row on screen", pendingSend{AOItemID: "f:3", Shape: sendShapeFlush}, false},
-		{"anchored at an interrupt", pendingSend{AOItemID: "f:4", Shape: sendShapeFlush, QuietItem: row("f:4"), AnchoredAtInterrupt: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, st, _ := newTestRouter(t)
@@ -144,14 +143,6 @@ func TestSendsPendingCountsOnlyFlushMarkers(t *testing.T) {
 }
 
 func TestSendsPendingClearsOnEveryExit(t *testing.T) {
-	quiet := func(router *Router, st *store.Store) {
-		t.Helper()
-		now := time.Now().UnixMilli()
-		row := store.Item{ID: "user:0:flush:1", ThreadID: "t1", Kind: "user_text", Role: "user", Status: "completed", Summary: "queued", Meta: `{}`, CreatedAt: now, UpdatedAt: now}
-		if err := router.PersistAndRegisterPendingQuietFlushSendWithExpectation("t1", "queue-1", row, 1, now, PendingSendExpectation{ProviderItemID: "echo-1"}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	deferred := func(router *Router, _ *store.Store) {
 		router.RegisterPendingFlushSendWithExpectation("t1", "queue-1", store.Item{
 			ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
@@ -176,17 +167,6 @@ func TestSendsPendingClearsOnEveryExit(t *testing.T) {
 				t.Fatalf("drained %d items, want 1", len(got))
 			}
 		}},
-		{"quiet send promoted at an interrupt", quiet, func(t *testing.T, r *Router, _ *store.Store) {
-			if len(promoteQuietForTest(r, "t1")) != 1 {
-				t.Fatal("promotion failed")
-			}
-		}},
-		{"deferred send persisted at an interrupt", deferred, func(t *testing.T, r *Router, st *store.Store) {
-			seedOpenTurn(t, r, st, "t1", 0)
-			if len(eagerPersistForTest(r, "t1", 0)) != 1 {
-				t.Fatal("eager persist failed")
-			}
-		}},
 		{"send failed", deferred, func(_ *testing.T, r *Router, _ *store.Store) {
 			r.ClearPendingSendForFailure("t1", "user:1:flush:1")
 		}},
@@ -197,9 +177,6 @@ func TestSendsPendingClearsOnEveryExit(t *testing.T) {
 			if !r.tryFlushQueue("t1", "") {
 				t.Fatal("queue did not dispatch")
 			}
-		}},
-		{"send anchored at an interrupt", quiet, func(_ *testing.T, r *Router, _ *store.Store) {
-			r.MarkPendingSendAnchoredAtInterrupt("t1", "user:0:flush:1")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,28 +202,6 @@ func TestSendsPendingFollowsFailedTransitionRollbacks(t *testing.T) {
 		staysBusy bool
 		run       func(*testing.T, *Router, *store.Store)
 	}{
-		{"eager persist fails", true, func(t *testing.T, r *Router, st *store.Store) {
-			// Malformed meta defeats the persist (json_valid CHECK).
-			r.RegisterPendingFlushSendWithExpectation("t1", "queue-1", store.Item{
-				ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-				Kind: "user_text", Role: "user", Status: "completed", Summary: "queued", Meta: "{not-json",
-			}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "echo-1"})
-			seedOpenTurn(t, r, st, "t1", 0)
-			if len(eagerPersistForTest(r, "t1", 0)) != 0 {
-				t.Fatal("eager persist of an unpersistable row succeeded")
-			}
-		}},
-		{"quiet promotion fails", true, func(t *testing.T, r *Router, _ *store.Store) {
-			now := time.Now().UnixMilli()
-			// Registered without its row, so the bump finds nothing.
-			r.RegisterPendingQuietFlushSendWithExpectation("t1", "queue-1", store.Item{
-				ID: "user:0:flush:1", ThreadID: "t1", Kind: "user_text", Role: "user",
-				Status: "completed", Summary: "never persisted", CreatedAt: now, UpdatedAt: now,
-			}, 1, now, PendingSendExpectation{ProviderItemID: "echo-1"})
-			if len(promoteQuietForTest(r, "t1")) != 0 {
-				t.Fatal("promotion of a missing row succeeded")
-			}
-		}},
 		{"popped send reinserted", false, func(t *testing.T, r *Router, _ *store.Store) {
 			r.RegisterPendingFlushSendWithExpectation("t1", "queue-1", store.Item{
 				ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Summary: "queued",

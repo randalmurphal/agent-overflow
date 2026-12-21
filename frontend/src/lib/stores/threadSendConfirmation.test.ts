@@ -96,12 +96,12 @@ describe('a dispatched send awaiting its confirmation', () => {
     expect(pane.items).toEqual([]);
   });
 
-  it('is confirmed by a flush naming it', async () => {
+  it('waits for the row after a flush naming it', async () => {
     const pane = await awaitingPane();
     applyQueueFlushed(flushed(pane.threadId!, 'theirs'));
     expect(pane.sendAwaitingConfirmation).toBe(true);
     applyQueueFlushed(flushed(pane.threadId!, 'mine'));
-    expect(pane.sendAwaitingConfirmation).toBe(false);
+    expect(pane.sendAwaitingConfirmation).toBe(true);
     expect(pane.items).toEqual([]);
   });
 
@@ -112,7 +112,7 @@ describe('a dispatched send awaiting its confirmation', () => {
     expect(pane.sendAwaitingConfirmation).toBe(true);
   });
 
-  it.each(['queueItems', 'flushedItems'] as const)('is confirmed by a live-state read listing it in %s', async (field) => {
+  it.each(['queueItems', 'flushedItems'] as const)('distinguishes a queued send from an unconfirmed write in %s', async (field) => {
     const pane = await awaitingPane();
     const threadId = pane.threadId!;
     const live = (sendId: string) => ({ threadId, activeTurn: null,
@@ -123,7 +123,7 @@ describe('a dispatched send awaiting its confirmation', () => {
     expect(pane.sendAwaitingConfirmation).toBe(true);
     setBindingMock('GetThreadLiveState', async () => live('mine'));
     await pane.refreshFromBackend();
-    expect(pane.sendAwaitingConfirmation).toBe(false);
+    expect(pane.sendAwaitingConfirmation).toBe(field === 'flushedItems');
   });
 
   it('is confirmed directly only for its own send on its own thread', async () => {

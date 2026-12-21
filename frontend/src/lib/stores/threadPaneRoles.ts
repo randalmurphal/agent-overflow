@@ -394,6 +394,7 @@ export interface PaneDoors {
 export interface ThreadPaneIngest {
   readonly snapSmoothersToReceived: () => void;
   readonly confirmSend: (threadId: string, sendId: string | undefined) => void;
+  readonly cancelSendConfirmation: (sendId: string) => void;
   readonly isAwaitedSendRow: (row: Item) => boolean;
   readonly syncRenderedFlushRows: () => void;
   readonly paneId: string;

@@ -195,6 +195,7 @@ func TestSendMessageWithOptionsAppendsDraftPlanComments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SendMessageWithOptions() error = %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 
 	items, err := app.store.ListItems(thread.ID)
 	if err != nil {

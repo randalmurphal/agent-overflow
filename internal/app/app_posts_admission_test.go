@@ -92,7 +92,7 @@ func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			f.mockClaude(t, "on it")
+			f.mockClaudeRecordingEchoes(t, "on it")
 			thread := f.caller
 			if tc.assistant {
 				thread, _ = f.assistantTarget(t, "Helper.")

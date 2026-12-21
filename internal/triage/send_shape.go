@@ -53,12 +53,7 @@ func (s sendShape) String() string {
 // registered send's stamped shape contradicts its id grammar. Both
 // values are AO-authored in the same registerPendingSend call and
 // immutable afterwards, so registration is the ONLY moment a
-// disagreement can be born: a wire echo can never create one. One
-// exception is deliberate and encoded here: a flush row registered
-// through the direct surface (the Codex post-interrupt re-send) is
-// flush-shaped despite carrying no queue item id, which is why
-// RegisterPendingFlushResendWithExpectation exists rather than a
-// grammar-inference rule.
+// disagreement can be born.
 //
 // Production pays one boolean check and never panics: the shape is
 // already the decision everywhere, so production drift would mean a

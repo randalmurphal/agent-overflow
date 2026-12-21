@@ -8,10 +8,15 @@ test('a missing Codex terminal offers session termination only after a grace per
   const started = JSON.stringify({
     jsonrpc: '2.0', method: 'turn/started', params: { threadId: '${THREAD_ID}', turn: { id: '${TURN_ID}' } },
   });
+  const received = JSON.stringify({ jsonrpc: '2.0', method: 'item/completed', params: {
+  threadId: '${THREAD_ID}', turnId: '${TURN_ID}',
+  item: { type: 'userMessage', id: 'input-${TURN}', clientId: '${CLIENT_ID}', content: [{ type: 'text', text: '${USER_INPUT}' }] },
+} });
+
   await harness.rpc('HarnessSetScenario', { scenario: {
     version: 1, name: 'missing-terminal', provider: 'codex',
     codex: { omitInterruptTerminal: true, responses: CODEX_STEER_NOT_STEERABLE },
-    turns: [{ steps: [{ emit: { lines: [started] } }, { waitSignal: { name: 'answer' } }] }],
+    turns: [{ steps: [{ emit: { lines: [started, received] } }, { waitSignal: { name: 'answer' } }] }],
     afterTurns: 'silent',
   } });
   const thread = await seedAgentThread(harness, 'missing-terminal', 'Stop awaiting terminal', 'codex');

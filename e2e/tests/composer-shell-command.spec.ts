@@ -24,6 +24,7 @@ import {
   startMock,
   textLines,
   waitForGate,
+  waitForMessageFlush,
 } from './agent-visibility-helpers.js';
 import { attachScreenshot, screenshotsOn } from '../src/screenshot.js';
 
@@ -252,10 +253,9 @@ test('a command run mid-turn waits in the send queue and lands as its own row', 
   await input.press('Enter');
   await waitForGate(harness, 'finish');
 
-  const flushed = harness.waitForEvent('provider:queue_flushed', (ev: any) => ev.threadId === threadId);
   await input.fill('!echo queued-output');
   await input.press('Enter');
-  await flushed;
+  await waitForMessageFlush(harness, threadId, '!echo queued-output');
 
   // The pending row names the command the person typed.
   const pending = page.getByTestId('send-queue-preview-row');

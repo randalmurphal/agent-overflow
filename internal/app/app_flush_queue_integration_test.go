@@ -564,3 +564,51 @@ func waitForEmptyQueueState(t *testing.T, rec *emitRecorder, threadID string) Qu
 	})
 	return empty
 }
+
+func TestInterruptedSteersSettleEveryReviewOnTheResentTurn(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{"confirmed", "cancelled"} {
+		t.Run(outcome, func(t *testing.T) {
+			q := newCodexQueue(t)
+			id := q.thread.ID
+			queueHeldPersonMessage(t, q.app, id, "one")
+			draft, err := q.app.CreateDiffReviewComment(t.Context(), id, diffReviewPRInput("Name this better."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.app.registerQueueItem(id, "", SendMessageOptions{
+				RevisionSourceDiffReview:     &SourceDiffReview{ThreadID: id, Scope: draft.Scope, SourceKey: draft.SourceKey},
+				RevisionSourceDiffCommentIDs: []string{draft.ID},
+			}, injectedQueueOptions{held: true}); err != nil {
+				t.Fatal(err)
+			}
+			q.flush(t)
+			sess, _ := q.app.sessionManager().get(id)
+			token := q.app.triageRouter().MarkFlushSendsInterrupted(id, 3)
+			q.app.continueAfterInterrupt(id, sess, token, false)
+			rows, err := q.app.store.ListFlushRecoveryItems(id)
+			if err != nil || len(rows) != 2 || rows[0].DispatchItemID == "" || rows[0].DispatchItemID != rows[1].DispatchItemID {
+				t.Fatalf("want one resend for both steers, got %+v, %v", rows, err)
+			}
+			owner := store.ThreadReviewOwner(id)
+			if outcome == "cancelled" {
+				// An ACP cancellation before the new prompt is confirmed.
+				stamp := q.app.triageRouter().MarkFlushSendsInterrupted(id, 4)
+				_, cancelled := q.app.triageRouter().TakeInterruptedFlushSends(id, stamp, true)
+				q.app.restoreInterruptedFlushesForReason(id, cancelled, queueRestoredReasonSessionDied)
+				if got, err := q.app.store.GetDiffReviewComment(owner, draft.ID); err != nil || got.Status != "draft" || got.SentTurnID != "" {
+					t.Fatalf("want the cancelled comment available again, got %s in %q, err=%v", got.Status, got.SentTurnID, err)
+				}
+				return
+			}
+			codexUserEcho(t, q.app, id, "merged", rows[0].DispatchItemID, "one\n\n"+rows[1].Message)
+			if released, err := q.app.store.ReleaseUnsettledDiffReviewClaims(); err != nil || released != 0 {
+				t.Errorf("boot returned %d delivered comments to draft, err=%v", released, err)
+			}
+			got, err := q.app.store.GetDiffReviewComment(owner, draft.ID)
+			if err != nil || got.Status != "sent" || got.SentTurnID != id+":4" {
+				t.Fatalf("want the review sent in turn 4, got %s in %q, err=%v", got.Status, got.SentTurnID, err)
+			}
+		})
+	}
+}

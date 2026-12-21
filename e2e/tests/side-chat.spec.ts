@@ -464,7 +464,7 @@ for (const action of ['sidebar', 'side-chat'] as const) {
 for (const provider of ['claude', 'codex'] as const) {
   test(`${provider}: a Send click while the strip glides to the side chat sends`, async ({ harness, page }) => {
     const source = await seedSource(harness, [], provider);
-    await setScenario(harness, source.path, plainScenario({ name: `side-chat-glide-${provider}`, provider, texts: ['On it.'] }));
+    await setScenario(harness, source.path, plainScenario({ name: `side-chat-glide-${provider}`, provider, texts: ['On it.'], echoUserMessage: true }));
     await harness.open(page);
     await page.getByTestId('thread-row').filter({ hasText: SOURCE_TITLE }).click();
     await runOneTurn(page, harness, 'read the migration');

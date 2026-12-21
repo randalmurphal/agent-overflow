@@ -26,6 +26,7 @@ import {
   setActiveDiffReviewSource,
 } from '../../stores/diffReviewComments.svelte';
 import {
+  markItemsFlushed,
   getQueueForThread,
   replaceQueueForThread,
 } from '../../stores/sendQueue.svelte';
@@ -53,6 +54,7 @@ import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { UsageBucket } from '../../stores/bindings';
 import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
+import { applyQueueRestored } from '../../stores/eventsQueue';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
 import { getToasts } from '../../stores/toast.svelte';
 import {
@@ -532,7 +534,7 @@ describe('<Composer>', () => {
     expect(options.model).toBeUndefined();
     expect(save).toHaveBeenCalledWith('materialized-send', 'first send', [], [], null);
     expect(draft.threadId).toBe('materialized-send');
-    expect(draft.content).toBe('');
+    await waitFor(() => expect(draft.content).toBe(''));
   });
 
   it('uploads pasted images after materializing a placeholder', async () => {
@@ -1609,7 +1611,7 @@ describe('<Composer>', () => {
     const operation = mode === 'queued' ? queue : send;
     await waitFor(() => expect(operation).toHaveBeenCalledExactlyOnceWith('thread-1', 'have a look', sentWith({ attachmentIds: ['late-pdf'] })));
     expect(queryByText('Uploading…')).toBeNull();
-    expect(draft.content).toBe('');
+    await waitFor(() => expect(draft.content).toBe(''));
   });
 
   it('does not resume an upload-waiting send after switching away and back to a different draft', async () => {
@@ -1750,7 +1752,7 @@ describe('<Composer>', () => {
         attachmentIds: [],
       }));
     });
-    expect(draft.content).toBe('');
+    await waitFor(() => expect(draft.content).toBe(''));
     expect(getQueueForThread('thread-1')).toEqual([]);
   });
 
@@ -2596,7 +2598,7 @@ describe('<Composer>', () => {
     });
     // The draft's source-plan ref is consumed on send so subsequent
     // turns are regular turns.
-    expect(draft.sourceProposedPlan).toBeNull();
+    await waitFor(() => expect(draft.sourceProposedPlan).toBeNull());
   });
 
   it('opens the plan sidebar from the composer toolbar plan button', async () => {
@@ -3533,11 +3535,12 @@ describe('<Composer>', () => {
     await waitFor(() => expect(savedContent).toBe('first [Image #1]'));
     await fireEvent.click(getByTestId('composer-send'));
     expect(accept).not.toHaveBeenCalled();
-    expect(draft.content).toBe('');
+    expect(draft.content).toBe(mode === 'direct' ? 'first [Image #1]' : '');
+    expect(draft.attachments).toHaveLength(mode === 'direct' ? 1 : 0);
+    expect((getByLabelText('Message Input') as HTMLTextAreaElement).readOnly).toBe(mode === 'direct');
 
-    // The first save reply is delayed. New typing stays allowed and queues
-    // behind captured preparation; it cannot be overwritten by that write.
-    await fireEvent.input(getByLabelText('Message Input'), { target: { value: 'next draft' } });
+    // A later draft arriving while preparation is pending still wins.
+    draft.setContent('next draft');
     expect(savedContent).toBe('first [Image #1]');
     reply.resolve();
     await waitFor(() => expect(accept).toHaveBeenCalledTimes(1));
@@ -3646,7 +3649,8 @@ describe('<Composer>', () => {
 
     it('draws no row and shows the button pending until the row arrives', async () => {
       const { pane, draft, reply, view, revision, sendId } = await sendHeld('idle send');
-      expect(draft.content).toBe('');
+      expect(draft.content).toBe('idle send');
+      expect((view.getByLabelText('Message Input') as HTMLTextAreaElement).readOnly).toBe(true);
       expect(pane.items).toEqual([]);
       expect(pane.timelineRevision).toBe(revision);
       expect(pane.sendAwaitingConfirmation).toBe(true);
@@ -3663,8 +3667,50 @@ describe('<Composer>', () => {
       // The reply is still out: the send is in flight, so Stop is offered.
       expect(view.getByTestId('composer-interrupt')).toBeTruthy();
       expect(pane.items.map((item) => item.id)).toEqual(['user:canonical']);
+      expect(draft.content).toBe('');
       reply.resolve(makeTestThread());
       await waitFor(() => expect(pane.sendInFlight).toBe(false));
+    });
+
+    it('keeps the message read-only through a provider write until the echo', async () => {
+      const { pane, draft, reply, view, sendId } = await sendHeld('written');
+      markItemsFlushed('thread-1', [{ sendId, queueItemId: 'q1', userItemId: 'u1', message: 'written' }]);
+      pane.confirmSend('thread-1', sendId);
+      reply.resolve(makeTestThread());
+      await waitFor(() => expect(pane.sendInFlight).toBe(false));
+      expect(draft.content).toBe('written');
+      expect(pendingButton(view)).not.toBeNull();
+      pane.applyProviderItemUpserts([makeItem({
+        id: 'u1', threadId: 'thread-1', kind: 'user_text', role: 'user', status: 'completed',
+        summary: 'written', meta: JSON.stringify({ sendId }),
+      })]);
+      await waitFor(() => expect(draft.content).toBe(''));
+      expect(pendingButton(view)).toBeNull();
+    });
+
+    it('keeps one pending message on a timeout and accepts a late echo', async () => {
+      const { pane, draft, reply, view, sendId } = await sendHeld('slow');
+      markItemsFlushed('thread-1', [{ sendId, queueItemId: 'q1', userItemId: 'u1', message: 'slow' }]);
+      reply.reject(new TransportError('send_unconfirmed', 'Check for a reply.'));
+      await waitFor(() => expect(pane.sendInFlight).toBe(false));
+      expect(pane.generalError).toContain('Check for a reply');
+      expect(pane.composerSendId).toBe(sendId);
+      expect((view.getByLabelText('Message Input') as HTMLTextAreaElement).readOnly).toBe(true);
+      pane.applyProviderItemUpserts([makeItem({
+        id: 'u1', threadId: 'thread-1', kind: 'user_text', role: 'user', status: 'completed',
+        summary: 'slow', meta: JSON.stringify({ sendId }),
+      })]);
+      expect(draft.content).toBe('');
+    });
+
+    it('releases the submitted text in place when the session ends before confirmation', async () => {
+      const { pane, draft, reply, sendId } = await sendHeld('keep me');
+      markItemsFlushed('thread-1', [{ sendId, queueItemId: 'q1', userItemId: 'u1', message: 'keep me' }]);
+      reply.resolve(makeTestThread());
+      await waitFor(() => expect(pane.sendInFlight).toBe(false));
+      applyQueueRestored({ threadId: 'thread-1', reason: 'session_died', queueItemIds: ['q1'] });
+      expect(pane.sendAwaitingConfirmation).toBe(false);
+      expect(draft.content).toBe('keep me');
     });
 
     it('ends the wait on the reply when no row arrived first', async () => {
@@ -3679,7 +3725,7 @@ describe('<Composer>', () => {
 
     it('ends the wait and restores the draft when the send is refused', async () => {
       const { pane, draft, reply, view } = await sendHeld('refused send');
-      expect(draft.content).toBe('');
+      expect(draft.content).toBe('refused send');
       reply.reject(new Error('backend refused'));
       await waitFor(() => expect(pane.sendAwaitingConfirmation).toBe(false));
       expect(draft.content).toBe('refused send');

@@ -158,6 +158,7 @@ func TestSendMessage_MixedAttachmentTurnReachesTheWire(t *testing.T) {
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, mixedTurnMessage, SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: ids}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
+	acknowledgeMockClaudeSend(t, app, thread.ID)
 	envelopes := waitForCapturedUserEnvelopes(t, capturePath, 1)
 	assertMixedTurnOnTheWire(t, envelopes[0], fileLine)
 

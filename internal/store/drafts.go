@@ -219,6 +219,16 @@ func upsertThreadDraft(q sqlQueryer, d ThreadDraft) (DraftWrite, error) {
 // one never deletes a draft that stages a next session: only a send that
 // read the staged session may take it.
 func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (DraftWrite, error) {
+	return s.consumeDraft(threadID, expected, nil)
+}
+
+// BeginComposerSend transfers the submitted snapshot to its recovery row.
+// A newer draft is left alone. A crash cannot leave both copies to restore.
+func (s *Store) BeginComposerSend(row FlushQueueItem, expected *ThreadDraft) (DraftWrite, error) {
+	return s.consumeDraft(row.ThreadID, expected, &row)
+}
+
+func (s *Store) consumeDraft(threadID string, expected *ThreadDraft, row *FlushQueueItem) (DraftWrite, error) {
 	query := `DELETE FROM thread_drafts WHERE thread_id = ?`
 	args := []any{threadID}
 	if expected == nil {
@@ -245,6 +255,11 @@ func (s *Store) DeleteThreadDraft(threadID string, expected *ThreadDraft) (Draft
 	listedBefore, err := threadListed(tx, threadID)
 	if err != nil {
 		return DraftWrite{}, err
+	}
+	if row != nil {
+		if err := insertFlushQueueItem(tx, *row); err != nil {
+			return DraftWrite{}, err
+		}
 	}
 	var deleted string
 	err = tx.QueryRow(

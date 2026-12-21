@@ -38,6 +38,7 @@
     draft,
     value,
     disabled,
+    readOnly = false,
     placeholder,
     oninput,
     onSubmitEnter,
@@ -63,7 +64,7 @@
   let pickerInsertion: UploadInsertionPoint | null = null;
   let heldPick: { files: File[]; insertion: UploadInsertionPoint | null; generation: number } | null = $state.raw(null);
   // Attachments are refused for now, not for good.
-  const attachmentsOnHold = $derived(disabled || attachmentsDeferred);
+  const attachmentsOnHold = $derived(disabled || readOnly || attachmentsDeferred);
   let lastAutosizedTextarea: HTMLTextAreaElement | undefined;
   let lastAutosizedValue = '';
   // Bumped by recreateInput() to swap the <textarea> element itself (the
@@ -191,6 +192,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if (readOnly) return;
     const hadPopover = mentions.mentionTrigger !== null || slash.slashOpen;
     dispatchComposerInputKeydown(event, {
       mentions,
@@ -295,6 +297,7 @@
   }
 
   function refuseAttachment(event: Event, notify = true): boolean {
+    if (readOnly) { event.preventDefault(); return true; }
     return blockAttachment?.(event, notify) ?? false;
   }
 
@@ -511,6 +514,7 @@
     <ComposerAttachmentRow
       attachments={draft.attachments}
       onRemove={imagePlaceholders.removeAttachmentFromComposer}
+      {readOnly}
       dragActive={uploads.dragActive}
       cache={attachmentCache}
     />
@@ -523,6 +527,7 @@
   <ComposerTerminalChipRow
     chips={draft.terminalChips}
     onRemove={draft.removeTerminalChip}
+    {readOnly}
     visible={showDraftRows}
   />
 {/snippet}
@@ -591,6 +596,7 @@
         onscroll={handleTextareaScroll}
         onpaste={handlePaste}
         {disabled}
+        readonly={readOnly}
         {placeholder}
         aria-label="Message Input"
         data-composer-input

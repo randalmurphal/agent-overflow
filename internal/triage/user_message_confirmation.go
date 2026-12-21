@@ -40,9 +40,7 @@ func (r *Router) PersistAndRegisterPendingQuietFlushSendWithExpectation(
 type userMessageConfirmation struct {
 	Row          store.Item
 	Placement    bool
-	Promoted     bool
 	BoundaryID   string
-	Group        []store.Item
 	CaptureError error
 }
 
@@ -65,9 +63,8 @@ func (r *Router) captureUserConfirmation(threadID string, pending *pendingSend, 
 		plan.Row.CreatedAt = now
 	}
 	plan.Row.UpdatedAt = now
-	plan.Placement = deferred || (pending.Shape == sendShapeFlush && !pending.AnchoredAtInterrupt)
-	plan.Promoted = pending.Shape == sendShapeFlush && pending.AnchoredAtInterrupt && !pending.WasDeferred
-	if !plan.Placement && !plan.Promoted {
+	plan.Placement = deferred || pending.Shape == sendShapeFlush
+	if !plan.Placement {
 		return
 	}
 	drain := r.drainLock(threadID)
@@ -80,24 +77,14 @@ func (r *Router) captureUserConfirmation(threadID string, pending *pendingSend, 
 			return
 		}
 	}
-	if plan.Promoted && queued {
-		plan.Placement = true
-	}
 	exclude := []string{pending.AOItemID}
-	plan.Group = []store.Item{plan.Row}
 	r.mu.Lock()
 	for _, entry := range r.pendingSendsLocked(threadID) {
 		exclude = append(exclude, entry.AOItemID)
-		if plan.Promoted && plan.Placement && !entry.EchoConsumed && entry.Shape == sendShapeFlush && entry.AnchoredAtInterrupt && !entry.WasDeferred && entry.QuietItem != nil && entry.QuietItem.TurnIndex == plan.Row.TurnIndex {
-			plan.Group = append(plan.Group, store.Item{ID: entry.AOItemID})
-		}
 	}
 	r.mu.Unlock()
 	plan.BoundaryID, plan.CaptureError = r.store.CaptureUserPlacementBoundary(threadID, plan.Row.TurnIndex, exclude)
 
-	if plan.Promoted && !plan.Placement && plan.BoundaryID == "" {
-		plan.BoundaryID = pending.AOItemID
-	}
 }
 
 // commitUserConfirmation is shared by the echo and the session-death heal.
@@ -120,41 +107,12 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 		if err != nil {
 			return "", err
 		}
-		if plan.Promoted {
-			merged, err = itemmeta.MarkPromotedAtInterrupt(merged)
-			if err != nil {
-				return "", err
-			}
-			if boundary < 0 {
-				return "", fmt.Errorf("triage: negative promoted confirmation boundary %d", boundary)
-			}
-			return itemmeta.MarkPromotedEchoBoundary(merged, boundary)
-		}
 		return itemmeta.SetPendingFlush(merged, false)
 	}
 	var rows []store.Item
 	if plan.Placement {
 		var err error
-		group := plan.Group
-		if len(group) > 1 {
-			// A sibling's own echo supersedes its provisional group position.
-			// Captured membership is a candidate list, never permission to
-			// undo a later confirmation or a teardown's restoration claim.
-			eligible := make(map[string]bool, len(group)-1)
-			r.mu.Lock()
-			for _, entry := range r.pendingSendsLocked(threadID) {
-				if !entry.EchoConsumed {
-					eligible[entry.AOItemID] = true
-				}
-			}
-			r.mu.Unlock()
-			group = []store.Item{group[0]}
-			for _, sibling := range plan.Group[1:] {
-				if eligible[sibling.ID] {
-					group = append(group, sibling)
-				}
-			}
-		}
+		group := []store.Item{plan.Row}
 		rows, err = r.store.PlaceUserItemsAfterBoundary(threadID, plan.Row.TurnIndex, plan.BoundaryID, group, transform, posts, now)
 		if err != nil {
 			return store.Item{}, err
@@ -168,6 +126,9 @@ func (r *Router) commitUserConfirmation(threadID string, pending *pendingSend, n
 	}
 	for _, row := range rows {
 		r.emitItemUpsert(row)
+	}
+	if pending.FirstMessage {
+		r.announcer.AnnouncePlaced(r.emit, threadID)
 	}
 	if pending.DeferredItem != nil {
 		r.telemetry.itemPersisted(rows[0].Kind)

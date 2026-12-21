@@ -764,6 +764,26 @@ func (s *Store) moveClaimedDiffReviewComments(owner DiffReviewOwner, scope, sour
 	return nil
 }
 
+// RebindReviewClaims moves pending review comments with the steers a
+// provider discarded. A single confirmation or cancellation then settles
+// the whole group under the replacement message.
+func (s *Store) RebindReviewClaims(threadID string, itemIDs []string, toItemID, toTurnID string) error {
+	encoded, err := json.Marshal(itemIDs)
+	if err != nil {
+		return fmt.Errorf("store: encode interrupted message IDs: %w", err)
+	}
+	_, err = s.db.Exec(
+		`UPDATE diff_review_comments
+		    SET sent_turn_id = ?, claim_item_id = ?
+		  WHERE claim_thread_id = `+boundText+` AND claim_item_id <> '' AND claim_settles <> ''
+		    AND claim_item_id IN (SELECT value FROM json_each(?))`,
+		toTurnID, toItemID, threadID, string(encoded))
+	if err != nil {
+		return fmt.Errorf("store: move review claims to %s/%s: %w", threadID, toItemID, err)
+	}
+	return nil
+}
+
 // ReleaseUnsettledDiffReviewClaims returns to drafts every comment a claim
 // marked sent whose message was never delivered, and reports how many. Run
 // it only while no message can be in flight (App boot): a claim still

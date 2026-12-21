@@ -104,7 +104,7 @@ export function createActivityRailHost(
 
   const railVisible = $derived(
     hasInputRequest() ||
-      isThreadWorking(getPane().threadId) ||
+      (!getPane().sendAwaitingConfirmation && isThreadWorking(getPane().threadId)) ||
       getPane().liveTodo !== null ||
       tray.count > 0 ||
       agents.shown > 0,

@@ -22,7 +22,7 @@ import (
 // 15 output tokens as its own: 60 spent.
 func runTurnLines(id, text, gate string) []string {
 	return []string{
-		mockClaudeInitLine,
+		mockClaudeInitLine, testutil.MockReplayUserMessage(),
 		`{"type":"assistant","message":{"id":"` + id + `-tool","role":"assistant","content":[{"type":"tool_use","id":"` + id + `-bash","name":"Bash","input":{"command":"make check"}}]}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `-bash","content":"ok"}]}}`,
 		`{"type":"assistant","message":{"id":"` + id + `-text","role":"assistant","content":[{"type":"text","text":` + quoteJSON(text) + `}]}}`,

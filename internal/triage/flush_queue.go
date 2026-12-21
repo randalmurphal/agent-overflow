@@ -92,14 +92,16 @@ type QueuedFlushItem struct {
 // gone. A joined message has one per queued message it joined, each deciding
 // for itself whether it is still wanted.
 type FlushQueueMember struct {
-	QueueItemID string
-	SendID      string
-	NoRow       bool
+	// Generated plan prompts carry no user draft to consume or recover.
+	GeneratedPlan bool
+	QueueItemID   string
+	SendID        string
+	NoRow         bool
 }
 
 // KeepsRow reports whether the member has a durable row for as long as it is
 // wanted.
-func (m FlushQueueMember) KeepsRow() bool { return m.QueueItemID != "" && !m.NoRow }
+func (m FlushQueueMember) KeepsRow() bool { return m.QueueItemID != "" && !m.NoRow && !m.GeneratedPlan }
 
 type UnconfirmedFlushItem struct {
 	// Uncertain survives a failed composer restore. Only a provider
@@ -714,16 +716,8 @@ func (r *Router) DrainUnconfirmedFlushItems(threadID string) []UnconfirmedFlushI
 		return nil
 	}
 
-	// Serialize with the interrupt anchor transitions and the echo
-	// pop+write (lock order: flush anchor before r.mu, always). Without
-	// this a session-death drain could slip between an eager persist's
-	// claim (DeferredItem moved to QuietItem under r.mu) and its store
-	// write: the drain would restore the message to the draft and try to
-	// delete a row that doesn't exist yet, then the persist would commit
-	// AFTER teardown; the next session shows the message in both the
-	// draft and the timeline. Under the mutex an
-	// in-flight transition fully commits (or unclaims) before the drain
-	// snapshots, so a returned QuietItem always reflects the store.
+	// Take the anchor before r.mu so a drain cannot restore an input
+	// between its echo taking the entry and committing the row.
 	anchor := r.flushAnchor(threadID)
 	anchor.Lock()
 	defer anchor.Unlock()

@@ -28,16 +28,16 @@ derive an opaque row ID from the send ID. Internal sends without a send ID keep 
 message does not rename it; numeric IDs in stored history remain valid. Only
 row coordinates determine ordering.
 
-A direct send is on screen only as the Send button's pending state until the
-backend shows evidence of it. The originating pane holds the send ID
-(`awaitSendConfirmation` in `thread.svelte.ts`) and releases it on the first
-of: the pushed `user_text` row carrying that send ID, whether or not the
-loaded window admits the row; that row installed in the window by a history
-read, which covers a lost row frame; a `provider:queue_state_changed` or
-`provider:queue_flushed` entry naming it; a live-state read listing it, which
-covers a missed queue event; or the send's reply, accepted or refused. A
-thread switch abandons the wait. Another frontend's send and another thread's
-events are never a match.
+For an idle send, the originating pane keeps the submitted text and
+attachments visible and read-only in the composer. It tracks the send ID
+with `awaitSendConfirmation`. Other panes show the shared pending preview.
+A provider write or a `queue_flushed` frame alone leaves the message
+pending, even after the RPC returns. A matching user row from a live event
+or history read clears the matching submission. Refusal or recovery releases
+the editor without clearing the text. Switching threads ends the local wait.
+
+A message admitted to the waiting queue moves into the queue preview.
+A live-state read can restore the preview after a missed queue event.
 
 Same-ID public admissions serialize before their thread/action locks. The
 existing history row, durable queue row, or pending provider-echo entry answers
@@ -46,9 +46,10 @@ across those homes so echo pop/persist cannot create an acceptance gap.
 
 Frontend process death does not replay unacknowledged sends: accepted messages
 hydrate from their host-owned history/queue/live state. Draft consumption also
-belongs to the accepting backend operation. The frontend clears only its local
-composer and sends its captured raw `consumeDraft` snapshot; acceptance deletes
-only a still-matching persisted draft. New edits on any frontend survive, and
+belongs to the accepting backend operation. The frontend sends its
+captured raw `consumeDraft` snapshot. The host writes the recovery row and
+consumes the matching stored draft in one transaction. The submitting pane
+clears only the matching local snapshot on confirmation. New edits survive and
 queue dispatch never consumes the draft again. Dirty pending edits are saved
 before admission through the per-thread draft writer; ordinary autosaves
 coalesce, but cannot overtake a captured send preparation. Failure to prepare
@@ -86,12 +87,12 @@ thread, and when it speaks for several threads its text names them all.
 
 | Path | Visible placement | Response turn |
 |---|---|---|
-| Direct send | Persisted before provider write; echo attaches identity | Newly allocated turn |
+| Idle composer send | Reserved at dispatch and published on provider confirmation | Newly allocated turn |
 | Explicit Codex steer | Persisted in the active turn; echo attaches identity | Active turn |
 | Queued Codex steer | Deferred until matching provider echo | Active turn |
 | Queued Claude input during activity | Quiet row reserved in the current display turn, revealed on consumption | Fresh logical turn |
 | Queued input without activity | Deferred until matching provider echo | Fresh logical turn |
-| Interrupt promotion | Reveal pending input at the interrupt boundary | Consumption still follows the provider echo |
+| Interrupt | Keep pending input out of history | Publish at provider confirmation |
 
 A dispatch reserves the queue head through the provider write. A definite
 refusal puts the unsent prefix back ahead of later arrivals. A new admission
@@ -165,8 +166,7 @@ restore intact.
 A quiet row is persisted without a `provider:item_event`, so a connected
 client keeps showing the message above its composer until the echo emits one.
 That marker is live state, not an inference: `LiveStateSnapshotForThread`
-lists every unconsumed queued send, deferred or quiet, in `FlushedItems`; a
-send anchored at an interrupt is already a timeline row and is not listed.
+lists every unconsumed deferred or quiet send in `FlushedItems`.
 `GetThreadLiveState` lists a message in exactly one place: in `QueueItems`
 while waiting or reserved, in `FlushedItems`
 once its dispatch hands it over.
@@ -174,12 +174,12 @@ A client renders a flushed message in exactly one place at a time and hands
 it from the marker to the timeline when the row actually renders
 (`docs/architecture/turn-lifecycle.md` § Per-thread send queue). Quiet rows
 carry `pendingFlush: true`; loading one from SQLite does not hand its live
-preview over to the timeline. Confirmation and interrupt promotion remove the
+preview over to the timeline. Confirmation removes the
 key atomically with placement, so a settled row carries no trace of it and
 matches the same row imported from a session file. The live pending-send
 registry owns the preview, so a retained row after session loss still follows
 normal history recovery.
-Rows anchored at an interrupt are revealed deliberately and carry no preview.
+
 
 ## Confirmation
 
@@ -254,11 +254,11 @@ already held is admitted at its new position in the same commit, without
 waiting for a later append. Late page replies also preserve boundary
 corrections received while their request was in flight.
 
-Interrupt display order and provider consumption order can differ: output already
-shown after an interrupted message must stay there even if it preceded that
-message's consumption. The separate promotion boundary preserves the provider
-prefix used by fork/revert. Buffered output that had not yet been displayed can
-instead drain before the confirmed message group. See [revert-modes.md](revert-modes.md).
+Stop leaves Claude inputs with the provider. Codex and ACP discard pending
+steers, so the app submits those steers together as the next turn. An input
+that already opened a turn never joins the resend. Confirmed resends produce
+one history row. Fork and revert still read interrupt boundaries in older
+histories. See [revert-modes.md](revert-modes.md).
 
 A confirmation proves consumption even if SQLite fails. Advance the provider lifecycle
 before processing its next content event, retain the confirmation for cache repair,

@@ -433,19 +433,19 @@ func (a *App) restoreProviderQueueRowsToComposer(
 	if len(rows) == 0 {
 		return
 	}
-	restorable := make([]triage.EagerPersistedFlush, 0, len(rows))
+	restorable := make([]triage.InterruptedFlush, 0, len(rows))
 	for _, row := range rows {
 		log.Printf("codex queue: thread %s: message %s %s", threadID, row.ID, why)
 		if a.triageRouter() != nil {
 			a.triageRouter().ClearPendingSendForFailure(threadID, row.ID)
 		}
-		restorable = append(restorable, triage.EagerPersistedFlush{
+		restorable = append(restorable, triage.InterruptedFlush{
 			UserItemID: row.ID,
 			TurnIndex:  row.TurnIndex,
-			ItemIndex:  row.ItemIndex,
-			Content:    row.Summary,
-			Meta:       row.Meta,
+
+			Content: row.Summary,
+			Meta:    row.Meta,
 		})
 	}
-	a.restoreEagerPersistedFlushesForReason(threadID, restorable, reason)
+	a.restoreInterruptedFlushesForReason(threadID, restorable, reason)
 }

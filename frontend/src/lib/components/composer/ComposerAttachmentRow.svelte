@@ -15,6 +15,7 @@
 
   interface Props {
     attachments: Attachment[];
+    readOnly?: boolean;
     onRemove: (id: string) => void;
     dragActive?: boolean;
     /**
@@ -27,7 +28,7 @@
     cache?: AttachmentPreviewCache;
   }
 
-  let { attachments, onRemove, dragActive = false, cache }: Props = $props();
+  let { readOnly = false, attachments, onRemove, dragActive = false, cache }: Props = $props();
   // `#N` numbers IMAGES, matching the `[Image #N]` marker in the textarea —
   // a file carries no badge and no number, so the array index would label the
   // second image `#3` as soon as a file sat before it. Projected once rather
@@ -79,6 +80,7 @@
             type="button"
             aria-label="Remove command output"
             class="shrink-0 rounded-full p-0.5 compact:p-2 text-text-secondary transition hover:bg-surface-2 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+            disabled={readOnly}
             onclick={() => onRemove(attachment.id)}
           >
             <Icon icon={X} size={12} strokeWidth={2.5} />
@@ -99,6 +101,7 @@
             type="button"
             aria-label={`Remove ${attachment.filename}`}
             class="shrink-0 rounded-full p-0.5 compact:p-2 text-text-secondary transition hover:bg-surface-2 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+            disabled={readOnly}
             onclick={() => onRemove(attachment.id)}
           >
             <Icon icon={X} size={12} strokeWidth={2.5} />
@@ -134,6 +137,7 @@
             type="button"
             aria-label={`Remove ${attachment.filename}`}
             class="absolute right-1 top-1 rounded-full bg-scrim/65 p-0.5 compact:p-2 text-scrim-fg opacity-90 transition hover:bg-scrim/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-scrim-fg/70"
+            disabled={readOnly}
             onclick={() => onRemove(attachment.id)}
           >
             <Icon icon={X} size={12} strokeWidth={2.5} class="opacity-100" />

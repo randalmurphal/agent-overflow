@@ -26,7 +26,7 @@ type turnStop struct {
 	// endsSession marks the interrupt a session's end makes, under the same
 	// hold of the thread action lock as its teardown (endingSession). The
 	// teardown settles a steer the interrupt cut, so the steer is not sent
-	// again as a new turn (eagerPersistFlushSendsOnInterrupt).
+	// again as a new turn (continueAfterInterrupt).
 	endsSession bool
 }
 

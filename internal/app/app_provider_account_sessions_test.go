@@ -321,13 +321,8 @@ func TestCodexAccountSelectionTracksSelectedIdentityOnly(t *testing.T) {
 	}
 }
 
-// Reconnecting to apply a pending account switch while a multi-item flush batch
-// is dispatching must not call stopSessionForRestart/restoreUnconfirmedQueue:
-// doing so bumped dispatchGeneration, restored all queued messages (including
-// the one being sent) to the composer draft, sent the first item anyway, and
-// aborted the rest of the batch.
-func TestFlushDispatchBatchSurvivesAccountSwitchReconnect(t *testing.T) {
-	t.Parallel()
+func sessionWithPendingAccountSwitch(t *testing.T) (*App, store.Thread, session, string) {
+	t.Helper()
 	app, _ := setupE2EApp(t)
 	logPath := filepath.Join(t.TempDir(), "wire.log")
 	binary := writeSharedPoolAgyBinary(t, logPath)
@@ -355,6 +350,39 @@ func TestFlushDispatchBatchSurvivesAccountSwitchReconnect(t *testing.T) {
 	oldSess.CredentialAccountID = "first"
 	app.sessionManager().put(thread.ID, oldSess)
 
+	return app, thread, oldSess, logPath
+}
+
+func TestComposerSendSurvivesAccountSwitchReconnect(t *testing.T) {
+	t.Parallel()
+	app, thread, old, logPath := sessionWithPendingAccountSwitch(t)
+	opts := pageSendOptions("send-after-switch")
+	if _, err := app.SendMessageWithOptions(t.Context(), thread.ID, "after switch", opts); err != nil {
+		t.Fatal(err)
+	}
+	awaitThreadTurnEnd(t, app, thread.ID, 0)
+	if current, ok := app.sessionManager().get(thread.ID); !ok || current.Token == old.Token || current.CredentialAccountID != "second" {
+		t.Fatal("send did not reconnect on the newly selected account")
+	}
+	if wire, err := os.ReadFile(logPath); err != nil || strings.Count(string(wire), "after switch") != 1 {
+		t.Fatalf("want one provider write, got %s, err=%v", wire, err)
+	}
+	if draft, err := app.GetDraft(thread.ID); err != nil || draft.Content != "" {
+		t.Fatalf("confirmed message returned to draft: %+v, %v", draft, err)
+	}
+	if rows, err := app.store.ListFlushRecoveryItems(thread.ID); err != nil || len(rows) != 0 {
+		t.Fatalf("pending recovery after echo: %+v, %v", rows, err)
+	}
+}
+
+// Reconnecting to apply a pending account switch while a multi-item flush batch
+// is dispatching must not call stopSessionForRestart/restoreUnconfirmedQueue:
+// doing so bumped dispatchGeneration, restored all queued messages (including
+// the one being sent) to the composer draft, sent the first item anyway, and
+// aborted the rest of the batch.
+func TestFlushDispatchBatchSurvivesAccountSwitchReconnect(t *testing.T) {
+	t.Parallel()
+	app, thread, oldSess, logPath := sessionWithPendingAccountSwitch(t)
 	// Persist and enqueue 3 messages as one batch (as happens when a turn ends
 	// while messages waited on a pending account switch).
 	now := time.Now().UnixMilli()
