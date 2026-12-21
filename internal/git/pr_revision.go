@@ -1,7 +1,12 @@
 package git
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -10,7 +15,7 @@ import (
 // recorded for the PR. The diff and the commit list of one snapshot use the
 // same pair, so they agree with each other and with the forge. The merge
 // conflict read merges the head with the base branch's live tip instead
-// (RemoteBranchTip), because the recorded base does not follow the branch.
+// (PRBaseTip), because the recorded base does not follow the branch.
 type PRRevision struct {
 	BaseRef string `json:"baseRef"`
 	// BaseSHA is the base commit the forge recorded for the PR
@@ -51,6 +56,10 @@ func (r PRRevision) Validate() error {
 // when a commit is still missing, and a commit origin does not have (the
 // PR moved after the snapshot) is reported as such.
 //
+// In a shallow repository the two commits can be present with the history
+// that joins them cut off, so that history is fetched too
+// (ensureSharedHistory).
+//
 // EnsurePRObjects is for a read the user asked for, so the fetch may ask
 // for credentials; EnsurePRObjectsUnattended is the same read run
 // automatically.
@@ -69,46 +78,171 @@ func (c *Core) ensurePRObjects(cwd string, pr PRReference, rev PRRevision, allow
 	if err := rev.Validate(); err != nil {
 		return err
 	}
-	missing, err := c.missingCommits(cwd, rev.HeadSHA, rev.BaseSHA)
-	if err != nil || len(missing) == 0 {
-		return err
-	}
 	headRef, err := PRHeadRef(pr.Forge, pr.Number)
 	if err != nil {
 		return err
 	}
-	_, _, fetchErr := c.executeNetwork(cwd, allowCredentialPrompt, "fetch", "origin", headRef, rev.BaseRef)
-	missing, err = c.missingCommits(cwd, missing...)
-	if err != nil || len(missing) == 0 {
+	missing, err := c.missingCommits(cwd, rev.HeadSHA, rev.BaseSHA)
+	if err != nil {
 		return err
 	}
-	if fetchErr != nil {
-		return fmt.Errorf("fetch pull request commits: %w", fetchErr)
+	if len(missing) > 0 {
+		_, _, fetchErr := c.executeNetwork(cwd, allowCredentialPrompt, "fetch", "origin", headRef, rev.BaseRef)
+		missing, err = c.missingCommits(cwd, missing...)
+		if err != nil {
+			return err
+		}
+		if len(missing) > 0 {
+			if fetchErr != nil {
+				return fmt.Errorf("fetch pull request commits: %w", fetchErr)
+			}
+			return fmt.Errorf("origin has no commit %s for %s or %s; the pull request changed since the forge reported it",
+				strings.Join(missing, ", "), headRef, rev.BaseRef)
+		}
 	}
-	return fmt.Errorf("origin has no commit %s for %s or %s; the pull request changed since the forge reported it",
-		strings.Join(missing, ", "), headRef, rev.BaseRef)
+	return c.ensureSharedHistory(cwd, allowCredentialPrompt, rev.BaseSHA, rev.HeadSHA, headRef, rev.BaseRef)
 }
 
-// RemoteBranchTip returns the commit branch names on origin now, with its
-// objects present in cwd's repository. `git ls-remote` resolves the tip;
-// when that commit is already local nothing else touches the network and no
-// ref moves. Otherwise one fetch of the branch downloads it, and, as with
-// EnsurePRObjects, the fetch names the branch, so git also moves
+// deepenSteps are the commit counts ensureSharedHistory deepens a shallow
+// repository by, one fetch each. Deepening persists, so a later read
+// continues from where the last one stopped.
+var deepenSteps = []string{"64", "256", "1024"}
+
+// ensureSharedHistory makes the history between commits a and b, back to
+// their merge bases, present in cwd's repository. Both commits must be
+// local. In a repository with full history it reads one path and returns.
+//
+// A shallow repository (a clone made with --depth, or a full one where any
+// worktree ran `git fetch --depth`) hides the parents of the commits
+// listed in its shallow file. Such a commit between a and b leaves them
+// without a merge base, or with an older one than they really have, and a
+// diff or commit list measured from that shows changes the PR does not
+// carry. refs, the refs origin publishes a and b under, are then fetched
+// deeper in bounded steps, until no such commit is left or a step leaves
+// the shallow file as it was. History still hidden after that is an error.
+func (c *Core) ensureSharedHistory(cwd string, allowCredentialPrompt bool, a, b string, refs ...string) error {
+	shallow, err := c.shallowCommits(cwd)
+	if err != nil || len(shallow) == 0 {
+		return err
+	}
+	related, hidden, err := c.sharedHistory(cwd, shallow, a, b)
+	if err != nil {
+		return err
+	}
+	var fetchErr error
+	for _, step := range deepenSteps {
+		if !hidden {
+			break
+		}
+		_, _, fetchErr = c.executeNetwork(cwd, allowCredentialPrompt, append([]string{"fetch", "--deepen=" + step, "origin"}, refs...)...)
+		before := shallow
+		if shallow, err = c.shallowCommits(cwd); err != nil {
+			return err
+		}
+		if slices.Equal(before, shallow) {
+			break
+		}
+		if related, hidden, err = c.sharedHistory(cwd, shallow, a, b); err != nil {
+			return err
+		}
+	}
+	switch {
+	case hidden && fetchErr != nil:
+		return fmt.Errorf("deepen shallow clone for pull request history: %w", fetchErr)
+	case hidden:
+		return fmt.Errorf("the history between %s and %s is incomplete in this shallow repository; unshallow the clone to compare them", a, b)
+	case !related:
+		return fmt.Errorf("%s and %s have no common ancestor", a, b)
+	}
+	return nil
+}
+
+// shallowCommits returns the commits whose parents cwd's repository hides,
+// none when it has full history. The shallow file belongs to the
+// repository, so every linked worktree shares it.
+func (c *Core) shallowCommits(cwd string) ([]string, error) {
+	commonDir, err := c.CommonDir(cwd)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(commonDir, "shallow"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read shallow commits: %w", err)
+	}
+	return strings.Fields(string(data)), nil
+}
+
+// sharedHistory reports whether a and b have a common ancestor, and
+// whether one of the shallow commits hides history between them and their
+// merge bases. Behind a merge base a shallow commit hides nothing that a
+// comparison of a and b reads.
+func (c *Core) sharedHistory(cwd string, shallow []string, a, b string) (related, hidden bool, err error) {
+	args := []string{"merge-base", "--all", a, b}
+	result, err := c.run(cwd, args...)
+	if err != nil {
+		return false, false, err
+	}
+	if result.exitCode != 0 && (result.exitCode != 1 || strings.TrimSpace(result.stderr) != "") {
+		return false, false, exitError(commandSpec{binary: "git", args: args}, result)
+	}
+	mergeBases := strings.Fields(result.stdout)
+	// Git reads a shallow commit as one without parents.
+	args = append([]string{"rev-list", "--max-parents=0", a, b, "--not"}, mergeBases...)
+	roots, _, err := c.Execute(cwd, append(args, "--")...)
+	if err != nil {
+		return false, false, err
+	}
+	for _, root := range strings.Fields(roots) {
+		if slices.Contains(shallow, root) {
+			return len(mergeBases) > 0, true, nil
+		}
+	}
+	return len(mergeBases) > 0, false, nil
+}
+
+// PRBaseTip returns the commit rev's base branch names on origin now, with
+// its objects, and the history it shares with rev's head (EnsurePRObjects
+// brings the head), present in cwd's repository. `git ls-remote` resolves
+// the tip; when all of that is already local nothing else touches the
+// network and no ref moves. Otherwise one fetch of the branch downloads a
+// missing tip, ensureSharedHistory brings missing history, and, as with
+// EnsurePRObjects, a fetch names the branch, so git also moves
 // origin/<branch>. Success is the commit being present afterwards, not the
 // fetch's exit status. A tip still missing after a successful fetch means
 // the branch moved between the two calls; that is an error, not a retry.
 //
-// RemoteBranchTip is for a read the user asked for, so both network steps
-// may ask for credentials; RemoteBranchTipUnattended is the same read run
-// automatically.
-func (c *Core) RemoteBranchTip(cwd, branch string) (string, error) {
-	return c.remoteBranchTip(cwd, branch, true)
+// PRBaseTip is for a read the user asked for, so its network steps may ask
+// for credentials; PRBaseTipUnattended is the same read run automatically.
+func (c *Core) PRBaseTip(cwd string, pr PRReference, rev PRRevision) (string, error) {
+	return c.prBaseTip(cwd, pr, rev, true)
 }
 
-// RemoteBranchTipUnattended is RemoteBranchTip for an automatic read: a
-// credential prompt fails fast instead of opening a dialog.
-func (c *Core) RemoteBranchTipUnattended(cwd, branch string) (string, error) {
-	return c.remoteBranchTip(cwd, branch, false)
+// PRBaseTipUnattended is PRBaseTip for an automatic read: a credential
+// prompt fails fast instead of opening a dialog.
+func (c *Core) PRBaseTipUnattended(cwd string, pr PRReference, rev PRRevision) (string, error) {
+	return c.prBaseTip(cwd, pr, rev, false)
+}
+
+func (c *Core) prBaseTip(cwd string, pr PRReference, rev PRRevision, allowCredentialPrompt bool) (string, error) {
+	headRef, err := PRHeadRef(pr.Forge, pr.Number)
+	if err != nil {
+		return "", err
+	}
+	tip, err := c.remoteBranchTip(cwd, rev.BaseRef, allowCredentialPrompt)
+	if err != nil {
+		return "", err
+	}
+	// EnsurePRObjects already joined the recorded base to the head.
+	if tip == rev.BaseSHA {
+		return tip, nil
+	}
+	if err := c.ensureSharedHistory(cwd, allowCredentialPrompt, tip, rev.HeadSHA, headRef, "refs/heads/"+rev.BaseRef); err != nil {
+		return "", err
+	}
+	return tip, nil
 }
 
 func (c *Core) remoteBranchTip(cwd, branch string, allowCredentialPrompt bool) (string, error) {

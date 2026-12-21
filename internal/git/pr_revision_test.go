@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 )
@@ -145,7 +147,7 @@ func staleBaseOrigin(t *testing.T) (origin, clone string, rev PRRevision) {
 
 // Merging the head with the recorded base cannot conflict; merging it with
 // the base branch's tip on origin, read now, does.
-func TestRemoteBranchTipFindsConflictsTheRecordedBaseHides(t *testing.T) {
+func TestPRBaseTipFindsConflictsTheRecordedBaseHides(t *testing.T) {
 	origin, clone, rev := staleBaseOrigin(t)
 	core := NewCore()
 	if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
@@ -159,9 +161,9 @@ func TestRemoteBranchTipFindsConflictsTheRecordedBaseHides(t *testing.T) {
 		t.Fatalf("fixture: the recorded base conflicts: %+v", recorded)
 	}
 
-	tip, err := core.RemoteBranchTip(clone, rev.BaseRef)
+	tip, err := core.PRBaseTip(clone, prRevisionPR, rev)
 	if err != nil {
-		t.Fatalf("RemoteBranchTip: %v", err)
+		t.Fatalf("PRBaseTip: %v", err)
 	}
 	if want := revParse(t, origin, "main"); tip != want {
 		t.Fatalf("tip = %s, want origin's main %s", tip, want)
@@ -221,7 +223,7 @@ func connections(t *testing.T, log string) int {
 
 // A tip the clone already has costs the ls-remote alone: no fetch, and
 // origin/main stays where it was.
-func TestRemoteBranchTipUsesALocalTipWithoutFetching(t *testing.T) {
+func TestPRBaseTipUsesALocalTipWithoutFetching(t *testing.T) {
 	origin, clone, rev := staleBaseOrigin(t)
 	// The commit arrives without origin/main following it: a fetch by path
 	// writes FETCH_HEAD only.
@@ -229,9 +231,9 @@ func TestRemoteBranchTipUsesALocalTipWithoutFetching(t *testing.T) {
 	tracking := revParse(t, clone, "refs/remotes/origin/main")
 	log := countUploadPack(t, origin, clone, "")
 
-	tip, err := NewCore().RemoteBranchTip(clone, rev.BaseRef)
+	tip, err := NewCore().PRBaseTip(clone, prRevisionPR, rev)
 	if err != nil {
-		t.Fatalf("RemoteBranchTip: %v", err)
+		t.Fatalf("PRBaseTip: %v", err)
 	}
 	if want := revParse(t, origin, "main"); tip != want {
 		t.Fatalf("tip = %s, want %s", tip, want)
@@ -246,14 +248,14 @@ func TestRemoteBranchTipUsesALocalTipWithoutFetching(t *testing.T) {
 
 // A tip the clone lacks is fetched once, and the tip read again later
 // follows the branch.
-func TestRemoteBranchTipFetchesAMissingTip(t *testing.T) {
+func TestPRBaseTipFetchesAMissingTip(t *testing.T) {
 	origin, clone, rev := staleBaseOrigin(t)
 	log := countUploadPack(t, origin, clone, "")
 	core := NewCore()
 
-	tip, err := core.RemoteBranchTip(clone, rev.BaseRef)
+	tip, err := core.PRBaseTip(clone, prRevisionPR, rev)
 	if err != nil {
-		t.Fatalf("RemoteBranchTip: %v", err)
+		t.Fatalf("PRBaseTip: %v", err)
 	}
 	if want := revParse(t, origin, "main"); tip != want {
 		t.Fatalf("tip = %s, want %s", tip, want)
@@ -270,7 +272,7 @@ func TestRemoteBranchTipFetchesAMissingTip(t *testing.T) {
 	}
 
 	commitFile(t, origin, "later.txt", "later\n")
-	later, err := core.RemoteBranchTip(clone, rev.BaseRef)
+	later, err := core.PRBaseTip(clone, prRevisionPR, rev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,18 +281,19 @@ func TestRemoteBranchTipFetchesAMissingTip(t *testing.T) {
 	}
 }
 
-func TestRemoteBranchTipReportsABranchOriginLacks(t *testing.T) {
-	_, clone, _ := staleBaseOrigin(t)
-	_, err := NewCore().RemoteBranchTip(clone, "no-such-branch")
+func TestPRBaseTipReportsABranchOriginLacks(t *testing.T) {
+	_, clone, rev := staleBaseOrigin(t)
+	rev.BaseRef = "no-such-branch"
+	_, err := NewCore().PRBaseTip(clone, prRevisionPR, rev)
 	if err == nil || !strings.Contains(err.Error(), "origin has no branch no-such-branch") {
 		t.Fatalf("err = %v, want the absent branch named", err)
 	}
 }
 
-func TestRemoteBranchTipReportsAnUnreachableOrigin(t *testing.T) {
+func TestPRBaseTipReportsAnUnreachableOrigin(t *testing.T) {
 	_, clone, rev := staleBaseOrigin(t)
 	breakOrigin(t, clone)
-	_, err := NewCore().RemoteBranchTip(clone, rev.BaseRef)
+	_, err := NewCore().PRBaseTip(clone, prRevisionPR, rev)
 	if err == nil || !strings.Contains(err.Error(), "read main on origin") || !strings.Contains(err.Error(), "fatal:") {
 		t.Fatalf("err = %v, want the ls-remote failure with git's diagnosis", err)
 	}
@@ -298,7 +301,7 @@ func TestRemoteBranchTipReportsAnUnreachableOrigin(t *testing.T) {
 
 // A branch force-moved between the ls-remote and the fetch leaves the tip
 // it named missing; that is an error, read once, not a loop.
-func TestRemoteBranchTipReportsABranchThatMovedDuringTheRead(t *testing.T) {
+func TestPRBaseTipReportsABranchThatMovedDuringTheRead(t *testing.T) {
 	origin, clone, rev := staleBaseOrigin(t)
 	// A commit that does not contain main's tip, for main to jump to.
 	testutil.RunGit(t, origin, "checkout", "-q", "--orphan", "elsewhere")
@@ -308,7 +311,7 @@ func TestRemoteBranchTipReportsABranchThatMovedDuringTheRead(t *testing.T) {
 	tip := revParse(t, origin, "main")
 	log := countUploadPack(t, origin, clone, elsewhere)
 
-	_, err := NewCore().RemoteBranchTip(clone, rev.BaseRef)
+	_, err := NewCore().PRBaseTip(clone, prRevisionPR, rev)
 	if err == nil || !strings.Contains(err.Error(), "main moved on origin during the read") || !strings.Contains(err.Error(), tip) {
 		t.Fatalf("err = %v, want the move during the read named with tip %s", err, tip)
 	}
@@ -319,18 +322,284 @@ func TestRemoteBranchTipReportsABranchThatMovedDuringTheRead(t *testing.T) {
 
 // A fetch that brought the tip but lost the origin/main update to a held
 // lock still answers the tip.
-func TestRemoteBranchTipSucceedsWhenTheRefUpdateFails(t *testing.T) {
+func TestPRBaseTipSucceedsWhenTheRefUpdateFails(t *testing.T) {
 	origin, clone, rev := staleBaseOrigin(t)
 	lock := filepath.Join(clone, ".git", "refs", "remotes", "origin", "main.lock")
 	if err := os.WriteFile(lock, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tip, err := NewCore().RemoteBranchTip(clone, rev.BaseRef)
+	tip, err := NewCore().PRBaseTip(clone, prRevisionPR, rev)
 	if err != nil {
-		t.Fatalf("RemoteBranchTip with a held ref lock: %v", err)
+		t.Fatalf("PRBaseTip with a held ref lock: %v", err)
 	}
 	if want := revParse(t, origin, "main"); tip != want {
 		t.Fatalf("tip = %s, want %s", tip, want)
+	}
+}
+
+// publishPR points origin's refs/pull/5/head at rev.
+func publishPR(t *testing.T, origin, rev string) {
+	t.Helper()
+	testutil.RunGit(t, origin, "update-ref", "refs/pull/5/head", rev)
+}
+
+// assertPRHistory checks that a clone reads the merge base and the PR's
+// commits as origin, which has the full history, does.
+func assertPRHistory(t *testing.T, origin, clone, base, head string) {
+	t.Helper()
+	want := gitOutput(t, origin, "merge-base", base, head)
+	sides, err := gitdiff.MergeBaseSides(context.Background(), clone, base, head)
+	if err != nil {
+		t.Fatalf("MergeBaseSides: %v", err)
+	}
+	if got := gitOutput(t, clone, "merge-base", base, head); got != want {
+		t.Fatalf("merge base = %s, want %s", got, want)
+	}
+	if err := sides.Close(); err != nil {
+		t.Fatal(err)
+	}
+	list, err := gitdiff.ListCommitsRange(context.Background(), clone, base, head)
+	if err != nil {
+		t.Fatalf("ListCommitsRange: %v", err)
+	}
+	var got []string
+	for _, commit := range list.Commits {
+		got = append(got, commit.SHA)
+	}
+	wantCommits := strings.Fields(gitOutput(t, origin, "log", "--format=%H", base+".."+head))
+	if strings.Join(got, " ") != strings.Join(wantCommits, " ") {
+		t.Fatalf("PR commits = %v, want %v", got, wantCommits)
+	}
+}
+
+// A `git fetch --depth=1` in any worktree marks the head shallow for the
+// whole repository, although its parents are local.
+func TestEnsurePRObjectsRestoresHistoryAShallowFetchHid(t *testing.T) {
+	for _, reader := range []string{"main worktree", "linked worktree"} {
+		t.Run(reader, func(t *testing.T) {
+			origin, clone, rev := prOrigin(t)
+			testutil.RunGit(t, origin, "checkout", "-q", "feature")
+			commitFile(t, origin, "second.txt", "second\n")
+			rev.HeadSHA = revParse(t, origin, "HEAD")
+			publishPR(t, origin, rev.HeadSHA)
+			core := NewCore()
+			if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+				t.Fatal(err)
+			}
+			linked := filepath.Join(t.TempDir(), "linked")
+			testutil.RunGit(t, clone, "worktree", "add", "-q", "--detach", linked)
+			testutil.RunGit(t, linked, "fetch", "-q", "--depth=1", "origin", "refs/pull/5/head")
+			if err := testutil.RunGitAllowError(clone, "merge-base", rev.BaseSHA, rev.HeadSHA); err == nil {
+				t.Fatal("fixture: the shallow fetch left the merge base readable")
+			}
+			cwd := clone
+			if reader == "linked worktree" {
+				cwd = linked
+			}
+			if err := core.EnsurePRObjects(cwd, prRevisionPR, rev); err != nil {
+				t.Fatalf("EnsurePRObjects: %v", err)
+			}
+			assertPRHistory(t, origin, cwd, rev.BaseSHA, rev.HeadSHA)
+		})
+	}
+}
+
+// A PR that forked further back than the first deepening step reaches is
+// followed until the fork is local.
+func TestEnsurePRObjectsDeepensAShallowCloneToTheFork(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	testutil.RunGit(t, origin, "checkout", "-q", "-b", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	head := revParse(t, origin, "HEAD")
+	publishPR(t, origin, head)
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	var stream strings.Builder
+	for i := range 100 {
+		from := ""
+		if i == 0 {
+			from = "from refs/heads/main^0\n"
+		}
+		fmt.Fprintf(&stream, "commit refs/heads/main\ncommitter A <a@example.com> %d +0000\ndata 1\nm\n%sM 100644 inline n.txt\ndata 3\n%03d\n",
+			1_700_000_000+i, from, i)
+	}
+	core := NewCore()
+	if _, _, err := core.executeSpec(commandSpec{binary: "git", cwd: origin, stdin: stream.String(), args: []string{"fast-import", "--quiet"}}); err != nil {
+		t.Fatal(err)
+	}
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: head}
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=1", "file://"+filepath.ToSlash(origin), clone)
+	log := countUploadPack(t, origin, clone, "")
+
+	if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+	if n := connections(t, log); n != 3 {
+		t.Fatalf("connections to origin = %d, want the head's fetch and two deepening steps", n)
+	}
+}
+
+// Main is Y, X, g with g shallow, and the PR forked at X. Main then merges
+// a branch that forked at Y, so the clone finds the common ancestor Y
+// while the merge base is X, and would show X as the PR's own commit.
+func TestEnsurePRObjectsDeepensPastAnOlderCommonAncestor(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	y := revParse(t, origin, "main")
+	testutil.RunGit(t, origin, "branch", "other")
+	commitFile(t, origin, "x.txt", "x\n")
+	testutil.RunGit(t, origin, "branch", "feature")
+	commitFile(t, origin, "g.txt", "g\n")
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", origin, clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
+
+	testutil.RunGit(t, origin, "checkout", "-q", "other")
+	commitFile(t, origin, "other.txt", "other\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	publishPR(t, origin, "feature")
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	testutil.RunGit(t, origin, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head", "main")
+	if got := gitOutput(t, clone, "merge-base", rev.BaseSHA, rev.HeadSHA); got != y {
+		t.Fatalf("fixture: merge base = %s, want the older ancestor %s", got, y)
+	}
+
+	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+}
+
+// A shallow clone whose hidden history lies behind the merge base compares
+// the PR as it is: no fetch.
+func TestEnsurePRObjectsLeavesACompleteShallowCloneAlone(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	commitFile(t, origin, "base.txt", "base\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "-b", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	publishPR(t, origin, "feature")
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=1", "--branch=main", "file://"+filepath.ToSlash(origin), clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head")
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+	breakOrigin(t, clone)
+	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects with the merge base local and no origin: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+}
+
+func TestEnsurePRObjectsReportsUnrelatedHistoryInAShallowClone(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	commitFile(t, origin, "base.txt", "base\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "--orphan", "elsewhere")
+	commitFile(t, origin, "other.txt", "other\n")
+	publishPR(t, origin, "elsewhere")
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "elsewhere")}
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=1", "--branch=main", "file://"+filepath.ToSlash(origin), clone)
+	log := countUploadPack(t, origin, clone, "")
+	err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev)
+	if err == nil || !strings.Contains(err.Error(), "have no common ancestor") {
+		t.Fatalf("err = %v, want the unrelated histories named", err)
+	}
+	if n := connections(t, log); n != 2 {
+		t.Fatalf("connections to origin = %d, want the head's fetch and one deepening step", n)
+	}
+}
+
+// No ref on origin reaches the shallow head any more (the PR was
+// force-pushed), so deepening cannot bring the head's parents.
+func TestEnsurePRObjectsStopsWhenDeepeningBringsNothing(t *testing.T) {
+	origin, clone, rev := prOrigin(t)
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "refs/pull/5/head")
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "main")
+	publishPR(t, origin, "main")
+	testutil.RunGit(t, origin, "branch", "-q", "-D", "feature")
+	log := countUploadPack(t, origin, clone, "")
+	err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev)
+	if err == nil || !strings.Contains(err.Error(), "incomplete in this shallow repository") {
+		t.Fatalf("err = %v, want the shallow repository named", err)
+	}
+	if n := connections(t, log); n != 1 {
+		t.Fatalf("connections to origin = %d, want one deepening step", n)
+	}
+}
+
+func TestEnsurePRObjectsReportsAFailedDeepening(t *testing.T) {
+	_, clone, rev := prOrigin(t)
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "refs/pull/5/head")
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "main")
+	breakOrigin(t, clone)
+	err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev)
+	if err == nil || !strings.Contains(err.Error(), "deepen shallow clone for pull request history") || !strings.Contains(err.Error(), "fatal:") {
+		t.Fatalf("err = %v, want the failed deepening with git's diagnosis", err)
+	}
+}
+
+// Main moved on and a shallow fetch brought its new tip without the
+// history that joins it to the PR.
+func TestPRBaseTipDeepensToTheHeadsHistory(t *testing.T) {
+	origin, clone, rev := staleBaseOrigin(t)
+	core := NewCore()
+	if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatal(err)
+	}
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
+	if _, err := core.MergeTreeConflicts(clone, revParse(t, origin, "main"), rev.HeadSHA); err == nil {
+		t.Fatal("fixture: the shallow tip merges with the head")
+	}
+	tip, err := core.PRBaseTip(clone, prRevisionPR, rev)
+	if err != nil {
+		t.Fatalf("PRBaseTip: %v", err)
+	}
+	merge, err := core.MergeTreeConflicts(clone, tip, rev.HeadSHA)
+	if err != nil {
+		t.Fatalf("MergeTreeConflicts: %v", err)
+	}
+	if !merge.Conflicted || strings.Join(merge.Paths, ",") != "shared.txt" {
+		t.Fatalf("merge = %+v, want shared.txt conflicted", merge)
+	}
+}
+
+// Deepening asks for credentials only in a read the user asked for. The
+// upload-pack origin runs is a child of the fetch and logs what it inherits.
+func TestDeepeningPromptsFollowTheReadsIntent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the upload-pack wrapper is a POSIX shell script")
+	}
+	pinUserCredentialEnv(t)
+	core := NewCore()
+	ensure := map[bool]func(string, PRReference, PRRevision) error{true: core.EnsurePRObjects, false: core.EnsurePRObjectsUnattended}
+	baseTip := map[bool]func(string, PRReference, PRRevision) (string, error){true: core.PRBaseTip, false: core.PRBaseTipUnattended}
+	for _, userInitiated := range []bool{true, false} {
+		_, clone, rev := staleBaseOrigin(t)
+		dir := t.TempDir()
+		log := filepath.Join(dir, "prompts")
+		script := filepath.Join(dir, "upload-pack.sh")
+		mockexec.WriteFile(t, script, []byte("#!/bin/sh\necho \"$GIT_TERMINAL_PROMPT\" >> '"+log+"'\nexec git upload-pack \"$@\"\n"), 0o755)
+		testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "refs/pull/5/head")
+		testutil.RunGit(t, clone, "config", "remote.origin.uploadpack", script)
+		if err := ensure[userInitiated](clone, prRevisionPR, rev); err != nil {
+			t.Fatal(err)
+		}
+		testutil.RunGit(t, clone, "config", "--unset", "remote.origin.uploadpack")
+		testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
+		testutil.RunGit(t, clone, "config", "remote.origin.uploadpack", script)
+		if _, err := baseTip[userInitiated](clone, prRevisionPR, rev); err != nil {
+			t.Fatal(err)
+		}
+		// One deepening for the head; the tip read and one deepening for it.
+		want := "0 0 0"
+		if userInitiated {
+			want = "1 1 1"
+		}
+		if got := strings.Join(strings.Fields(readFile(t, log)), " "); got != want {
+			t.Errorf("userInitiated %v: GIT_TERMINAL_PROMPT per connection = %q, want %q", userInitiated, got, want)
+		}
 	}
 }
 

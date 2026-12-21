@@ -992,7 +992,7 @@ type commandSpec struct {
 	// Set it ONLY for commands a human just asked for and is waiting on:
 	// push, pull, explicit fetch/prune, the commits an open review pane's
 	// PR read lacks (EnsurePRObjects), the base tip an opened conflict view
-	// reads (RemoteBranchTip), and the forge CLIs' create paths (which
+	// reads (PRBaseTip), and the forge CLIs' create paths (which
 	// shell out to `git push` themselves). Never for anything on a timer, a
 	// watcher edge, a forge poll's reconcile, or a picker's opportunistic
 	// warm-up (the Unattended variants).
