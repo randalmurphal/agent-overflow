@@ -4,8 +4,7 @@
 // Once the host has the send, its row arrives and the button leaves pending.
 //
 // Also check both handoffs from a resting bottom. Clearing a tall draft
-// and closing a phone's activity row must not move the timeline backwards
-// before the incoming row takes up space.
+// and hiding the working controls must never move the timeline backwards.
 import { expect, test, type SeedResult } from './fixtures.js';
 import { holdNextSend } from './send-wire.js';
 import { waitForBottomArrival, waitForScrollSettle, waitForWebFonts } from '../src/scroll.js';
@@ -96,19 +95,17 @@ for (const { reducedMotion, length } of [
 
     const track = await timeline.evaluateHandle((el) => {
       let last = el.scrollTop;
-      let high = last;
       let backwards = 0;
       function record() {
         const top = el.scrollTop;
         backwards += Math.max(0, last - top);
-        high = Math.max(high, top);
         last = top;
       }
       el.addEventListener('scroll', record);
       return () => {
         el.removeEventListener('scroll', record);
         record();
-        return { landed: last, backwards, terminalDrop: high - last };
+        return { landed: last, backwards };
       };
     });
     send.release();
@@ -126,30 +123,21 @@ for (const { reducedMotion, length } of [
     const railHeight = await page.getByTestId('activity-rail').evaluate(el => el.getBoundingClientRect().height);
     const overlay = page.getByTestId('composer-overlay');
     const reserve = page.getByTestId('composer-activity-reserve');
-    const holdThroughReveal = isMobile && reducedMotion === 'reduce' && length === 'long';
-    const workingHeight = holdThroughReveal ? (await overlay.boundingBox())!.height : 0;
+    const workingHeight = (await overlay.boundingBox())!.height;
     const completion = harness.waitForEvent('provider:turn_completed', (ev: { threadId: string }) => ev.threadId === threadId);
     await advance(harness, mockId, 'finish');
     await completion;
-    if (holdThroughReveal) {
-      await expect(reserve).toBeVisible();
-      expect((await reserve.boundingBox())!.height).toBeCloseTo(railHeight, 0);
-      expect((await overlay.boundingBox())!.height).toBeCloseTo(workingHeight, 0);
-    }
+    await expect(reserve).toBeVisible();
     await expect(page.getByText(reply, { exact: true })).toBeVisible();
-    if (isMobile) await expect(reserve).toBeHidden();
     await waitForBottomArrival(timeline);
     await waitForScrollSettle(timeline);
-    const { landed, backwards, terminalDrop } = await track.evaluate(finish => finish());
+    const { landed, backwards } = await track.evaluate(finish => finish());
     await track.dispose();
     expect(landed).toBeGreaterThan(before);
 
-    // Without a glide, a long reply can already be at rest when the phone
-    // reclaims the rail. Only that final adjustment is allowed. A dip and
-    // recovery, even one the size of the rail, fails.
-    const reclaim = holdThroughReveal ? railHeight : 0;
-    expect(backwards).toBeLessThanOrEqual(reclaim + 1);
-    expect(backwards - terminalDrop).toBeLessThanOrEqual(1);
+    expect(backwards).toBeLessThanOrEqual(1);
+    expect((await reserve.boundingBox())!.height).toBeCloseTo(railHeight, 0);
+    expect((await overlay.boundingBox())!.height).toBeCloseTo(workingHeight, 0);
     await expect(bubble).toHaveCount(1);
     await expect(input).toHaveValue('');
     await expect(input).toBeEditable();

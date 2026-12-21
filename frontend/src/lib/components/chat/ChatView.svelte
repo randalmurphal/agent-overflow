@@ -48,7 +48,8 @@
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
-  import { releaseAfterRowLayout } from '../composer/composerClearance';
+  import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
+  import { motionReduced } from '../../utils/reducedMotion';
   import { measureComposerJumpHeight } from '../composer/composerJumpClearance';
   import { composerHeightClass, composerJumpHeightClass } from '../../utils/composerHeightClass';
 
@@ -83,14 +84,21 @@
   // clamp the scroller backwards before it measures the actual message.
   // Reserve on the bottom-aligned overlay so its ResizeObserver publishes
   // the release alongside the new row's layout, including instant pinning.
+  const draftFrames = createAnimationFrameBatcher('composer: release submitted draft');
   let submittedDraft = $state.raw<{ threadId: string; height: number } | null>(null);
   $effect(() => {
     if (pane.sendAwaitingConfirmation && pane.threadId) {
       // Capture once. The next draft can grow and shrink during the wait.
       submittedDraft = { threadId: pane.threadId, height: untrack(() => composerHeight) };
     } else if (submittedDraft) {
-      if (submittedDraft.threadId !== pane.threadId) submittedDraft = null;
-      else return releaseAfterRowLayout(() => { submittedDraft = null; });
+      if (submittedDraft.threadId !== pane.threadId || motionReduced()) {
+        submittedDraft = null;
+        return;
+      }
+      let frame = draftFrames.request(() => {
+        frame = draftFrames.request(() => { submittedDraft = null; });
+      });
+      return () => draftFrames.cancel(frame);
     }
   });
   let forkingMessageItemId: string | null = $state(null);

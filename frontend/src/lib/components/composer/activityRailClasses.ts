@@ -1,5 +1,4 @@
-// The activity row and its spacer need identical metrics. Desktop keeps
-// the spacer when idle. Compact uses it only as the final rows arrive.
+// The activity row and its idle spacer need identical metrics.
 //
 // The row is single-line by contract: no flex-wrap, ever — a second row
 // would break the spacer's height twin. Every segment in the row is
