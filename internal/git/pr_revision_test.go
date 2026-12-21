@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -290,6 +291,20 @@ func TestPRBaseTipReportsABranchOriginLacks(t *testing.T) {
 	}
 }
 
+// The revision is checked before anything reaches git or origin.
+func TestPRBaseTipRejectsAnInvalidRevision(t *testing.T) {
+	origin, clone, rev := staleBaseOrigin(t)
+	log := countUploadPack(t, origin, clone, "")
+	rev.HeadSHA = "--output=x"
+	_, err := NewCore().PRBaseTip(clone, prRevisionPR, rev)
+	if err == nil || !strings.Contains(err.Error(), "is not a full object ID") {
+		t.Fatalf("err = %v, want the invalid head refused", err)
+	}
+	if n := connections(t, log); n != 0 {
+		t.Fatalf("connections to origin = %d, want none", n)
+	}
+}
+
 func TestPRBaseTipReportsAnUnreachableOrigin(t *testing.T) {
 	_, clone, rev := staleBaseOrigin(t)
 	breakOrigin(t, clone)
@@ -460,7 +475,7 @@ func TestEnsurePRObjectsDeepensPastAnOlderCommonAncestor(t *testing.T) {
 	commitFile(t, origin, "feature.txt", "feature\n")
 	publishPR(t, origin, "feature")
 	testutil.RunGit(t, origin, "checkout", "-q", "main")
-	testutil.RunGit(t, origin, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+	mergeCommit(t, origin, "other")
 	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
 	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head", "main")
 	if got := gitOutput(t, clone, "merge-base", rev.BaseSHA, rev.HeadSHA); got != y {
@@ -469,6 +484,171 @@ func TestEnsurePRObjectsDeepensPastAnOlderCommonAncestor(t *testing.T) {
 
 	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
 		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+}
+
+// mergeCommit merges branch into repo's checked-out branch.
+func mergeCommit(t *testing.T, repo, branch string) {
+	t.Helper()
+	testutil.RunGit(t, repo, "merge", "-q", "--no-ff", "-m", "merge "+branch, branch)
+}
+
+// Main is R, B, T and the PR forked at R. A clone of T alone gets the head
+// from a plain fetch, but not B, the base the forge recorded: B is behind
+// the shallow T.
+func TestEnsurePRObjectsDeepensToARecordedBaseBehindTheShallowTip(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	testutil.RunGit(t, origin, "checkout", "-q", "-b", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	publishPR(t, origin, "feature")
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	commitFile(t, origin, "b.txt", "b\n")
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+	commitFile(t, origin, "t.txt", "t\n")
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=1", "file://"+filepath.ToSlash(origin), clone)
+	log := countUploadPack(t, origin, clone, "")
+
+	core := NewCore()
+	if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+	if n := connections(t, log); n != 2 {
+		t.Fatalf("connections to origin = %d, want the plain fetch and one deepening step", n)
+	}
+
+	// A commit origin does not have is still named after deepening.
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
+	rev.HeadSHA = strings.Repeat("a", 40)
+	err := core.EnsurePRObjects(clone, prRevisionPR, rev)
+	if err == nil || !strings.Contains(err.Error(), "origin has no commit "+rev.HeadSHA) {
+		t.Fatalf("err = %v, want the commit origin lacks named", err)
+	}
+}
+
+// The feature merged main's tip B, which is shallow. B is the merge base,
+// but the feature forked before B, and B no longer names that history as
+// its own: B..head would list it as the PR's commits.
+func TestEnsurePRObjectsDeepensUnderAMergedShallowBase(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// build commits main's history, ending with main checked out and
+		// shallow naming the commit the clone cuts, and the branch the PR
+		// starts from.
+		build func(t *testing.T, origin string) (shallow string)
+	}{
+		{"the fork is the root", func(t *testing.T, origin string) string {
+			testutil.RunGit(t, origin, "branch", "feature")
+			commitFile(t, origin, "b.txt", "b\n")
+			return revParse(t, origin, "main")
+		}},
+		// Main also reaches the root through another branch, so no root
+		// commit is the head's alone.
+		{"main still reaches the root", func(t *testing.T, origin string) string {
+			testutil.RunGit(t, origin, "branch", "other")
+			commitFile(t, origin, "x.txt", "x\n")
+			testutil.RunGit(t, origin, "branch", "feature")
+			commitFile(t, origin, "g.txt", "g\n")
+			shallow := revParse(t, origin, "main")
+			testutil.RunGit(t, origin, "checkout", "-q", "other")
+			commitFile(t, origin, "other.txt", "other\n")
+			testutil.RunGit(t, origin, "checkout", "-q", "main")
+			mergeCommit(t, origin, "other")
+			return shallow
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origin := testutil.InitGitRepo(t)
+			shallow := tc.build(t, origin)
+			testutil.RunGit(t, origin, "checkout", "-q", "feature")
+			commitFile(t, origin, "feature.txt", "feature\n")
+			mergeCommit(t, origin, "main")
+			publishPR(t, origin, "feature")
+			rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+			clone := filepath.Join(t.TempDir(), "clone")
+			testutil.RunGit(t, origin, "clone", "-q", origin, clone)
+			testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head")
+			testutil.RunGit(t, origin, "branch", "cut", shallow)
+			testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "cut")
+			if got := gitOutput(t, clone, "merge-base", rev.BaseSHA, rev.HeadSHA); got != rev.BaseSHA {
+				t.Fatalf("fixture: merge base = %s, want main's tip %s", got, rev.BaseSHA)
+			}
+
+			if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+				t.Fatalf("EnsurePRObjects: %v", err)
+			}
+			assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+		})
+	}
+}
+
+// Another read deepens the repository between this read's look at the
+// shallow file and its walk, which then ends at a commit the list does not
+// name. Taken for a root commit, it would make the PR unrelated to main.
+func TestEnsurePRObjectsWalksAgainWhenTheRepositoryDeepensMeanwhile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the git wrapper is a POSIX shell script")
+	}
+	origin := testutil.InitGitRepo(t)
+	testutil.RunGit(t, origin, "checkout", "-q", "-b", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	publishPR(t, origin, "feature")
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		commitFile(t, origin, name, name)
+	}
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=1", "file://"+filepath.ToSlash(origin), clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head")
+
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "deepened")
+	script := "#!/bin/sh\nif [ \"$1\" = merge-base ] && [ ! -e '" + marker + "' ]; then\n" +
+		": > '" + marker + "'\n'" + git + "' fetch -q --deepen=1 origin main || exit 1\nfi\nexec '" + git + "' \"$@\"\n"
+	mockexec.WriteFile(t, filepath.Join(dir, "git"), []byte(script), 0o755)
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+path)
+	err = NewCore().EnsurePRObjects(clone, prRevisionPR, rev)
+	t.Setenv("PATH", path)
+	if err != nil {
+		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("fixture: nothing deepened the clone during the walk: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+}
+
+// A feature that forked inside a depth-limited clone's history and merged
+// main since needs nothing from behind the cut: no fetch.
+func TestEnsurePRObjectsLeavesAMergedBaseAboveTheCutAlone(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	commitFile(t, origin, "cut.txt", "cut\n")
+	commitFile(t, origin, "fork.txt", "fork\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "-b", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	commitFile(t, origin, "tip.txt", "tip\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "feature")
+	mergeCommit(t, origin, "main")
+	publishPR(t, origin, "feature")
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=3", "--branch=main", "file://"+filepath.ToSlash(origin), clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head")
+	if gitOutput(t, clone, "rev-parse", "--is-shallow-repository") != "true" {
+		t.Fatal("fixture: the clone is not shallow")
+	}
+	breakOrigin(t, clone)
+	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects with the fork local and no origin: %v", err)
 	}
 	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
 }

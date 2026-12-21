@@ -251,7 +251,7 @@ func commitRunSides(ctx context.Context, workspace, first, last string) (*Sides,
 			return nil, err
 		}
 		if hidden {
-			return nil, fmt.Errorf("gitdiff: the parent of commit %s is not in this shallow repository; deepen or unshallow the clone", hashes[0])
+			return nil, fmt.Errorf("gitdiff: the parent of commit %s is not in this repository; deepen or unshallow the clone", hashes[0])
 		}
 		if old, err = emptyTree(ctx, workspace); err != nil {
 			return nil, err
@@ -264,10 +264,6 @@ func commitRunSides(ctx context.Context, workspace, first, last string) (*Sides,
 // is a shallow repository's boundary rather than a root commit: the commit
 // object still names the parents the walk leaves out.
 func hasHiddenParents(ctx context.Context, workspace, oid string) (bool, error) {
-	shallow, err := isShallowRepository(ctx, workspace)
-	if err != nil || !shallow {
-		return false, err
-	}
 	commit, _, _, err := runGit(ctx, workspace, nil, false, "cat-file", "commit", oid)
 	if err != nil {
 		return false, fmt.Errorf("gitdiff: read commit %s: %w", oid, err)

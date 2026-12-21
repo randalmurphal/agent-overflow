@@ -57,8 +57,8 @@ func (r PRRevision) Validate() error {
 // PR moved after the snapshot) is reported as such.
 //
 // In a shallow repository the two commits can be present with the history
-// that joins them cut off, so that history is fetched too
-// (ensureSharedHistory).
+// that joins them cut off, or behind the cut, so that history is fetched
+// too (ensureHistory).
 //
 // EnsurePRObjects is for a read the user asked for, so the fetch may ask
 // for credentials; EnsurePRObjectsUnattended is the same read run
@@ -92,69 +92,112 @@ func (c *Core) ensurePRObjects(cwd string, pr PRReference, rev PRRevision, allow
 		if err != nil {
 			return err
 		}
-		if len(missing) > 0 {
-			if fetchErr != nil {
-				return fmt.Errorf("fetch pull request commits: %w", fetchErr)
-			}
-			return fmt.Errorf("origin has no commit %s for %s or %s; the pull request changed since the forge reported it",
-				strings.Join(missing, ", "), headRef, rev.BaseRef)
+		if len(missing) > 0 && fetchErr != nil {
+			return fmt.Errorf("fetch pull request commits: %w", fetchErr)
 		}
 	}
-	return c.ensureSharedHistory(cwd, allowCredentialPrompt, rev.BaseSHA, rev.HeadSHA, headRef, rev.BaseRef)
+	return c.ensureHistory(cwd, allowCredentialPrompt, missing, rev.BaseSHA, rev.HeadSHA, headRef, rev.BaseRef)
 }
 
-// deepenSteps are the commit counts ensureSharedHistory deepens a shallow
+// deepenSteps are the commit counts ensureHistory deepens a shallow
 // repository by, one fetch each. Deepening persists, so a later read
 // continues from where the last one stopped.
 var deepenSteps = []string{"64", "256", "1024"}
 
-// ensureSharedHistory makes the history between commits a and b, back to
-// their merge bases, present in cwd's repository. Both commits must be
-// local. In a repository with full history it reads one path and returns.
+// ensureHistory makes the history a comparison of base and head reads
+// present in cwd's repository. missing names those of the two that a fetch
+// of refs, the refs origin publishes them under, did not bring. With none
+// missing in a repository with full history it reads one path and returns.
 //
 // A shallow repository (a clone made with --depth, or a full one where any
 // worktree ran `git fetch --depth`) hides the parents of the commits
-// listed in its shallow file. Such a commit between a and b leaves them
-// without a merge base, or with an older one than they really have, and a
-// diff or commit list measured from that shows changes the PR does not
-// carry. refs, the refs origin publishes a and b under, are then fetched
-// deeper in bounded steps, until no such commit is left or a step leaves
-// the shallow file as it was. History still hidden after that is an error.
-func (c *Core) ensureSharedHistory(cwd string, allowCredentialPrompt bool, a, b string, refs ...string) error {
-	shallow, err := c.shallowCommits(cwd)
-	if err != nil || len(shallow) == 0 {
-		return err
+// listed in its shallow file, so a commit behind one of them can be
+// missing, and the comparison can be wrong (historyGap). refs are then
+// fetched deeper in bounded steps, until the gap is closed or a step
+// leaves the shallow file as it was. A gap still open then is an error.
+func (c *Core) ensureHistory(cwd string, allowCredentialPrompt bool, missing []string, base, head string, refs ...string) error {
+	if len(missing) == 0 {
+		shallow, err := c.shallowCommits(cwd)
+		if err != nil || len(shallow) == 0 {
+			return err
+		}
 	}
-	related, hidden, err := c.sharedHistory(cwd, shallow, a, b)
+	gap, shallow, err := c.readHistoryGap(cwd, missing, base, head)
 	if err != nil {
 		return err
 	}
 	var fetchErr error
 	for _, step := range deepenSteps {
-		if !hidden {
+		if !gap.open() || len(shallow) == 0 {
 			break
 		}
 		_, _, fetchErr = c.executeNetwork(cwd, allowCredentialPrompt, append([]string{"fetch", "--deepen=" + step, "origin"}, refs...)...)
 		before := shallow
-		if shallow, err = c.shallowCommits(cwd); err != nil {
+		if gap, shallow, err = c.readHistoryGap(cwd, gap.missing, base, head); err != nil {
 			return err
 		}
 		if slices.Equal(before, shallow) {
 			break
 		}
-		if related, hidden, err = c.sharedHistory(cwd, shallow, a, b); err != nil {
-			return err
-		}
 	}
 	switch {
-	case hidden && fetchErr != nil:
+	case gap.open() && fetchErr != nil:
 		return fmt.Errorf("deepen shallow clone for pull request history: %w", fetchErr)
-	case hidden:
-		return fmt.Errorf("the history between %s and %s is incomplete in this shallow repository; unshallow the clone to compare them", a, b)
-	case !related:
-		return fmt.Errorf("%s and %s have no common ancestor", a, b)
+	case len(gap.missing) > 0:
+		return fmt.Errorf("origin has no commit %s for %s; the pull request changed since the forge reported it",
+			strings.Join(gap.missing, ", "), strings.Join(refs, " or "))
+	case gap.hidden:
+		return fmt.Errorf("the history between %s and %s is incomplete in this shallow repository; unshallow the clone to compare them", base, head)
+	case gap.unrelated:
+		return fmt.Errorf("%s and %s have no common ancestor", base, head)
 	}
 	return nil
+}
+
+// historyGap is what a repository lacks for a comparison of a base and a
+// head: the merge base of the two and the commits of base..head.
+type historyGap struct {
+	// missing are the commits of the two that are not local.
+	missing []string
+	// hidden reports that the shallow commits cut history that could
+	// change the comparison.
+	hidden bool
+	// unrelated reports that the local history names no common ancestor.
+	unrelated bool
+}
+
+// open reports whether deeper history can change the comparison.
+func (g historyGap) open() bool { return len(g.missing) > 0 || g.hidden }
+
+// readHistoryGap returns the gap for base and head and the shallow commits
+// it was read with. A read that deepens the repository during the walk
+// makes the walk end at commits the list read before it does not name, so
+// the walk is repeated until the list is the same after it.
+func (c *Core) readHistoryGap(cwd string, missing []string, base, head string) (historyGap, []string, error) {
+	shallow, err := c.shallowCommits(cwd)
+	if err != nil {
+		return historyGap{}, nil, err
+	}
+	for {
+		var gap historyGap
+		if len(missing) > 0 {
+			if gap.missing, err = c.missingCommits(cwd, missing...); err != nil {
+				return historyGap{}, nil, err
+			}
+		}
+		if len(gap.missing) == 0 {
+			if gap.unrelated, gap.hidden, err = c.walkHistory(cwd, shallow, base, head); err != nil {
+				return historyGap{}, nil, err
+			}
+		}
+		walked := shallow
+		if shallow, err = c.shallowCommits(cwd); err != nil {
+			return historyGap{}, nil, err
+		}
+		if slices.Equal(walked, shallow) {
+			return gap, shallow, nil
+		}
+	}
 }
 
 // shallowCommits returns the commits whose parents cwd's repository hides,
@@ -175,12 +218,17 @@ func (c *Core) shallowCommits(cwd string) ([]string, error) {
 	return strings.Fields(string(data)), nil
 }
 
-// sharedHistory reports whether a and b have a common ancestor, and
-// whether one of the shallow commits hides history between them and their
-// merge bases. Behind a merge base a shallow commit hides nothing that a
-// comparison of a and b reads.
-func (c *Core) sharedHistory(cwd string, shallow []string, a, b string) (related, hidden bool, err error) {
-	args := []string{"merge-base", "--all", a, b}
+// walkHistory reports whether base and head, both local, have no common
+// ancestor, and whether the shallow commits cut history that could change
+// their merge base or the commits of base..head.
+//
+// A commit that descends from a shallow commit cannot be in the history it
+// hides. So the comparison is right when every commit of base..head
+// descends from each shallow commit that base or head reaches. Otherwise a
+// commit that only head seems to have can be base history that git no
+// longer sees as such.
+func (c *Core) walkHistory(cwd string, shallow []string, base, head string) (unrelated, hidden bool, err error) {
+	args := []string{"merge-base", base, head}
 	result, err := c.run(cwd, args...)
 	if err != nil {
 		return false, false, err
@@ -188,19 +236,62 @@ func (c *Core) sharedHistory(cwd string, shallow []string, a, b string) (related
 	if result.exitCode != 0 && (result.exitCode != 1 || strings.TrimSpace(result.stderr) != "") {
 		return false, false, exitError(commandSpec{binary: "git", args: args}, result)
 	}
-	mergeBases := strings.Fields(result.stdout)
-	// Git reads a shallow commit as one without parents.
-	args = append([]string{"rev-list", "--max-parents=0", a, b, "--not"}, mergeBases...)
-	roots, _, err := c.Execute(cwd, append(args, "--")...)
+	unrelated = result.exitCode == 1
+	// A commit without parents descends from no other commit.
+	roots, err := c.parentless(cwd, head, "^"+base)
 	if err != nil {
 		return false, false, err
 	}
-	for _, root := range strings.Fields(roots) {
-		if slices.Contains(shallow, root) {
-			return len(mergeBases) > 0, true, nil
+	if len(roots) > 0 {
+		hidden, err = c.reachesShallow(cwd, shallow, base, head)
+		return unrelated, hidden, err
+	}
+	// Every other commit of base..head descends from one of its lowest.
+	lowest, err := c.lowestCommits(cwd, head, "^"+base)
+	if err != nil {
+		return false, false, err
+	}
+	for _, commit := range lowest {
+		if hidden, err = c.reachesShallow(cwd, shallow, base, head, "^"+commit); err != nil || hidden {
+			return unrelated, hidden, err
 		}
 	}
-	return len(mergeBases) > 0, false, nil
+	return unrelated, false, nil
+}
+
+// reachesShallow reports whether the walk revs describe meets one of the
+// shallow commits.
+func (c *Core) reachesShallow(cwd string, shallow []string, revs ...string) (bool, error) {
+	roots, err := c.parentless(cwd, revs...)
+	return slices.ContainsFunc(roots, func(root string) bool { return slices.Contains(shallow, root) }), err
+}
+
+// parentless returns the commits without parents that revs reach: root
+// commits, and shallow ones, which git walks the same way.
+func (c *Core) parentless(cwd string, revs ...string) ([]string, error) {
+	stdout, _, err := c.Execute(cwd, append(append([]string{"rev-list", "--max-parents=0"}, revs...), "--")...)
+	return strings.Fields(stdout), err
+}
+
+// lowestCommits returns the commits revs reach none of whose parents they
+// reach.
+func (c *Core) lowestCommits(cwd string, revs ...string) ([]string, error) {
+	stdout, _, err := c.Execute(cwd, append(append([]string{"rev-list", "--parents"}, revs...), "--")...)
+	if err != nil {
+		return nil, err
+	}
+	parents := map[string][]string{}
+	for line := range strings.Lines(stdout) {
+		oids := strings.Fields(line)
+		parents[oids[0]] = oids[1:]
+	}
+	var lowest []string
+	for commit, above := range parents {
+		if !slices.ContainsFunc(above, func(parent string) bool { _, ok := parents[parent]; return ok }) {
+			lowest = append(lowest, commit)
+		}
+	}
+	return lowest, nil
 }
 
 // PRBaseTip returns the commit rev's base branch names on origin now, with
@@ -208,7 +299,7 @@ func (c *Core) sharedHistory(cwd string, shallow []string, a, b string) (related
 // brings the head), present in cwd's repository. `git ls-remote` resolves
 // the tip; when all of that is already local nothing else touches the
 // network and no ref moves. Otherwise one fetch of the branch downloads a
-// missing tip, ensureSharedHistory brings missing history, and, as with
+// missing tip, ensureHistory brings missing history, and, as with
 // EnsurePRObjects, a fetch names the branch, so git also moves
 // origin/<branch>. Success is the commit being present afterwards, not the
 // fetch's exit status. A tip still missing after a successful fetch means
@@ -227,6 +318,9 @@ func (c *Core) PRBaseTipUnattended(cwd string, pr PRReference, rev PRRevision) (
 }
 
 func (c *Core) prBaseTip(cwd string, pr PRReference, rev PRRevision, allowCredentialPrompt bool) (string, error) {
+	if err := rev.Validate(); err != nil {
+		return "", err
+	}
 	headRef, err := PRHeadRef(pr.Forge, pr.Number)
 	if err != nil {
 		return "", err
@@ -239,7 +333,7 @@ func (c *Core) prBaseTip(cwd string, pr PRReference, rev PRRevision, allowCreden
 	if tip == rev.BaseSHA {
 		return tip, nil
 	}
-	if err := c.ensureSharedHistory(cwd, allowCredentialPrompt, tip, rev.HeadSHA, headRef, "refs/heads/"+rev.BaseRef); err != nil {
+	if err := c.ensureHistory(cwd, allowCredentialPrompt, nil, tip, rev.HeadSHA, headRef, "refs/heads/"+rev.BaseRef); err != nil {
 		return "", err
 	}
 	return tip, nil

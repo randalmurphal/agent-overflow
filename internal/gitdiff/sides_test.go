@@ -319,7 +319,7 @@ func TestCommitDiffRefusesAShallowBoundary(t *testing.T) {
 	t.Parallel()
 	repo, tip := shallowMain(t)
 	ctx := context.Background()
-	const want = "is not in this shallow repository"
+	const want = "is not in this repository"
 	if _, err := CommitSides(ctx, repo, tip); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("CommitSides err = %v, want %q", err, want)
 	}
