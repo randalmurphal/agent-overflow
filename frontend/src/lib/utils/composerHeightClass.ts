@@ -31,13 +31,18 @@ export function composerHeightClass(heightPx: number): string {
   return heightClass(heightPx, 'composer');
 }
 
+export function composerJumpHeightClass(heightPx: number): string {
+  return heightClass(heightPx, 'composer-jump');
+}
+
 export function activityHeightClass(heightPx: number): string {
   return heightClass(heightPx, 'activity');
 }
 
-function heightClass(heightPx: number, target: 'composer' | 'activity'): string {
+function heightClass(heightPx: number, target: 'composer' | 'composer-jump' | 'activity'): string {
   const px = Math.max(0, Math.round(heightPx));
-  const className = target === 'composer' ? `ao-ch-${px}` : `ao-ah-${px}`;
+  const prefix = target === 'composer' ? 'ao-ch' : target === 'composer-jump' ? 'ao-jh' : 'ao-ah';
+  const className = `${prefix}-${px}`;
   if (typeof document === 'undefined') return className;
   const sheet = ensureStyleRoot();
   if (!registered.has(className)) {

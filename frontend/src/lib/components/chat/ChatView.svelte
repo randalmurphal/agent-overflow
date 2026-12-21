@@ -49,7 +49,8 @@
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
   import { releaseAfterRowLayout } from '../composer/composerClearance';
-  import { composerHeightClass } from '../../utils/composerHeightClass';
+  import { measureComposerJumpHeight } from '../composer/composerJumpClearance';
+  import { composerHeightClass, composerJumpHeightClass } from '../../utils/composerHeightClass';
 
   interface Props {
     pane: ThreadPane;
@@ -75,6 +76,7 @@
   // the last timeline row beneath an unmeasured composer. The
   // ResizeObserver below refines this within one frame.
   let composerHeight = $state(120);
+  let composerJumpHeight = $state(120);
 
   // Keep the space a submitted draft occupied through the first layout of
   // the row replacing it. Releasing against the virtualizer's estimate can
@@ -161,7 +163,40 @@
   // the scroll surface's `clientHeight` — it only changes how much trailing
   // whitespace sits below the last message.
   function publishComposerHeight(overlay: HTMLDivElement): () => void {
+    const compact = isCompactLayout();
     const life = createLifetime();
+    let rafId = 0;
+
+    function swapColumnClass(prevClass: string, nextClass: string): void {
+      if (!chatColumn || prevClass === nextClass) return;
+      chatColumn.classList.remove(prevClass);
+      chatColumn.classList.add(nextClass);
+    }
+
+    function syncJumpHeight(): void {
+      const nextJump = measureComposerJumpHeight(overlay, compact, composerHeight);
+      if (nextJump !== composerJumpHeight) {
+        const prevJump = composerJumpHeight;
+        composerJumpHeight = nextJump;
+        swapColumnClass(composerJumpHeightClass(prevJump), composerJumpHeightClass(nextJump));
+      }
+    }
+
+    function scheduleJumpSync(): void {
+      if (rafId !== 0 || life.disposed) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!life.disposed) syncJumpHeight();
+      });
+    }
+
+    life.add(() => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    });
+
     life.observe(new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
@@ -177,17 +212,34 @@
         }
         // The controller reads scrollHeight immediately. Install the shared
         // class now so it sees the new padding before Svelte's next flush.
-        const prevClass = composerHeightClass(composerHeight);
-        const nextClass = composerHeightClass(next);
+        const prev = composerHeight;
         composerHeight = next;
-        if (chatColumn) {
-          chatColumn.classList.remove(prevClass);
-          chatColumn.classList.add(nextClass);
-        }
+        swapColumnClass(composerHeightClass(prev), composerHeightClass(next));
         // The controller pins idle layout and preserves live output motion.
         pane.scrollController?.observe('composer-geometry');
       }
+      syncJumpHeight();
     }), overlay);
+
+    // Chip additions/removals or text-width changes inside ActivityRail (e.g.
+    // Todos appearing, elapsed timer/preview growing, or swapping the idle
+    // reserve for ActivityRail) do not change the overlay's outer height.
+    life.observe(new MutationObserver((records) => {
+      for (const rec of records) {
+        if (rec.type !== 'characterData' || rec.target.parentElement?.closest('[data-activity-rail-row]') != null) {
+          scheduleJumpSync();
+          return;
+        }
+      }
+    }), overlay, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-density'],
+    });
+
+    scheduleJumpSync();
     return life.dispose;
   }
   let lastHydratedThreadId: string | null = null;
@@ -417,7 +469,7 @@
   <div
     bind:this={chatColumn}
     data-chat-column
-    class="relative flex flex-col min-h-0 flex-1 min-w-0 {composerHeightClass(composerHeight)}"
+    class="relative flex flex-col min-h-0 flex-1 min-w-0 {composerHeightClass(composerHeight)} {composerJumpHeightClass(composerJumpHeight)}"
   >
     <ChatHeader {pane} {onPaneDragStart} />
     <ThreadPaneFind

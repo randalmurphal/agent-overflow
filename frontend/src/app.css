@@ -568,12 +568,13 @@ body::selection {
   width: 100%;
 }
 
-/* Pins --composer-height to 0px on the timeline row wrapper via a static
-   stylesheet rule instead of an inline custom property, keeping WebKit's
-   StyleCustomPropertyData and MatchedDeclarationsCache shared across thread
-   switches. */
+/* Pins --composer-height and --composer-jump-height to 0px on the timeline
+   row wrapper via a static stylesheet rule instead of an inline custom
+   property, keeping WebKit's StyleCustomPropertyData and
+   MatchedDeclarationsCache shared across thread switches. */
 .ao-reset-composer-height {
   --composer-height: 0px;
+  --composer-jump-height: 0px;
 }
 
 /* Global monospace override for code-bearing surfaces. The markdown

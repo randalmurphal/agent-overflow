@@ -10,6 +10,8 @@
 //   4. Split panes keep the project and open individual pickers directly.
 //   5. Transparent activity rail and toolbar gaps wheel-scroll the timeline
 //      while SendQueuePreview tooltips and interactive controls stay live.
+//   6. Desktop jump-to-bottom pill sits centered and snug above the composer
+//      card when the rail center is clear, lifting for crowded rails or panels.
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { composerTransmission, expectClearToolbar } from './composer-contrast.js';
@@ -474,4 +476,118 @@ test('desktop composer rail and toolbar gaps wheel-scroll the timeline while kee
   expect(deadControls).toEqual([]);
 
   await advance(harness, mock, 'hold');
+});
+
+test('desktop jump-to-bottom pill hugs the composer card when clear and lifts when crowded or expanded', async ({
+  harness,
+  page,
+}) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'desktop-jump-placement',
+        repo: { commits: [{ message: 'init', files: { 'README.md': '# fixture\n' } }] },
+        threads: [
+          {
+            title: 'Desktop jump placement',
+            provider: 'claude',
+            turns: Array.from({ length: 24 }, (_, i) => ({
+              userText: `Desktop turn ${i + 1}`,
+              items: [{ kind: 'assistant_text', summary: `Desktop paragraph ${i + 1} with plenty of prose to require scrolling.` }],
+            })),
+          },
+        ],
+      },
+    ],
+  });
+  const threadId = seed.projects[0].threadIds[0];
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeScenario('desktop-jump-placement', [
+      emit([
+        toolUseLine('msg-todo', 'todo', 'TodoWrite', {
+          todos: [{ content: 'Verify desktop jump clearance across widths', activeForm: 'Verifying desktop jump clearance across widths', status: 'in_progress' }],
+        }),
+        toolResultLine('todo', 'Todos updated'),
+      ]),
+      { waitSignal: { name: 'finish' } },
+      emit([RESULT_LINE]),
+    ]),
+  });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await harness.open(page);
+  await page.getByTestId('thread-row').click();
+  const scroller = page.getByTestId('message-timeline-scroll');
+  const grid = page.locator('.composer-grid');
+  const jump = page.getByTestId('scroll-to-bottom');
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(200);
+
+  // Detach from bottom with a real wheel gesture while idle: centered pill sits ~8px above composer card (ignoring 31px empty reserve).
+  const scrollerBox = (await scroller.boundingBox())!;
+  await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2);
+  await page.mouse.wheel(0, -320);
+  await expect(jump).toBeVisible();
+  await expect(jump).toHaveText(/Jump to bottom/);
+  const idleJump = (await jump.boundingBox())!;
+  const idleGrid = (await grid.boundingBox())!;
+  expect(idleJump.x + idleJump.width / 2).toBeCloseTo(idleGrid.x + idleGrid.width / 2, -1);
+  expect(idleGrid.y - (idleJump.y + idleJump.height)).toBeGreaterThanOrEqual(6);
+  expect(idleGrid.y - (idleJump.y + idleJump.height)).toBeLessThanOrEqual(12);
+
+  // Keyboard focus must paint a visible focus ring on the button (the halo
+  // lives on the wrapper so it cannot shadow Tailwind's focus-visible ring).
+  const unfocusedShadow = await jump.evaluate(el => getComputedStyle(el).boxShadow);
+  await page.keyboard.press('Tab');
+  await jump.focus();
+  const focusedState = await jump.evaluate(el => ({
+    focusVisible: el.matches(':focus-visible'),
+    boxShadow: getComputedStyle(el).boxShadow,
+  }));
+  expect(focusedState.focusVisible).toBe(true);
+  expect(focusedState.boxShadow).not.toBe('none');
+  expect(focusedState.boxShadow).not.toBe(unfocusedShadow);
+
+  // Start turn with Working + Todos on a wide desktop viewport: wait two
+  // frames after the rail settles and confirm the pill stayed snug in the clear center.
+  const mock = await startMock(harness, threadId);
+  await harness.send(threadId, 'Start turn');
+  await waitForGate(harness, 'finish');
+  const working = page.getByTestId('activity-rail-working');
+  const todos = page.getByTestId('activity-rail-todos-toggle');
+  await expect(working).toBeVisible();
+  await expect(todos).toBeVisible();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const wideJump = (await jump.boundingBox())!;
+  const wideGrid = (await grid.boundingBox())!;
+  const wideWorking = (await working.boundingBox())!;
+  const wideTodos = (await todos.boundingBox())!;
+  expect(wideGrid.y - (wideJump.y + wideJump.height)).toBeGreaterThanOrEqual(6);
+  expect(wideGrid.y - (wideJump.y + wideJump.height)).toBeLessThanOrEqual(12);
+  expect(wideWorking.x + wideWorking.width).toBeLessThan(wideJump.x);
+  expect(wideTodos.x).toBeGreaterThan(wideJump.x + wideJump.width);
+
+  // Narrow desktop pane so rail chips deterministically crowd the center: pill lifts above the rail row.
+  await page.setViewportSize({ width: 640, height: 820 });
+  const railRow = page.locator('[data-activity-rail-row]');
+  await expect.poll(async () => {
+    const jb = (await jump.boundingBox())!;
+    const rb = (await railRow.boundingBox())!;
+    return rb.y - (jb.y + jb.height);
+  }).toBeGreaterThanOrEqual(6);
+  await page.setViewportSize({ width: 1280, height: 820 });
+
+  // Pin Todos (ActivityRailDetails opens): pill lifts cleanly above the expanded panel.
+  await todos.click();
+  await page.getByTestId('pin-todos').click();
+  const details = page.getByTestId('activity-rail-details');
+  await expect(details).toBeVisible();
+  await expect.poll(async () => {
+    const jb = (await jump.boundingBox())!;
+    const db = (await details.boundingBox())!;
+    return db.y - (jb.y + jb.height);
+  }).toBeGreaterThanOrEqual(6);
+
+  // Clicking the pill scrolls back to the bottom and hides it.
+  await jump.click();
+  await expect(jump).toBeHidden();
+  await advance(harness, mock, 'finish');
 });
