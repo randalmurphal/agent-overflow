@@ -5,6 +5,8 @@
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
+// Transform the lazy panels before the first click starts the DOM wait.
+import '../../lib/components/composer/toolbar/composerPickerPanels';
 import type { Thread } from '../../lib/types/models';
 import { setBindingMock } from '../mocks/bindings-app';
 import {
