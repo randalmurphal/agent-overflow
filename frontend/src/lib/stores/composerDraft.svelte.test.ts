@@ -72,11 +72,33 @@ describe('composerDraft store', () => {
     const store = createStore({ debounceMs: 0 });
     const before = getToasts().length;
     await store.setThread('thread-1');
-    expect(getToasts()).toHaveLength(before);
+    expect(store.showRecoveryWarning).toBe(false);
     setBindingMock('GetDraft', async () => ({ content: 'Recovered', unconfirmedSend: true }));
     await store.reloadFromBackend();
     expect(store.content).toBe('Recovered');
-    expect(getToasts().at(-1)).toMatchObject({ type: 'warning', message: expect.stringContaining('may already have been sent') });
+    expect(store.showRecoveryWarning).toBe(true);
+    expect(getToasts()).toHaveLength(before);
+    store.applyHistoryPreview('Previous');
+    expect(store.showRecoveryWarning).toBe(false);
+    store.applyHistoryPreview('Recovered');
+    expect(store.showRecoveryWarning).toBe(true);
+    store.dismissRecoveryWarning();
+    expect(store.content).toBe('Recovered');
+    expect(store.showRecoveryWarning).toBe(false);
+    await store.reloadFromBackend();
+    expect(store.showRecoveryWarning).toBe(true);
+    store.clearLocalForSend();
+    expect(store.showRecoveryWarning).toBe(false);
+  });
+
+  it('keeps the warning off a draft changed while recovery loads', async () => {
+    const store = createStore();
+    setBindingMock('GetDraft', async () => ({ content: 'Review [Image #1]', attachmentIds: ['att-1'], unconfirmedSend: true }));
+    const loading = store.setThread('thread-1');
+    store.setContentAndAttachments('Review [Image #1]', [sampleAttachment('att-2')]);
+    await loading;
+    expect(store.attachments[0]?.id).toBe('att-2');
+    expect(store.showRecoveryWarning).toBe(false);
   });
 
   it('hydrates content and attachments from the backend on setThread', async () => {
