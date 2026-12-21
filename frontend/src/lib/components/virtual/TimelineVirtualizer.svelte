@@ -241,12 +241,8 @@
     deliveredFooterSize = currentFooterSize;
     deliveredIndex = currentIndex;
     deliveredContentGeometryTrigger = currentContentGeometryTrigger;
-    // Write the spacer height and its margin together after the rows
-    // move. A position write against the old extent would be clamped.
-    // Keep both styles out of the template so neither resets the other.
     untrack(() => {
-      if (container && (geometryChanged || structuralChange)) container.style.height = `${position.boxHeight()}px`;
-      const shifted = position.commit(container);
+      const shifted = position.commit(container, geometryChanged || structuralChange);
       if (engine.getAnchorBoundary() !== null && windowFullyMeasured()) {
         engine.clearAnchorBoundary();
       }
@@ -570,7 +566,24 @@
   let observedScroller: HTMLElement | undefined;
   let observedWidthRef: HTMLElement | undefined;
 
-  const reading = createReadingTracker(engine, rowElementByIndex, rowIndexes);
+  const reading = createReadingTracker({
+    engine,
+    rows: rowElementByIndex,
+    indices: rowIndexes,
+    life: measureLife,
+    resample: beginReading,
+    onReflow(index, height) {
+      if (position.readingAnchorWanted()) applyMeasurements([[index, height]]);
+      else reading.clear();
+    },
+  });
+
+  function applyMeasurements(resizes: [number, number][]): void {
+    position.syncBeforeMutation(true);
+    // A jump can resume follow between a sample and its measurement.
+    const reference = position.readingAnchorWanted() ? reading.reference(position.readingEdge()) : undefined;
+    position.update(engine.applyMeasurements(resizes, reference));
+  }
 
   function beginReading(): void {
     untrack(() => refreshReadingAnchor(position.top, true));
@@ -707,10 +720,7 @@
     }
     if (viewportHeight !== undefined) applyViewportSize(viewportHeight);
     if (resizes.length) {
-      position.syncBeforeMutation(true);
-      // A jump can resume follow between a sample and its measurement.
-      const reference = position.readingAnchorWanted() ? reading.reference(position.readingEdge()) : undefined;
-      position.update(engine.applyMeasurements(resizes, reference));
+      applyMeasurements(resizes);
       if (beginMeasurements) {
         const record = beginMeasurements();
         const first = mounted[0].row.index;
@@ -812,6 +822,7 @@
       if (index !== undefined && rowElementByIndex.get(index) === element) {
         rowElementByIndex.delete(index);
       }
+      reading.removed(element);
       rowIndexes.delete(element);
       if (measurementBarrier.removed(element)) contentGeometryTrigger++;
       deferredRowObservations.delete(element);
@@ -841,7 +852,7 @@
     return () => { container = undefined; };
   }
 
-  // Descendant scrolls invalidate the reading reference on every surface.
+  // A newly scrolling descendant can take ownership of the reading point.
   // For the target itself the controller owns delivery when present.
   function handleScrollCapture(event: Event): void {
     const scroller = observedScroller;
@@ -882,6 +893,7 @@
         if (intrinsicLimit) resizeObserver?.unobserve(intrinsicLimit);
         scroller.style.maxHeight = priorInlineMaxHeight;
       }
+      reading.clear();
       observedScroller = undefined;
       observedWidthRef = undefined;
     });

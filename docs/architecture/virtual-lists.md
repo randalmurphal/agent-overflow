@@ -82,8 +82,11 @@ in the modules checked without a DOM by
 
 Use the boxes in the shared ResizeObserver delivery. Ignore a hidden 0 × 0
 box. A synchronous visibility query per row can force layout while streaming.
-Batch measurements and commit the spacer and any correction before publishing
-geometry. If a measurement changes the window, registering the new rows in
+Batch measurements. In `listPosition.commit`, decide how much movement
+to hold before changing the spacer height. A layout read after shrinking
+the spacer can clamp the reader before the held margin takes effect.
+Commit the final range before writing the position and publishing geometry.
+If a measurement changes the window, registering the new rows in
 the same resize delivery can create a loop. Observe them on the next frame.
 
 The sample contains content height, wrapping width, viewport content-box
@@ -119,13 +122,27 @@ even if its top stays fixed.
   that depth. When scrolling upward crosses rows that have resized ahead
   of their measurements, retain the earlier reading point until the
   engine catches up. Resolve its index again after a prepend.
-- Count a change above the reading point in full. For a row spanning it,
-  limit the correction to the row's own size delta. Advance the reference
-  after measurement so another resize counts only its own movement.
-- Drop a reference if a nested scroll moves the sampled block. A sibling
-  scrolling alongside it has no effect. Mark recycled descendants with
-  `data-reading-anchor-unstable`. For a stable host that replaces its
-  contents, use `data-reading-anchor-reflow`.
+- Count a change above the reading point in full. Inside the reading row,
+  measure the surviving block's displacement from the row top. Bound the
+  new point to the row. Changes below can cancel or outweigh changes above,
+  so the total height change gives neither the direction nor the distance.
+  Advance the reference after each measurement.
+- Watch DOM changes only in the sampled row. If its height stays the same,
+  recheck movement at or above the point. In a table, a later cell can
+  change earlier column widths. Leave actual resizes to the shared batch.
+- Track text inside a nested scroller while it fits. Once it overflows
+  vertically, track the outermost scrolling box in the row. Recheck
+  ownership at measurement because a new scroll range and the first
+  scroll can both precede the scroll event.
+- Mark recycled descendants with
+  `data-reading-anchor-unstable`. An open Markdown list or table can expose
+  its finished rows through `readingPrefix.ts`. Invalidate a row before
+  rewriting it, even when its DOM elements survive. For a stable host
+  that replaces its contents, use `data-reading-anchor-reflow`.
+
+Check the position of the original text independently of the controller's
+scroll offset. See `readingReflow.browser.test.ts` for opposing changes and
+`activityRunAutoCollapse.browser.test.ts` for a fold during a wheel gesture.
 
 ## Navigation and focus
 

@@ -5,6 +5,7 @@
 // reader can see, whether the run's row is still mounted (row-observer
 // compensation) or long unmounted (estimate swap + the anchored
 // transaction's restore).
+import { tick } from 'svelte';
 import { describe, expect, it } from 'vitest';
 // Real production cascade: the clip's cap and every row height come from
 // app.css, and eligibility distances are measured against them.
@@ -12,7 +13,7 @@ import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
 import { makeSettings } from '../../../test/helpers/settings';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { raf, waitFor, wheelIntent } from '../../../test/helpers/browserFrames';
 import { updateSettingsPatch } from '../../stores/settings.svelte';
 import {
   distanceToBottom,
@@ -255,6 +256,76 @@ describe('activity run — auto-collapse off-screen', () => {
           - reference.getBoundingClientRect().height,
       ),
     ).toBeLessThanOrEqual(DRIFT_PX);
+  });
+
+  it('keeps a live clip scroll local when a tool arrives before its scroll event', async () => {
+    const { host, pane, scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    host.style.height = '160px';
+    await waitForQuietBottom(scrollEl, 'short pane', QUIET_BOTTOM);
+    const inner = clip(scrollEl)!;
+    const run = inner.closest<HTMLElement>('[data-run-id]')!;
+    expect(run.dataset.live).toBe('true');
+    expect(inner.scrollTop).toBeGreaterThan(40);
+    await userScrollTo(scrollEl, scrollEl.scrollTop - 50, 2);
+    const view = scrollEl.getBoundingClientRect();
+    const hit = document.elementFromPoint(view.left + view.width / 2, view.top + 1)!;
+    expect(hit.closest('[data-run-child]')).not.toBeNull();
+    const before = run.getBoundingClientRect();
+    const outerTop = scrollEl.scrollTop;
+    const innerTop = inner.scrollTop;
+
+    inner.scrollTop -= 40;
+    pane.applyProviderItemUpserts([tool('extra', AFTER_RUN_INDEX, THREAD_ID)]);
+    await tick();
+    await tick();
+    expect(inner.querySelector('[data-run-key$=":extra"]')).not.toBeNull();
+    expect(inner.scrollTop).toBe(innerTop - 40);
+    expect(run.getBoundingClientRect().height).toBe(before.height);
+    expect(run.getBoundingClientRect().top).toBe(before.top);
+    expect(scrollEl.scrollTop).toBe(outerTop);
+    await raf();
+    await raf();
+    expect(run.getBoundingClientRect().top).toBe(before.top);
+    expect(scrollEl.scrollTop).toBe(outerTop);
+  });
+
+  it('keeps the first wheel step when a run folds above a streaming reply before scrollend', async () => {
+    const { pane, scrollEl, runId } = await mountHeldOpenSettledRun();
+    pane.setDiffCardExpanded('a5', 'src/blocker.ts', true);
+    const reply = {
+      ...prose('report', AFTER_RUN_INDEX + 1, THREAD_ID),
+      status: 'streaming' as const,
+      summary: Array.from({ length: 44 }, (_, i) => `${i + 1}. Report entry ${i}`).join('\n'),
+    };
+    pane.applyProviderItemUpserts([reply]);
+    await waitForQuietBottom(scrollEl, 'streaming report', QUIET_BOTTOM);
+    const run = runEl(scrollEl, runId)!;
+    expect(run.getBoundingClientRect().bottom).toBeLessThan(scrollEl.getBoundingClientRect().top);
+    const line = scrollEl.querySelector('[data-item-id="report"] li:nth-child(32)')!;
+    const start = line.getBoundingClientRect().top;
+    const height = scrollEl.scrollHeight;
+
+    // The fold has been requested, but its resize can arrive between
+    // the first wheel movement and the browser ending the gesture.
+    const hold = (event: Event) => event.stopImmediatePropagation();
+    scrollEl.addEventListener('scrollend', hold, true);
+    try {
+      pane.setDiffCardExpanded('a5', 'src/blocker.ts', false);
+      pane.activityRuns.releaseOpenedLive([runId]);
+      wheelIntent(scrollEl, -120);
+      scrollEl.scrollTop -= 120;
+      scrollEl.dispatchEvent(new Event('scroll'));
+      await waitFor(() => run.dataset.collapsed === 'true', 'run to fold');
+      await raf();
+      await raf();
+      expect(line.getBoundingClientRect().top - start).toBeCloseTo(120, 0);
+    } finally {
+      scrollEl.removeEventListener('scrollend', hold, true);
+    }
+    scrollEl.dispatchEvent(new Event('scrollend'));
+    await raf();
+    expect(scrollEl.scrollHeight).toBeLessThan(height - 120);
+    expect(line.getBoundingClientRect().top - start).toBeCloseTo(120, 0);
   });
 
   it('collapses an unmounted run purely in estimate space, still moving nothing', async () => {

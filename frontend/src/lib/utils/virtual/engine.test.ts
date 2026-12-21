@@ -167,24 +167,17 @@ describe('applyMeasurements', () => {
 });
 
 describe('applyMeasurements — straddling-row attribution', () => {
-  // Row 3 spans [300, 400) under a viewport top at 350. The measurer
-  // reports how much of the row's delta landed above the top; the engine
-  // bounds it to [0, rowDelta] (or [rowDelta, 0] for a shrink).
+  // The reader is 50px into row 3. Growth on one side of the
+  // reading point and shrink on the other can arrive in one batch.
   it.each([
-    // Grows by 100; 40 of it landed above 350.
-    ['compensates the measured part of the delta that landed above the top', 200, 40,
-      { kind: 'remeasure-above', delta: 40 }],
-    // A stale anchor claims 400 of a 100px growth landed above the top.
-    ['clamps an over-reported shift to the row delta', 200, 400,
-      { kind: 'remeasure-above', delta: 100 }],
-    // Row grew, measurer says content above the reading position moved UP.
-    ['clamps a sign-flipped shift to zero (degrades to compensating nothing)', 200, -400, undefined],
+    ['keeps movement above the point', 200, 40, { kind: 'remeasure-above', delta: 40 }],
+    ['bounds a stale measurement at the new end', 200, 400, { kind: 'remeasure-above', delta: 150 }],
+    ['bounds a stale measurement at the start', 200, -400, { kind: 'remeasure-above', delta: -50 }],
+    ['keeps a contraction above while the row grows', 120, -40, { kind: 'remeasure-above', delta: -40 }],
+    ['keeps growth above while the row shrinks', 90, 25, { kind: 'remeasure-above', delta: 25 }],
+    ['ignores a lost point even when the row shrinks past it', 30, null, undefined],
     ['treats a non-finite measurement as no information', 200, NaN, undefined],
-    ['shrinking row: compensates the measured part of the shrink', 40, -30,
-      { kind: 'remeasure-above', delta: -30 }],
-    ['shrinking row: clamps an over-reported shift to the row delta', 40, -400,
-      { kind: 'remeasure-above', delta: -60 }],
-    ['shrinking row: clamps a sign-flipped shift to zero', 40, 400, undefined],
+    ['keeps movement within a shorter row', 40, -30, { kind: 'remeasure-above', delta: -30 }],
   ] as const)('%s', (_, size, shift, compensation) => {
     const engine = mountedEngine();
     engine.applyScroll(350);
@@ -213,17 +206,15 @@ describe('applyMeasurements — straddling-row attribution', () => {
     expect(measureShift).not.toHaveBeenCalled();
   });
 
-  it('never asks about a row whose height did not actually move', () => {
+  it('reports internal movement without changing the measured size', () => {
     const engine = mountedEngine();
+    engine.applyMeasurements([[3, 100]]);
     engine.applyScroll(350);
-    const reference = { index: 3, measureShift: vi.fn(() => 40) };
-
-    // First measurement landing exactly on the estimate: recorded
-    // (UNMEASURED → 100) but zero delta, so there is nothing to attribute.
-    expect(engine.applyMeasurements([[3, 100]], reference)).not.toBeNull();
-    expect(reference.measureShift).not.toHaveBeenCalled();
+    const measureShift = vi.fn().mockReturnValueOnce(40).mockReturnValue(0);
+    const reference = { index: 3, measureShift };
+    expect(engine.applyMeasurements([[3, 100]], reference)?.compensation?.delta).toBe(40);
     expect(engine.applyMeasurements([[3, 100]], reference)).toBeNull();
-    expect(reference.measureShift).not.toHaveBeenCalled();
+    expect(engine.getTotalSize()).toBe(1000);
   });
 
   it('composes with the exact above-viewport sum', () => {

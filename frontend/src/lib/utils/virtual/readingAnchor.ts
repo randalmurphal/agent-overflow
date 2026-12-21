@@ -1,9 +1,11 @@
+import type { Lifetime } from '../lifetime';
 import { caretAt } from '../findReadingEdge';
+import { readingIdentity, type ReadingIdentity } from '../readingPrefix';
 import type { ReadingReference, VirtualEngine } from './engine';
 
 // For the one row spanning the viewport top, measure movement relative to
 // its own top. The engine already accounts for changes in preceding rows.
-// Keep the sampled layout until ResizeObserver can compare it with the new
+// Keep the sampled layout until measurement can compare it with the new
 // one, including when a scroll event arrives between them.
 
 // Pick the row and its block at the same inset across fractional row edges.
@@ -22,6 +24,8 @@ const ANCHOR_SCOPE = `${READING_ANCHOR_UNSTABLE_SELECTOR},[${REFLOW_ATTR}]`;
 
 interface ReadingBlock {
   el: HTMLElement;
+  identity?: ReadingIdentity;
+  width: number;
   /** Distance from the row top in the sampled layout. */
   top: number;
   height: number;
@@ -34,7 +38,6 @@ interface ReadingRow {
 }
 
 interface ReadingAnchor extends ReadingRow {
-  rowWidth: number;
   /** Height at the last hit test, used to invalidate the sample. */
   sampledHeight: number;
   /** Actual hit-test position inside the row, including the one pixel inset. */
@@ -55,14 +58,46 @@ export interface ReadingAnchorDeps {
 /** Keep the last reading point until the engine has measured the layout
  * that a new hit test would see. The row alone still locates a reader
  * over padding or a block whose contents are being replaced. */
-export function createReadingTracker(
-  engine: VirtualEngine,
-  rows: ReadonlyMap<number, HTMLElement>,
-  indices: WeakMap<Element, number>,
-) {
+export function createReadingTracker(deps: {
+  engine: VirtualEngine;
+  rows: ReadonlyMap<number, HTMLElement>;
+  indices: WeakMap<Element, number>;
+  life: Lifetime;
+  onReflow(index: number, height: number): void;
+  resample(): void;
+}) {
+  const { engine, rows, indices, life, onReflow, resample } = deps;
   let point: ReadingAnchor | (ReadingRow & { block: null }) | undefined;
+  let observer: MutationObserver | undefined;
+
+  // Opposing changes can move the line without resizing its row. Watch
+  // just the row being read. Ordinary appends below the point don't move
+  // it, except in a table where a later cell can resize earlier columns.
+  function changed(records: MutationRecord[]): void {
+    if (!point?.block) return;
+    const { rowEl, block } = point;
+    const index = indices.get(rowEl);
+    if (index === undefined) return clear();
+    // A replacement at the same height gets no resize delivery to
+    // establish a fresh point for the next change.
+    if (!survives(rowEl, block)) return resample();
+    const boundary = block.el.closest('table') ?? block.el;
+    if (!records.some(({ target, type }) => (target !== rowEl || type === 'childList') &&
+      (boundary.contains(target) || (target.compareDocumentPosition(boundary) & Node.DOCUMENT_POSITION_FOLLOWING))
+    )) return;
+
+    // Leave a real resize to the batch that measures all the rows.
+    const height = engine.sizeAt(index);
+    if (Math.abs(rowEl.getBoundingClientRect().height - height) <= ROW_ROUNDING_PX) onReflow(index, height);
+  }
+
+  const mutations = {
+    subtree: true, childList: true, characterData: true,
+    attributeFilter: ['style', 'class', 'open', 'hidden', 'width', 'height', 'colspan', 'rowspan'],
+  };
 
   function clear(): void {
+    observer?.disconnect();
     point = undefined;
   }
 
@@ -99,22 +134,35 @@ export function createReadingTracker(
     }
     const rowRect = row.getBoundingClientRect();
     if (Math.abs(rowRect.height - height) > ROW_ROUNDING_PX) return;
-    point = sampleReadingAnchor({ scroller, row, rowDepth: depth, rowRect })
-      ?? { rowEl: row, rowDepth: depth, block: null };
+    const next = sampleReadingAnchor({ scroller, row, rowDepth: depth, rowRect });
+    if (point?.rowEl !== row || !point.block || !next) {
+      observer?.disconnect();
+      if (next) {
+        if (observer) observer.observe(row, mutations);
+        else observer = life.observe(new MutationObserver(changed), row, mutations);
+      }
+    }
+    point = next ?? { rowEl: row, rowDepth: depth, block: null };
   }
 
   function reference(edge: number): ReadingReference | undefined {
     const index = referenceIndex(edge);
     if (index === undefined) return;
     const anchor = point;
-    return { index, measureShift: depth => anchor?.block ? measureReadingAnchorShift(anchor, depth) ?? 0 : 0 };
+    return { index, measureShift: depth => anchor?.block ? measureReadingAnchorShift(anchor, depth) : null };
   }
 
   function nestedScroll(target: EventTarget | null): void {
-    if (point?.block && target instanceof Node && target.contains(point.block.el)) clear();
+    // A formerly fitting ancestor has started scrolling. Sample its box once.
+    const hit = point?.block?.el;
+    if (hit && target instanceof Element && target !== hit && target.contains(hit) && target.scrollTop !== 0) resample();
   }
 
-  return { sample, reference, clear, nestedScroll };
+  function removed(row: HTMLElement): void {
+    if (point?.rowEl === row) clear();
+  }
+
+  return { sample, reference, clear, nestedScroll, removed };
 }
 
 // Include the margin even when sampling on the first line. An upward
@@ -151,6 +199,18 @@ function blockAfterGap(hit: HTMLElement, x: number, y: number, bottom: number) {
   return before && before.box.bottom <= y ? { anchorEl: next, box, before } : null;
 }
 
+// A nested scroller owns movement inside its box, even before its scroll
+// event arrives. While the content fits, its lines still belong to the row.
+function scrollingBox(row: HTMLElement, start: Element | null): Element | undefined {
+  let box: Element | undefined;
+  for (let el = start; el && el !== row; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight) continue;
+    const overflow = getComputedStyle(el).overflowY;
+    if (overflow === 'auto' || overflow === 'scroll' || overflow === 'hidden') box = el;
+  }
+  return box;
+}
+
 /** Hit test in the row box the adapter matched to the measured layout. */
 export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | null {
   const { scroller, row, rowDepth, rowRect } = deps;
@@ -168,35 +228,44 @@ export function sampleReadingAnchor(deps: ReadingAnchorDeps): ReadingAnchor | nu
   if (left >= right) return null;
   const x = (left + right) / 2;
 
-  const target = document.elementFromPoint(x, y);
-  if (!target) return null;
+  const leaf = document.elementFromPoint(x, y);
+  if (!leaf || !row.contains(leaf)) return null;
+  const clip = scrollingBox(row, leaf);
+  const target = clip ?? leaf;
   const host = target.closest(ANCHOR_SCOPE);
-  if (host?.closest(READING_ANCHOR_UNSTABLE_SELECTOR)) return null;
-  const hit = host ?? target;
+  const frame = host?.closest(READING_ANCHOR_UNSTABLE_SELECTOR) ?? null;
+  const identity = frame ? readingIdentity(frame, target) : undefined;
+  if (frame && !identity) return null;
+  const hit = host && host !== frame ? host : target;
   if (!(hit instanceof HTMLElement) || !row.contains(hit)) return null;
 
   const bottom = Math.min(scrollerRect.bottom, window.innerHeight);
-  const gap = host ? null : blockAfterGap(hit, x, y, bottom);
+  const gap = host || clip ? null : blockAfterGap(hit, x, y, bottom);
   const anchorEl = gap?.anchorEl ?? hit;
   if (anchorEl === row) return null;
   const hitRect = gap?.box ?? anchorEl.getBoundingClientRect();
   const before = gap?.before ?? blockBefore(anchorEl, hitRect.top);
   // We already checked this sibling to find the gap. Its top separates
   // growth inside it from movement of both blocks due to an earlier resize.
-  const above = before && x >= before.box.left && x < before.box.right
-    && !before.el.hasAttribute(READING_ANCHOR_UNSTABLE_ATTR)
-    ? { el: before.el, top: before.box.top - rowRect.top, height: before.box.height }
-    : null;
+  let above: ReadingBlock | null = null;
+  if (before && x >= before.box.left && x < before.box.right && !before.el.hasAttribute(READING_ANCHOR_UNSTABLE_ATTR)) {
+    const { el, box } = before;
+    const prior = frame ? readingIdentity(frame, el) : undefined;
+    if (!frame || prior) above = { el, identity: prior, width: box.width, top: box.top - rowRect.top, height: box.height };
+  }
   return {
     rowEl: row,
-    rowWidth: rowRect.width,
     sampledHeight: rowRect.height,
     rowDepth,
     point: y - rowRect.top,
     room: bottom - y,
-    block: { el: anchorEl, top: hitRect.top - rowRect.top, height: hitRect.height },
+    block: { el: anchorEl, identity, width: hitRect.width, top: hitRect.top - rowRect.top, height: hitRect.height },
     above,
   };
+}
+
+function survives(row: HTMLElement, { el, identity }: ReadingBlock): boolean {
+  return row.contains(el) && (!identity || readingIdentity(identity.frame, el) === identity);
 }
 
 /** Consume movement within the row. The engine accounts for earlier rows. */
@@ -209,7 +278,9 @@ export function measureReadingAnchorShift(
   const point = anchor.point + (rowDepth - anchor.rowDepth);
   const { rowEl, above } = anchor;
   const block = above && point < above.top + above.height ? above : anchor.block;
-  if (!rowEl.isConnected || !rowEl.contains(block.el)) return null;
+  if (!rowEl.isConnected || !survives(rowEl, block)) return null;
+  // Content can cross the cap and scroll in the same update.
+  if (scrollingBox(rowEl, block.el.parentElement)) return null;
 
   const row = rowEl.getBoundingClientRect();
   const hit = block.el.getBoundingClientRect();
@@ -221,17 +292,16 @@ export function measureReadingAnchorShift(
   // keep proportional progress. Ordinary appends can grow below the point.
   if (within >= block.height || (within >= 0 && replaced && block.height - within <= anchor.room)) {
     shift += hit.height - block.height;
-  } else if (within > 0 && (row.width !== anchor.rowWidth || replaced)) {
+  } else if (within > 0 && (hit.width !== block.width || replaced)) {
     shift += within / block.height * (hit.height - block.height);
   }
   if (!Number.isFinite(shift)) return null;
 
   // Another change can land before the next hit test. Count only movement
   // since this measurement, even if the next sample has to wait.
-  anchor.rowWidth = row.width;
   anchor.rowDepth = rowDepth + shift;
   anchor.point = point + shift;
-  anchor.block = { el: block.el, top: hit.top - row.top, height: hit.height };
+  anchor.block = { ...block, width: hit.width, top: hit.top - row.top, height: hit.height };
   anchor.above = null;
   return shift;
 }

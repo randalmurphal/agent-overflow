@@ -673,12 +673,10 @@ The clip reports `data-scroll-owner="controller" | "settle"` for diagnostics.
 - It **never** calls `pane.attachScrollController`. That slot is
   single-occupancy and belongs to the timeline.
 
-The load-bearing property: a capped run's *outer* height changes only on
-explicit events (growth toward the cap, item expansion, a collapse toggle),
-never from inner streaming. That is what keeps the outer engine quiet and the
-prose stationary, and it also keeps `rowDelta === 0` for the straddling row
-during pure inner scrolling, so the reading-anchor measurer from `7f4b626d`
-is never called against inner movement.
+Once the run reaches its cap, streaming inside the clip leaves the outer
+height unchanged. The timeline [tracks the overflowing clip's box](virtual-lists.md#reading-through-a-resize).
+It can correct for movement above the clip without following the tools
+scrolling inside it, even before the clip's scroll event arrives.
 
 `attachClip` saves the position and current ownership together during
 handoff. Reader scrolls and explicit placements also save while the

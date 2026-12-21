@@ -190,19 +190,24 @@ export function createListPosition(source: ListPositionSource) {
     queueUpdate(result);
   }
 
-  // Called once the spacer and row offsets reflect this flush. Return
-  // whether the reading anchor needs a new baseline.
-  function commit(box: HTMLElement | undefined): boolean {
+  // Decide the margin before changing the spacer height. layout.shift can
+  // read clientHeight after a wheel step, which would clamp the reader to
+  // a temporarily shorter range. Position writes need the final range.
+  function commit(box: HTMLElement | undefined, resize: boolean): boolean {
     const shift = pending;
     pending = null;
+    let delta: number | null = null;
     if (shift) {
       const { host, change } = shift;
       const reading = host.onCompensation && (host.kind === 'standalone' || !host.followsBottom());
-      const delta = layout.shift(reading ? box : undefined, top(), change.delta);
+      delta = layout.shift(reading ? box : undefined, top(), change.delta);
+    }
+    if (box && resize) box.style.height = `${boxHeight()}px`;
+    if (shift) {
       if (delta === null) {
         engine.noteScrollOffset(engineOffset(top()));
       } else {
-        if (delta !== change.delta) shift.change = leadingShift(delta);
+        if (delta !== shift.change.delta) shift.change = leadingShift(delta);
         write(shift);
       }
     }

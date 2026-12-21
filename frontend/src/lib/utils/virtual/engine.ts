@@ -28,7 +28,7 @@ import type {
  * after any reorder and before applying a batch of sizes. */
 export interface ReadingReference {
   index: number;
-  measureShift(rowDepth: number): number;
+  measureShift(rowDepth: number): number | null;
 }
 
 export interface EngineOptions {
@@ -101,22 +101,12 @@ export function mergeCompensations(
   };
 }
 
-/**
- * Clamp a measured straddle shift to what physics allows: the part of a
- * row's growth that landed above the reading position is a PART of that
- * row's own delta, so it shares its sign and cannot exceed its magnitude.
- *
- * This is what keeps the DOM measurement from being load-bearing. A stale
- * anchor, a re-rendered subtree, or a row whose internals moved for an
- * unrelated reason can only ever pull the correction back toward zero —
- * i.e. toward the historical behavior of compensating nothing — never past
- * the row's own delta into an over-correction. NaN degrades the same way.
- */
-function boundStraddleShift(shift: number, rowDelta: number): number {
-  if (!Number.isFinite(shift)) return 0;
-  return rowDelta >= 0
-    ? Math.min(Math.max(shift, 0), rowDelta)
-    : Math.max(Math.min(shift, 0), rowDelta);
+// Movement above a surviving point is independent of the row's net
+// growth. Changes below it can offset or even reverse that total.
+// Only the new position of the point has to fit inside the row.
+function readingShift(reading: ReadingReference, depth: number, size: number): number {
+  const shift = reading.measureShift(depth);
+  return shift !== null && Number.isFinite(shift) ? clamp(shift, -depth, size - depth) : 0;
 }
 
 export function createEngine(options: EngineOptions): VirtualEngine {
@@ -190,44 +180,31 @@ export function createEngine(options: EngineOptions): VirtualEngine {
     },
 
     applyMeasurements(entries, reading) {
+      // Classify against the old layout. A reader moving up can cross
+      // a resizing row before its measurement reaches the list.
       const changed: [number, number][] = [];
-      for (const [index, size] of entries) {
-        // Stale RO deliveries can trail a removal; drop out-of-range rows.
-        if (index < 0 || index >= store.length) continue;
-        if (store.sizes[index] === size) continue;
-        changed.push([index, size]);
-      }
-      if (!changed.length) return null;
-
-      // Classify changes in the old layout. A reader can scroll up into
-      // or past a resizing row before measurement. It was entirely above
-      // the line still in view. Only the prepend boundary also holds
-      // hidden rows through their first measurement.
       let delta = 0;
-      for (const [index, size] of changed) {
+      for (const [index, size] of entries) {
+        if (index < 0 || index >= store.length) continue;
+        if (store.sizes[index] !== size) changed.push([index, size]);
+        else if (index !== reading?.index) continue;
+
         const top = storeItemOffset(store, index);
         const oldSize = storeItemSize(store, index);
-        const rowDelta = size - oldSize;
         if (
           top + oldSize <= scrollOffset
           || (anchorBoundaryIndex !== null && index < anchorBoundaryIndex)
           || (reading && index < reading.index && isMeasured(store, index))
         ) {
-          delta += rowDelta;
-        } else if (index === reading?.index && rowDelta !== 0 && top < scrollOffset) {
-          delta += boundStraddleShift(reading.measureShift(scrollOffset - top), rowDelta);
+          delta += size - oldSize;
+        } else if (index === reading?.index && top < scrollOffset) {
+          delta += readingShift(reading, scrollOffset - top, size);
         }
       }
 
-      // Pass 2 — apply.
-      for (const [index, size] of changed) {
-        setItemSize(store, index, size);
-      }
-
-      return refresh(
-        delta !== 0 ? { kind: 'remeasure-above', delta } : undefined,
-        true,
-      );
+      if (!changed.length && !delta) return null;
+      for (const [index, size] of changed) setItemSize(store, index, size);
+      return refresh(delta ? { kind: 'remeasure-above', delta } : undefined, true);
     },
 
     applyKeyedReorder(prevIndexByNewIndex) {
