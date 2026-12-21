@@ -1122,10 +1122,10 @@ func TestAStagedSendSwitchesOnceForItsIdAndForItsSnapshot(t *testing.T) {
 	if live, err := f.app.store.LiveSession(f.caller.ID); err != nil || live.Seq() != 1 {
 		t.Fatalf("live session %+v, %v; want the one switch's", live, err)
 	}
-	waitfor.Until(t, "the message to be sent once", func() bool {
-		sent := f.claudeSent(t)
-		return len(sent) == 2 && strings.HasSuffix(sent[1], "on sonnet")
-	})
+	f.awaitDraftTurnEnd(t, opts.SendID)
+	if sent := f.claudeSent(t); len(sent) != 2 || !strings.HasSuffix(sent[1], snapshot.Content) {
+		t.Fatalf("Claude received %q, want the first message and one staged send", sent)
+	}
 	items, err := f.app.store.ListItems(f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
