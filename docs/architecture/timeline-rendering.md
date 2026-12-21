@@ -145,10 +145,7 @@ A direct send reserves the submitted draft's height while the new draft
 can grow independently. With motion enabled, keep the space until the
 incoming row has layout. Releasing against an estimate can clamp the
 viewport backwards. Instant placement needs the final padding on
-confirmation. The compact activity strip can release unused clearance
-during a reveal when the next frame has enough remaining travel.
-Desktop keeps a row of clearance. See `composerClearance.ts` and
-`releaseAfterRowLayout`.
+confirmation.
 
 Disable browser anchoring on the scroller and spacer. Keep the
 `will-change: scroll-position` hint on `.pane-scroll-surface` stable.

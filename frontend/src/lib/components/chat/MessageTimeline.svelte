@@ -43,7 +43,7 @@
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
   import type { UserMessageActions } from './userMessageActions';
-  import { createBottomClearance, resolveVisibleTimelineNode } from './timelineScroll';
+  import { resolveVisibleTimelineNode } from './timelineScroll';
   import { observeScrollSurfaceContentWidth } from './scrollSurfaceWidth';
   import { createTimelineRestore } from './timelineRestore.svelte';
   import { createTimelineSizePriors } from './timelineSizePriors.svelte';
@@ -442,8 +442,6 @@
     stick,
   });
 
-  const clearance = createBottomClearance(() => listRef?.getScrollOffset(), layoutFrames);
-
   // Explicit adapter, not the raw controller: 'host-layout' observations
   // route through the revalidate + re-pin handler above instead of the
   // controller's plain content path, and the timeline-window anchor
@@ -466,7 +464,6 @@
     // a stale settle.
     armWarmup: stick.armWarmup,
     autoScrollInFlight: () => stick.autoScrollInFlight(),
-    whenBottomSpaceAvailable: clearance.whenAvailable,
     canPreserveTimelineWindow: windowAnchor.canPreserveTimelineWindow,
     visibleTimelineItemIds: windowAnchor.visibleTimelineItemIds,
     preserveViewportBottom: windowAnchor.preserveViewportBottom,
@@ -508,7 +505,6 @@
   }
 
   function handleVirtualGeometry(sample: ContentGeometrySample | undefined): void {
-    clearance.update(sample);
     const fillDue = paging.noteMeasurement(sample?.windowMeasured ?? false);
     if (!sample) return;
     tiling?.measure(sample.height);

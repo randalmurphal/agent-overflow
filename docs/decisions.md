@@ -1023,8 +1023,10 @@ and anti-changes that live only here:
   Send and dictation sit inside the draft. Model, effort, status icons,
   attachments and usage share the row below it. The model picker includes
   thread options.
-- Working status stays under the timeline. Activity controls sit on its
-  right, with a menu that can hide or restore each group on this device. Preview Todos
+- Working status stays under the timeline. Keep the same space when idle
+  on desktop and phone so the last line stays put when a turn ends.
+  Activity controls sit on the right, with a menu that can hide or
+  restore each group on this device. Preview Todos
   before pinning. Expanded lists scroll within one resizable section.
   The height is remembered per thread for the session, separately for
   the agent pane. A smaller viewport clamps it temporarily.

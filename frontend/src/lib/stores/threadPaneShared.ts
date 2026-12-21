@@ -246,8 +246,6 @@ export interface PaneScrollController {
    * `UseStickToBottomController.autoScrollInFlight` for the contract.
    */
   autoScrollInFlight(): boolean;
-  /** Watch for enough measured room below the reader to reclaim trailing padding. */
-  whenBottomSpaceAvailable?(px: number, notify: () => void): () => void;
   observe(kind: ScrollObservationKind): void;
   /** Mark an append synchronously, before the list can deliver its first geometry. */
   markStructuralContentPending(): void;

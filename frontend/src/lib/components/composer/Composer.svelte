@@ -253,8 +253,6 @@
   let hasUserInputPrompt = $derived(!hasBlockingPrompt && Boolean(activeUserInput));
   let hasInteractivePrompt = $derived(hasBlockingPrompt || hasUserInputPrompt);
 
-  // Desktop reserves one row across turn transitions. Compact screens
-  // reclaim the space while idle.
   const activityRail = createActivityRailHost(() => pane, () => hasUserInputPrompt);
   let releaseActivityRail: (() => void) | null = null;
   let railVisible = $derived(activityRail.railVisible);
@@ -1149,10 +1147,9 @@
 </script>
 
 <div class="composer-frame relative px-6 pb-2 compact:px-2 pointer-events-none">
-  {#if !railVisible && (!compactLayout || activityRail.reserveOnCompact)}
+  {#if !railVisible}
     <!-- The spacer and working row share the same chip metrics. -->
-    <div aria-hidden="true" data-testid="composer-activity-reserve" class="pb-px"
-      {@attach compactLayout ? activityRail.watchReserve : undefined}>
+    <div aria-hidden="true" data-testid="composer-activity-reserve" class="pb-px">
       <div class="{activityRailRowClasses} px-1">
         <span class="{activityRailChipClasses} shrink-0">{'\u200B'}</span>
       </div>

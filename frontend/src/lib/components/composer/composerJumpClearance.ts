@@ -1,7 +1,7 @@
 // Computes the bottom clearance (in px) for ScrollToBottomButton above
 // ChatView's floating composer overlay.
 //
-// `--composer-height` measures the full overlay (including desktop's empty
+// `--composer-height` measures the full overlay (including the empty
 // `composer-activity-reserve` and transparent `ActivityRail` strip) so the
 // timeline's bottom padding clears everything. The jump chip, however, can sit
 // snugly above the opaque composer card whenever the horizontal zone it
@@ -41,7 +41,7 @@ export function measureComposerJumpHeight(
 
   // Walk upward from the composer card to the overlay and fail safe: every
   // visible previous sibling at every ancestor level lifts the chip above it,
-  // except the empty desktop reserve and the transparent activity rail row
+  // except the empty reserve and the transparent activity rail row
   // (whose panel is treated as an obstacle and whose row is zone-checked).
   let cursor: HTMLElement | null = composerCard;
   while (cursor && cursor !== overlay) {
@@ -50,7 +50,7 @@ export function measureComposerJumpHeight(
       if (sib instanceof HTMLElement) {
         const testId = sib.getAttribute('data-testid');
         if (testId === 'composer-activity-reserve') {
-          // Empty desktop spacer; never blocks the jump chip.
+          // The idle spacer never blocks the jump chip.
         } else if (testId === 'activity-rail') {
           const panel = sib.querySelector<HTMLElement>('[data-activity-rail-panel]');
           if (panel) {

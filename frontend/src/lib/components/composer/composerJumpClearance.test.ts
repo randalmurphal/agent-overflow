@@ -71,7 +71,7 @@ describe('measureComposerJumpHeight', () => {
     expect(measureComposerJumpHeight(overlay, true, 120)).toBe(160);
   });
 
-  it('ignores empty desktop activity reserve and clears only the composer card', () => {
+  it.each([false, true])('ignores the idle activity spacer (compact %s)', compact => {
     // Overlay: bottom 800, height 130 (includes 30px empty reserve above 100px card+toolbar).
     const overlay = makeOverlay(rect(0, 670, 800, 130));
     const frame = document.createElement('div');
@@ -89,7 +89,7 @@ describe('measureComposerJumpHeight', () => {
     frame.append(reserve, column);
     overlay.appendChild(frame);
 
-    expect(measureComposerJumpHeight(overlay, false, 130)).toBe(100);
+    expect(measureComposerJumpHeight(overlay, compact, 130)).toBe(100);
   });
 
   it('shares the desktop rail band when left and right chips leave the center clear', () => {

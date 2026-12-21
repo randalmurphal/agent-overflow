@@ -22,7 +22,7 @@
   //    it spawned, sent to or asked, or other agents queued messages for
   //    it. Toggle expands the Agents body (ActivityRailAgentsBody).
   //
-  // The desktop spacer shares this single row's height. The activity
+  // The idle spacer shares this single row's height. The activity
   // menu remains accessible even with every group hidden.
 
   import { onMount } from 'svelte';

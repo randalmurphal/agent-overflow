@@ -88,10 +88,12 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     }] });
     const id = seed.projects[0].threadIds[0];
     const modes = ['following', 'reading', 'reading-reply'];
+    const settled = 'This line is already visible when the turn ends.';
     const reply = 'A final answer for the reader. '.repeat(12).trim();
     await harness.rpc('HarnessSetScenario', { scenario: {
       version: 1, name: 'row-visibility', provider: 'claude',
       turns: modes.map(label => ({ label, steps: [
+        ...(label === 'following' ? [emit(textLines('settled', settled))] : []),
         { waitSignal: { name: label } },
         label === 'reading-reply' ? emitBurst([...textLines('answer', reply), RESULT_LINE]) : emit([RESULT_LINE]),
       ] })),
@@ -104,6 +106,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await waitForBottomArrival(scroll);
     const rail = page.getByTestId('activity-rail');
     const composer = page.getByTestId('composer-overlay');
+    const line = scroll.getByText(settled, { exact: true });
+    const lineY = () => line.evaluate(el => el.getBoundingClientRect().top);
     await expect(rail).toBeHidden();
     const idleHeight = (await composer.boundingBox())!.height;
     for (const mode of modes) {
@@ -124,13 +128,17 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       await harness.send(id, mode);
       await waitForGate(harness, mode);
       await expect(rail).toBeVisible();
-      expect((await composer.boundingBox())!.height).toBeGreaterThan(idleHeight + 20);
+      const workingHeight = (await composer.boundingBox())!.height;
+      if (mode === 'following') await expect(line).toBeVisible();
       await checkPosition();
+      const before = mode === 'following' ? await lineY() : undefined;
       await advance(harness, mock, mode);
       await expect(rail).toBeHidden();
       if (mode === 'reading-reply') await expect(page.getByText(reply, { exact: true })).toBeAttached();
-      await expect(page.getByTestId('composer-activity-reserve')).toBeHidden();
       await checkPosition();
+      if (before !== undefined) expect(await lineY()).toBeCloseTo(before, 0);
+      expect(workingHeight).toBeCloseTo(idleHeight, 0);
+      await expect(page.getByTestId('composer-activity-reserve')).toBeVisible();
       expect((await composer.boundingBox())!.height).toBeCloseTo(idleHeight, 0);
     }
   });

@@ -42,8 +42,22 @@ test('a short viewport preserves room for chat and the full draft', async ({ har
   await expect(facts).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(facts).toBeVisible();
-  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(48);
-  expect((await composer.boundingBox())!.height).toBeLessThanOrEqual(182);
+  const top = (await header.boundingBox())!;
+  const overlay = (await composer.boundingBox())!;
+  const reserve = page.getByTestId('composer-activity-reserve');
+  const strip = (await reserve.boundingBox())!;
+  expect(top.height).toBeLessThanOrEqual(48);
+  // Keep the controls within their budget and at least 200px of chat
+  // above the full overlay, even with the keyboard and four draft lines.
+  expect(overlay.height - strip.height).toBeLessThanOrEqual(182);
+  expect(overlay.y - (top.y + top.height)).toBeGreaterThanOrEqual(200);
+  const x = strip.x + strip.width / 2;
+  const y = strip.y + strip.height / 2;
+  expect(await page.getByTestId('message-timeline-scroll').evaluate(
+    (el, point) => el.contains(document.elementFromPoint(point.x, point.y)), { x, y },
+  )).toBe(true);
+  const [transmission] = await composerTransmission(page, reserve, [x]);
+  expect(transmission).toBeGreaterThan(0.98);
   await screenshot(page, { path: test.info().outputPath('phone-draft.png'), scale: 'css' });
   await facts.tap();
   await expect(page.getByTestId('chat-header-worktree')).toBeVisible();
