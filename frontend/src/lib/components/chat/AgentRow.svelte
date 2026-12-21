@@ -48,7 +48,7 @@
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { presentToolCardInputPreview } from './toolCardPreview';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
-  import { formatDurationMs, formatTimeOfDay } from '../../utils/format';
+  import { formatDurationMs } from '../../utils/format';
   import {
     deriveClaudeSubagentDescription,
     deriveClaudeSubagentEffort,
@@ -181,7 +181,6 @@
       presentToolCardInputPreview(effectiveDisplayItem, summaryMeta, displayMeta, paneWorkspacePath(pane)).text,
   );
   let previewTitle = $derived([agentLabel, modelLabel, inputPreview].filter(Boolean).join(' · '));
-  let time = $derived(formatTimeOfDay(effectiveStatusItem.createdAt));
 
   // A backgrounded launch never leaves `running`, so it gets no elapsed
   // ticker; its indicator is the `backgrounded` dots until it settles.
@@ -201,9 +200,6 @@
     testId: 'agent-row-duration',
     label: durationLabel || (durationMs !== null ? formatDurationMs(durationMs) : ticker.label),
   });
-  let timestampMeta = $derived(
-    showTimestamp ? { testId: 'agent-row-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
-  );
   // The output-file state triage stamped on this row.
   // Only the ERROR is rendered; 'loading' and 'loaded' describe payload
   // availability the card and pane own now.
@@ -264,6 +260,8 @@
 
 <div class="ao-tool-row overflow-hidden" data-testid="agent-row" data-tool-kind="robot">
   <TranscriptDisclosureHeader
+    createdAt={showTimestamp ? effectiveStatusItem.createdAt : undefined}
+    timeTestId="agent-row-time"
     {agentLayout}
     metrics={headerMetrics}
     details={headerDetails}
@@ -287,7 +285,6 @@
       <ToolHeaderMeta
         statusSlotTestId="agent-row-status-slot"
         duration={durationMeta}
-        timestamp={timestampMeta}
         actions={hostActions || opensAgentPane ? rowActions : undefined}
       >
         {#snippet status()}

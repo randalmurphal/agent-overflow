@@ -33,7 +33,6 @@
     thinkingPayloadCacheEnabled,
     thinkingPayloadVersionForItem,
   } from '../../utils/payloadVersion';
-  import { formatTimeOfDay } from '../../utils/format';
   import { useLeasedItemExpansion } from './useLeasedPayloadExpansion.svelte';
   import TailClampedText from './TailClampedText.svelte';
   import { reasoningBodyText } from './reasoningTailSource';
@@ -143,17 +142,16 @@
     }
   }
 
-  const time = $derived(formatTimeOfDay(item.createdAt));
-  const isoTime = $derived(new Date(item.createdAt).toISOString());
   const DISCARDED_LABEL = 'Discarded by Claude after the response stalled';
 </script>
 
 <TranscriptDisclosureHeader
+  createdAt={item.createdAt}
   {expanded}
   controls={bodyDomId}
   ariaLabel={discarded ? `${toggleAriaLabel}, discarded by Claude after the response stalled` : toggleAriaLabel}
   testId={`${idPrefix}-toggle`}
-  class="!items-start rounded-[var(--radius-control)] px-1 py-1 hover:bg-surface-2/20 {discarded ? 'discarded-reasoning' : ''}"
+  class="!items-start [&>time]:pt-[2px] rounded-[var(--radius-control)] px-1 py-1 hover:bg-surface-2/20 {discarded ? 'discarded-reasoning' : ''}"
   headerTestId={`${idPrefix}-header`}
   buttonClass="!items-start"
   onToggle={(event) => preservePaneScrollAnchor(pane, event, handleToggle)}
@@ -189,8 +187,5 @@
       id={bodyDomId}
       testId={`${idPrefix}-body`}
     />
-  {/snippet}
-  {#snippet actions()}
-    <time class="shrink-0 pt-[2px] text-[0.625rem] tabular-nums text-fg-hint" datetime={isoTime}>{time}</time>
   {/snippet}
 </TranscriptDisclosureHeader>

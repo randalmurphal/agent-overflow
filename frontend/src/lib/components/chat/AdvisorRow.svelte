@@ -29,7 +29,7 @@
   } from '../../stores/payloadExpansion.svelte';
   import ChatMarkdown from './ChatMarkdown.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
-  import { formatDurationMs, formatTimeOfDay } from '../../utils/format';
+  import { formatDurationMs } from '../../utils/format';
   import { truncateEnd } from '../../utils/truncate';
   import { displayModelLabel } from '../../utils/modelLabels';
   import { parseJsonObject } from '../../utils/parseJsonObject';
@@ -103,8 +103,6 @@
     return truncateEnd(trimmed, PREVIEW_MAX_CHARS);
   });
 
-  let time = $derived(formatTimeOfDay(item.createdAt));
-
   const ticker = createRunningElapsed(
     () => item.status === 'running' || item.status === 'streaming',
     () => item.createdAt,
@@ -118,7 +116,6 @@
     testId: 'advisor-row-duration',
     label: durationMs !== null ? formatDurationMs(durationMs) : ticker.label,
   });
-  let timestampMeta = $derived({ testId: 'advisor-row-time', value: item.createdAt, label: time });
 
     // One derived id for both halves of the disclosure: the header's
   // `controls` and the body's `id` must be the same string, and pane-scoped
@@ -151,6 +148,8 @@ let hasExpandableBody = $derived(Boolean(item.payloadId));
 
 <div class="ao-tool-row overflow-hidden" data-testid="advisor-row" data-tool-kind="brain">
   <TranscriptDisclosureHeader
+    createdAt={item.createdAt}
+    timeTestId="advisor-row-time"
     expanded={expansion.expanded}
     expandable={hasExpandableBody}
     controls={hasExpandableBody ? bodyDomId : undefined}
@@ -170,7 +169,6 @@ let hasExpandableBody = $derived(Boolean(item.payloadId));
       <ToolHeaderMeta
         statusSlotTestId="advisor-row-status-slot"
         duration={durationMeta}
-        timestamp={timestampMeta}
       >
         {#snippet status()}
           <ToolRowStatusIndicator {item} state={indicatorState} testId="advisor-row-status" />

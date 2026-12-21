@@ -119,7 +119,7 @@ test('a background agent rings no bell at any depth: its card sits at the comple
   await expect(spawnRow.getByText('background', { exact: true })).toHaveCount(0);
   await expect(spawnRow.getByTestId('agent-row-duration')).toHaveText('');
   await expect(spawnRow.getByTestId('agent-row-open-pane')).toHaveCount(1);
-  // The open-pane door sits LEFT of the timestamp (AGENTS.md Row Contract).
+  // Desktop keeps the clock to the right of the open-pane button.
   await spawnRow.hover();
   const [doorBox, timeBox] = await Promise.all([
     spawnRow.getByTestId('agent-row-open-pane').boundingBox(),

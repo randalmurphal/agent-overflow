@@ -15,7 +15,6 @@
   import { lineTintClass } from '../../utils/diffLineTint';
   import { deriveCompletionStatus } from '../../utils/toolCompletionStatus';
   import { uniqueEachKeys } from '../../utils/uniqueEachKeys';
-  import { formatTimeOfDay } from '../../utils/format';
   import CopyFooter from './CopyFooter.svelte';
   import Icon from '../primitives/Icon.svelte';
   import LazyContentBlock from './LazyContentBlock.svelte';
@@ -51,9 +50,6 @@
   }
 
   let canOpenSidebar = $derived(pane !== undefined && payloadId !== undefined);
-
-  let time = $derived(formatTimeOfDay(item.createdAt));
-  let timestampMeta = $derived({ testId: 'tool-result-time', value: item.createdAt, label: time });
 
   // detail/preview are unbounded provider text; LazyContentBlock caps
   // display length. The stored payload is the diff (Exact patch toggle),
@@ -144,6 +140,8 @@
 
 <div class="ao-tool-row overflow-hidden" data-testid="tool-result-card">
   <TranscriptDisclosureHeader
+    createdAt={item.createdAt}
+    timeTestId="tool-result-time"
     expanded={false}
     expandable={false}
     testId="tool-result-row-toggle"
@@ -159,7 +157,6 @@
       <ToolHeaderMeta
         statusSlotTestId="tool-result-status-slot"
         class="ml-auto"
-        timestamp={timestampMeta}
       >
         {#snippet status()}<ToolRowStatusIndicator {item} state={completionStatus === 'failure' ? indicatorState : null} testId="tool-result-status" />{/snippet}
       </ToolHeaderMeta>

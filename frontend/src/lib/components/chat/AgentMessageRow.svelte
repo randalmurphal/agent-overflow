@@ -33,7 +33,6 @@
   import type { PaneSession, RowUiRegistry, ScrollHost } from '../../stores/threadPaneRoles';
   import { threadMachine } from '../../stores/attachedBackends.svelte';
   import { chatRowDomId } from '../../utils/chatDomIds';
-  import { formatTimeOfDay } from '../../utils/format';
   import {
     digestThreadOrigin,
     type AgentMessage,
@@ -94,8 +93,6 @@
   let bodyDomId = $derived(chatRowDomId(pane, 'agent-message-body', item.id));
   let viewer = $derived(threadMachine(item.threadId, null));
   let headerSender = $derived(senderOf(message.sender, message.senderThread));
-  let time = $derived(formatTimeOfDay(item.createdAt));
-  let timestampMeta = $derived({ testId: 'agent-message-time', value: item.createdAt, label: time });
 
   function toggle(event: MouseEvent): void {
     void preservePaneScrollAnchor(pane, event, () => {
@@ -217,6 +214,8 @@
   data-agent-message-kind={message.kind}
 >
   <TranscriptDisclosureHeader
+    createdAt={item.createdAt}
+    timeTestId="agent-message-time"
     {expanded}
     controls={bodyDomId}
     testId="agent-message-toggle"
@@ -243,10 +242,7 @@
       </span>
     {/snippet}
     {#snippet actions()}
-      <ToolHeaderMeta
-        statusSlotTestId="agent-message-status-slot"
-        timestamp={timestampMeta}
-      />
+      <ToolHeaderMeta statusSlotTestId="agent-message-status-slot" />
     {/snippet}
   </TranscriptDisclosureHeader>
 

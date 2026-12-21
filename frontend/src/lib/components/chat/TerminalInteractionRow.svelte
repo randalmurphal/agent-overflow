@@ -5,7 +5,6 @@
     RowUiRegistry,
     ScrollHost,
   } from '../../stores/threadPaneRoles';
-  import { formatTimeOfDay } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { terminalInteractionLabelFromSummary } from './commandDisplay';
   import CommandOutput from './CommandOutput.svelte';
@@ -23,8 +22,6 @@
   );
   let shouldRenderCommandShell = $derived(item.payloadKind === 'command_output');
   let isRunning = $derived(item.status === 'running' || item.status === 'streaming');
-  let time = $derived(formatTimeOfDay(item.createdAt));
-  let timestampMeta = $derived({ testId: 'terminal-interaction-time', value: item.createdAt, label: time });
   let rowLabel = $derived.by(() => {
     if (isRunning) return 'Waiting for background terminal';
     return terminalInteractionLabelFromSummary(item.summary) || 'Waited for background terminal';
@@ -40,6 +37,8 @@
 
 <div>
   <TranscriptDisclosureHeader
+    createdAt={item.createdAt}
+    timeTestId="terminal-interaction-time"
     expanded={false}
     expandable={false}
     testId="terminal-interaction-row"
@@ -50,10 +49,7 @@
     {#snippet label()}<span data-testid="terminal-interaction-label">wait</span>{/snippet}
     {#snippet body()}<span class="min-w-0 truncate">{rowLabel}</span>{/snippet}
     {#snippet actions()}
-      <ToolHeaderMeta
-        statusSlotTestId="terminal-interaction-status-slot"
-        timestamp={timestampMeta}
-      >
+      <ToolHeaderMeta statusSlotTestId="terminal-interaction-status-slot">
         {#snippet status()}<ToolRowStatusIndicator {item} state={isRunning ? 'running' : null} testId="terminal-interaction-status" />{/snippet}
       </ToolHeaderMeta>
     {/snippet}

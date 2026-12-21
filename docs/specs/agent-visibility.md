@@ -339,10 +339,10 @@ own stop (`agentStopScope`, `internal/triage/agent_stops.go`;
   a card at the launch, so every stop leaves its trace where it happened
   (tripwire `utils/backgroundCompletionVisibility.test.ts`). Awaited
   launches are unchanged: one card at the launch, completing in place.
-- Row actions (open-in-pane, background, stop) render before the
-  status / duration / timestamp columns on every row so the timestamp
-  column stays aligned (`ToolHeaderMeta`'s `actions` slot; chat
-  guide [rows and transcript identity](../../frontend/src/lib/components/chat/AGENTS.md#rows-and-transcript-identity)).
+- Row actions (open-in-pane, background, stop) precede the status and
+  duration in `ToolHeaderMeta`. `TranscriptDisclosureHeader` places the
+  clock last on desktop and below the tool icon and label in compact
+  layout.
 - The agent pane keys its whole scoped window as ONE turn
   (`ThreadPane.timelineTurns`, overridden by the scope facade): active
   while the scoped launch runs, settled on the launch's own completion

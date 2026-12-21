@@ -15,7 +15,6 @@
   import type { Item } from '../../types/models';
   import type { ReadGroupNode } from '../../utils/subagentGrouping';
   import { parseJsonObject } from '../../utils/parseJsonObject';
-  import { formatTimeOfDay } from '../../utils/format';
   import { presentToolCardInputPreview } from './toolCardPreview';
   import ToolKindIcon from './ToolKindIcon.svelte';
   import EditorLink from '../common/EditorLink.svelte';
@@ -47,15 +46,6 @@
     statusItem
       ? rowErrorWithFallback(statusItem, { meta: statusMeta, fallback: 'Read failed' })
       : null,
-  );
-  let timestampSlot = $derived(
-    firstMember === null
-      ? undefined
-      : {
-          testId: 'read-group-row-time',
-          value: firstMember.createdAt,
-          label: formatTimeOfDay(firstMember.createdAt),
-        },
   );
 
   interface ReadEntry {
@@ -172,6 +162,8 @@
 
 <div class="ao-tool-row overflow-hidden" data-testid="read-group-row" data-tool-kind="eye">
   <TranscriptDisclosureHeader
+    createdAt={firstMember?.createdAt}
+    timeTestId="read-group-row-time"
     expanded={false}
     expandable={false}
     testId="read-group-row-toggle"
@@ -207,7 +199,7 @@
       {#if statusItem}
         <ToolDecisionChip decision={statusItem.decision} />
       {/if}
-      <ToolHeaderMeta statusSlotTestId="read-group-row-status-slot" timestamp={timestampSlot}>
+      <ToolHeaderMeta statusSlotTestId="read-group-row-status-slot">
         {#snippet status()}
           {#if statusItem}
             <ToolRowStatusIndicator

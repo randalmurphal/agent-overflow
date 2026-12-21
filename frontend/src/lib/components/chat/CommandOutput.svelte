@@ -26,7 +26,7 @@
     stripShellWrapper,
   } from './commandDisplay';
   import { createRunningElapsed } from './useRunningElapsed.svelte';
-  import { formatDurationMs, formatTimeOfDay } from '../../utils/format';
+  import { formatDurationMs } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import ToolHeaderMeta from './ToolHeaderMeta.svelte';
@@ -207,8 +207,6 @@
     return elapsed;
   });
 
-  let time = $derived(formatTimeOfDay(effectiveStatusItem.createdAt));
-
   // payloadMeta is the canonical status source. Callers may pass a
   // normalized CommandOutputMeta that intentionally contains only the
   // display fields, while raw payloadMeta can also carry snake-case
@@ -319,9 +317,6 @@
     <ToolHeaderMeta
       statusSlotTestId="command-output-status-slot"
       {duration}
-      timestamp={showTimestamp
-        ? { testId: 'command-output-time', value: effectiveStatusItem.createdAt, label: time }
-        : undefined}
       actions={hostActions}
     >
       {#snippet status()}
@@ -332,6 +327,8 @@
 
   <!-- Header -->
   <TranscriptDisclosureHeader
+    createdAt={showTimestamp ? effectiveStatusItem.createdAt : undefined}
+    timeTestId="command-output-time"
     expanded={expansion.expanded}
     expandable={hasBody}
     controls={hasBody ? outputDomId : undefined}

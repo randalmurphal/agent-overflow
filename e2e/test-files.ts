@@ -41,6 +41,7 @@ export const PROJECT_FILES = {
       /[\\/]compact-composer\.spec\.ts$/,
       /[\\/]compact-paired-restart-recovery\.spec\.ts$/,
       /[\\/]compact-posts-run\.spec\.ts$/,
+      /[\\/]compact-tool-clocks\.spec\.ts$/,
       /[\\/]compact-pan-x-fade\.spec\.ts$/,
       /[\\/]compact-protocol-mismatch\.spec\.ts$/,
       /[\\/]compact-reader-stop-scroll\.spec\.ts$/,
