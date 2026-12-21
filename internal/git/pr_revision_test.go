@@ -455,19 +455,26 @@ func TestEnsurePRObjectsDeepensAShallowCloneToTheFork(t *testing.T) {
 	}
 }
 
-// Main is Y, X, g with g shallow, and the PR forked at X. Main then merges
-// a branch that forked at Y, so the clone finds the common ancestor Y
-// while the merge base is X, and would show X as the PR's own commit.
+// Main is Y, X, W, G with W and G shallow, and the PR forked at X. Main
+// then merges a branch that forked at Y, so the clone finds the common
+// ancestor Y while the merge base is X, and would show X as the PR's own
+// commit. X is local, behind both cuts.
 func TestEnsurePRObjectsDeepensPastAnOlderCommonAncestor(t *testing.T) {
 	origin := testutil.InitGitRepo(t)
 	y := revParse(t, origin, "main")
 	testutil.RunGit(t, origin, "branch", "other")
 	commitFile(t, origin, "x.txt", "x\n")
 	testutil.RunGit(t, origin, "branch", "feature")
+	commitFile(t, origin, "w.txt", "w\n")
+	testutil.RunGit(t, origin, "branch", "cut")
 	commitFile(t, origin, "g.txt", "g\n")
 	clone := filepath.Join(t.TempDir(), "clone")
 	testutil.RunGit(t, origin, "clone", "-q", origin, clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "cut")
 	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
+	if got := strings.Fields(readFile(t, filepath.Join(clone, ".git", "shallow"))); len(got) != 2 {
+		t.Fatalf("fixture: shallow commits = %v, want two", got)
+	}
 
 	testutil.RunGit(t, origin, "checkout", "-q", "other")
 	commitFile(t, origin, "other.txt", "other\n")
@@ -519,10 +526,26 @@ func TestEnsurePRObjectsDeepensToARecordedBaseBehindTheShallowTip(t *testing.T) 
 		t.Fatalf("connections to origin = %d, want the plain fetch and one deepening step", n)
 	}
 
+	// Out of deepening steps with the base still behind the cut, the error
+	// blames the shallow repository, not origin.
+	steps := deepenSteps
+	t.Cleanup(func() { deepenSteps = steps })
+	deepenSteps = []string{"1"}
+	for _, name := range []string{"u.txt", "v.txt"} {
+		commitFile(t, origin, name, name)
+	}
+	capped := filepath.Join(t.TempDir(), "capped")
+	testutil.RunGit(t, origin, "clone", "-q", "--depth=1", "file://"+filepath.ToSlash(origin), capped)
+	err := core.EnsurePRObjects(capped, prRevisionPR, rev)
+	if err == nil || !strings.Contains(err.Error(), "shallow repository is incomplete: commit "+rev.BaseSHA) || strings.Contains(err.Error(), "origin has no commit") {
+		t.Fatalf("err = %v, want the incomplete shallow history named", err)
+	}
+	deepenSteps = steps
+
 	// A commit origin does not have is still named after deepening.
 	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
 	rev.HeadSHA = strings.Repeat("a", 40)
-	err := core.EnsurePRObjects(clone, prRevisionPR, rev)
+	err = core.EnsurePRObjects(clone, prRevisionPR, rev)
 	if err == nil || !strings.Contains(err.Error(), "origin has no commit "+rev.HeadSHA) {
 		t.Fatalf("err = %v, want the commit origin lacks named", err)
 	}
@@ -649,6 +672,112 @@ func TestEnsurePRObjectsLeavesAMergedBaseAboveTheCutAlone(t *testing.T) {
 	breakOrigin(t, clone)
 	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
 		t.Fatalf("EnsurePRObjects with the fork local and no origin: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+}
+
+// sideMerge builds an origin whose main is F, M, B, where B merges a side
+// branch F, S1, S2, and whose PR adds one commit to F, and a full clone in
+// which a shallow fetch cut S2. Everything behind S2 stays local.
+func sideMerge(t *testing.T) (origin, clone string, rev PRRevision) {
+	t.Helper()
+	origin = testutil.InitGitRepo(t)
+	testutil.RunGit(t, origin, "branch", "side")
+	testutil.RunGit(t, origin, "checkout", "-q", "-b", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	publishPR(t, origin, "feature")
+	testutil.RunGit(t, origin, "checkout", "-q", "side")
+	commitFile(t, origin, "s1.txt", "s1\n")
+	commitFile(t, origin, "s2.txt", "s2\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	commitFile(t, origin, "m.txt", "m\n")
+	mergeCommit(t, origin, "side")
+	clone = filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", origin, clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head")
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "side")
+	return origin, clone, PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+}
+
+// The history behind a cut side branch of main is local and rejoins main
+// below the fork, so it holds nothing of the PR: no fetch.
+func TestEnsurePRObjectsAcceptsACutSideBranchThatRejoinsMain(t *testing.T) {
+	origin, clone, rev := sideMerge(t)
+	breakOrigin(t, clone)
+	core := NewCore()
+	if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects with the side branch local and no origin: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+
+	// A second cut behind the first is followed the same way.
+	testutil.RunGit(t, origin, "branch", "deeper", "side~1")
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", origin, "deeper")
+	if got := strings.Fields(readFile(t, filepath.Join(clone, ".git", "shallow"))); len(got) != 2 {
+		t.Fatalf("fixture: shallow commits = %v, want two", got)
+	}
+	if err := core.EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects with two cuts and no origin: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+}
+
+// The same cut in a clone that lacks the side branch's history proves
+// nothing, so origin is asked.
+func TestEnsurePRObjectsFetchesBehindACutSideBranchThatIsNotLocal(t *testing.T) {
+	origin, _, rev := sideMerge(t)
+	clone := filepath.Join(t.TempDir(), "depth")
+	testutil.RunGit(t, origin, "branch", "before-merge", "main~1")
+	testutil.RunGit(t, origin, "clone", "-q", "--single-branch", "--branch=before-merge", "file://"+filepath.ToSlash(origin), clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "side")
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "main", "refs/pull/5/head")
+	if err := testutil.RunGitAllowError(clone, "cat-file", "-e", revParse(t, origin, "side~1")); err == nil {
+		t.Fatal("fixture: the history behind the cut is local")
+	}
+	log := countUploadPack(t, origin, clone, "")
+	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
+	if n := connections(t, log); n != 1 {
+		t.Fatalf("connections to origin = %d, want one deepening step", n)
+	}
+}
+
+// Main is Y, X, G with G shallow, merged with a branch from Y; the PR
+// forked at Y and merged G. Y and G both look like merge bases, but Y is an
+// ancestor of G, and a diff from Y would show main's X and G.
+func TestEnsurePRObjectsDeepensWhenACutSplitsTheMergeBases(t *testing.T) {
+	origin := testutil.InitGitRepo(t)
+	testutil.RunGit(t, origin, "branch", "other")
+	testutil.RunGit(t, origin, "branch", "feature")
+	commitFile(t, origin, "x.txt", "x\n")
+	commitFile(t, origin, "g.txt", "g\n")
+	testutil.RunGit(t, origin, "branch", "cut")
+	testutil.RunGit(t, origin, "checkout", "-q", "feature")
+	commitFile(t, origin, "feature.txt", "feature\n")
+	mergeCommit(t, origin, "cut")
+	publishPR(t, origin, "feature")
+	testutil.RunGit(t, origin, "checkout", "-q", "other")
+	commitFile(t, origin, "other.txt", "other\n")
+	testutil.RunGit(t, origin, "checkout", "-q", "main")
+	mergeCommit(t, origin, "other")
+	rev := PRRevision{BaseRef: "main", BaseSHA: revParse(t, origin, "main"), HeadSHA: revParse(t, origin, "feature")}
+	clone := filepath.Join(t.TempDir(), "clone")
+	testutil.RunGit(t, origin, "clone", "-q", origin, clone)
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/5/head")
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "cut")
+	mergeBases := func() int {
+		return len(strings.Fields(gitOutput(t, clone, "merge-base", "--all", rev.BaseSHA, rev.HeadSHA)))
+	}
+	if n := mergeBases(); n != 2 {
+		t.Fatalf("fixture: %d merge bases, want 2", n)
+	}
+	if err := NewCore().EnsurePRObjects(clone, prRevisionPR, rev); err != nil {
+		t.Fatalf("EnsurePRObjects: %v", err)
+	}
+	if n := mergeBases(); n != 1 {
+		t.Fatalf("%d merge bases after the read, want 1", n)
 	}
 	assertPRHistory(t, origin, clone, rev.BaseSHA, rev.HeadSHA)
 }

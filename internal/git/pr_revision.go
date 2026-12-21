@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -143,6 +144,9 @@ func (c *Core) ensureHistory(cwd string, allowCredentialPrompt bool, missing []s
 	switch {
 	case gap.open() && fetchErr != nil:
 		return fmt.Errorf("deepen shallow clone for pull request history: %w", fetchErr)
+	case len(gap.missing) > 0 && len(shallow) > 0:
+		return fmt.Errorf("the history in this shallow repository is incomplete: commit %s is still missing; unshallow the clone, or reload if the pull request changed",
+			strings.Join(gap.missing, ", "))
 	case len(gap.missing) > 0:
 		return fmt.Errorf("origin has no commit %s for %s; the pull request changed since the forge reported it",
 			strings.Join(gap.missing, ", "), strings.Join(refs, " or "))
@@ -222,13 +226,13 @@ func (c *Core) shallowCommits(cwd string) ([]string, error) {
 // ancestor, and whether the shallow commits cut history that could change
 // their merge base or the commits of base..head.
 //
-// A commit that descends from a shallow commit cannot be in the history it
-// hides. So the comparison is right when every commit of base..head
-// descends from each shallow commit that base or head reaches. Otherwise a
-// commit that only head seems to have can be base history that git no
-// longer sees as such.
+// The comparison is wrong when a commit that only head seems to have is
+// base history behind a shallow commit. A commit that descends from the
+// shallow commit cannot be behind it, so a shallow commit that all of
+// base..head descends from is harmless. For any other, the history behind
+// it has to be local and free of base..head (cutsOutside).
 func (c *Core) walkHistory(cwd string, shallow []string, base, head string) (unrelated, hidden bool, err error) {
-	args := []string{"merge-base", base, head}
+	args := []string{"merge-base", "--all", base, head}
 	result, err := c.run(cwd, args...)
 	if err != nil {
 		return false, false, err
@@ -236,34 +240,118 @@ func (c *Core) walkHistory(cwd string, shallow []string, base, head string) (unr
 	if result.exitCode != 0 && (result.exitCode != 1 || strings.TrimSpace(result.stderr) != "") {
 		return false, false, exitError(commandSpec{binary: "git", args: args}, result)
 	}
-	unrelated = result.exitCode == 1
+	mergeBases := strings.Fields(result.stdout)
+	unrelated = len(mergeBases) == 0
 	// A commit without parents descends from no other commit.
 	roots, err := c.parentless(cwd, head, "^"+base)
 	if err != nil {
 		return false, false, err
 	}
 	if len(roots) > 0 {
-		hidden, err = c.reachesShallow(cwd, shallow, base, head)
-		return unrelated, hidden, err
+		cuts, err := c.shallowReached(cwd, shallow, base, head)
+		return unrelated, len(cuts) > 0, err
 	}
-	// Every other commit of base..head descends from one of its lowest.
-	lowest, err := c.lowestCommits(cwd, head, "^"+base)
+	added, err := c.commitParents(cwd, head, "^"+base)
 	if err != nil {
 		return false, false, err
 	}
-	for _, commit := range lowest {
-		if hidden, err = c.reachesShallow(cwd, shallow, base, head, "^"+commit); err != nil || hidden {
-			return unrelated, hidden, err
+	var cuts []string
+	for commit, parents := range added {
+		// Every commit of base..head descends from one with no parent there.
+		if slices.ContainsFunc(parents, func(parent string) bool { _, ok := added[parent]; return ok }) {
+			continue
+		}
+		reached, err := c.shallowReached(cwd, shallow, base, head, "^"+commit)
+		if err != nil {
+			return false, false, err
+		}
+		cuts = append(cuts, reached...)
+	}
+	if len(cuts) == 0 {
+		return unrelated, false, nil
+	}
+	// Of several merge bases, one can be an ancestor of another through a
+	// shallow commit that both sides reach.
+	if len(mergeBases) > 1 {
+		shared, err := c.shallowReached(cwd, cuts, head)
+		if err != nil || len(shared) > 0 {
+			return unrelated, len(shared) > 0, err
 		}
 	}
-	return unrelated, false, nil
+	outside, err := c.cutsOutside(cwd, shallow, cuts, base, added)
+	return unrelated, !outside, err
 }
 
-// reachesShallow reports whether the walk revs describe meets one of the
-// shallow commits.
-func (c *Core) reachesShallow(cwd string, shallow []string, revs ...string) (bool, error) {
+// maxHiddenCommits bounds the commits cutsOutside reads behind one shallow
+// commit. More of them count as hidden, and are fetched.
+const maxHiddenCommits = 10_000
+
+// cutsOutside reports whether the history behind cuts, shallow commits that
+// base reaches, is local and holds none of the added commits. A fetch with
+// --depth in a full clone leaves that history in place. The walk ends at
+// commits base reaches, since what they hide is behind another cut.
+func (c *Core) cutsOutside(cwd string, shallow, cuts []string, base string, added map[string][]string) (bool, error) {
+	seen := map[string]bool{}
+	for len(cuts) > 0 {
+		cut := cuts[0]
+		cuts = cuts[1:]
+		if seen[cut] {
+			continue
+		}
+		seen[cut] = true
+		parents, err := c.recordedParents(cwd, cut)
+		if err != nil {
+			return false, err
+		}
+		if len(parents) == 0 {
+			continue
+		}
+		args := append([]string{"rev-list", "--max-count=" + strconv.Itoa(maxHiddenCommits)}, parents...)
+		result, err := c.run(cwd, append(args, "^"+base, "--")...)
+		if err != nil {
+			return false, err
+		}
+		// Git fails on a parent that is not local.
+		if result.exitCode != 0 {
+			return false, nil
+		}
+		behind := strings.Fields(result.stdout)
+		if len(behind) == maxHiddenCommits {
+			return false, nil
+		}
+		for _, commit := range behind {
+			if _, ok := added[commit]; ok {
+				return false, nil
+			}
+			if slices.Contains(shallow, commit) {
+				cuts = append(cuts, commit)
+			}
+		}
+	}
+	return true, nil
+}
+
+// recordedParents returns the parents the commit object oid names, which a
+// walk leaves out for a shallow commit.
+func (c *Core) recordedParents(cwd, oid string) ([]string, error) {
+	commit, _, err := c.Execute(cwd, "cat-file", "commit", oid)
+	if err != nil {
+		return nil, err
+	}
+	header, _, _ := strings.Cut(commit, "\n\n")
+	var parents []string
+	for line := range strings.Lines(header) {
+		if parent, ok := strings.CutPrefix(strings.TrimSpace(line), "parent "); ok {
+			parents = append(parents, parent)
+		}
+	}
+	return parents, nil
+}
+
+// shallowReached returns the shallow commits that revs reach.
+func (c *Core) shallowReached(cwd string, shallow []string, revs ...string) ([]string, error) {
 	roots, err := c.parentless(cwd, revs...)
-	return slices.ContainsFunc(roots, func(root string) bool { return slices.Contains(shallow, root) }), err
+	return slices.DeleteFunc(roots, func(root string) bool { return !slices.Contains(shallow, root) }), err
 }
 
 // parentless returns the commits without parents that revs reach: root
@@ -273,9 +361,8 @@ func (c *Core) parentless(cwd string, revs ...string) ([]string, error) {
 	return strings.Fields(stdout), err
 }
 
-// lowestCommits returns the commits revs reach none of whose parents they
-// reach.
-func (c *Core) lowestCommits(cwd string, revs ...string) ([]string, error) {
+// commitParents returns the commits revs reach, each with its parents.
+func (c *Core) commitParents(cwd string, revs ...string) (map[string][]string, error) {
 	stdout, _, err := c.Execute(cwd, append(append([]string{"rev-list", "--parents"}, revs...), "--")...)
 	if err != nil {
 		return nil, err
@@ -285,13 +372,7 @@ func (c *Core) lowestCommits(cwd string, revs ...string) ([]string, error) {
 		oids := strings.Fields(line)
 		parents[oids[0]] = oids[1:]
 	}
-	var lowest []string
-	for commit, above := range parents {
-		if !slices.ContainsFunc(above, func(parent string) bool { _, ok := parents[parent]; return ok }) {
-			lowest = append(lowest, commit)
-		}
-	}
-	return lowest, nil
+	return parents, nil
 }
 
 // PRBaseTip returns the commit rev's base branch names on origin now, with
