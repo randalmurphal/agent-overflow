@@ -19,11 +19,14 @@
     size = 11,
     class: className = '',
     animate = true,
+    aroundIcon = false,
   }: {
     size?: number;
     class?: string;
     /** Standing surfaces pass `!lowPowerMode`; false renders the glyph static. */
     animate?: boolean;
+    /** Shorten the spokes to leave the centre clear for an action icon. */
+    aroundIcon?: boolean;
   } = $props();
 
   const SPOKES = Array.from({ length: 12 }, (_, i) => ({
@@ -51,7 +54,7 @@
       x1="12"
       y1="2.5"
       x2="12"
-      y2="7"
+      y2={aroundIcon ? 5 : 7}
       transform="rotate({spoke.angle} 12 12)"
       opacity={spoke.opacity}
     />

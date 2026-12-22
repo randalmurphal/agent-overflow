@@ -148,7 +148,7 @@
   // where interception actually fires. The two lists cannot overlap: no name
   // is in both registries.
   let commandRanges = $derived.by(() => {
-    if (!editsDraft || disabled || composingText || !selectionCollapsed) return [];
+    if (!editsDraft || disabled || readOnly || composingText || !selectionCollapsed) return [];
     // A shell command is not a message, so no slash word in it is live.
     if (shellPrefix) return [{ name: '!', start: 0, end: 1 }];
     return [...slash.interceptedRanges(value), ...slashCommandMatches(value)];
@@ -602,7 +602,7 @@
         data-composer-input
         rows={1}
         {value}
-        class="field-sizing-content {placeholder === DESKTOP_MESSAGE_HINT ? 'placeholder:whitespace-nowrap placeholder:text-ellipsis' : ''} {short ? 'max-h-[4lh]' : 'max-h-50'} w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
+        class="field-sizing-content {placeholder === DESKTOP_MESSAGE_HINT ? 'placeholder:whitespace-nowrap placeholder:text-ellipsis' : ''} {short ? 'max-h-[4lh]' : 'max-h-50'} w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg read-only:text-fg-muted read-only:cursor-default read-only:caret-transparent placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
       ></textarea>
       {/key}
     </label>

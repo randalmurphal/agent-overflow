@@ -1,13 +1,9 @@
 package triage
 
-// A Stop that lands after a send reached the provider and before the turn
-// it opens reached the router (SampleInterrupt's waiting send) cannot know
-// yet what it cut. The provider resolves the interrupt one of three ways:
-// it aborts the turn the send opens, the send runs to a normal end because
-// the interrupt reached an idle provider, or the provider retires the send
-// unrun. MarkInterrupt therefore holds the stop until that turn settles:
-// a turn that ends interrupted gets the stop row and its " — stopped"
-// flips, a turn that ends normally and a turn that never runs get nothing.
+// Before the turn opens or its opening prompt is confirmed, the interrupt
+// reply alone cannot tell us what Stop cut. Wait for settlement so a
+// confirmed prompt precedes the stop row. A normal finish or an unrun
+// send gets no marker.
 
 // waitingStop is a Stop held for the turn of the send it cut.
 type waitingStop struct {

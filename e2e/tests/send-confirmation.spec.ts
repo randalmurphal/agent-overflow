@@ -14,6 +14,7 @@ import {
   claudeScenario,
   emit,
   emitBurst,
+  seedAgentThread,
   startMock,
   textLines,
   waitForGate,
@@ -142,5 +143,73 @@ for (const { reducedMotion, length } of [
     await expect(input).toHaveValue('');
     await expect(input).toBeEditable();
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
+  });
+}
+
+for (const { name, confirm, missingTerminal } of [
+  { name: 'before prompt confirmation', confirm: false, missingTerminal: false },
+  { name: 'after prompt confirmation', confirm: true, missingTerminal: false },
+  { name: 'then terminate an unconfirmed turn', confirm: false, missingTerminal: true },
+]) {
+  test(`Stop during compaction ${name}`, async ({ harness, page, isMobile }) => {
+    const turn = { threadId: '${THREAD_ID}', turnId: '${TURN_ID}' };
+    const frame = (method: string, params: object) => JSON.stringify({ jsonrpc: '2.0', method, params });
+    const started = frame('turn/started', { threadId: turn.threadId, turn: { id: turn.turnId } });
+    const compacting = frame('item/started', { ...turn, item: { type: 'contextCompaction', id: 'compact' } });
+    const received = frame('item/completed', { ...turn, item: {
+      type: 'userMessage', id: 'prompt', clientId: '${CLIENT_ID}', content: [{ type: 'text', text: '${USER_INPUT}' }],
+    } });
+    await harness.rpc('HarnessSetScenario', { scenario: {
+      version: 1, name: 'pending-stop', provider: 'codex', codex: { omitInterruptTerminal: missingTerminal },
+      turns: [{ steps: [
+        emit([started, compacting]), { waitSignal: { name: 'confirm' } },
+        emit([received]), { waitSignal: { name: 'finish' } },
+      ] }],
+      afterTurns: 'silent',
+    } });
+    const thread = await seedAgentThread(harness, 'pending-stop', 'Compacting', 'codex');
+    await harness.open(page);
+    await page.getByTestId('thread-row').click();
+    const mock = await startMock(harness, thread);
+    const input = page.getByLabel('Message Input');
+    const text = 'Continue the review';
+    await input.fill(text);
+    const editableColor = await input.evaluate(el => getComputedStyle(el).color);
+    await page.getByTestId('composer-send').click();
+    await waitForGate(harness, 'confirm');
+    const stop = page.getByRole('button', { name: 'Interrupt current turn' });
+    const spinner = stop.getByTestId('stepped-spinner');
+    await expect(stop).toBeEnabled();
+    await expect(spinner).toBeVisible();
+    await expect(input).toHaveValue(text);
+    await expect(input).not.toBeEditable();
+    await expect(input).not.toHaveCSS('color', editableColor);
+    await expect(page.getByTestId('user-message-bubble').filter({ hasText: text })).toHaveCount(0);
+
+    if (confirm) {
+      await advance(harness, mock, 'confirm');
+      await expect(input).toBeEditable();
+      await expect(input).toHaveValue('');
+      await expect(spinner).toHaveCount(0);
+    }
+    if (isMobile) await stop.tap();
+    else await input.press('Escape');
+    const stopped = page.getByText('Stopped by user', { exact: true });
+    if (missingTerminal) {
+      const terminate = page.getByRole('button', { name: 'Terminate session', exact: true });
+      await expect(terminate).toBeVisible();
+      await expect(input).not.toBeEditable();
+      await expect(stopped).toHaveCount(0);
+      if (isMobile) await terminate.tap();
+      else await terminate.click();
+      await expect(page.getByText('may already have been sent')).toBeVisible();
+    }
+    await expect(stopped).toBeVisible();
+    await expect(input).toBeEditable();
+    await expect(input).toHaveValue(confirm ? '' : text);
+    await expect(input).toHaveCSS('color', editableColor);
+    const items = await harness.items<Item>(thread, true);
+    expect(items.filter(item => item.summary === text || item.summary === 'Stopped by user')
+      .map(item => item.summary)).toEqual(confirm ? [text, 'Stopped by user'] : ['Stopped by user']);
   });
 }

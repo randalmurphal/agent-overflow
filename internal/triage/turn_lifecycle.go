@@ -1255,6 +1255,9 @@ func (r *Router) OpenTurnIndex(threadID string) int {
 // SampleInterrupt before the provider's interrupt ack.
 type InterruptSample struct {
 	roundID string
+	// The open turn still awaited its opening prompt when Stop was pressed.
+	// Confirmation and even a normal finish can precede the interrupt reply.
+	pendingOpening bool
 	// Turn is the open turn, or -1 when none was open.
 	Turn int
 	// waiting reports a send the provider held whose turn had not opened,
@@ -1344,7 +1347,15 @@ func (r *Router) SampleInterrupt(threadID string) InterruptSample {
 		}
 		if st.turnStarting == nil {
 			if st.openTurnSet {
-				return InterruptSample{Turn: st.openTurn, roundID: st.currentRound.TurnID}
+				sample := InterruptSample{Turn: st.openTurn, roundID: st.currentRound.TurnID}
+				for i := range st.pendingSends {
+					entry := &st.pendingSends[i]
+					if entry.TurnIndex == st.openTurn && entry.TurnInput && entry.DeferredItem != nil && !entry.EchoConsumed {
+						sample.pendingOpening = true
+						break
+					}
+				}
+				return sample
 			}
 			for _, entry := range st.pendingSends {
 				if entry.canOpenTurn() {
@@ -2221,10 +2232,10 @@ const StoppedByUser = "Stopped by user"
 // "current turn" read would land the stopped flips and the error row on
 // that new turn, which drains naturally. A sample with
 // no open turn and no waiting send is a no-op: nothing was cut. A sample
-// whose cut turn is a waiting send's holds the stop until that turn settles
-// (stop_waiting_send.go): the provider may abort the turn, run it to a normal
-// end, or retire the send unrun, and only the first is a stopped turn. A Stop
-// of the open turn writes at once and withdraws a stop held for it. A turn
+// that caught the opening send before its turn or its confirmation holds
+// the stop until settlement (stop_waiting_send.go). This lets the prompt
+// land before the stop and leaves a normal finish unmarked. Other stops
+// write at once and withdraw a stop held for the same turn. A turn
 // carries one stop row: a later Stop of a turn whose row is written flips its
 // rows and writes no second one (writeStopRow). The flip is idempotent
 // against the echo path's own
@@ -2254,7 +2265,7 @@ func (r *Router) MarkInterrupt(threadID string, sample InterruptSample, tok Flus
 		// "Stopped by user".
 		return "", nil
 	}
-	if sample.Turn < 0 {
+	if sample.Turn < 0 || sample.pendingOpening {
 		switch r.holdWaitingStop(threadID, turnIndex, summary) {
 		case stopHeld, stopCutNothing:
 			return "", nil
