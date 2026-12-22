@@ -12,8 +12,11 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 // DefaultBootstrapPrefix is the line prefix the WSL-side backend writes
@@ -162,11 +165,10 @@ type LaunchOptions struct {
 	// to DefaultBootstrapPrefix.
 	StdoutPrefix string
 
-	// BootstrapTimeout overrides the default bootstrap-line wait. Zero
-	// falls back to DefaultBootstrapTimeout (8s) — generous for cold-
-	// boot SQLite + WSL2 9P startup, short enough that a hung child
-	// surfaces an error to the picker UI.
-	BootstrapTimeout time.Duration
+	// BootstrapIdleTimeout overrides how long the child may write nothing
+	// before its bootstrap line. Zero falls back to
+	// DefaultBootstrapIdleTimeout.
+	BootstrapIdleTimeout time.Duration
 
 	// CommandRunner overrides exec.CommandContext for testing. Empty
 	// uses the real wsl.exe via the package's resolveCommand helper.
@@ -193,9 +195,18 @@ type LaunchOptions struct {
 	UseParentJob bool
 }
 
-// DefaultBootstrapTimeout is the default value for
-// LaunchOptions.BootstrapTimeout.
-const DefaultBootstrapTimeout = 8 * time.Second
+const (
+	// DefaultBootstrapIdleTimeout is the default value for
+	// LaunchOptions.BootstrapIdleTimeout. A cold WSL2 VM takes over 20 s to
+	// start its first process, and wsl.exe gives up on one that cannot start
+	// after about 30 s with an error of its own, which is the one worth
+	// showing. A backend finishing an interrupted restore before it binds
+	// writes well within it.
+	DefaultBootstrapIdleTimeout = 45 * time.Second
+	// bootstrapCeiling bounds the wait for the bootstrap line however much
+	// the child writes. A restore of a large database fits in it.
+	bootstrapCeiling = 10 * time.Minute
+)
 
 // CommandRunner is the seam tests use to substitute a stub script for
 // wsl.exe. Production callers leave it nil and the launcher uses
@@ -429,6 +440,84 @@ func buildLaunchArgsWithMemoryLimit(distro, binaryPath string, extraArgs []strin
 	return append(args, extraArgs...)
 }
 
+// errBootstrapEOF is a child that ended its stdout, which it does by exiting,
+// without a bootstrap line. Its stderr says why.
+var errBootstrapEOF = errors.New("child closed stdout before printing bootstrap")
+
+// awaitBootstrap reads a started child's two streams until its bootstrap
+// line arrives. The wait ends once neither stream has carried a byte for
+// idle, or after bootstrapCeiling, or with ctx. logLine receives every other
+// line of the stream it names, for the child's lifetime.
+//
+// On an error the caller closes both streams, which ends their readers
+// (readBootstrapLine). A child that exited has its stderr logged first.
+func awaitBootstrap(ctx context.Context, stdout, stderr io.Reader, prefix string, idle time.Duration, logLine func(stream, line string)) (Bootstrap, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	heard := &lastHeard{started: time.Now()}
+	var diagnostics, watch workgroup.Group
+	diagnostics.Go(func() {
+		drainStderr(heard.reader(stderr), func(line string) { logLine("stderr", line) })
+	})
+	watch.Go(func() { cancel(heard.wait(ctx, idle, bootstrapCeiling)) })
+	bs, err := readBootstrapLine(ctx, heard.reader(stdout), prefix, func(line string) { logLine("stdout", line) })
+	cancel(nil)
+	watch.Wait()
+	if errors.Is(err, errBootstrapEOF) {
+		if waitErr := waitWithin(ctx, &diagnostics, childExitConfirmWindow); waitErr != nil {
+			err = fmt.Errorf("%w, and its stderr is still open", err)
+		}
+	}
+	return bs, err
+}
+
+// waitWithin waits for group's members for at most within, also once ctx
+// ended.
+func waitWithin(ctx context.Context, group *workgroup.Group, within time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
+	defer cancel()
+	return group.WaitContext(ctx)
+}
+
+// lastHeard is when a child last wrote to a stream read through reader.
+type lastHeard struct {
+	started time.Time
+	// after is the time from started to the last read that returned bytes.
+	after atomic.Int64
+}
+
+func (h *lastHeard) reader(r io.Reader) io.Reader { return heardReader{r, h} }
+
+type heardReader struct {
+	io.Reader
+	heard *lastHeard
+}
+
+func (r heardReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.heard.after.Store(int64(time.Since(r.heard.started)))
+	}
+	return n, err
+}
+
+// wait returns once nothing was heard for idle, or ceiling passed since the
+// start, with an error that says which; or nil once ctx ended.
+func (h *lastHeard) wait(ctx context.Context, idle, ceiling time.Duration) error {
+	for {
+		now := time.Since(h.started)
+		quietAt := time.Duration(h.after.Load()) + idle
+		switch {
+		case now >= ceiling:
+			return fmt.Errorf("the backend was still starting after %s", ceiling)
+		case now >= quietAt:
+			return fmt.Errorf("the backend wrote nothing for %s", idle)
+		}
+		if sleepContext(ctx, min(quietAt, ceiling)-now) != nil {
+			return nil
+		}
+	}
+}
+
 // readBootstrapLine drains the child's stdout until either the
 // bootstrap-prefixed line shows up (success) or ctx fires (timeout /
 // child died). The non-bootstrap lines are forwarded to the dropFn
@@ -472,7 +561,7 @@ func readBootstrapLine(ctx context.Context, r io.Reader, prefix string, dropFn f
 			// caller-side Close is what unparks an in-flight Read.
 			select {
 			case <-ctx.Done():
-				resCh <- result{err: fmt.Errorf("read child stdout: %w", ctx.Err())}
+				resCh <- result{err: fmt.Errorf("read child stdout: %w", context.Cause(ctx))}
 				return
 			default:
 			}
@@ -483,18 +572,21 @@ func readBootstrapLine(ctx context.Context, r io.Reader, prefix string, dropFn f
 			line := scanner.Text()
 			if !strings.HasPrefix(line, prefix) {
 				if dropFn != nil {
-					dropFn(line)
+					dropFn(withoutBootstrap(line))
 				}
 				continue
 			}
 			payload := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			// The record holds the session token, so neither it nor a
+			// decoder's quote of it goes into an error.
 			var bs Bootstrap
-			if err := json.Unmarshal([]byte(payload), &bs); err != nil {
-				resCh <- result{err: fmt.Errorf("decode bootstrap %q: %w", payload, err)}
+			if json.Unmarshal([]byte(payload), &bs) != nil {
+				resCh <- result{err: fmt.Errorf("decode bootstrap: a record of %d bytes is not the JSON expected", len(payload))}
 				return
 			}
 			if bs.Port <= 0 || bs.Token == "" || bs.PageURL == "" {
-				resCh <- result{err: fmt.Errorf("invalid bootstrap: %+v", bs)}
+				resCh <- result{err: fmt.Errorf("invalid bootstrap: port %d, token present %t, page url present %t",
+					bs.Port, bs.Token != "", bs.PageURL != "")}
 				return
 			}
 			resCh <- result{bs: bs}
@@ -505,12 +597,12 @@ func readBootstrapLine(ctx context.Context, r io.Reader, prefix string, dropFn f
 			resCh <- result{err: fmt.Errorf("read child stdout: %w", err)}
 			return
 		}
-		resCh <- result{err: errors.New("child closed stdout before printing bootstrap")}
+		resCh <- result{err: errBootstrapEOF}
 	}()
 
 	select {
 	case <-ctx.Done():
-		return Bootstrap{}, fmt.Errorf("waiting for bootstrap: %w", ctx.Err())
+		return Bootstrap{}, fmt.Errorf("waiting for bootstrap: %w", context.Cause(ctx))
 	case r := <-resCh:
 		return r.bs, r.err
 	}
@@ -528,12 +620,14 @@ func ReadBootstrapForTest(ctx context.Context, r io.Reader, prefix string) (Boot
 }
 
 // newStreamScanner returns the line scanner both child streams are read
-// through. The default 64 KiB line buffer is far more than the bootstrap
-// line needs (port + token < 200 bytes); capping it explicitly means a
-// child that floods a stream without a newline can't OOM the launcher.
+// through, which decodes each line (wslLines). The 64 KiB line buffer is
+// far more than the bootstrap line needs (port + token < 200 bytes); capping
+// it explicitly means a child that floods a stream without a newline can't
+// OOM the launcher.
 func newStreamScanner(r io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 64*1024)
+	scanner.Split(new(wslLines).split)
 	return scanner
 }
 
@@ -552,7 +646,7 @@ func newStreamScanner(r io.Reader) *bufio.Scanner {
 func drainStream(scanner *bufio.Scanner, r io.Reader, label string, dropFn func(string)) {
 	for scanner.Scan() {
 		if dropFn != nil {
-			dropFn(scanner.Text())
+			dropFn(withoutBootstrap(scanner.Text()))
 		}
 	}
 	err := scanner.Err()

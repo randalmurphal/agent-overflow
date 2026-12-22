@@ -92,6 +92,13 @@ type UpdateRecord struct {
 	// its trials, 0 until known. A trial that settles without committing
 	// is remembered for it (FailedTrial).
 	FromSchema int `json:"fromSchema,omitempty"`
+	// SnapshotPending is whether a settled in-app update's snapshot may
+	// still be on disk. It is written with the settlement
+	// (SettleWithSnapshot) and cleared once the snapshot is gone
+	// (SnapshotDiscarded), whether or not the outcome was reported, so a
+	// discard that fails is repeated by the next launch. Serve does not set
+	// it: its supervisor looks for a leftover snapshot at every start.
+	SnapshotPending bool `json:"snapshotPending,omitempty"`
 }
 
 // Settled reports whether the record has reached a terminal state.
@@ -227,6 +234,9 @@ func (s State) Validate() error {
 	}
 	if record.Attempts < 0 {
 		return fmt.Errorf("supervise: update %q has %d attempts", record.ID, record.Attempts)
+	}
+	if record.State == UpdatePending && record.SnapshotPending {
+		return fmt.Errorf("supervise: update %q is pending and its snapshot is marked to discard", record.ID)
 	}
 	return nil
 }
@@ -402,4 +412,23 @@ func (s State) Settle(state UpdateState, reason string, now time.Time) (State, e
 		return State{}, err
 	}
 	return next, nil
+}
+
+// SettleWithSnapshot is Settle for an in-app update: the same write records
+// that the update's snapshot is still to be discarded.
+func (s State) SettleWithSnapshot(state UpdateState, reason string, now time.Time) (State, error) {
+	next, err := s.Settle(state, reason, now)
+	if err != nil {
+		return State{}, err
+	}
+	next.Update.SnapshotPending = true
+	return next, nil
+}
+
+// SnapshotDiscarded records that the settled record's snapshot is gone.
+func (s State) SnapshotDiscarded() State {
+	record := *s.Update
+	record.SnapshotPending = false
+	s.Update = &record
+	return s
 }

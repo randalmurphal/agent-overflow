@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // commandRig is a data root plus a scripted trial, for the WSL-side update
@@ -702,5 +704,66 @@ func TestDiscardCommandKeepsASnapshotARestoreStillNeeds(t *testing.T) {
 	}
 	if !absent(t, r.layout.SnapshotDir()) {
 		t.Fatal("the snapshot survived its discard")
+	}
+}
+
+// The discard is serialized with every other user of the database by the
+// backend lock: it does not wait for it, and without it touches nothing.
+func TestDiscardCommandLeavesTheSnapshotWhileABackendHoldsTheLock(t *testing.T) {
+	t.Parallel()
+	r := newCommandRig(t)
+	writeFile(t, r.db, "live")
+	if result := r.command("u1").Snapshot(context.Background(), nil); result.Outcome != UpdateOutcomeOK {
+		t.Fatalf("snapshot = %+v", result)
+	}
+	_, release, err := flockAcquire(t, r.dataDir)(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := r.command("u1")
+	acquire, waits := command.AcquireLock, []time.Duration{}
+	command.AcquireLock = func(ctx context.Context, wait time.Duration) (*os.File, func(), error) {
+		waits = append(waits, wait)
+		return acquire(ctx, wait)
+	}
+	if result := command.Discard(context.Background()); result.Outcome != UpdateOutcomeRefused || !strings.Contains(result.Reason, "in use") {
+		t.Fatalf("discard under a held lock = %+v", result)
+	}
+	if present, err := SnapshotPresent(r.layout); !present || err != nil {
+		t.Fatalf("snapshot present = %t, %v", present, err)
+	}
+	release()
+	if result := command.Discard(context.Background()); result.Outcome != UpdateOutcomeOK || !absent(t, r.layout.SnapshotDir()) {
+		t.Fatalf("discard = %+v", result)
+	}
+	if len(waits) != 2 || waits[0] != 0 || waits[1] != 0 {
+		t.Fatalf("waited %v for the lock, want no wait", waits)
+	}
+	// Released again: the next command gets it at once.
+	_, release, err = flockAcquire(t, r.dataDir)(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("the discard kept the lock: %v", err)
+	}
+	release()
+}
+
+// The discard reports its step before it takes the lock, so the launcher sees
+// that it runs.
+func TestDiscardCommandReportsItsStepBeforeItsResult(t *testing.T) {
+	t.Parallel()
+	r := newCommandRig(t)
+	command := r.command("u1")
+	acquire := command.AcquireLock
+	command.AcquireLock = func(ctx context.Context, wait time.Duration) (*os.File, func(), error) {
+		waitfor.Within(t, 20*time.Second, "the discard's step to be reported", func() bool {
+			return strings.Contains(r.out.details(t), "Removing the database backup")
+		})
+		return acquire(ctx, wait)
+	}
+	if result := command.Discard(context.Background()); result.Outcome != UpdateOutcomeOK {
+		t.Fatalf("discard = %+v", result)
+	}
+	if events := r.out.events(t); events[0].Progress == nil || events[0].Progress.Phase != "update.discard" {
+		t.Fatalf("events = %+v", events)
 	}
 }

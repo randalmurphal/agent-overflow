@@ -226,7 +226,9 @@ func (d DesktopUpdate) Reconcile(ctx context.Context) (DesktopDecision, error) {
 	// one.
 	previous := d.Version == update.From
 	if update.Settled() && update.Reported {
-		// What an earlier launch kept because it was in use.
+		// What an earlier launch could not discard, or kept because it was
+		// in use.
+		record.State = run.CleanUp(ctx, record.State)
 		d.retire(ctx, record)
 		return DesktopDecision{Action: DesktopLaunch, Record: record}, nil
 	}
@@ -242,14 +244,14 @@ func (d DesktopUpdate) Reconcile(ctx context.Context) (DesktopDecision, error) {
 			}
 			return DesktopDecision{Action: DesktopHandOff, Record: record, Helper: staged}, nil
 		}
-		run.Discard(ctx, record.State)
+		record.State = run.CleanUp(ctx, record.State)
 		decision, err := d.markReported(ctx, run, record)
 		if err == nil && d.Version == update.To {
 			decision.UpdatingTo = update.To
 		}
 		return decision, err
 	case UpdateRolledBack, UpdateFailed:
-		run.Discard(ctx, record.State)
+		record.State = run.CleanUp(ctx, record.State)
 		return d.markReported(ctx, run, record)
 	case UpdatePending:
 	}
@@ -376,7 +378,8 @@ func (s *desktopSteps) Restore(ctx context.Context, reason string, progress func
 	return s.command(sink(progress)).Restore(ctx, reason), nil
 }
 
-func (s *desktopSteps) Discard(ctx context.Context, progress func(startupprogress.Progress)) (UpdateEvent, error) {
+// Discard ignores staged: both versions' commands are this process's.
+func (s *desktopSteps) Discard(ctx context.Context, _ bool, progress func(startupprogress.Progress)) (UpdateEvent, error) {
 	return s.command(sink(progress)).Discard(ctx), nil
 }
 
@@ -393,13 +396,10 @@ func (s *desktopSteps) RemoveStaged(ctx context.Context) error {
 }
 
 // Publish installs the committed target at the install path and removes
-// the previous version once nothing runs from it. The snapshot is
-// discarded first. A repeat finds the install path holding the target's
-// executable and replaces nothing.
+// the previous version once nothing runs from it. A repeat finds the install
+// path holding the target's executable and replaces nothing.
 func (s *desktopSteps) Publish(ctx context.Context) error {
 	record := *s.record
-	run := UpdateRun{Steps: s, Progress: s.d.Progress, Logf: s.d.logf}
-	run.Discard(ctx, record.State)
 	published, err := holdsDigest(DesktopExecutable(record.InstallPath), record.TargetDigest)
 	if err != nil {
 		return fmt.Errorf("check the installed version: %w", err)

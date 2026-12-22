@@ -46,19 +46,13 @@ func runListDistrosCmd(cmd *exec.Cmd) ([]Distro, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			// wsl.exe writes its diagnostic messages in UTF-16 LE on
-			// most modern Windows builds. Decode best-effort so we
-			// can differentiate "no distros installed" from a
-			// structural failure (vmcompute down, kernel update
-			// needed, etc).
-			text, _ := decodeUTF16LE(stderr.Bytes())
-			if text == "" {
-				text = stderr.String()
-			}
+			// Decoded to tell "no distros installed" from a structural
+			// failure (vmcompute down, kernel update needed, etc).
+			text := DecodeWSLText(stderr.Bytes())
 			if isNoDistrosMessage(text) {
 				return nil, nil
 			}
-			return nil, fmt.Errorf("wsllauncher: wsl.exe -l -v failed: %w (stderr: %s)", err, strings.TrimSpace(text))
+			return nil, fmt.Errorf("wsllauncher: wsl.exe -l -v failed: %w (stderr: %s)", err, text)
 		}
 		return nil, fmt.Errorf("wsllauncher: run wsl.exe -l -v: %w", err)
 	}

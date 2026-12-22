@@ -21,6 +21,16 @@ the profile-specific destination. Do not stream binary payloads through wsl.exe
 stdin. Drain stdout and stderr for the full child lifetime, including stdout
 after the bootstrap sentinel.
 
+wsl.exe mixes its own UTF-16LE diagnostics into the UTF-8 streams it relays.
+Read a stream through `newStreamScanner` and quote captured output through
+`DecodeWSLText`. Cut the bootstrap record from any line that is logged or
+quoted (`withoutBootstrap`): it holds the session token.
+
+`awaitBootstrap` waits for the bootstrap line while the child writes to either
+stream: 45 s of silence or 10 minutes in all end it. A backend that works
+before it binds must write to stderr while it does
+(`supervise.LogRestoreProgress`).
+
 The backend owns restored bind configuration. Launch with --print-url-fd 0 and
 no injected --listen. The host may request one pinned-port reset only after a
 proven unreachable listener.

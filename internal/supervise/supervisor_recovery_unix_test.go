@@ -3,6 +3,7 @@
 package supervise
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -183,4 +184,40 @@ func logMentions(r *rig, want string) bool {
 		}
 	}
 	return false
+}
+
+// A supervisor that starts on a settled record deletes the snapshot an
+// earlier discard left, before it starts a version. One it must not delete
+// is logged and does not hold up the start.
+func TestASupervisorDeletesTheSnapshotASettledUpdateLeft(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, manifest string
+		kept           bool
+	}{
+		{name: "a whole snapshot"},
+		{name: "an unreadable one", manifest: "{", kept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newRig(t)
+			rig.stage("1.0.0", behaviorServe)
+			rig.stage("2.0.0", behaviorServe)
+			writeDatabase(t, rig.dataDir, "live")
+			takeFor("")(t, rig.layout, rig.dataDir)
+			if tc.manifest != "" {
+				writeFile(t, filepath.Join(rig.layout.SnapshotDir(), snapshotManifest), tc.manifest)
+			}
+			saveRecord(t, rig, &UpdateRecord{ID: "u1", State: UpdateCommitted, From: "1.0.0", To: "2.0.0", Reported: true})
+			if err := rig.runUntil(rig.config(), "hello 2.0.0", 1); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if absent(t, rig.layout.SnapshotDir()) == tc.kept {
+				t.Fatalf("snapshot kept = %t, want %t", !tc.kept, tc.kept)
+			}
+			if logMentions(rig, "could not delete the snapshot of the settled update u1") != tc.kept {
+				t.Fatalf("log = %q", rig.supervisorLog())
+			}
+		})
+	}
 }

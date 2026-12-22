@@ -1,6 +1,7 @@
 package wsllauncher
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os/exec"
@@ -70,11 +71,11 @@ func (p UpdatePayloads) output(ctx context.Context, distro string, argv ...strin
 	}
 	cmd := runner(ctx, "wsl.exe", append([]string{"-d", distro, "--exec"}, argv...)...)
 	hideConsole(cmd)
-	var stderr strings.Builder
+	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("wsl.exe %s: %w (stderr: %s)", strings.Join(argv, " "), err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("wsl.exe %s: %w (stderr: %s)", strings.Join(argv, " "), err, DecodeWSLText(stderr.Bytes()))
 	}
 	return string(out), nil
 }

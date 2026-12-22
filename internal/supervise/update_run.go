@@ -46,7 +46,7 @@ type UpdateSteps interface {
 	// Save writes the record with state, durably.
 	Save(state State) error
 	// RemoveRecord deletes the record. Only a settled migration's record is
-	// removed.
+	// removed, once its snapshot is gone.
 	RemoveRecord() error
 	// Snapshot and Trial run UpdateCommand's Snapshot and TrialRun for the
 	// update through the version whose trial runs: the target of an update,
@@ -54,15 +54,17 @@ type UpdateSteps interface {
 	// reported no result.
 	Snapshot(ctx context.Context, progress func(startupprogress.Progress)) (UpdateEvent, error)
 	Trial(ctx context.Context, to string, attempt int, progress func(startupprogress.Progress)) (UpdateEvent, error)
-	// Restore and Discard run UpdateCommand's Restore and Discard through
-	// the version that runs next.
+	// Restore runs UpdateCommand's Restore through the installed version.
 	Restore(ctx context.Context, reason string, progress func(startupprogress.Progress)) (UpdateEvent, error)
-	Discard(ctx context.Context, progress func(startupprogress.Progress)) (UpdateEvent, error)
+	// Discard runs UpdateCommand's Discard through the installed version,
+	// or through the staged target when staged is set: a committed update
+	// that is not published yet.
+	Discard(ctx context.Context, staged bool, progress func(startupprogress.Progress)) (UpdateEvent, error)
 	// RemoveStaged deletes the staged target of an update if it is present.
 	RemoveStaged(ctx context.Context) error
-	// Publish installs a committed update's target and discards its
-	// snapshot. Every step is idempotent, so a publish interrupted anywhere
-	// is finished by repeating it.
+	// Publish installs a committed update's target. Every step is
+	// idempotent, so a publish interrupted anywhere is finished by
+	// repeating it.
 	Publish(ctx context.Context) error
 }
 
@@ -234,7 +236,7 @@ func (r UpdateRun) runTrials(ctx context.Context, state State, trace *trialTrace
 	}
 	switch result.Outcome {
 	case UpdateOutcomePrepared:
-		committed, err := state.Settle(UpdateCommitted, "", r.now())
+		committed, err := state.SettleWithSnapshot(UpdateCommitted, "", r.now())
 		if err != nil {
 			return UpdateEnd{}, err
 		}
@@ -263,11 +265,12 @@ func (r UpdateRun) runTrials(ctx context.Context, state State, trace *trialTrace
 	}
 }
 
-// Commit finishes a committed update: a migration only discards its
-// snapshot; an update publishes its target.
+// Commit finishes a committed update: it cleans up its snapshot, and an
+// update then publishes its target. A snapshot that stays does not hold up
+// the commit.
 func (r UpdateRun) Commit(ctx context.Context, state State) (UpdateEnd, error) {
+	r.cleanUp(ctx, state, !state.Migration())
 	if state.Migration() {
-		r.Discard(ctx, state)
 		r.phases.Skip("publish", "a database upgrade installs nothing")
 		return UpdateEnd{State: UpdateCommitted}, nil
 	}
@@ -312,7 +315,7 @@ func (r UpdateRun) SettleFailed(ctx context.Context, state State, reason string)
 // settle records an update that ends on the previous version, then removes
 // what it left behind.
 func (r UpdateRun) settle(ctx context.Context, state State, to UpdateState, reason string) (UpdateEnd, error) {
-	next, err := state.Settle(to, reason, r.now())
+	next, err := state.SettleWithSnapshot(to, reason, r.now())
 	if err != nil {
 		return UpdateEnd{}, err
 	}
@@ -320,23 +323,61 @@ func (r UpdateRun) settle(ctx context.Context, state State, to UpdateState, reas
 		return UpdateEnd{}, err
 	}
 	r.logf("updater: update %s to %s %s: %s", next.Update.ID, next.Update.To, to, reason)
-	r.Discard(ctx, next)
+	r.CleanUp(ctx, next)
 	r.RemoveStaged(ctx, next)
 	return UpdateEnd{State: to, Reason: reason}, nil
 }
 
-// Discard removes the snapshot of the update state holds. A failure costs
-// disk until the next update replaces the snapshot, so it is logged.
-func (r UpdateRun) Discard(ctx context.Context, state State) {
+// CleanUp discards the snapshot of the settled update state holds, through
+// the installed version, and then records that it is gone: a migration's
+// record is removed, and an update's SnapshotPending is cleared. It does
+// nothing for an update whose snapshot is already gone. Whatever fails is
+// logged and leaves the record as it was, so the next launch's recovery
+// repeats it. It returns the state the record holds, and changes nothing
+// about what the update reports.
+func (r UpdateRun) CleanUp(ctx context.Context, state State) State {
+	return r.cleanUp(ctx, state, false)
+}
+
+// cleanUp is CleanUp with staged as for UpdateSteps.Discard.
+func (r UpdateRun) cleanUp(ctx context.Context, state State, staged bool) State {
+	if !state.Update.Settled() || (!state.Migration() && !state.Update.SnapshotPending) {
+		return state
+	}
+	if !r.discard(ctx, state, staged) {
+		return state
+	}
+	if state.Migration() {
+		// A version that predates migrations cannot read the record, and
+		// the launch shows the outcome itself, so nothing else needs it.
+		if err := r.Steps.RemoveRecord(); err != nil {
+			r.logf("updater: remove the settled migration record: %v", err)
+		}
+		return state
+	}
+	next := state.SnapshotDiscarded()
+	if err := r.Steps.Save(next); err != nil {
+		r.logf("updater: update %s: record that the database backup is gone: %v", state.Update.ID, err)
+		return state
+	}
+	return next
+}
+
+// discard removes the snapshot of the update state holds and reports
+// whether it is confirmed gone. A failure is logged.
+func (r UpdateRun) discard(ctx context.Context, state State, staged bool) bool {
 	discarding := r.phases.Begin("discard")
-	result, err := r.Steps.Discard(ctx, r.Progress)
+	result, err := r.Steps.Discard(ctx, staged, r.Progress)
 	discarding.Waited(stepFailure(result, err, UpdateOutcomeOK))
 	switch {
 	case err != nil:
 		r.logf("updater: update %s: discard the database backup: %v", state.Update.ID, err)
 	case result.Outcome != UpdateOutcomeOK:
 		r.logf("updater: update %s: discard the database backup: %s: %s", state.Update.ID, result.Outcome, result.Reason)
+	default:
+		return true
 	}
+	return false
 }
 
 // RemoveStaged deletes an update's staged target. A migration stages
@@ -400,15 +441,15 @@ func (r UpdateRun) RecoverPending(ctx context.Context, state State, canResume bo
 }
 
 // RecoverMigration is the recovery table's rows for a migration record. A
-// settled one only has its snapshot left to remove; one interrupted before
+// settled one only has its snapshot left to clean up; one interrupted before
 // its trial is settled, and the gate starts a fresh migration; one with
-// attempts resumes, and the caller continues it. A record that does not
-// resume is removed.
+// attempts resumes, and the caller continues it. The record of one that
+// does not resume is removed with its snapshot (CleanUp).
 func (r UpdateRun) RecoverMigration(ctx context.Context, state State) (resume bool, err error) {
 	update := state.Update
 	switch {
 	case update.Settled():
-		r.Discard(ctx, state)
+		r.CleanUp(ctx, state)
 	case update.Attempts == 0:
 		timed, summarize := r.timed(state)
 		end, err := timed.SettleFailed(ctx, state, "the database upgrade was interrupted before its trial started")
@@ -419,7 +460,6 @@ func (r UpdateRun) RecoverMigration(ctx context.Context, state State) (resume bo
 	default:
 		return true, nil
 	}
-	r.removeMigration()
 	return false, nil
 }
 
@@ -454,9 +494,9 @@ func (r UpdateRun) MigrationNotStarted() MigrationEnd {
 	}
 }
 
-// FinishMigration removes a settled migration's record and says what the
-// launch does next. A record that cannot be read or written, or a restore
-// that did not finish, leaves the record for the next launch to recover.
+// FinishMigration says what the launch does after a migration ended. A
+// record that cannot be read or written, or a restore that did not finish,
+// leaves the record for the next launch to recover.
 func (r UpdateRun) FinishMigration(id string, end UpdateEnd, err error) MigrationEnd {
 	switch {
 	case err != nil:
@@ -473,7 +513,6 @@ func (r UpdateRun) FinishMigration(id string, end UpdateEnd, err error) Migratio
 		}
 	}
 	r.logf("updater: migration %s ended %s: %s", id, end.State, end.Reason)
-	r.removeMigration()
 	switch end.State {
 	case UpdateCommitted:
 		return MigrationEnd{Launch: true}
@@ -489,16 +528,6 @@ func (r UpdateRun) FinishMigration(id string, end UpdateEnd, err error) Migratio
 			Title:  MigrationFailedTitle,
 			Detail: "The upgrade did not run, so the data is as it was. " + r.reasonSentence(end.Reason),
 		}
-	}
-}
-
-// removeMigration removes a settled migration's record. A version that
-// predates migrations cannot read one, and the launch shows the outcome
-// itself, so nothing needs it. A record left behind is removed by the next
-// recovery.
-func (r UpdateRun) removeMigration() {
-	if err := r.Steps.RemoveRecord(); err != nil {
-		r.logf("updater: remove the settled migration record: %v", err)
 	}
 }
 

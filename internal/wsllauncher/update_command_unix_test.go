@@ -5,6 +5,7 @@ package wsllauncher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -321,5 +322,161 @@ func TestUpdatePayloadsPreflight(t *testing.T) {
 	answer, err := UpdatePayloads{Runner: UpdateCommandRunner{Command: f.runner}}.Preflight(t.Context(), "Ubuntu", payload)
 	if err != nil || answer.Version != "2.0.0" || answer.ProtocolVersion != 1 {
 		t.Fatalf("preflight = %+v, %v", answer, err)
+	}
+}
+
+// diagnosticScript is a payload that writes raw to its stderr, as wsl.exe
+// writes its own errors, and then runs body.
+func diagnosticScript(t *testing.T, raw, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "diagnostic")
+	mockexec.WriteFile(t, path, []byte(raw), 0o600)
+	return commandScript(t, "cat '"+path+"' >&2\n"+body)
+}
+
+// logLines collects a runner's log.
+type logLines struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logLines) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+func (l *logLines) count(want string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, line := range l.lines {
+		if strings.Contains(line, want) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestUpdateCommandRunnerLogsWhyAFastExitFailed: what wsl.exe wrote right
+// before it exited is in the log, decoded, by the time Run returns.
+func TestUpdateCommandRunnerLogsWhyAFastExitFailed(t *testing.T) {
+	f := &fakeWSL{t: t}
+	var reason strings.Builder
+	for range 2000 {
+		reason.WriteString("Catastrophic failure\r\n")
+	}
+	var logged logLines
+	runner := testRunner(f, supervise.StallRule{Window: 5 * time.Second, Ceiling: 10 * time.Second})
+	runner.Logf = logged.logf
+	_, err := runner.Run(t.Context(), diagnosticScript(t, utf16LE(reason.String()), "exit 1"), supervise.UpdateRestoreCommand, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "exited without a result: exit status 1") {
+		t.Fatalf("err = %v", err)
+	}
+	if n := logged.count(supervise.UpdateRestoreCommand + " stderr: Catastrophic failure"); n != 2000 {
+		t.Fatalf("%d of 2000 lines logged", n)
+	}
+}
+
+// TestUpdateCommandRunnerReturnsWhileStderrIsHeldOpen: a process the command
+// left behind delays its result by the grace, not for as long as it runs.
+func TestUpdateCommandRunnerReturnsWhileStderrIsHeldOpen(t *testing.T) {
+	f := &fakeWSL{t: t}
+	var logged logLines
+	runner := testRunner(f, supervise.StallRule{Window: 5 * time.Second, Ceiling: 10 * time.Second})
+	runner.Logf, runner.StderrGrace = logged.logf, 10*time.Millisecond
+	payload := commandScript(t, startedLine+"\n(while "+testParentAlive()+"; do sleep 0.05; done) >/dev/null &\nev '{\"type\":\"result\",\"outcome\":\"ok\"}'")
+	result, err := runner.Run(t.Context(), payload, supervise.UpdateSnapshotCommand, nil, nil)
+	if err != nil || result.Outcome != supervise.UpdateOutcomeOK {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	if logged.count("its stderr is still open") != 1 {
+		t.Fatalf("log = %q", logged.lines)
+	}
+}
+
+// failingOnce is a payload body that exits with nothing on stdout the first
+// time it runs, and succeeds the second.
+func failingOnce(t *testing.T) string {
+	ran := filepath.Join(t.TempDir(), "ran")
+	return "if [ ! -e '" + ran + "' ]; then : >'" + ran + "'; echo 'not ready'; exit 1; fi\n" +
+		startedLine + "\nev '{\"type\":\"result\",\"outcome\":\"ok\"}'"
+}
+
+func TestUpdateCommandRunnerRetriesADiscardThatNeverStarted(t *testing.T) {
+	f := &fakeWSL{t: t}
+	runner := testRunner(f, supervise.StallRule{Window: 5 * time.Second, Ceiling: 10 * time.Second})
+	runner.RetryDelay = time.Millisecond
+	payload := diagnosticScript(t, utf16LE("The service is not ready\r\n"), failingOnce(t))
+	result, err := runner.Run(t.Context(), payload, supervise.UpdateDiscardCommand, []string{"--id", "u1"}, nil)
+	if err != nil || result.Outcome != supervise.UpdateOutcomeOK {
+		t.Fatalf("result = %+v, %v", result, err)
+	}
+	if len(f.calls) != 2 || strings.Join(f.calls[0], " ") != strings.Join(f.calls[1], " ") {
+		t.Fatalf("calls = %q, want the discard twice", f.calls)
+	}
+
+	// It is run once more, not until it works.
+	f.calls = nil
+	if _, err := runner.Run(t.Context(), commandScript(t, "exit 1"), supervise.UpdateDiscardCommand, nil, nil); err == nil || len(f.calls) != 2 {
+		t.Fatalf("err = %v after %d runs, want a failure after 2", err, len(f.calls))
+	}
+}
+
+// TestUpdateCommandRunnerRunsAnythingElseOnce: a command that showed any
+// sign of having run, one that was stopped, and any other step.
+func TestUpdateCommandRunnerRunsAnythingElseOnce(t *testing.T) {
+	quiet := "while " + testParentAlive() + "; do sleep 0.05; done"
+	for _, tc := range []struct{ name, command, body string }{
+		{"started", supervise.UpdateDiscardCommand, startedLine + "\nexit 1"},
+		{"started without a pid", supervise.UpdateDiscardCommand, `ev '{"type":"started"}'` + "\nexit 1"},
+		{"progress", supervise.UpdateDiscardCommand, progressLine + "\nexit 1"},
+		{"a malformed report", supervise.UpdateDiscardCommand, "ev '{'\nexit 1"},
+		{"a result", supervise.UpdateDiscardCommand, `ev '{"type":"result","outcome":"failed","reason":"disk"}'` + "\nexit 1"},
+		{"stopped as silent", supervise.UpdateDiscardCommand, quiet},
+		{"another step", supervise.UpdateRestoreCommand, "exit 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeWSL{t: t}
+			runner := testRunner(f, supervise.StallRule{Window: stallTestWindow, Ceiling: 10 * time.Second})
+			runner.RetryDelay = time.Millisecond
+			result, err := runner.Run(t.Context(), commandScript(t, tc.body), tc.command, nil, nil)
+			if err == nil && result.Outcome != supervise.UpdateOutcomeFailed {
+				t.Fatalf("result = %+v", result)
+			}
+			if len(f.calls) != 1 {
+				t.Fatalf("calls = %q, want one", f.calls)
+			}
+		})
+	}
+}
+
+// TestUpdateCommandRunnerCancelledDuringTheRetryPauseStartsNothing: the pause
+// ends with the context, and so does a context that ended before it.
+func TestUpdateCommandRunnerCancelledDuringTheRetryPauseStartsNothing(t *testing.T) {
+	f := &fakeWSL{t: t}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runner := testRunner(f, supervise.StallRule{Window: 5 * time.Second, Ceiling: 10 * time.Second})
+	runner.RetryDelay = time.Hour
+	runner.Logf = func(format string, args ...any) {
+		if strings.Contains(fmt.Sprintf(format, args...), "running it once more") {
+			cancel()
+		}
+	}
+	_, err := runner.Run(ctx, commandScript(t, "exit 1"), supervise.UpdateDiscardCommand, nil, nil)
+	if !errors.Is(err, context.Canceled) || len(f.calls) != 1 {
+		t.Fatalf("err = %v after %d runs", err, len(f.calls))
+	}
+}
+
+// TestAFailedPayloadCommandQuotesTheDecodedDiagnostic: the one-shot wsl.exe
+// calls put its diagnostic in their error as text.
+func TestAFailedPayloadCommandQuotesTheDecodedDiagnostic(t *testing.T) {
+	f := &fakeWSL{t: t}
+	payload := diagnosticScript(t, utf16LE("There is no distribution\r\n"), "exit 1")
+	_, err := UpdatePayloads{Runner: UpdateCommandRunner{Command: f.runner}}.Preflight(t.Context(), "Ubuntu", payload)
+	if err == nil || !strings.HasSuffix(err.Error(), "(stderr: There is no distribution)") {
+		t.Fatalf("err = %q", err)
 	}
 }

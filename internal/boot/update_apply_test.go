@@ -328,7 +328,7 @@ func TestDesktopHelperAppliesAnUpdateThroughTheRealTrial(t *testing.T) {
 	}{
 		{"prepared publishes", "prepare", supervise.UpdateCommitted, "new", "trial",
 			[]string{"lock", "snapshot.copy", "trial.start", "trial.boot", "trial.stop", "settle", "publish"},
-			`^snapshot:[^,]+,record-attempt:[^,]+,trial\.1:[^,]+,settle:[^,]+,publish:[^,]+$`},
+			`^snapshot:[^,]+,record-attempt:[^,]+,trial\.1:[^,]+,settle:[^,]+,discard:[^,]+,publish:[^,]+$`},
 		{"failed rolls back", "fail", supervise.UpdateRolledBack, "old", "live",
 			[]string{"lock", "snapshot.copy", "trial.start", "trial.boot", "restore.copy", "settle", "remove-staged"},
 			`^snapshot:[^,]+,record-attempt:[^,]+,trial\.1:[^,]+\(failed\),settle:[^,]+,discard:[^,]+,remove-staged:[^,]+$`},

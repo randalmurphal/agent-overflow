@@ -195,7 +195,7 @@ func SettleLauncherUpdate(recordPath, id string, state supervise.UpdateState, re
 	if !found || record.Update.ID != id || record.Update.Settled() {
 		return nil
 	}
-	next, err := record.Settle(state, reason, now)
+	next, err := record.SettleWithSnapshot(state, reason, now)
 	if err != nil {
 		return err
 	}

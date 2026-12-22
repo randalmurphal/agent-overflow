@@ -150,25 +150,19 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launcher, *Bootstrap, err
 		return nil, nil, abandon(fmt.Errorf("resume child thread: %w", err), true)
 	}
 
-	go drainStderr(stderr, func(line string) {
-		log.Printf("wsllauncher: wsl[%s] stderr: %s", opts.Distro, line)
-	})
-
-	timeout := opts.BootstrapTimeout
-	if timeout <= 0 {
-		timeout = DefaultBootstrapTimeout
+	idle := opts.BootstrapIdleTimeout
+	if idle <= 0 {
+		idle = DefaultBootstrapIdleTimeout
 	}
-	bsCtx, bsCancel := context.WithTimeout(ctx, timeout)
-	defer bsCancel()
-	bs, err := readBootstrapLine(bsCtx, stdout, prefix, func(line string) {
-		log.Printf("wsllauncher: wsl[%s] stdout: %s", opts.Distro, line)
+	bs, err := awaitBootstrap(ctx, stdout, stderr, prefix, idle, func(stream, line string) {
+		log.Printf("wsllauncher: wsl[%s] %s: %s", opts.Distro, stream, line)
 	})
 	if err != nil {
-		// readBootstrapLine returns on ctx cancellation but its scanner
-		// goroutine stays parked inside an in-flight Read. Closing the
-		// stdout pipe unparks it so the goroutine exits; without this,
-		// every bootstrap timeout leaks a goroutine for the rest of the
-		// launcher's lifetime.
+		// awaitBootstrap returns while its stdout reader may be parked
+		// inside an in-flight Read. Closing the pipe unparks it so the
+		// goroutine exits; without this, every bootstrap timeout leaks a
+		// goroutine for the rest of the launcher's lifetime. The reap
+		// closes stderr.
 		if closeErr := stdout.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close wsl.exe stdout: %w", closeErr))
 		}
@@ -210,7 +204,7 @@ func InstallPayload(ctx context.Context, distro, hostPath, wslPath string) error
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("install payload into %s:%s: %w (output: %s)", distro, wslPath, err, string(out))
+		return fmt.Errorf("install payload into %s:%s: %w (output: %s)", distro, wslPath, err, DecodeWSLText(out))
 	}
 	return nil
 }

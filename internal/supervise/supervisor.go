@@ -228,6 +228,12 @@ func (s *Supervisor) Run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	if state.Update.Settled() {
+		// What a discard that failed, or was interrupted, left behind.
+		if err := DiscardSnapshot(s.layout, ""); err != nil {
+			s.config.Log("supervise: could not delete the snapshot of the settled update %s: %v", state.Update.ID, err)
+		}
+	}
 
 	for {
 		selection, err := state.Select()
@@ -748,7 +754,7 @@ func (s *Supervisor) commit(state State, c *child) (State, error) {
 		return State{}, err
 	}
 	discarding := phases.Begin("discard")
-	err = DiscardSnapshot(s.layout)
+	err = DiscardSnapshot(s.layout, "")
 	discarding.End(err)
 	if err != nil {
 		// The commit is already durable, so this is housekeeping that failed:
@@ -819,7 +825,7 @@ func (s *Supervisor) settle(phases *PhaseLog, state State, to UpdateState, reaso
 		return State{}, err
 	}
 	discarding := phases.Begin("discard")
-	err = DiscardSnapshot(s.layout)
+	err = DiscardSnapshot(s.layout, "")
 	discarding.End(err)
 	if err != nil {
 		s.config.Log("supervise: could not delete the snapshot after %s: %v", after, err)

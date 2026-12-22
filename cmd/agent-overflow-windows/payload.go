@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -210,15 +211,12 @@ func runWSLOutput(ctx context.Context, distro string, args ...string) (string, e
 	cmd := exec.CommandContext(ctx, "wsl.exe", full...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 
-	var stderr strings.Builder
+	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
 	b, err := cmd.Output()
 	if err != nil {
-		// wsl.exe writes errors to stderr in UTF-16 LE; the raw bytes
-		// are still useful in the log even if not prettily decoded.
-		// Callers see the wrapped error verbatim.
-		stderrText := strings.TrimSpace(stderr.String())
+		stderrText := wsllauncher.DecodeWSLText(stderr.Bytes())
 		if stderrText != "" {
 			return "", fmt.Errorf("wsl.exe %v: %w (stderr: %s)", full, err, stderrText)
 		}

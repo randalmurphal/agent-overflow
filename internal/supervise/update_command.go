@@ -286,25 +286,37 @@ func (c UpdateCommand) Restore(ctx context.Context, reason string) UpdateEvent {
 	return UpdateEvent{Type: UpdateEventResult, Outcome: UpdateOutcomeOK}
 }
 
-// Discard removes the snapshot. It takes no lock: the snapshot is not the
-// database, and the update that owns it has settled. A marked restore is
-// finished first, because a snapshot a restore still needs must survive.
+// Discard removes the update's snapshot (DiscardSnapshot). It takes the lock
+// without waiting: a backend that holds it keeps the snapshot until a later
+// launch discards again. It does not prepare the data root, which could
+// finish a restore: a snapshot a marked restore needs is refused.
 func (c UpdateCommand) Discard(ctx context.Context) UpdateEvent {
+	relay, ctx, cancel := c.startRelay(ctx)
+	defer cancel()
+	defer relay.close()
 	layout, err := NewAppUpdateLayout(c.DataDir)
 	if err != nil {
 		return failedEvent(UpdateOutcomeRefused, err)
 	}
-	if _, found, err := ReadRestoreMarker(layout); err != nil {
-		return failedEvent(UpdateOutcomeFailed, err)
-	} else if found {
-		return UpdateEvent{Type: UpdateEventResult, Outcome: UpdateOutcomeRefused,
-			Reason: "a restore of the database is not finished, so its backup is kept"}
+	relay.step("update.discard", "Removing the database backup")
+	phases := c.phases()
+	locking := phases.Begin("discard.lock")
+	_, release, err := c.AcquireLock(ctx, 0)
+	locking.End(err)
+	if err != nil {
+		return failedEvent(UpdateOutcomeRefused,
+			fmt.Errorf("the database is in use by another Agent Overflow backend, so its backup is kept for now: %w", err))
 	}
-	discarding := c.phases().Begin("discard")
-	err = DiscardSnapshot(layout)
+	defer release()
+	discarding := phases.Begin("discard")
+	err = DiscardSnapshot(layout, c.UpdateID)
 	discarding.End(err)
 	if err != nil {
-		return failedEvent(UpdateOutcomeFailed, err)
+		outcome := UpdateOutcomeFailed
+		if errors.Is(err, errRestoreUnfinished) {
+			outcome = UpdateOutcomeRefused
+		}
+		return failedEvent(outcome, err)
 	}
 	return UpdateEvent{Type: UpdateEventResult, Outcome: UpdateOutcomeOK}
 }

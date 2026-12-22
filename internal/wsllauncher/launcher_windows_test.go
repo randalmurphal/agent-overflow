@@ -135,9 +135,9 @@ func TestAFailedLaunchReapsItsChild(t *testing.T) {
 	defer cancel()
 	var child *exec.Cmd
 	_, _, err = Launch(ctx, LaunchOptions{
-		Distro:           "test",
-		BinaryPath:       "/test/agent-overflow",
-		BootstrapTimeout: 200 * time.Millisecond,
+		Distro:               "test",
+		BinaryPath:           "/test/agent-overflow",
+		BootstrapIdleTimeout: 200 * time.Millisecond,
 		CommandRunner: func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 			child = exec.CommandContext(ctx, executable, "-test.run=^TestLauncherLifetimeChild$")
 			child.Env = append(os.Environ(), "AO_TEST_LAUNCHER_LIFETIME=running")
