@@ -386,6 +386,10 @@ const AUTHORIZED_SCROLL_PRESENTATION_STATE = [
   'app.css|will-change declaration|will-change: scroll-position;',
   'app.css|transform declaration or keyframe|to { transform: rotate(360deg); }',
   'app.css|transform declaration or keyframe|to { transform: translateX(calc(-1 * var(--working-sprite-strip-w))); }',
+  // createSidebarMotion sets this attribute only on sidebar rows during a
+  // 180 ms reorder, outside the timeline. compact-pin-motion.spec.ts checks
+  // that the transform does not promote individual rows.
+  'app.css|transform declaration or keyframe|[data-sidebar-sliding] {',
   // The disclosure chevron of a <details> in review prose: a static quarter
   // turn on open, the same glyph CompactionDivider and
   // TranscriptDisclosureHeader rotate with `rotate-90`. No animation.

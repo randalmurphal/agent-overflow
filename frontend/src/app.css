@@ -24,6 +24,16 @@
    under the phone shell, keyed on the class the store stamps on <html>. */
 @custom-variant compact (&:where(.layout-compact, .layout-compact *));
 
+/* Row offset for reorders in utils/sidebarAnimate.svelte.ts. */
+@property --sidebar-slide {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+[data-sidebar-sliding] {
+  transform: translateY(var(--sidebar-slide));
+}
+
 /* The two compact screens stay mounted and swap visibility: hiding the
    pane strip with display:none would zero every ResizeObserver in it and
    lose the timeline's scroll position on each trip to the list. */

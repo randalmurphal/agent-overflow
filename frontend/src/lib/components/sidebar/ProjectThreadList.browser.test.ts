@@ -267,6 +267,32 @@ it('slides a thread and its project from their painted positions on the same act
   expect(top('t11')).toBeLessThan(top('active'));
 });
 
+it('reverses a pin slide from the painted position and releases both rows', async () => {
+  const threads = [thread('a', { updatedAt: 2 }), thread('b', { updatedAt: 1 })];
+  const { container, rerender } = render(ProjectThreadList, {
+    projectId: 'project', listKey: 'project', threads, groups: [], pane: createThreadPane(),
+  });
+  await settled(container);
+  const rows = threads.map(t => row(container, t.id));
+  const tops = () => rows.map(el => el.getBoundingClientRect().top);
+  const start = tops();
+  const animations = pauseRows(container);
+  await rerender({ threads: [threads[0], { ...threads[1], pinnedAt: 1 }] });
+  expect(animations).toHaveLength(2);
+  seekMidpoint(animations);
+  const middle = tops();
+  const interrupted = animations.splice(0);
+
+  await rerender({ threads });
+  for (const animation of interrupted) expect(animation.effect).toBeNull();
+  expect(animations).toHaveLength(2);
+  for (const [i, y] of tops().entries()) expect(y).toBeCloseTo(middle[i], 0);
+  for (const animation of animations) animation.finish();
+  await settled(container);
+  for (const [i, y] of tops().entries()) expect(y).toBeCloseTo(start[i], 0);
+  for (const el of rows) expect(getComputedStyle(el.closest('[role=presentation]')!).transform).toBe('none');
+});
+
 it('places a reordered thread and folds immediately in low power mode', async () => {
   const view = await renderRevealedGroup();
   const { container } = view;
