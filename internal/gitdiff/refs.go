@@ -147,6 +147,13 @@ func mergeBaseOID(ctx context.Context, workspace, a, b string) (string, error) {
 		return "", fmt.Errorf("gitdiff: merge-base %s %s: %w", a, b, err)
 	}
 	if code == 1 && strings.TrimSpace(stderr) == "" {
+		shallow, err := isShallowRepository(ctx, workspace)
+		if err != nil {
+			return "", err
+		}
+		if shallow {
+			return "", fmt.Errorf("gitdiff: %s and %s have no common ancestor in this shallow repository; deepen or unshallow the clone", a, b)
+		}
 		return "", fmt.Errorf("gitdiff: %s and %s have no common ancestor", a, b)
 	}
 	oid := strings.TrimSpace(stdout)
@@ -154,6 +161,16 @@ func mergeBaseOID(ctx context.Context, workspace, a, b string) (string, error) {
 		return "", fmt.Errorf("gitdiff: merge-base %s %s: exit=%d: %s", a, b, code, strings.TrimSpace(stderr))
 	}
 	return oid, nil
+}
+
+// isShallowRepository reports whether the workspace's repository hides the
+// parents of some commits (a clone or fetch with --depth).
+func isShallowRepository(ctx context.Context, workspace string) (bool, error) {
+	stdout, _, _, err := runGit(ctx, workspace, nil, false, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, fmt.Errorf("gitdiff: read whether the repository is shallow: %w", err)
+	}
+	return strings.TrimSpace(stdout) == "true", nil
 }
 
 // revisionExists reports whether rev resolves to a commit in the

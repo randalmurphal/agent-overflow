@@ -198,16 +198,16 @@ func TestPRReadNetworkPromptsFollowTheirIntent(t *testing.T) {
 			if err := core.EnsurePRObjectsUnattended(cwd, prRevisionPR, rev); err == nil {
 				t.Fatal("EnsurePRObjectsUnattended: expected the commits reported missing")
 			}
-			if _, err := core.RemoteBranchTipUnattended(cwd, "main"); err == nil {
-				t.Fatal("RemoteBranchTipUnattended: expected the tip reported missing")
+			if _, err := core.PRBaseTipUnattended(cwd, prRevisionPR, rev); err == nil {
+				t.Fatal("PRBaseTipUnattended: expected the tip reported missing")
 			}
 		}, blockedEnv},
 		{"user-initiated", func() {
 			if err := core.EnsurePRObjects(cwd, prRevisionPR, rev); err == nil {
 				t.Fatal("EnsurePRObjects: expected the commits reported missing")
 			}
-			if _, err := core.RemoteBranchTip(cwd, "main"); err == nil {
-				t.Fatal("RemoteBranchTip: expected the tip reported missing")
+			if _, err := core.PRBaseTip(cwd, prRevisionPR, rev); err == nil {
+				t.Fatal("PRBaseTip: expected the tip reported missing")
 			}
 		}, wantInherited},
 	} {

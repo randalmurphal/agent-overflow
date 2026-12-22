@@ -312,3 +312,34 @@ func writeBytes(t *testing.T, repo, name string, data []byte) {
 		t.Fatalf("write %s: %v", name, err)
 	}
 }
+
+// A commit whose parents a shallow repository hides walks like a root
+// commit; its diff against the empty tree would add every file.
+func TestCommitDiffRefusesAShallowBoundary(t *testing.T) {
+	t.Parallel()
+	repo, tip := shallowMain(t)
+	ctx := context.Background()
+	const want = "is not in this repository"
+	if _, err := CommitSides(ctx, repo, tip); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("CommitSides err = %v, want %q", err, want)
+	}
+	if _, err := CommitRangeSides(ctx, repo, headSHA(t, repo), tip, tip, tip); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("CommitRangeSides err = %v, want %q", err, want)
+	}
+
+	// A root commit of the same shallow repository is still a whole-tree
+	// diff, also when its message has a line that reads like a header.
+	testutil.RunGit(t, repo, "checkout", "-q", "--orphan", "elsewhere")
+	testutil.RunGit(t, repo, "commit", "-q", "--allow-empty", "-m", "root", "-m", "parent of nothing")
+	sides, err := CommitSides(ctx, repo, headSHA(t, repo))
+	if err != nil {
+		t.Fatalf("CommitSides of a root commit: %v", err)
+	}
+	empty, err := emptyTree(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sides.old != empty {
+		t.Fatalf("root commit's old side = %s, want the empty tree %s", sides.old, empty)
+	}
+}

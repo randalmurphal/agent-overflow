@@ -240,3 +240,39 @@ func TestListBranchCommitsCountsUnpushedCommitsOnTheDescribedBranch(t *testing.T
 		t.Fatalf("newest commit = %q, want the unpushed one", commits[0].Subject)
 	}
 }
+
+// shallowMain builds a clone with full history in which a shallow fetch
+// then hid the parents of main's tip. The feature branch, checked out, is
+// cut from the commit before it.
+func shallowMain(t *testing.T) (repo, tip string) {
+	t.Helper()
+	repo, _ = testutil.InitGitRepoWithOrigin(t)
+	testutil.RunGit(t, repo, "branch", "feature")
+	commitFile(t, repo, "tip.txt", "tip\n", "tip")
+	tip = headSHA(t, repo)
+	testutil.RunGit(t, repo, "push", "-q", "origin", "main")
+	testutil.RunGit(t, repo, "checkout", "-q", "feature")
+	commitFile(t, repo, "feature.txt", "feature\n", "feature")
+	testutil.RunGit(t, repo, "fetch", "-q", "--depth=1", "origin", "main")
+	return repo, tip
+}
+
+func TestBranchBaseSidesNamesAShallowRepository(t *testing.T) {
+	t.Parallel()
+	repo, _ := shallowMain(t)
+	_, err := BranchBaseSides(context.Background(), repo, t.TempDir(), "main")
+	if err == nil || !strings.Contains(err.Error(), "no common ancestor in this shallow repository") {
+		t.Fatalf("err = %v, want the shallow repository named", err)
+	}
+}
+
+func TestMergeBaseOfUnrelatedHistoryInAFullRepository(t *testing.T) {
+	t.Parallel()
+	repo := testutil.InitGitRepo(t)
+	testutil.RunGit(t, repo, "checkout", "-q", "--orphan", "elsewhere")
+	commitFile(t, repo, "other.txt", "other\n", "other")
+	_, err := mergeBaseOID(context.Background(), repo, "main", "elsewhere")
+	if err == nil || !strings.Contains(err.Error(), "no common ancestor") || strings.Contains(err.Error(), "shallow") {
+		t.Fatalf("err = %v, want unrelated histories without a shallow repository", err)
+	}
+}

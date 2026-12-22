@@ -245,10 +245,31 @@ func commitRunSides(ctx context.Context, workspace, first, last string) (*Sides,
 	old := ""
 	if len(hashes) > 1 {
 		old = hashes[1]
-	} else if old, err = emptyTree(ctx, workspace); err != nil {
-		return nil, err
+	} else {
+		hidden, err := hasHiddenParents(ctx, workspace, hashes[0])
+		if err != nil {
+			return nil, err
+		}
+		if hidden {
+			return nil, fmt.Errorf("gitdiff: the parent of commit %s is not in this repository; deepen or unshallow the clone", hashes[0])
+		}
+		if old, err = emptyTree(ctx, workspace); err != nil {
+			return nil, err
+		}
 	}
 	return &Sides{workspace: workspace, old: old, new: lastOID}, nil
+}
+
+// hasHiddenParents reports whether oid, a commit git walks as parentless,
+// is a shallow repository's boundary rather than a root commit: the commit
+// object still names the parents the walk leaves out.
+func hasHiddenParents(ctx context.Context, workspace, oid string) (bool, error) {
+	commit, _, _, err := runGit(ctx, workspace, nil, false, "cat-file", "commit", oid)
+	if err != nil {
+		return false, fmt.Errorf("gitdiff: read commit %s: %w", oid, err)
+	}
+	header, _, _ := strings.Cut(commit, "\n\n")
+	return strings.Contains(header, "\nparent "), nil
 }
 
 // resolveCommit resolves a hex commit SHA to its full object ID.

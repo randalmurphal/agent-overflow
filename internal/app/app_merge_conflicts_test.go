@@ -111,6 +111,25 @@ func TestGetPRMergeConflictsMergesWithTheLiveBaseTip(t *testing.T) {
 	}
 }
 
+// A shallow fetch of main brought its tip without the history that joins it
+// to the PR, which git refuses to merge as unrelated.
+func TestGetPRMergeConflictsDeepensAShallowBaseTip(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	_, clone, rev := staleBasePR(t)
+	testutil.RunGit(t, clone, "fetch", "-q", "origin", "refs/pull/9/head")
+	testutil.RunGit(t, clone, "fetch", "-q", "--depth=1", "origin", "main")
+	ref := testWorkspaceRef(t, app, clone)
+	pr := gitops.PRReference{Forge: "github", Host: "github.com", Namespace: "owner", Repo: "repo", Number: 9}
+	result, err := app.GetPRMergeConflicts(ref, pr, rev, "feature", true)
+	if err != nil {
+		t.Fatalf("GetPRMergeConflicts: %v", err)
+	}
+	if !result.Conflicted || strings.Join(result.Paths, ",") != "README.txt" {
+		t.Fatalf("result = %+v, want README.txt conflicted against the live tip", result)
+	}
+}
+
 // A base tip that cannot be read is an error, never a clean merge.
 func TestGetPRMergeConflictsFailsWhenTheBaseTipCannotBeRead(t *testing.T) {
 	t.Parallel()

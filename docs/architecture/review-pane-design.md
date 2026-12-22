@@ -25,11 +25,12 @@ started from a PR URL) and the forge CLI patch (`gh pr diff` /
 branch has the PR. Every PR read (diff, commit run, commit list, merge conflicts) runs
 at the revision of the pane's PR snapshot, the head and the base commit
 the forge recorded (`git.PRRevision`), and fetches from origin only the
-commits the clone lacks (`Core.EnsurePRObjects`). The recorded base does
+commits the clone lacks, plus the history between them that a shallow
+clone hides (`Core.EnsurePRObjects`). The recorded base does
 not follow the base branch (GitLab's `start_sha` is usually the merge
 base), so the conflict read merges the head with the base branch's tip,
 read from origin on every read and fetched when the clone lacks it
-(`Core.RemoteBranchTip`); a failed read
+(`Core.PRBaseTip`); a failed read
 is the view's error, never "no conflicts". Every PR read takes
 `userInitiated`. A read a person asked for (opening the pane or the
 conflict view, picking a scope, a commit or hide-whitespace, Reload or

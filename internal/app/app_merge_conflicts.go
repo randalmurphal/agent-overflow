@@ -38,11 +38,11 @@ func (a *App) GetPRMergeConflicts(ws WorkspaceRef, pr gitops.PRReference, rev gi
 	if err != nil {
 		return PRMergeConflictsResult{}, err
 	}
-	remoteBranchTip := a.gitCore().RemoteBranchTipUnattended
+	prBaseTip := a.gitCore().PRBaseTipUnattended
 	if userInitiated {
-		remoteBranchTip = a.gitCore().RemoteBranchTip
+		prBaseTip = a.gitCore().PRBaseTip
 	}
-	baseTip, err := remoteBranchTip(workspace, rev.BaseRef)
+	baseTip, err := prBaseTip(workspace, pr, rev)
 	if err != nil {
 		if userInitiated {
 			a.forgeService().NotePRReadFailed(pr)
