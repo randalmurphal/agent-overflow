@@ -26,7 +26,7 @@ func TestRestoreBootProcess(t *testing.T) {
 	if root == "" {
 		return
 	}
-	dataDirRoot = root
+	dataDirRoot, assets = root, testAssets
 	srv := bootTransport(newApp(), "127.0.0.1:0", bootTransportOptions{IgnorePersistedNetwork: true, NoPortPin: true})
 	if err := writeBootstrap(0, srv); err != nil {
 		fmt.Fprintln(os.Stderr, err)
