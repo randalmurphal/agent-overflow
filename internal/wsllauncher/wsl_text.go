@@ -11,10 +11,12 @@ import (
 // UTF-16LE line ends in 0A 00, so a byte-wise line scan splits that code
 // unit and leaves every later line one byte out of step.
 
-// protocolLine starts every line a backend addresses to the launcher:
+// protocolPrefix starts every line a backend addresses to the launcher:
 // DefaultBootstrapPrefix and supervise.UpdateEventPrefix. It is always
-// UTF-8 and always starts a line, whatever wsl.exe wrote before it.
-const protocolLine = "\n__AO_"
+// UTF-8. Inside a UTF-16LE line it is a boundary wherever it is, because a
+// diagnostic can stop at any byte: with no line feed, or half of one, or a
+// whole one that is out of step with the line.
+const protocolPrefix = "__AO_"
 
 // wslLines splits one of wsl.exe's output streams into lines, each decoded
 // from the encoding it was written in to valid UTF-8 without its line
@@ -44,8 +46,8 @@ func (s *wslLines) split(data []byte, atEOF bool) (advance int, line []byte, err
 	}
 	if startsUTF16(data, first) {
 		end, next := utf16LineFeed(data), 2
-		if at := bytes.Index(data, []byte(protocolLine)); at >= 0 && (end < 0 || at < end) {
-			end, next = at, 1
+		if at := bytes.Index(data, []byte(protocolPrefix)); at >= 0 && (end < 0 || at < end) {
+			end, next = at, 0
 		}
 		switch {
 		case end >= 0:
@@ -74,6 +76,9 @@ func (s *wslLines) split(data []byte, atEOF bool) (advance int, line []byte, err
 // startsUTF16 reports whether data starts with a UTF-16LE line. first is
 // data up to its first 0A byte, which in UTF-16LE need not be a line feed.
 func startsUTF16(data, first []byte) bool {
+	if bytes.HasPrefix(data, []byte(protocolPrefix)) {
+		return false
+	}
 	if bytes.HasPrefix(first, []byte{0xFF, 0xFE}) {
 		return true
 	}

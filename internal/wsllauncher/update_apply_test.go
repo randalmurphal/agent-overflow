@@ -723,3 +723,60 @@ func TestApplyUpdatePublishesOverASnapshotItCouldNotDiscard(t *testing.T) {
 		t.Fatal("the record still owes the discard")
 	}
 }
+
+// TestAFailedHandOffKeepsAnUpdateThatStartedATrial: the database may already
+// be the trial's, so the update is not settled, and its snapshot is not
+// discarded before the database is restored from it.
+func TestAFailedHandOffKeepsAnUpdateThatStartedATrial(t *testing.T) {
+	const restore = "restore@stable --id u1 --reason the update was interrupted and its new launcher is missing"
+	for _, tc := range []struct {
+		name          string
+		noLauncher    bool
+		restoreFails  bool
+		action        ReconcileAction
+		state         supervise.UpdateState
+		calls         []string
+		discardedFrom string
+	}{
+		{name: "resumed", action: ReconcileHandOff, state: supervise.UpdatePending},
+		{name: "restored", noLauncher: true, action: ReconcileLaunch, state: supervise.UpdateRolledBack,
+			calls: []string{restore, "discard@stable --id u1", "remove-staged", "residue"}, discardedFrom: "rolled-back/1"},
+		{name: "not restored", noLauncher: true, restoreFails: true, action: ReconcileBlocked, state: supervise.UpdatePending,
+			calls: []string{restore}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.save(supervise.UpdatePending, 1, false)
+			before, err := os.ReadFile(f.sequence.RecordPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = SettleLauncherUpdate(f.sequence.RecordPath, "u1", supervise.UpdateFailed, "the previous launcher did not exit", time.Now())
+			if err == nil || !strings.Contains(err.Error(), "started a trial") {
+				t.Fatalf("err = %v, want a refusal", err)
+			}
+			if after, err := os.ReadFile(f.sequence.RecordPath); err != nil || string(after) != string(before) {
+				t.Fatalf("record = %s, %v; want it unchanged", after, err)
+			}
+			if tc.noLauncher {
+				if err := os.Remove(f.launcher); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.restoreFails {
+				f.host.answer(supervise.UpdateRestoreCommand, supervise.UpdateOutcomeFailed, "disk")
+			}
+			decision, err := f.sequence.Reconcile(t.Context(), "previous")
+			if err != nil || decision.Action != tc.action {
+				t.Fatalf("decision = %+v, %v; want action %d", decision, err, tc.action)
+			}
+			f.wantCalls(tc.calls...)
+			if update := f.record().Update; update.State != tc.state || update.Attempts != 1 {
+				t.Fatalf("record = %+v, want %s", update, tc.state)
+			}
+			if got := f.host.states["discard"]; got != tc.discardedFrom {
+				t.Fatalf("discarded from %q, want %q", got, tc.discardedFrom)
+			}
+		})
+	}
+}

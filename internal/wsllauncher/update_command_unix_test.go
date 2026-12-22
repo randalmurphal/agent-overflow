@@ -403,7 +403,7 @@ func failingOnce(t *testing.T) string {
 		startedLine + "\nev '{\"type\":\"result\",\"outcome\":\"ok\"}'"
 }
 
-func TestUpdateCommandRunnerRetriesADiscardThatNeverStarted(t *testing.T) {
+func TestUpdateCommandRunnerRetriesADiscardThatReportedNothing(t *testing.T) {
 	f := &fakeWSL{t: t}
 	runner := testRunner(f, supervise.StallRule{Window: 5 * time.Second, Ceiling: 10 * time.Second})
 	runner.RetryDelay = time.Millisecond
@@ -424,7 +424,8 @@ func TestUpdateCommandRunnerRetriesADiscardThatNeverStarted(t *testing.T) {
 }
 
 // TestUpdateCommandRunnerRunsAnythingElseOnce: a command that showed any
-// sign of having run, one that was stopped, and any other step.
+// sign of having run, one whose output was not read to its end, one that was
+// stopped, and any other step.
 func TestUpdateCommandRunnerRunsAnythingElseOnce(t *testing.T) {
 	quiet := "while " + testParentAlive() + "; do sleep 0.05; done"
 	for _, tc := range []struct{ name, command, body string }{
@@ -432,6 +433,7 @@ func TestUpdateCommandRunnerRunsAnythingElseOnce(t *testing.T) {
 		{"started without a pid", supervise.UpdateDiscardCommand, `ev '{"type":"started"}'` + "\nexit 1"},
 		{"progress", supervise.UpdateDiscardCommand, progressLine + "\nexit 1"},
 		{"a malformed report", supervise.UpdateDiscardCommand, "ev '{'\nexit 1"},
+		{"a line too long to read", supervise.UpdateDiscardCommand, "head -c 70000 /dev/zero | tr '\\0' x\nexit 1"},
 		{"a result", supervise.UpdateDiscardCommand, `ev '{"type":"result","outcome":"failed","reason":"disk"}'` + "\nexit 1"},
 		{"stopped as silent", supervise.UpdateDiscardCommand, quiet},
 		{"another step", supervise.UpdateRestoreCommand, "exit 1"},

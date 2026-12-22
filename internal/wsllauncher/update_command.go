@@ -45,7 +45,7 @@ const (
 	// updateStderrGrace is how long a command's stderr may stay open once
 	// its stdout ended. A process the command left behind can hold it.
 	updateStderrGrace = 2 * time.Second
-	// updateDiscardRetryDelay is how long a discard that never started
+	// updateDiscardRetryDelay is how long a discard that reported nothing
 	// waits for WSL before it is run once more.
 	updateDiscardRetryDelay = 2 * time.Second
 )
@@ -84,13 +84,13 @@ func (e *UpdateCommandStoppedError) Error() string { return e.Reason }
 // result, or is stopped, is an error. Cancelling ctx stops the command and
 // returns ctx.Err().
 //
-// A discard whose command never started, because wsl.exe exited without a
-// line of the command's protocol, is run once more after a pause. The
-// failure of any other step decides what the update does next, so it is
+// A discard whose wsl.exe exited by itself, after its whole stdout was read
+// without a line of the command's protocol, is run once more after a pause.
+// The failure of any other step decides what the update does next, so it is
 // returned as it is.
 func (r UpdateCommandRunner) Run(ctx context.Context, payload, command string, args []string, onProgress func(startupprogress.Progress)) (supervise.UpdateEvent, error) {
 	result, err := r.runOnce(ctx, payload, command, args, onProgress)
-	if command != supervise.UpdateDiscardCommand || !errors.Is(err, errCommandNeverStarted) {
+	if command != supervise.UpdateDiscardCommand || !errors.Is(err, errNoReport) {
 		return result, err
 	}
 	delay := r.RetryDelay
@@ -108,9 +108,9 @@ func (r UpdateCommandRunner) Run(ctx context.Context, payload, command string, a
 	return r.runOnce(ctx, payload, command, args, onProgress)
 }
 
-// errCommandNeverStarted is a wsl.exe that exited by itself without a line of
-// the command's protocol, so the command did nothing.
-var errCommandNeverStarted = errors.New("it never started")
+// errNoReport is a wsl.exe that exited by itself and whose whole stdout held
+// no line of the command's protocol.
+var errNoReport = errors.New("no report received")
 
 func (r UpdateCommandRunner) runOnce(ctx context.Context, payload, command string, args []string, onProgress func(startupprogress.Progress)) (supervise.UpdateEvent, error) {
 	if r.Distro == "" || payload == "" {
@@ -151,13 +151,16 @@ func (r UpdateCommandRunner) runOnce(ctx context.Context, payload, command strin
 			event, ok, err := supervise.ParseUpdateEvent(scanner.Text())
 			switch {
 			case err != nil:
-				exit.malformed = true
+				exit.unread = true
 				r.logf("wsllauncher: %s: %v", command, err)
 			case ok:
 				events <- event
 			default:
 				r.logf("wsllauncher: %s stdout: %s", command, withoutBootstrap(scanner.Text()))
 			}
+		}
+		if scanner.Err() != nil {
+			exit.unread = true
 		}
 		drainStream(scanner, stdout, command+" stdout", nil)
 		if waitWithin(ctx, &diagnostics, stderrGrace) != nil {
@@ -202,8 +205,9 @@ func (r UpdateCommandRunner) logf(format string, args ...any) {
 // commandExit is how a command's wsl.exe ended.
 type commandExit struct {
 	err error
-	// malformed is a report that did not decode: the command started.
-	malformed bool
+	// unread is whether stdout may have held a report that was not handled:
+	// one did not decode, or the line scan stopped before the end.
+	unread bool
 }
 
 type updateCommandRun struct {
@@ -282,8 +286,8 @@ func (u *updateCommandRun) finish() (supervise.UpdateEvent, error) {
 	if u.exit.err != nil {
 		err = fmt.Errorf("%w: %w", err, u.exit.err)
 	}
-	if !u.reported && !u.exit.malformed {
-		err = fmt.Errorf("%w; %w", err, errCommandNeverStarted)
+	if !u.reported && !u.exit.unread {
+		err = fmt.Errorf("%w; %w", err, errNoReport)
 	}
 	return supervise.UpdateEvent{}, err
 }

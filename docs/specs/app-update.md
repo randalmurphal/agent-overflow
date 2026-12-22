@@ -75,11 +75,12 @@ before the trial starts, `Settle` ends the update and `MarkReported` records
 that the outcome reached the user. The write that settles an update also sets
 `SnapshotPending`, which is cleared once the snapshot is confirmed gone
 (`UpdateRun.CleanUp`). Every launch that finds it set discards again, reported
-or not, and a repeat reports nothing. A migration has no flag: its record is
-kept until its snapshot is gone. `ActiveVersion` is the version at the
-install path. A binary reads every older schema and writes a record in the
-schema it was created with, so the previous version can read what the new one
-settled.
+or not, and a repeat reports nothing. A settled migration record carries the
+flag too, but its cleanup does not read it: the record itself is kept until the
+snapshot is gone, and finding it settled is what repeats the discard.
+`ActiveVersion` is the version at the install path. A binary reads every older
+schema and writes a record in the schema it was created with, so the previous
+version can read what the new one settled.
 
 Every process that takes `backend.lock` (`bootTransport` and `supervise`)
 checks both layouts before anything opens the store. It finishes a marked
@@ -542,8 +543,9 @@ A launcher at S reads the record before it starts WSL:
 | migration, pending, 0 attempts | settle `failed`, then as a settled one; the gate starts a new migration if the backend refuses |
 | migration, pending, with attempts | resume it in this launcher (`ReconcileResume`): step 7 below the limit, the restore at it; then as `Migrate` ends |
 
-A discard whose `wsl.exe` exits without a line of the command's protocol never
-started, and is run once more after 2 s. No other step is.
+A discard whose `wsl.exe` exits by itself with no report received is run once
+more after 2 s. One whose output could not be read to its end is not, and no
+other step is.
 
 Steps 8a and 8b are idempotent. A pending record with attempts and no snapshot
 fails closed, as serve's `snapshotForTrial` does. A command that stalls is

@@ -2,6 +2,7 @@ package wsllauncher
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -58,6 +59,8 @@ func TestWSLStreamLinesDecodeWhateverEncodingEachWasWrittenIn(t *testing.T) {
 		{name: "UTF-8 before UTF-16", stream: "ready\n" + utf16LE("wsl: a warning\r\n") + "set\n", want: []string{"ready", "wsl: a warning", "set"}},
 		{name: "an unfinished UTF-16 line before a protocol line", stream: utf16LE("wsl: a warning") + "\n__AO_UPDATE__:{}\n",
 			want: []string{"wsl: a warning", "__AO_UPDATE__:{}"}},
+		{name: "a protocol line inside a UTF-16 line feed", stream: strings.TrimSuffix(utf16LE("wsl: a warning\r\n"), "\x00") + "__AO_UPDATE__:{}\n\x00after\n",
+			want: []string{"wsl: a warning", "__AO_UPDATE__:{}", "after"}},
 		{name: "neither encoding", stream: "caf\xe9\nnext\n", want: []string{"caf\uFFFD", "next"}},
 	} {
 		for how, reads := range readsOf {
@@ -78,6 +81,58 @@ func TestWSLStreamLinesDecodeWhateverEncodingEachWasWrittenIn(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A protocol line is read whole wherever the diagnostic before it was cut,
+// while the stream stays open, and so is the one after the rest of the
+// diagnostic. A cut after one byte is left out: that byte is all there is of
+// the diagnostic, and nothing tells it from UTF-8.
+func TestADiagnosticCutAtAnyByteDoesNotCostAProtocolLine(t *testing.T) {
+	const (
+		started = `__AO_UPDATE__:{"type":"started","pid":7}`
+		result  = `__AO_UPDATE__:{"type":"result","outcome":"ok"}`
+	)
+	diagnostic := utf16LE("wsl: a warning\r\n")
+	for cut := 2; cut <= len(diagnostic); cut++ {
+		// rest is what follows the first protocol line: the other half of
+		// the diagnostic, or nothing.
+		for how, rest := range map[string]string{"split": diagnostic[cut:], "cut short": ""} {
+			t.Run(fmt.Sprintf("%s at %d", how, cut), func(t *testing.T) {
+				r, w := io.Pipe()
+				defer closeForTest(t, r)
+				scanner := newStreamScanner(r)
+				for _, tc := range []struct{ before, line string }{{diagnostic[:cut], started}, {rest, result}} {
+					go func() { _, _ = io.WriteString(w, tc.before+tc.line+"\n") }()
+					for scanner.Scan() && scanner.Text() != tc.line {
+						if strings.Contains(scanner.Text(), protocolPrefix) {
+							t.Fatalf("read %q, want the line %q", scanner.Text(), tc.line)
+						}
+					}
+					if scanner.Text() != tc.line {
+						t.Fatalf("the stream ended without %q: %v", tc.line, scanner.Err())
+					}
+				}
+			})
+		}
+	}
+}
+
+// The same for a line feed that is whole but out of step with its line,
+// which lost a byte.
+func TestALineFeedOutOfStepDoesNotCostTheProtocolLineAfterIt(t *testing.T) {
+	const line = `__AO_UPDATE__:{"type":"result","outcome":"ok"}`
+	diagnostic := utf16LE("wsl: a warning\r\n")
+	for lost := 2; lost < len(diagnostic)-2; lost++ {
+		r, w := io.Pipe()
+		go func() { _, _ = io.WriteString(w, diagnostic[:lost]+diagnostic[lost+1:]+line+"\n") }()
+		scanner := newStreamScanner(r)
+		for scanner.Scan() && !strings.Contains(scanner.Text(), protocolPrefix) {
+		}
+		if scanner.Text() != line {
+			t.Errorf("without byte %d: read %q, want %q", lost, scanner.Text(), line)
+		}
+		closeForTest(t, r)
 	}
 }
 

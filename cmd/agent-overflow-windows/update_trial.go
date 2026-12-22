@@ -239,7 +239,8 @@ func waitForParentLauncher(ctx context.Context, parent supervise.ProcessRef) err
 }
 
 // failUpdateBeforeApply settles an update whose previous launcher never
-// exited, so the next launch reports it rather than resuming it.
+// exited, so the next launch reports it rather than resuming it. One that
+// already started a trial stays pending, and the next launch recovers it.
 func failUpdateBeforeApply(id, distro string, cause error) {
 	dir, ok := wsldistro.WSLConfigDir()
 	if !ok {
