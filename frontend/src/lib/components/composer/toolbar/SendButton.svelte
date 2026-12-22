@@ -116,7 +116,7 @@
 {#snippet pendingSpinner()}
   {#if showPending}
     <span class="absolute inset-0 inline-flex items-center justify-center" data-testid="composer-send-spinner">
-      <SteppedSpinner size={showStop ? 30 : 16} class="opacity-100" />
+      <SteppedSpinner size={showStop ? 30 : 16} aroundIcon={showStop} class="opacity-100" />
     </span>
   {/if}
 {/snippet}
@@ -219,7 +219,7 @@
   >
     {@render pendingSpinner()}
     {#if showStop}
-      <Icon icon={Square} size={showPending ? 9 : 12} strokeWidth={2.5} class="opacity-100" />
+      <Icon icon={Square} size={12} strokeWidth={2.5} class="opacity-100" />
     {:else}
       <span class={['inline-flex items-center gap-1.5', showPending ? 'invisible' : ''].join(' ')} data-testid="composer-send-content">
         {#if action === 'implement'}
