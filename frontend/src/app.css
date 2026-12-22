@@ -1789,7 +1789,7 @@ html.light .working-sprite {
  * a color swap keeps code blocks, links and the markdown palette consistent
  * with their neighbours. The strengths are solved per applied theme and mode
  * from the colors the cascade paints, the least dim that keeps the text at
- * the 4.5:1 body floor (theme/discardedDim.ts writes --fade-discarded*);
+ * the 4.5:1 body floor (theme/textDim.ts writes --fade-discarded*);
  * until that has run, nothing is dimmed.
  */
 .discarded-row {

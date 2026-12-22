@@ -77,7 +77,7 @@
     readWindowGroundHex,
     stampBootTheme,
   } from './lib/theme/themeApply.svelte';
-  import { applyDiscardedDim } from './lib/theme/discardedDim';
+  import { applyTextDim } from './lib/theme/textDim';
   import { applyFonts } from './lib/utils/fonts';
   import { createLifetime } from './lib/utils/lifetime';
   import { startAmbientTicker } from './lib/utils/ambientTicker';
@@ -444,15 +444,11 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     if (ground) void syncWindowBackground(ground);
   });
 
-  // The discarded-row dimming is solved against the colors the cascade now
-  // paints (theme/discardedDim.ts), so it re-derives after every applied
-  // theme and mode change. Not gated on the appearance answer: before it,
-  // the boot stamp's palette is what is on screen, and that is what the
-  // dim has to keep readable.
+  // Measure the active palette, including the boot palette before settings load.
   $effect(() => {
     getAppliedTheme();
     getResolvedTheme();
-    applyDiscardedDim();
+    applyTextDim();
   });
 
   $effect(() => {

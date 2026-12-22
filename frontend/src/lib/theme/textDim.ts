@@ -1,34 +1,24 @@
-// How far a row Claude discarded is dimmed (app.css `.discarded-row`,
-// `.discarded-reasoning`), derived from the applied theme.
-//
-// The dim must leave the row's text readable: the opacity is the least that
-// keeps the text at the 4.5:1 body floor on the app ground, solved against
-// the colors the cascade actually paints, so every built-in and user theme
-// in either mode gets its own strength. Text the theme already paints at or
-// under the floor is not dimmed at all: the dim never takes a theme below
-// what it chose.
-//
-// Like the `--accent-fg` derivation (themeApply.svelte.ts), the colors are
-// normalized through `utils/cssColorProbe`; unlike it, the inputs include
-// app.css's own palette and the derived fg tiers, which only the live
-// cascade can answer, so this runs after the theme has applied (App.svelte)
-// and writes one style element. Until it has run, or where the probe cannot
-// answer, the CSS falls back to no dim.
+// Derive text dimming once per applied theme. Discarded rows sit on the
+// window ground. Pending drafts sit on the composer card above that ground.
+// Both use the live cascade so custom themes need no extra tokens.
 
 import { readTokenColors, rgbChannels, type RgbChannels } from '../utils/cssColorProbe';
 import { WINDOW_GROUND_KEY, cssVarName } from './tokenRegistry';
 
 /** WCAG AA body text. */
-export const DISCARDED_TEXT_FLOOR = 4.5;
+export const TEXT_CONTRAST_FLOOR = 4.5;
 
 /** Reasoning text is `--fg-muted` at 70% (TailClampedText's `text-fg-muted/70`). */
 export const REASONING_TEXT_ALPHA = 0.7;
 
-export const DISCARDED_DIM_STYLE_ID = 'discarded-dim';
+export const TEXT_DIM_STYLE_ID = 'text-dim';
 
 /** Text-row prose color (AssistantMessage's body) and the ground it sits on. */
-export const DISCARDED_TEXT_TOKEN = cssVarName('fg-muted');
-export const DISCARDED_GROUND_TOKEN = cssVarName(WINDOW_GROUND_KEY);
+const DISCARDED_TEXT_TOKEN = cssVarName('fg-muted');
+const DISCARDED_GROUND_TOKEN = cssVarName(WINDOW_GROUND_KEY);
+
+const PRIMARY = cssVarName('text-primary');
+const CARD = cssVarName('card');
 
 type Rgb = readonly [number, number, number];
 
@@ -68,7 +58,7 @@ export function dimmedContrast(text: RgbChannels, ground: RgbChannels, opacity: 
 export function solveDimOpacity(
   text: RgbChannels,
   ground: RgbChannels,
-  floor: number = DISCARDED_TEXT_FLOOR,
+  floor: number = TEXT_CONTRAST_FLOOR,
 ): number {
   for (let hundredths = 1; hundredths < 100; hundredths++) {
     const opacity = hundredths / 100;
@@ -92,36 +82,42 @@ export function deriveDiscardedDim(fgMuted: RgbChannels, ground: RgbChannels): D
   };
 }
 
-export function serializeDiscardedDim(dim: DiscardedDim): string {
-  return `:root{--fade-discarded:${dim.text};--fade-discarded-reasoning:${dim.reasoning}}`;
+// Leave the draft at 65% strength unless readability needs more. Only its
+// foreground fades, so the selection, scrollbar and Stop button stay intact.
+export function pendingTextStrength(primary: RgbChannels, card: RgbChannels, ground: RgbChannels): number {
+  const [r, g, b] = composite([card.r, card.g, card.b], [ground.r, ground.g, ground.b], card.a);
+  // Leave one step for rounding when the browser paints the mixed color.
+  const minimum = solveDimOpacity(primary, { r, g, b, a: 1 });
+  return Math.min(1, Math.max(0.65, minimum + 0.01));
 }
 
-/** The colors the derivation reads, normalized; undefined when the probe cannot answer. */
-export function readDiscardedDimInputs(): { fgMuted: RgbChannels; ground: RgbChannels } | undefined {
-  const colors = readTokenColors([DISCARDED_TEXT_TOKEN, DISCARDED_GROUND_TOKEN]);
+export function readTextDimInputs() {
+  const colors = readTokenColors([DISCARDED_TEXT_TOKEN, DISCARDED_GROUND_TOKEN, PRIMARY, CARD]);
   const fgMuted = rgbChannels(colors[DISCARDED_TEXT_TOKEN]);
   const ground = rgbChannels(colors[DISCARDED_GROUND_TOKEN]);
-  return fgMuted && ground ? { fgMuted, ground } : undefined;
+  const primary = rgbChannels(colors[PRIMARY]);
+  const card = rgbChannels(colors[CARD]);
+  return { fgMuted, ground, primary, card };
 }
 
-/**
- * Re-derives the strengths from the live cascade and writes them, one style
- * element rewritten only when its text changes. Run after every theme or
- * mode change has applied. Returns what was derived, or undefined when the
- * probe could not answer and the CSS fallback (no dim) applies.
- */
-export function applyDiscardedDim(): DiscardedDim | undefined {
-  if (typeof document === 'undefined') return undefined;
-  const inputs = readDiscardedDimInputs();
-  const dim = inputs ? deriveDiscardedDim(inputs.fgMuted, inputs.ground) : undefined;
-  const cssText = dim ? serializeDiscardedDim(dim) : '';
-  let element = document.getElementById(DISCARDED_DIM_STYLE_ID);
+/** Reuse one style element across theme changes. Unresolved colors keep the CSS defaults. */
+export function applyTextDim(): void {
+  if (typeof document === 'undefined') return;
+  const { fgMuted, ground, primary, card } = readTextDimInputs();
+  const dim = fgMuted && ground ? deriveDiscardedDim(fgMuted, ground) : undefined;
+  const declarations = [];
+  if (dim) declarations.push(`--fade-discarded:${dim.text};--fade-discarded-reasoning:${dim.reasoning}`);
+  if (primary && card && ground) {
+    const strength = pendingTextStrength(primary, card, ground);
+    declarations.push(`--pending-text-strength:${Math.round(strength * 100)}%`);
+  }
+  const cssText = declarations.length ? `:root{${declarations.join(';')}}` : '';
+  let element = document.getElementById(TEXT_DIM_STYLE_ID);
   if (!element) {
-    if (!cssText) return undefined;
+    if (!cssText) return;
     element = document.createElement('style');
-    element.id = DISCARDED_DIM_STYLE_ID;
+    element.id = TEXT_DIM_STYLE_ID;
     (document.body ?? document.head)?.appendChild(element);
   }
   if (element.textContent !== cssText) element.textContent = cssText;
-  return dim;
 }
