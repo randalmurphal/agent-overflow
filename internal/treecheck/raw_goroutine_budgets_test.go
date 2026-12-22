@@ -54,6 +54,6 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/workflowhost/send.go":             1,
 	"internal/workflowhost/start_watchdog.go":   1,
 	"internal/wsllauncher/launcher.go":          2,
-	"internal/wsllauncher/launcher_windows.go":  2,
-	"internal/wsllauncher/update_command.go":    2,
+	"internal/wsllauncher/launcher_windows.go":  1,
+	"internal/wsllauncher/update_command.go":    1,
 }

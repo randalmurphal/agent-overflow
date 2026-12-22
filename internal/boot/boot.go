@@ -463,9 +463,12 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		// Under the lock and before the store opens: finish a restore an
 		// interrupted update left, and refuse to run on an update another
 		// process has not finished (docs/specs/app-update.md).
-		if err := supervise.PrepareDataRoot(bootSettingsDir(), supervise.PrepareOptions{
-			OwnsServeLayout: opts.ServeLayoutOwnedBySupervisor, Log: log.Printf,
-		}); err != nil {
+		progress, stop := supervise.LogRestoreProgress(log.Printf)
+		err := supervise.PrepareDataRoot(bootSettingsDir(), supervise.PrepareOptions{
+			OwnsServeLayout: opts.ServeLayoutOwnedBySupervisor, Progress: progress, Log: log.Printf,
+		})
+		stop()
+		if err != nil {
 			fatalf("backend: %v", err)
 		}
 	}

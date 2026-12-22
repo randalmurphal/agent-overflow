@@ -81,14 +81,14 @@ func TestApplyUpdateLogsTheLaunchersPhasesAndASummary(t *testing.T) {
 	}{
 		{"commit", 0, func(*fakeUpdateHost) {},
 			[]string{"record-attempt", "settle", "publish"},
-			"snapshot,record-attempt,trial.1,settle,publish"},
+			"snapshot,record-attempt,trial.1,settle,discard,publish"},
 		{"rollback through the stable payload", 0, func(h *fakeUpdateHost) {
 			h.answer(supervise.UpdateTrialRunCommand, supervise.UpdateOutcomeFailed, "boot failed")
 		}, []string{"record-attempt", "settle", "remove-staged"},
 			"snapshot,record-attempt,trial.1(failed),restore,settle,discard,remove-staged"},
 		{"retry", 1, func(*fakeUpdateHost) {},
 			[]string{"record-attempt", "settle", "publish"},
-			"snapshot:skipped,record-attempt,trial.2,settle,publish"},
+			"snapshot:skipped,record-attempt,trial.2,settle,discard,publish"},
 		{"snapshot failed", 0, func(h *fakeUpdateHost) {
 			h.fail(supervise.UpdateSnapshotCommand, errors.New("the __update-snapshot step exited without a result"))
 		}, []string{"settle", "remove-staged"},

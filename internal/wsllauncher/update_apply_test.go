@@ -38,6 +38,8 @@ type fakeUpdateHost struct {
 	// reports are what a command reports before its result, in place of
 	// one report naming the command.
 	reports map[string][]startupprogress.Progress
+	// before, when set, runs as each command starts.
+	before func(command string)
 }
 
 type fakeAnswer struct {
@@ -75,6 +77,9 @@ func (h *fakeUpdateHost) RunCommand(_ context.Context, distro, payload, command 
 	}
 	h.calls = append(h.calls, name+"@"+where+" "+strings.Join(args, " "))
 	h.states[name] = h.durableState()
+	if h.before != nil {
+		h.before(command)
+	}
 	if onProgress != nil {
 		reports, scripted := h.reports[command]
 		if !scripted {
@@ -156,7 +161,8 @@ func newUpdateFixture(t *testing.T) *updateFixture {
 }
 
 // save writes a record of update u1 from 1.0.0 to 2.0.0 in state with
-// attempts trial starts, and creates the staged launcher.
+// attempts trial starts, and creates the staged launcher. The snapshot of a
+// settled update is gone once the update is reported.
 func (f *updateFixture) save(state supervise.UpdateState, attempts int, reported bool) supervise.LauncherRecord {
 	f.t.Helper()
 	base, err := supervise.Adopt("1.0.0")
@@ -173,11 +179,11 @@ func (f *updateFixture) save(state supervise.UpdateState, attempts int, reported
 		}
 	}
 	if state != supervise.UpdatePending {
-		if next, err = next.Settle(state, "earlier reason", time.UnixMilli(2)); err != nil {
+		if next, err = next.SettleWithSnapshot(state, "earlier reason", time.UnixMilli(2)); err != nil {
 			f.t.Fatal(err)
 		}
 		if reported {
-			if next, _, err = next.MarkReported(); err != nil {
+			if next, _, err = next.SnapshotDiscarded().MarkReported(); err != nil {
 				f.t.Fatal(err)
 			}
 		}
@@ -245,7 +251,7 @@ func TestApplyUpdateCommits(t *testing.T) {
 		t.Fatalf("durable states = %v", f.host.states)
 	}
 	f.wantRecord(supervise.UpdateCommitted, 1, "", false)
-	if !strings.Contains(strings.Join(progress, "|"), "trial-run|Installing v2.0.0") {
+	if !strings.Contains(strings.Join(progress, "|"), "trial-run|discard|Installing v2.0.0") {
 		t.Fatalf("progress = %q", progress)
 	}
 }
@@ -436,12 +442,14 @@ func TestApplyUpdateRepeatsAnInterruptedCommit(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	f.wantRecord(supervise.UpdateCommitted, 1, "earlier reason", false)
+	f.wantCalls("discard@staged --id u1", "invalidate", "commit-payload", "record", "publish")
 	f.host.calls, f.host.failAt = nil, ""
 	end, err := f.sequence.Apply(t.Context(), "u1")
 	if err != nil || end.State != supervise.UpdateCommitted {
 		t.Fatalf("end = %+v, %v", end, err)
 	}
-	f.wantCalls("discard@staged --id u1", "invalidate", "commit-payload", "record", "publish")
+	// The snapshot is gone, so only the publish is repeated.
+	f.wantCalls("invalidate", "commit-payload", "record", "publish")
 }
 
 func TestApplyUpdateChecksTheRecord(t *testing.T) {
@@ -630,5 +638,145 @@ func TestReconcileDecisionBackendArgs(t *testing.T) {
 	args := ReconcileDecision{Record: record}.BackendArgs("1.0.0")
 	if reason := args[len(args)-1]; len([]rune(reason)) != updateFailedReasonLimit || !strings.HasSuffix(reason, "…") {
 		t.Fatalf("a long reason reached the argv as %d runes", len([]rune(reason)))
+	}
+}
+
+// TestReconcileRetriesASnapshotItCouldNotDiscard: a launch whose discard
+// fails launches as it would have; every later launch discards through the
+// stable payload until one succeeds, tells the backend what it would have
+// told it, and marks nothing reported twice.
+func TestReconcileRetriesASnapshotItCouldNotDiscard(t *testing.T) {
+	failedArgs := "--" + UpdateFailedToFlag + " 2.0.0 --" + UpdateFailedReasonFlag + " earlier reason"
+	for _, tc := range []struct {
+		state       supervise.UpdateState
+		fingerprint string
+		args        string
+		first       []string
+	}{
+		{supervise.UpdateCommitted, "target", "", []string{"discard@stable --id u1", "residue"}},
+		{supervise.UpdateRolledBack, "previous", failedArgs, []string{"discard@stable --id u1", "remove-staged", "residue"}},
+		{supervise.UpdateFailed, "previous", failedArgs, []string{"discard@stable --id u1", "remove-staged", "residue"}},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.save(tc.state, 1, false)
+			f.host.fail(supervise.UpdateDiscardCommand, errors.New("wsl.exe exited"))
+			f.host.answer(supervise.UpdateDiscardCommand, supervise.UpdateOutcomeRefused, "the database is in use")
+			launch := func(pending bool, calls ...string) ReconcileDecision {
+				t.Helper()
+				f.host.calls = nil
+				decision, err := f.sequence.Reconcile(t.Context(), tc.fingerprint)
+				if err != nil || decision.Action != ReconcileLaunch {
+					t.Fatalf("decision = %+v, %v", decision, err)
+				}
+				f.wantCalls(calls...)
+				f.wantRecord(tc.state, 1, "earlier reason", true)
+				if update := f.record().Update; update.SnapshotPending != pending || *decision.Record.Update != *update {
+					t.Fatalf("record = %+v, decided on %+v; want pending %t", update, decision.Record.Update, pending)
+				}
+				if got := strings.Join(ReconcileDecision{Record: decision.Record}.BackendArgs("1.0.0"), " "); got != tc.args {
+					t.Fatalf("BackendArgs = %q, want %q", got, tc.args)
+				}
+				return decision
+			}
+			if first := launch(true, tc.first...); (first.UpdatingTo != "") != (tc.state == supervise.UpdateCommitted) {
+				t.Fatalf("UpdatingTo = %q", first.UpdatingTo)
+			}
+			for _, later := range []ReconcileDecision{
+				launch(true, "discard@stable --id u1"),
+				launch(false, "discard@stable --id u1"),
+				launch(false),
+			} {
+				if later.UpdatingTo != "" {
+					t.Fatalf("a later launch finishes the update to %q again", later.UpdatingTo)
+				}
+			}
+		})
+	}
+}
+
+// TestApplyUpdatePublishesOverASnapshotItCouldNotDiscard: the failed discard
+// is recorded for the first launch of the target, which runs it through the
+// published payload.
+func TestApplyUpdatePublishesOverASnapshotItCouldNotDiscard(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.save(supervise.UpdatePending, 0, false)
+	f.host.fail(supervise.UpdateDiscardCommand, errors.New("wsl.exe exited"))
+	f.host.before = func(command string) {
+		// A launcher that dies in the discard leaves the record like this.
+		if command == supervise.UpdateDiscardCommand && !f.record().Update.SnapshotPending {
+			t.Error("the settlement did not record its snapshot")
+		}
+	}
+	if end, err := f.sequence.Apply(t.Context(), "u1"); err != nil || end.State != supervise.UpdateCommitted {
+		t.Fatalf("end = %+v, %v", end, err)
+	}
+	if !f.record().Update.SnapshotPending || f.host.states["publish"] != "committed/1" {
+		t.Fatalf("record = %+v, states %v", f.record().Update, f.host.states)
+	}
+	f.host.calls = nil
+	if decision, err := f.sequence.Reconcile(t.Context(), "target"); err != nil || decision.UpdatingTo != "2.0.0" {
+		t.Fatalf("decision = %+v, %v", decision, err)
+	}
+	f.wantCalls("discard@stable --id u1", "residue")
+	if f.record().Update.SnapshotPending {
+		t.Fatal("the record still owes the discard")
+	}
+}
+
+// TestAFailedHandOffKeepsAnUpdateThatStartedATrial: the database may already
+// be the trial's, so the update is not settled, and its snapshot is not
+// discarded before the database is restored from it.
+func TestAFailedHandOffKeepsAnUpdateThatStartedATrial(t *testing.T) {
+	const restore = "restore@stable --id u1 --reason the update was interrupted and its new launcher is missing"
+	for _, tc := range []struct {
+		name          string
+		noLauncher    bool
+		restoreFails  bool
+		action        ReconcileAction
+		state         supervise.UpdateState
+		calls         []string
+		discardedFrom string
+	}{
+		{name: "resumed", action: ReconcileHandOff, state: supervise.UpdatePending},
+		{name: "restored", noLauncher: true, action: ReconcileLaunch, state: supervise.UpdateRolledBack,
+			calls: []string{restore, "discard@stable --id u1", "remove-staged", "residue"}, discardedFrom: "rolled-back/1"},
+		{name: "not restored", noLauncher: true, restoreFails: true, action: ReconcileBlocked, state: supervise.UpdatePending,
+			calls: []string{restore}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpdateFixture(t)
+			f.save(supervise.UpdatePending, 1, false)
+			before, err := os.ReadFile(f.sequence.RecordPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = SettleLauncherUpdate(f.sequence.RecordPath, "u1", supervise.UpdateFailed, "the previous launcher did not exit", time.Now())
+			if err == nil || !strings.Contains(err.Error(), "started a trial") {
+				t.Fatalf("err = %v, want a refusal", err)
+			}
+			if after, err := os.ReadFile(f.sequence.RecordPath); err != nil || string(after) != string(before) {
+				t.Fatalf("record = %s, %v; want it unchanged", after, err)
+			}
+			if tc.noLauncher {
+				if err := os.Remove(f.launcher); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.restoreFails {
+				f.host.answer(supervise.UpdateRestoreCommand, supervise.UpdateOutcomeFailed, "disk")
+			}
+			decision, err := f.sequence.Reconcile(t.Context(), "previous")
+			if err != nil || decision.Action != tc.action {
+				t.Fatalf("decision = %+v, %v; want action %d", decision, err, tc.action)
+			}
+			f.wantCalls(tc.calls...)
+			if update := f.record().Update; update.State != tc.state || update.Attempts != 1 {
+				t.Fatalf("record = %+v, want %s", update, tc.state)
+			}
+			if got := f.host.states["discard"]; got != tc.discardedFrom {
+				t.Fatalf("discarded from %q, want %q", got, tc.discardedFrom)
+			}
+		})
 	}
 }

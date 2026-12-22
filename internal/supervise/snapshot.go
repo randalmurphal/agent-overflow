@@ -378,10 +378,42 @@ func readSnapshotManifest(layout Layout) (Snapshot, bool, error) {
 	return snapshot, found, nil
 }
 
-// DiscardSnapshot removes a snapshot. Called after a commit is durable, which
-// is the one moment the old database stops being worth keeping.
-func DiscardSnapshot(layout Layout) error {
-	if err := os.RemoveAll(layout.SnapshotDir()); err != nil {
+// errRestoreUnfinished refuses to discard a snapshot a marked restore still
+// copies from.
+var errRestoreUnfinished = errors.New("a restore of the database is not finished, so its backup is kept")
+
+// DiscardSnapshot removes the snapshot of the settled update updateID, empty
+// for serve's. nil means that update has no snapshot left: it was removed,
+// it was already gone, or a later update's snapshot has replaced it, which is
+// kept. A copy that was interrupted before its manifest belongs to no update
+// and is removed.
+//
+// The caller holds the data root's backend lock, under which every snapshot
+// is taken and restored, so nothing it checks here changes before the
+// removal.
+func DiscardSnapshot(layout Layout, updateID string) error {
+	if _, err := os.Lstat(layout.SnapshotDir()); err == nil {
+		if _, marked, err := ReadRestoreMarker(layout); err != nil {
+			return err
+		} else if marked {
+			return errRestoreUnfinished
+		}
+		snapshot, complete, err := readSnapshotManifest(layout)
+		if err != nil {
+			return err
+		}
+		if complete && snapshot.UpdateID != updateID {
+			return nil
+		}
+		if err := os.RemoveAll(layout.SnapshotDir()); err != nil {
+			return fmt.Errorf("supervise: discard snapshot: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("supervise: discard snapshot: %w", err)
+	}
+	// Also when the snapshot was already gone: the discard that removed it
+	// may have failed to sync.
+	if err := atomicfile.SyncDir(layout.Root()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("supervise: discard snapshot: %w", err)
 	}
 	return nil

@@ -186,7 +186,9 @@ func BeginLauncherUpdate(recordPath string, record supervise.LauncherRecord, fro
 }
 
 // SettleLauncherUpdate ends a pending update that never reached the new
-// launcher, such as a hand-off that could not start it.
+// launcher, such as a hand-off that could not start it. One that started a
+// trial is refused and left to the recovery table, which resumes it or
+// restores the database: a settlement would let its snapshot be discarded.
 func SettleLauncherUpdate(recordPath, id string, state supervise.UpdateState, reason string, now time.Time) error {
 	record, found, err := supervise.LoadLauncherRecord(recordPath)
 	if err != nil {
@@ -195,7 +197,10 @@ func SettleLauncherUpdate(recordPath, id string, state supervise.UpdateState, re
 	if !found || record.Update.ID != id || record.Update.Settled() {
 		return nil
 	}
-	next, err := record.Settle(state, reason, now)
+	if record.Update.Attempts > 0 {
+		return fmt.Errorf("wsllauncher: update %s started a trial; the next launch recovers it", id)
+	}
+	next, err := record.SettleWithSnapshot(state, reason, now)
 	if err != nil {
 		return err
 	}

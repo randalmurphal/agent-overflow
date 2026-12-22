@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/workgroup"
 )
 
 // The launcher runs each WSL step of an in-app update as a command of a
@@ -41,6 +42,12 @@ const (
 	updateCommandKillGrace = 10 * time.Second
 	// updateSignalTimeout bounds the wsl.exe call that delivers a signal.
 	updateSignalTimeout = 15 * time.Second
+	// updateStderrGrace is how long a command's stderr may stay open once
+	// its stdout ended. A process the command left behind can hold it.
+	updateStderrGrace = 2 * time.Second
+	// updateDiscardRetryDelay is how long a discard that reported nothing
+	// waits for WSL before it is run once more.
+	updateDiscardRetryDelay = 2 * time.Second
 )
 
 // UpdateCommandRunner runs update commands in one distro.
@@ -54,7 +61,11 @@ type UpdateCommandRunner struct {
 	// TermGrace and KillGrace override the stop escalation's waits.
 	TermGrace time.Duration
 	KillGrace time.Duration
-	Logf      func(string, ...any)
+	// StderrGrace and RetryDelay override updateStderrGrace and
+	// updateDiscardRetryDelay.
+	StderrGrace time.Duration
+	RetryDelay  time.Duration
+	Logf        func(string, ...any)
 }
 
 // UpdateCommandStoppedError is a command the launcher stopped because it
@@ -72,7 +83,36 @@ func (e *UpdateCommandStoppedError) Error() string { return e.Reason }
 // rule reads their UpdatedAt and AliveAt. A command that exits without a
 // result, or is stopped, is an error. Cancelling ctx stops the command and
 // returns ctx.Err().
+//
+// A discard whose wsl.exe exited by itself, after its whole stdout was read
+// without a line of the command's protocol, is run once more after a pause.
+// The failure of any other step decides what the update does next, so it is
+// returned as it is.
 func (r UpdateCommandRunner) Run(ctx context.Context, payload, command string, args []string, onProgress func(startupprogress.Progress)) (supervise.UpdateEvent, error) {
+	result, err := r.runOnce(ctx, payload, command, args, onProgress)
+	if command != supervise.UpdateDiscardCommand || !errors.Is(err, errNoReport) {
+		return result, err
+	}
+	delay := r.RetryDelay
+	if delay <= 0 {
+		delay = updateDiscardRetryDelay
+	}
+	r.logf("wsllauncher: %v; running it once more in %s", err, delay)
+	if err := sleepContext(ctx, delay); err != nil {
+		return supervise.UpdateEvent{}, err
+	}
+	// Both can be ready at once.
+	if err := ctx.Err(); err != nil {
+		return supervise.UpdateEvent{}, err
+	}
+	return r.runOnce(ctx, payload, command, args, onProgress)
+}
+
+// errNoReport is a wsl.exe that exited by itself and whose whole stdout held
+// no line of the command's protocol.
+var errNoReport = errors.New("no report received")
+
+func (r UpdateCommandRunner) runOnce(ctx context.Context, payload, command string, args []string, onProgress func(startupprogress.Progress)) (supervise.UpdateEvent, error) {
 	if r.Distro == "" || payload == "" {
 		return supervise.UpdateEvent{}, errors.New("wsllauncher: an update command needs a distro and a payload")
 	}
@@ -89,29 +129,45 @@ func (r UpdateCommandRunner) Run(ctx context.Context, payload, command string, a
 	if err := cmd.Start(); err != nil {
 		return supervise.UpdateEvent{}, fmt.Errorf("start %s through wsl.exe: %w", command, err)
 	}
-	go drainStderr(stderr, func(line string) { r.logf("wsllauncher: %s stderr: %s", command, line) })
+	var diagnostics workgroup.Group
+	diagnostics.Go(func() {
+		drainStderr(stderr, func(line string) { r.logf("wsllauncher: %s stderr: %s", command, line) })
+	})
 
-	// The reader owns Wait: Wait closes stdout, so it runs only after the
-	// reader has seen EOF, or reports still in the pipe would be lost. The
-	// exit status is sent before events closes.
+	// The reader owns Wait: Wait closes both streams, so it runs only after
+	// each has seen EOF, or reports and the reason for a fast exit still in
+	// the pipes would be lost. The exit is sent before events closes.
 	events := make(chan supervise.UpdateEvent, 16)
-	exited := make(chan error, 1)
+	exited := make(chan commandExit, 1)
+	stderrGrace := r.StderrGrace
+	if stderrGrace <= 0 {
+		stderrGrace = updateStderrGrace
+	}
 	go func() {
 		defer close(events)
+		var exit commandExit
 		scanner := newStreamScanner(stdout)
 		for scanner.Scan() {
 			event, ok, err := supervise.ParseUpdateEvent(scanner.Text())
 			switch {
 			case err != nil:
+				exit.unread = true
 				r.logf("wsllauncher: %s: %v", command, err)
 			case ok:
 				events <- event
 			default:
-				r.logf("wsllauncher: %s stdout: %s", command, scanner.Text())
+				r.logf("wsllauncher: %s stdout: %s", command, withoutBootstrap(scanner.Text()))
 			}
 		}
+		if scanner.Err() != nil {
+			exit.unread = true
+		}
 		drainStream(scanner, stdout, command+" stdout", nil)
-		exited <- cmd.Wait()
+		if waitWithin(ctx, &diagnostics, stderrGrace) != nil {
+			r.logf("wsllauncher: %s ended its stdout and its stderr is still open", command)
+		}
+		exit.err = cmd.Wait()
+		exited <- exit
 	}()
 
 	run := &updateCommandRun{runner: r, command: command, cmd: cmd, events: events, exited: exited, onProgress: onProgress}
@@ -146,19 +202,29 @@ func (r UpdateCommandRunner) logf(format string, args ...any) {
 	log.Printf(format, args...)
 }
 
+// commandExit is how a command's wsl.exe ended.
+type commandExit struct {
+	err error
+	// unread is whether stdout may have held a report that was not handled:
+	// one did not decode, or the line scan stopped before the end.
+	unread bool
+}
+
 type updateCommandRun struct {
 	runner     UpdateCommandRunner
 	command    string
 	cmd        *exec.Cmd
 	events     <-chan supervise.UpdateEvent
-	exited     <-chan error
+	exited     <-chan commandExit
 	onProgress func(startupprogress.Progress)
 
-	pid     int
-	result  *supervise.UpdateEvent
-	last    string
-	waitErr error
-	done    bool
+	pid    int
+	result *supervise.UpdateEvent
+	last   string
+	// reported is set by the first report of any kind.
+	reported bool
+	exit     commandExit
+	done     bool
 }
 
 func (u *updateCommandRun) watch(ctx context.Context) (supervise.UpdateEvent, error) {
@@ -168,7 +234,7 @@ func (u *updateCommandRun) watch(ctx context.Context) (supervise.UpdateEvent, er
 		select {
 		case event, ok := <-u.events:
 			if !ok {
-				u.waitErr, u.done = <-u.exited, true
+				u.exit, u.done = <-u.exited, true
 				return u.finish()
 			}
 			if event.Type == supervise.UpdateEventProgress {
@@ -195,6 +261,7 @@ func (u *updateCommandRun) watch(ctx context.Context) (supervise.UpdateEvent, er
 
 // handle applies one report.
 func (u *updateCommandRun) handle(event supervise.UpdateEvent) {
+	u.reported = true
 	switch event.Type {
 	case supervise.UpdateEventStarted:
 		if event.PID > 0 {
@@ -215,10 +282,14 @@ func (u *updateCommandRun) finish() (supervise.UpdateEvent, error) {
 	if u.result != nil {
 		return *u.result, nil
 	}
-	if u.waitErr != nil {
-		return supervise.UpdateEvent{}, fmt.Errorf("the %s step exited without a result: %w", u.command, u.waitErr)
+	err := fmt.Errorf("the %s step exited without a result", u.command)
+	if u.exit.err != nil {
+		err = fmt.Errorf("%w: %w", err, u.exit.err)
 	}
-	return supervise.UpdateEvent{}, fmt.Errorf("the %s step exited without a result", u.command)
+	if !u.reported && !u.exit.unread {
+		err = fmt.Errorf("%w; %w", err, errNoReport)
+	}
+	return supervise.UpdateEvent{}, err
 }
 
 func (u *updateCommandRun) stopFor(ctx context.Context, reason string) (supervise.UpdateEvent, error) {
@@ -269,7 +340,7 @@ func (u *updateCommandRun) drainUntilExit(within time.Duration) bool {
 		select {
 		case event, ok := <-u.events:
 			if !ok {
-				u.waitErr, u.done = <-u.exited, true
+				u.exit, u.done = <-u.exited, true
 				return true
 			}
 			u.handle(event)

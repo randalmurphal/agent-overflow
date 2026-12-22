@@ -31,7 +31,7 @@ func (s *stepSteps) Trial(_ context.Context, _ string, _ int, progress func(star
 func (s *stepSteps) Restore(context.Context, string, func(startupprogress.Progress)) (UpdateEvent, error) {
 	return UpdateEvent{Type: UpdateEventResult, Outcome: UpdateOutcomeOK}, nil
 }
-func (s *stepSteps) Discard(context.Context, func(startupprogress.Progress)) (UpdateEvent, error) {
+func (s *stepSteps) Discard(context.Context, bool, func(startupprogress.Progress)) (UpdateEvent, error) {
 	return UpdateEvent{Type: UpdateEventResult, Outcome: UpdateOutcomeOK}, nil
 }
 func (s *stepSteps) RemoveStaged(context.Context) error { return nil }

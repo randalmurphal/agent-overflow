@@ -123,7 +123,7 @@ func TestDesktopUpdateLogsEachPhaseOnce(t *testing.T) {
 	if len(p.failed) != 0 || len(p.skipped) != 0 {
 		t.Fatalf("failed %v, skipped %v; want every phase run and passed", p.failed, p.skipped)
 	}
-	p.wantSummary(t, "snapshot", "record-attempt", "trial.1", "settle", "publish")
+	p.wantSummary(t, "snapshot", "record-attempt", "trial.1", "settle", "discard", "publish")
 }
 
 // A trial that fails is restored inside the trial step, which logs the
@@ -193,7 +193,7 @@ func TestDesktopUpdateRetryLogsTheSnapshotSkipped(t *testing.T) {
 	}
 	p.wantNone(t, "snapshot.lock", "snapshot.clear", "snapshot.copy", "snapshot.sync")
 	p.wantOnce(t, "trial.start", "trial.boot", "trial.stop", "publish")
-	p.wantSummary(t, "snapshot:skipped", "record-attempt", "trial.2", "settle", "publish")
+	p.wantSummary(t, "snapshot:skipped", "record-attempt", "trial.2", "settle", "discard", "publish")
 }
 
 // The old app's handoff is the update's first phase, ended before its
@@ -249,7 +249,7 @@ func TestUpdateCommandsLogTheirPhases(t *testing.T) {
 	p.wantOnce(t, "space",
 		"snapshot.lock", "snapshot.prepare", "snapshot.clear", "snapshot.space", "snapshot.copy", "snapshot.sync",
 		"restore.lock", "restore.prepare", "restore.mark", "restore.remove", "restore.copy", "restore.sync", "restore.clear",
-		"discard")
+		"discard.lock", "discard")
 	p.wantNone(t, "snapshot.schema")
 	if p.skipped["snapshot.schema"] != 1 {
 		t.Fatalf("skipped = %v, want the schema read", p.skipped)

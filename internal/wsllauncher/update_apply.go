@@ -172,10 +172,7 @@ func (s UpdateSequence) Reconcile(ctx context.Context, fingerprint string) (Reco
 	isTarget := fingerprint == record.TargetFingerprint
 	switch update.State {
 	case supervise.UpdateCommitted:
-		if update.Reported {
-			return ReconcileDecision{Action: ReconcileLaunch, Record: record}, nil
-		}
-		if !isTarget {
+		if !update.Reported && !isTarget {
 			if !fileExists(record.StagedLauncher) {
 				return ReconcileDecision{Action: ReconcileBlocked, Record: record, Reason: fmt.Sprintf(
 					"The update to %s finished, but the new launcher is missing, so it could not be installed. Install %s from the releases page.",
@@ -183,7 +180,10 @@ func (s UpdateSequence) Reconcile(ctx context.Context, fingerprint string) (Reco
 			}
 			return ReconcileDecision{Action: ReconcileHandOff, Record: record}, nil
 		}
-		run.Discard(ctx, record.State)
+		record.State = run.CleanUp(ctx, record.State)
+		if update.Reported {
+			return ReconcileDecision{Action: ReconcileLaunch, Record: record}, nil
+		}
 		decision, err := s.markReported(run, record)
 		if err != nil {
 			return ReconcileDecision{}, err
@@ -191,10 +191,10 @@ func (s UpdateSequence) Reconcile(ctx context.Context, fingerprint string) (Reco
 		decision.UpdatingTo = update.To
 		return decision, nil
 	case supervise.UpdateRolledBack, supervise.UpdateFailed:
+		record.State = run.CleanUp(ctx, record.State)
 		if update.Reported {
 			return ReconcileDecision{Action: ReconcileLaunch, Record: record}, nil
 		}
-		run.Discard(ctx, record.State)
 		run.RemoveStaged(ctx, record.State)
 		return s.markReported(run, record)
 	case supervise.UpdatePending:
@@ -254,8 +254,8 @@ func (s UpdateSequence) run(record *supervise.LauncherRecord) supervise.UpdateRu
 
 // launcherSteps is supervise.UpdateSteps for the launcher's record: each
 // step is an update command of a backend in the record's distro. The
-// snapshot and the trial run through the record's trial payload, restore
-// and discard through the stable payload, the version that runs next.
+// snapshot and the trial run through the record's trial payload, the restore
+// through the stable payload, the version that runs next.
 type launcherSteps struct {
 	s      UpdateSequence
 	record *supervise.LauncherRecord
@@ -304,27 +304,24 @@ func (l *launcherSteps) Restore(ctx context.Context, reason string, progress fun
 	return l.command(ctx, l.record.StablePayload, supervise.UpdateRestoreCommand, progress, "--reason", reason)
 }
 
-func (l *launcherSteps) Discard(ctx context.Context, progress func(startupprogress.Progress)) (supervise.UpdateEvent, error) {
-	return l.command(ctx, l.record.StablePayload, supervise.UpdateDiscardCommand, progress)
+// Discard runs through the staged payload while the stable path still holds
+// the backend the committed update replaces.
+func (l *launcherSteps) Discard(ctx context.Context, staged bool, progress func(startupprogress.Progress)) (supervise.UpdateEvent, error) {
+	payload := l.record.StablePayload
+	if staged {
+		payload = l.record.StagedPayload
+	}
+	return l.command(ctx, payload, supervise.UpdateDiscardCommand, progress)
 }
 
 func (l *launcherSteps) RemoveStaged(ctx context.Context) error {
 	return l.s.Host.RemoveStagedPayload(ctx, *l.record)
 }
 
-// Publish installs the committed update. The snapshot is discarded through
-// the staged payload, which is the one that knows the command while the
-// stable path still holds the previous backend. Every step is idempotent,
-// so a commit interrupted anywhere is finished by repeating it.
+// Publish installs the committed update. Every step is idempotent, so a
+// commit interrupted anywhere is finished by repeating it.
 func (l *launcherSteps) Publish(ctx context.Context) error {
 	record := *l.record
-	result, err := l.command(ctx, record.StagedPayload, supervise.UpdateDiscardCommand, l.s.Progress)
-	switch {
-	case err != nil:
-		l.s.logf("updater: update %s: discard the database backup: %v", record.Update.ID, err)
-	case result.Outcome != supervise.UpdateOutcomeOK:
-		l.s.logf("updater: update %s: discard the database backup: %s: %s", record.Update.ID, result.Outcome, result.Reason)
-	}
 	if err := l.s.Host.InvalidatePayloadRecord(record); err != nil {
 		return fmt.Errorf("invalidate the installed payload record: %w", err)
 	}

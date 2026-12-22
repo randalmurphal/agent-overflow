@@ -72,10 +72,15 @@ settled (`ReconcileDecision.BackendArgs`).
 The record is `supervise.State` with one `UpdateRecord`. `Begin` refuses a
 second update while one is pending, `Retry` counts a trial attempt durably
 before the trial starts, `Settle` ends the update and `MarkReported` records
-that the outcome reached the user. `ActiveVersion` is the version at the
-install path. A binary reads every older schema and writes a record in the
-schema it was created with, so the previous version can read what the new one
-settled.
+that the outcome reached the user. The write that settles an update also sets
+`SnapshotPending`, which is cleared once the snapshot is confirmed gone
+(`UpdateRun.CleanUp`). Every launch that finds it set discards again, reported
+or not, and a repeat reports nothing. A settled migration record carries the
+flag too, but its cleanup does not read it: the record itself is kept until the
+snapshot is gone, and finding it settled is what repeats the discard.
+`ActiveVersion` is the version at the install path. A binary reads every older
+schema and writes a record in the schema it was created with, so the previous
+version can read what the new one settled.
 
 Every process that takes `backend.lock` (`bootTransport` and `supervise`)
 checks both layouts before anything opens the store. It finishes a marked
@@ -118,11 +123,16 @@ stopped mid-restore or mid-trial opens that database today.
 
 The copy still runs only while no process holds the database. Every backend
 takes `backend.lock` before it opens SQLite, and the step that snapshots, runs
-the trial or restores holds that lock for its whole duration. The manifest
+the trial, restores or discards holds that lock for its whole duration. A
+discard does not wait for the lock: a held one leaves the snapshot to the next
+launch. The manifest
 records the size and modification time of each file of the triple, so a
 later step can prove the live database is still the one the snapshot copied
 (`CheckLiveBeforeAttempt`). The snapshot is
 deleted only after a durable commit, or after a durable rollback settlement.
+`DiscardSnapshot` keeps one that a marked restore needs, one whose manifest it
+cannot read, and one that a later update took, which ends the earlier update's
+cleanup. A copy without a manifest is an interrupted one and is removed.
 
 Measured on WSL2 ext4 with a warm page cache:
 `FICLONE` returns `EOPNOTSUPP` in microseconds, and a 2 GiB copy including
@@ -496,8 +506,8 @@ the database.
 staged fields are empty), refused while an update is pending, and runs steps
 5 to 8 through the stable payload. Commit only discards the snapshot;
 rollback is step 8b without a staged payload. The launcher removes the
-record once it settles, so a launcher that predates migrations never reads
-one, and the backend is never told about one. On commit the launcher starts
+settled record once the snapshot is gone, and the backend is never told about
+one. On commit the launcher starts
 the backend again, which finds nothing pending. Otherwise it shows why on a
 failure page and starts nothing: the backup was restored, or the migration
 did not run, with the recorded reason. A restore that fails leaves the
@@ -522,16 +532,20 @@ A launcher at S reads the record before it starts WSL:
 | Record | Action |
 |---|---|
 | any, with its named applier running | join (step 4), then this table once the applier exits; after a commit, a launcher that is not the target starts S instead |
-| none, or settled and reported | ordinary launch |
-| settled, not reported | ordinary launch; the backend shows the outcome |
+| none, or settled and reported | `__update-discard` if a snapshot is pending; ordinary launch |
+| settled, not reported | `__update-discard` if a snapshot is pending; ordinary launch; the backend shows the outcome |
 | pending, 0 attempts | settle `failed` ("interrupted before it started"), `__update-discard` for a partial snapshot; ordinary launch |
 | pending, attempts below `TrialAttemptLimit` | hand off to the staged `L_new --update-apply <id>`, which resumes at step 5 |
 | pending, at the limit or staged launcher missing | `__update-restore` through the stable payload, settle `rolled-back`, `__update-discard`, ordinary launch; if the restore fails, an error page and nothing starts |
 | committed, S is not the target | hand off to the staged L_new, which repeats step 8a; if it is missing, show an error page naming the version to reinstall and start nothing |
-| committed, S is the target | `__update-discard` while the record is unreported; ordinary launch |
-| migration, settled | `__update-discard`, remove the record, ordinary launch |
-| migration, pending, 0 attempts | settle `failed`, `__update-discard`, remove the record, ordinary launch; the gate starts a new migration if the backend refuses |
+| committed, S is the target | `__update-discard` if a snapshot is pending; ordinary launch |
+| migration, settled | `__update-discard`, remove the record if that succeeded, ordinary launch |
+| migration, pending, 0 attempts | settle `failed`, then as a settled one; the gate starts a new migration if the backend refuses |
 | migration, pending, with attempts | resume it in this launcher (`ReconcileResume`): step 7 below the limit, the restore at it; then as `Migrate` ends |
+
+A discard whose `wsl.exe` exits by itself with no report received is run once
+more after 2 s. One whose output could not be read to its end is not, and no
+other step is.
 
 Steps 8a and 8b are idempotent. A pending record with attempts and no snapshot
 fails closed, as serve's `snapshotForTrial` does. A command that stalls is
@@ -652,12 +666,13 @@ not cover the helper itself.
 
 | Record | Action |
 |---|---|
+| settled, a snapshot pending | discard; then by the rows below |
 | settled, not reported | report once; ordinary boot |
 | pending, 0 attempts | settle `failed`, discard a partial snapshot; ordinary boot |
 | pending, below the limit | hand off to the staged binary's `__update-apply --id <id>` and exit |
 | pending, at the limit or staged artifact missing | restore, settle `rolled-back`, discard; ordinary boot |
 | committed, install path is not the target | hand off to the staged binary to publish; if it is missing, refuse to start and name the version to reinstall |
-| committed, install path is the target | discard a remaining snapshot; ordinary boot |
+| committed, install path is the target | ordinary boot |
 
 Only the version an update started from hands it on. Another version at the
 install path, installed by hand since, settles a pending update instead,
@@ -678,7 +693,7 @@ this binary's `__update-apply --migrate <database version>` with the wait
 flags and the boot's arguments, and the boot exits without a window. The
 helper runs `DesktopUpdate.Migrate`: a migration record
 (`State.BeginMigration`), steps 4 and 5 without a staged target, and the
-record removed once it settles. On commit it starts the install path, which
+record removed once it settled and its snapshot is gone. On commit it starts the install path, which
 finds nothing pending. Otherwise its window shows why, with the recorded
 reason. A helper that cannot start shows a failure page and changes
 nothing. A later launch recovers a migration record as the Windows launcher

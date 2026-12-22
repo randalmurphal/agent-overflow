@@ -169,7 +169,7 @@ func TestDiscardSnapshotIsIdempotent(t *testing.T) {
 		t.Fatalf("TakeSnapshot: %v", err)
 	}
 	for range 2 {
-		if err := DiscardSnapshot(layout); err != nil {
+		if err := DiscardSnapshot(layout, ""); err != nil {
 			t.Fatalf("DiscardSnapshot: %v", err)
 		}
 	}
@@ -244,7 +244,7 @@ func TestSnapshotPresentAnswersTheThreeStates(t *testing.T) {
 	if present, err := SnapshotPresent(layout); err != nil || !present {
 		t.Fatalf("SnapshotPresent after one = (%t, %v), want (true, nil)", present, err)
 	}
-	if err := DiscardSnapshot(layout); err != nil {
+	if err := DiscardSnapshot(layout, ""); err != nil {
 		t.Fatalf("DiscardSnapshot: %v", err)
 	}
 	if present, err := SnapshotPresent(layout); err != nil || present {

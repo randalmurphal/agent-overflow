@@ -307,7 +307,7 @@ Everything lives under `<config root>/agent-overflow/runtime/`:
 |---|---|
 | `service-state.json` | which version runs, and the one update record |
 | `versions/<version>/agent-overflow` | staged binaries, immutable once written |
-| `snapshot/` | the SQLite triple, copied while no process held it, for the length of a trial |
+| `snapshot/` | the SQLite triple, copied while no process held it, for the length of a trial; one left after a settled update is deleted at the next start |
 | `restore-marker.json` | present only while a rollback is mid-copy |
 
 The state file is the whole selection, and the supervisor **fails closed on

@@ -154,7 +154,7 @@ func SettleDesktopUpdate(dataDir, id string, state UpdateState, reason string, r
 	if record.Update.Attempts > 0 {
 		return fmt.Errorf("supervise: update %s started a trial; the next launch recovers it", id)
 	}
-	next, err := record.Settle(state, reason, now)
+	next, err := record.SettleWithSnapshot(state, reason, now)
 	if err == nil && reported {
 		next, _, err = next.MarkReported()
 	}

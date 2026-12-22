@@ -1,6 +1,7 @@
 package wsllauncher
 
 import (
+	"errors"
 	"os"
 	"regexp"
 	"strings"
@@ -268,5 +269,30 @@ func TestMigrationRecordTellsTheBackendNothing(t *testing.T) {
 func TestRefusePendingMigrationsArgs(t *testing.T) {
 	if got := strings.Join(RefusePendingMigrationsArgs(), " "); got != "--refuse-pending-migrations" {
 		t.Fatalf("args = %q", got)
+	}
+}
+
+// TestAMigrationWhoseSnapshotStaysKeepsItsRecord: a commit launches either
+// way; the next launch's recovery discards again and then removes the record.
+func TestAMigrationWhoseSnapshotStaysKeepsItsRecord(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.host.fail(supervise.UpdateDiscardCommand, errors.New("wsl.exe exited"))
+	f.host.answer(supervise.UpdateDiscardCommand, supervise.UpdateOutcomeRefused, "the database is in use")
+	if end := f.sequence.Migrate(t.Context(), testMigration); end != (supervise.MigrationEnd{Launch: true}) {
+		t.Fatalf("end = %+v", end)
+	}
+	for _, kept := range []bool{true, false} {
+		if update := f.record().Update; update.State != supervise.UpdateCommitted {
+			t.Fatalf("record = %+v", update)
+		}
+		f.host.calls = nil
+		decision, err := f.sequence.Reconcile(t.Context(), "any")
+		if err != nil || decision.Action != ReconcileLaunch || decision.BackendArgs("2.0.0") != nil {
+			t.Fatalf("decision = %+v, %v", decision, err)
+		}
+		f.wantMigrationCalls("discard@stable --id <id>")
+		if !kept {
+			f.wantNoRecord()
+		}
 	}
 }

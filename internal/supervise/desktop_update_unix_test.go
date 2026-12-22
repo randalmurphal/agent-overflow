@@ -984,3 +984,72 @@ func TestMovePathCopiesAnExecutableWithForksHeldOff(t *testing.T) {
 		t.Fatalf("copied executable = %v, %v", info, err)
 	}
 }
+
+// A launch that cannot discard, here because it lacks the lock, still
+// launches and reports. The next one discards without reporting again, and
+// the one after that has nothing to do.
+func TestDesktopReconcileRetriesASnapshotItCouldNotDiscard(t *testing.T) {
+	t.Parallel()
+	for _, state := range []UpdateState{UpdateCommitted, UpdateRolledBack, UpdateFailed} {
+		t.Run(string(state), func(t *testing.T) {
+			r := newDesktopRig(t)
+			writeFile(t, r.db, "live")
+			record := r.stage(t, filepath.Join(r.apps, "agent-overflow"))
+			takeFor(desktopTestID)(t, r.layout, r.dataDir)
+			r.setRecord(t, func(u *UpdateRecord) { u.Attempts, u.State, u.SnapshotPending = 1, state, true })
+			version, failedTo := "1.0.0", "2.0.0"
+			if state == UpdateCommitted {
+				version, failedTo = "2.0.0", ""
+			}
+			app := r.update(version, record.InstallPath, record.InstallPath, "")
+			launch := func(failedTo string, snapshot bool) {
+				t.Helper()
+				decision, err := app.Reconcile(context.Background())
+				if err != nil || decision.Action != DesktopLaunch || decision.FailedTo != failedTo {
+					t.Fatalf("Reconcile = %+v, %v; want a launch reporting %q", decision, err, failedTo)
+				}
+				u := r.record(t).Update
+				if !u.Reported || u.State != state || u.SnapshotPending != snapshot || absent(t, r.layout.SnapshotDir()) == snapshot {
+					t.Fatalf("record = %+v, want it reported and its snapshot left = %t", u, snapshot)
+				}
+				if *decision.Record.Update != *u {
+					t.Fatalf("decided on %+v, the record is %+v", decision.Record.Update, u)
+				}
+			}
+			app.Lock = nil
+			launch(failedTo, true)
+			launch("", true)
+			app.Lock = r.lock
+			launch("", false)
+			before := r.phases(t).timed["discard.lock"]
+			launch("", false)
+			if after := r.phases(t).timed["discard.lock"]; after != before || before != 3 {
+				t.Fatalf("discarded %d times, then %d; want 3 and no more", before, after)
+			}
+		})
+	}
+
+	t.Run("migration", func(t *testing.T) {
+		r := newDesktopRig(t)
+		writeFile(t, r.db, "live")
+		install := filepath.Join(r.apps, "agent-overflow")
+		app := r.update("2.0.0", install, install, "")
+		if err := app.beginMigration(r.layout, 7, desktopTestID); err != nil {
+			t.Fatal(err)
+		}
+		takeFor(desktopTestID)(t, r.layout, r.dataDir)
+		r.setRecord(t, func(u *UpdateRecord) { u.Attempts, u.State = 1, UpdateCommitted })
+		app.Lock = nil
+		for _, kept := range []bool{true, false} {
+			decision, err := app.Reconcile(context.Background())
+			if err != nil || decision.Action != DesktopLaunch {
+				t.Fatalf("Reconcile = %+v, %v", decision, err)
+			}
+			if exists(r.layout.StatePath()) != kept || exists(r.layout.SnapshotDir()) != kept {
+				t.Fatalf("record kept %t, snapshot kept %t; want both %t",
+					exists(r.layout.StatePath()), exists(r.layout.SnapshotDir()), kept)
+			}
+			app.Lock = r.lock
+		}
+	})
+}
