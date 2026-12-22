@@ -111,6 +111,21 @@ type PagedItems struct {
 // Trimming to nothing returns the empty page rather than a page with
 // impossible cursors.
 func (p PagedItems) TrimShipped(from, to int) PagedItems {
+	return p.TrimShippedForAnchor(from, to, -1)
+}
+
+func (f activityFoldRow) isPotentialHideableBell() bool {
+	return (f.key.Kind == notificationKind && f.displayRows == 0) || f.hideableBellTaskID != ""
+}
+
+// TrimShippedForAnchor is TrimShipped with the caller's anchor item index so
+// byte trimming never leaves a partially trimmed activity run shipping ONLY
+// potentially suppressible command bells (whether the run also had a
+// non-hideable member or was a bounded all-bell run that may contain an
+// uncovered notification alongside a covered one). Non-anchor edge runs drop
+// whole so pagination can reach them intact; an anchor or sole run widens to
+// its nearest non-hideable member (or full bounded all-bell slice).
+func (p PagedItems) TrimShippedForAnchor(from, to, anchor int) PagedItems {
 	if from <= 0 && to >= len(p.Items) {
 		return p
 	}
@@ -125,12 +140,112 @@ func (p PagedItems) TrimShipped(from, to int) PagedItems {
 		empty.Scope = p.Scope
 		return empty
 	}
+	if len(p.Runs) == 0 {
+		return p.trimShippedRange(from, to)
+	}
+	itemPos := make(map[string]int, len(p.Items))
+	for i := range p.Items {
+		itemPos[p.Items[i].ID] = i
+	}
+	for _, orig := range p.Runs {
+		if len(orig.shipped) < 2 {
+			continue
+		}
+		firstIdx, lastIdx := -1, -1
+		origFirstIdx, origLastIdx := -1, -1
+		surviving := 0
+		allHideable := true
+		for _, f := range orig.shipped {
+			idx, ok := itemPos[f.id]
+			if !ok {
+				continue
+			}
+			if origFirstIdx < 0 || idx < origFirstIdx {
+				origFirstIdx = idx
+			}
+			if idx > origLastIdx {
+				origLastIdx = idx
+			}
+			if idx < from || idx >= to {
+				continue
+			}
+			if firstIdx < 0 {
+				firstIdx = idx
+			}
+			lastIdx = idx
+			surviving++
+			if !f.isPotentialHideableBell() {
+				allHideable = false
+			}
+		}
+		if surviving == 0 || surviving >= len(orig.shipped) || !allHideable {
+			continue
+		}
+		containsAnchor := anchor >= firstIdx && anchor <= lastIdx
+		if !containsAnchor {
+			if firstIdx == from && lastIdx+1 < to {
+				from = lastIdx + 1
+				continue
+			}
+			if lastIdx+1 == to && firstIdx > from {
+				to = firstIdx
+				continue
+			}
+		}
+		// Pick the nearest non-hideable member on either side (ties to the older side).
+		leftIdx, rightIdx := -1, -1
+		for _, f := range orig.shipped {
+			if f.isPotentialHideableBell() {
+				continue
+			}
+			idx, ok := itemPos[f.id]
+			if !ok {
+				continue
+			}
+			if idx < firstIdx && (leftIdx < 0 || idx > leftIdx) {
+				leftIdx = idx
+			} else if idx > lastIdx && (rightIdx < 0 || idx < rightIdx) {
+				rightIdx = idx
+			}
+		}
+		chosenIdx := -1
+		if leftIdx >= 0 && rightIdx >= 0 {
+			if rightIdx-lastIdx < firstIdx-leftIdx {
+				chosenIdx = rightIdx
+			} else {
+				chosenIdx = leftIdx
+			}
+		} else if leftIdx >= 0 {
+			chosenIdx = leftIdx
+		} else if rightIdx >= 0 {
+			chosenIdx = rightIdx
+		}
+		if chosenIdx >= 0 {
+			if chosenIdx < from {
+				from = chosenIdx
+			} else if chosenIdx >= to {
+				to = chosenIdx + 1
+			}
+		} else if origFirstIdx >= 0 && origLastIdx >= origFirstIdx {
+			// Bounded all-bell run: keep the full shipped group intact so an
+			// uncovered notification cannot be stranded behind a suppressed bell.
+			if origFirstIdx < from {
+				from = origFirstIdx
+			}
+			if origLastIdx >= to {
+				to = origLastIdx + 1
+			}
+		}
+	}
+	return p.trimShippedRange(from, to)
+}
+
+func (p PagedItems) trimShippedRange(from, to int) PagedItems {
 	kept := p.Items[from:to]
 	keptIDs := make(map[string]struct{}, len(kept))
 	for _, item := range kept {
 		keptIDs[item.ID] = struct{}{}
 	}
-
 	runs := make([]ActivityRunStub, 0, len(p.Runs))
 	for _, stub := range p.Runs {
 		trimmed, survives := stub.trimShipped(keptIDs)
@@ -138,7 +253,6 @@ func (p PagedItems) TrimShipped(from, to int) PagedItems {
 			runs = append(runs, trimmed)
 		}
 	}
-
 	oldest := pageEdgeCursor(kept[0], runs, true)
 	newest := pageEdgeCursor(kept[len(kept)-1], runs, false)
 	hasMoreOlder := p.HasMoreOlder || cursorBefore(p.OldestCursor, oldest)
@@ -221,23 +335,23 @@ func pageEdgeCursor(edge Item, runs []ActivityRunStub, oldestSide bool) Timeline
 // across `before` when the row immediately older than the cursor belongs
 // to a run that continues past it. Those rows are counted by the run's
 // stub, never re-shipped.
-func (s *Store) ListItemsBeforeCursor(ctx context.Context, threadID string, before TimelineCursor, itemBudget, runWindowRows int, selection TimelineSelection) (PagedItems, error) {
+func (s *Store) ListItemsBeforeCursor(ctx context.Context, threadID string, before TimelineCursor, itemBudget int, policy RunShipPolicy, selection TimelineSelection) (PagedItems, error) {
+	resolved := policy.normalized()
 	return historyReadSnapshot(ctx, s, "before cursor page", func(q sqlQueryer) (PagedItems, error) {
 		scope, err := s.resolveTimelineScope(q, threadID, selection)
 		if err != nil {
 			return PagedItems{}, err
 		}
-		page, err := s.listItemsBeforeCursor(q, threadID, before, itemBudget, runWindowRows, scope)
+		page, err := s.listItemsBeforeCursor(q, threadID, before, itemBudget, resolved, scope)
 		page.Scope = scope.context
 		return page, err
 	})
 }
 
-func (s *Store) listItemsBeforeCursor(q sqlQueryer, threadID string, before TimelineCursor, itemBudget, runWindowRows int, scope timelineScope) (PagedItems, error) {
+func (s *Store) listItemsBeforeCursor(q sqlQueryer, threadID string, before TimelineCursor, itemBudget int, policy RunShipPolicy, scope timelineScope) (PagedItems, error) {
 	if itemBudget <= 0 || !cursorIsValid(before) {
 		return emptyPagedItems(), nil
 	}
-	runWindowRows = clampActivityRunWindowRows(runWindowRows)
 	unit, older, found, err := lastOlderUnit(q, threadID, before, scope)
 	if err != nil {
 		return PagedItems{}, err
@@ -245,8 +359,8 @@ func (s *Store) listItemsBeforeCursor(q sqlQueryer, threadID string, before Time
 	if !found {
 		return emptyPagedItems(), nil
 	}
-	unit.shipWindow(runWindowRows, 0, countRowsBefore(unit.rows, before), nil)
-	units, err := walkUnitsOlder(older, itemBudget-unit.shippedRows(), runWindowRows)
+	unit.shipWindow(policy, 0, countRowsBefore(unit.rows, before), nil, false)
+	units, err := walkUnitsOlder(older, itemBudget-unit.shippedRows(), policy, false)
 	if err != nil {
 		return PagedItems{}, err
 	}
@@ -257,23 +371,23 @@ func (s *Store) listItemsBeforeCursor(q sqlQueryer, threadID string, before Time
 // `after`, in whole units, until `itemBudget` shipped rows have been
 // selected. It is the forward pager companion to ListItemsBeforeCursor
 // and expands its oldest unit whole for the same reason.
-func (s *Store) ListItemsAfterCursor(ctx context.Context, threadID string, after TimelineCursor, itemBudget, runWindowRows int, selection TimelineSelection) (PagedItems, error) {
+func (s *Store) ListItemsAfterCursor(ctx context.Context, threadID string, after TimelineCursor, itemBudget int, policy RunShipPolicy, selection TimelineSelection) (PagedItems, error) {
+	resolved := policy.normalized()
 	return historyReadSnapshot(ctx, s, "after cursor page", func(q sqlQueryer) (PagedItems, error) {
 		scope, err := s.resolveTimelineScope(q, threadID, selection)
 		if err != nil {
 			return PagedItems{}, err
 		}
-		page, err := s.listItemsAfterCursor(q, threadID, after, itemBudget, runWindowRows, scope)
+		page, err := s.listItemsAfterCursor(q, threadID, after, itemBudget, resolved, scope)
 		page.Scope = scope.context
 		return page, err
 	})
 }
 
-func (s *Store) listItemsAfterCursor(q sqlQueryer, threadID string, after TimelineCursor, itemBudget, runWindowRows int, scope timelineScope) (PagedItems, error) {
+func (s *Store) listItemsAfterCursor(q sqlQueryer, threadID string, after TimelineCursor, itemBudget int, policy RunShipPolicy, scope timelineScope) (PagedItems, error) {
 	if itemBudget <= 0 || !cursorIsValid(after) {
 		return emptyPagedItems(), nil
 	}
-	runWindowRows = clampActivityRunWindowRows(runWindowRows)
 	unit, newer, found, err := firstNewerUnit(q, threadID, after, scope)
 	if err != nil {
 		return PagedItems{}, err
@@ -281,8 +395,8 @@ func (s *Store) listItemsAfterCursor(q sqlQueryer, threadID string, after Timeli
 	if !found {
 		return emptyPagedItems(), nil
 	}
-	unit.shipWindow(runWindowRows, countRowsAtOrBefore(unit.rows, after), len(unit.rows), nil)
-	units, err := walkUnitsNewer(newer, itemBudget-unit.shippedRows(), runWindowRows)
+	unit.shipWindow(policy, countRowsAtOrBefore(unit.rows, after), len(unit.rows), nil, false)
+	units, err := walkUnitsNewer(newer, itemBudget-unit.shippedRows(), policy)
 	if err != nil {
 		return PagedItems{}, err
 	}
@@ -449,13 +563,14 @@ func hasItemsBeyond(q sqlQueryer, threadID string, cursor TimelineCursor, scope 
 // When `anchorItemID` is "" or the item doesn't belong to `threadID`
 // (bottom-snapshot restore, stale snapshot whose anchor has been
 // deleted), the function returns the tail window.
-func (s *Store) ListThreadSliceAround(ctx context.Context, threadID, anchorItemID string, targetItemCount, runWindowRows int, selection TimelineSelection) (PagedItems, error) {
+func (s *Store) ListThreadSliceAround(ctx context.Context, threadID, anchorItemID string, targetItemCount int, policy RunShipPolicy, selection TimelineSelection) (PagedItems, error) {
+	resolved := policy.normalized()
 	return historyReadSnapshot(ctx, s, "thread slice", func(q sqlQueryer) (PagedItems, error) {
 		scope, err := s.resolveTimelineScope(q, threadID, selection)
 		if err != nil {
 			return PagedItems{}, err
 		}
-		page, err := s.listThreadSliceAround(q, threadID, anchorItemID, targetItemCount, runWindowRows, scope)
+		page, err := s.listThreadSliceAround(q, threadID, anchorItemID, targetItemCount, resolved, scope)
 		page.Scope = scope.context
 		return page, err
 	})
@@ -464,20 +579,19 @@ func (s *Store) ListThreadSliceAround(ctx context.Context, threadID, anchorItemI
 // listThreadSliceAround is ListThreadSliceAround against a caller-chosen
 // queryer, so SyncThreadWindow can run the same window inside the
 // transaction its stamps are read in.
-func (s *Store) listThreadSliceAround(q sqlQueryer, threadID, anchorItemID string, targetItemCount, runWindowRows int, scope timelineScope) (PagedItems, error) {
+func (s *Store) listThreadSliceAround(q sqlQueryer, threadID, anchorItemID string, targetItemCount int, policy RunShipPolicy, scope timelineScope) (PagedItems, error) {
 	if targetItemCount <= 0 {
 		targetItemCount = 50
 	}
-	runWindowRows = clampActivityRunWindowRows(runWindowRows)
 	if anchorItemID == "" {
-		return s.listTailSlice(q, threadID, targetItemCount, runWindowRows, scope)
+		return s.listTailSlice(q, threadID, targetItemCount, policy, scope)
 	}
 	anchor, found, err := s.getThreadItem(q, threadID, anchorItemID)
 	if err != nil {
 		return PagedItems{}, fmt.Errorf("store: list thread slice for %s anchor=%s: %w", threadID, anchorItemID, err)
 	}
 	if !found {
-		return s.listTailSlice(q, threadID, targetItemCount, runWindowRows, scope)
+		return s.listTailSlice(q, threadID, targetItemCount, policy, scope)
 	}
 
 	if scope.selection.ScopeRootID != "" && anchor.ParentID != scope.selection.ScopeRootID {
@@ -500,14 +614,14 @@ func (s *Store) listThreadSliceAround(q sqlQueryer, threadID, anchorItemID strin
 	if !found {
 		// Nothing visible at or before the anchor — a child anchor in the
 		// thread's first turn. The whole budget goes to the newer side.
-		return s.listSliceAfter(q, threadID, anchorCursor, targetItemCount, runWindowRows, scope)
+		return s.listSliceAfter(q, threadID, anchorCursor, targetItemCount, policy, scope)
 	}
-	unit.shipWindow(runWindowRows, 0, len(unit.rows), &anchorCursor)
-	olderUnits, err := walkUnitsOlder(older, atOrBeforeBudget-unit.shippedRows(), runWindowRows)
+	unit.shipWindow(policy, 0, len(unit.rows), &anchorCursor, false)
+	olderUnits, err := walkUnitsOlder(older, atOrBeforeBudget-unit.shippedRows(), policy, false)
 	if err != nil {
 		return PagedItems{}, err
 	}
-	newerUnits, err := walkUnitsNewer(newer, afterBudget, runWindowRows)
+	newerUnits, err := walkUnitsNewer(newer, afterBudget, policy)
 	if err != nil {
 		return PagedItems{}, err
 	}
@@ -517,9 +631,9 @@ func (s *Store) listThreadSliceAround(q sqlQueryer, threadID, anchorItemID strin
 
 // listSliceAfter is the whole-budget forward window, used when an anchor
 // coordinate has no visible top-level row at or before it.
-func (s *Store) listSliceAfter(q sqlQueryer, threadID string, after TimelineCursor, targetItemCount, runWindowRows int, scope timelineScope) (PagedItems, error) {
+func (s *Store) listSliceAfter(q sqlQueryer, threadID string, after TimelineCursor, targetItemCount int, policy RunShipPolicy, scope timelineScope) (PagedItems, error) {
 	w := newActivityScanWalk(q, threadID, after, true, scope)
-	units, err := walkUnitsNewer(w, targetItemCount, runWindowRows)
+	units, err := walkUnitsNewer(w, targetItemCount, policy)
 	if err != nil {
 		return PagedItems{}, err
 	}
@@ -527,12 +641,12 @@ func (s *Store) listSliceAfter(q sqlQueryer, threadID string, after TimelineCurs
 }
 
 // listTailSlice returns the newest units of the thread, shipping each
-// run's newest `runWindowRows` members, until `targetItemCount` rows have
-// been selected. Used when the snapshot is a bottom-restore or the anchor
-// item has been deleted.
-func (s *Store) listTailSlice(q sqlQueryer, threadID string, targetItemCount, runWindowRows int, scope timelineScope) (PagedItems, error) {
+// run's newest `policy.WindowRows` members (or one newest visible member
+// when CollapseRuns is set), until `targetItemCount` rows have been selected.
+// Used when the snapshot is a bottom-restore or the anchor item has been deleted.
+func (s *Store) listTailSlice(q sqlQueryer, threadID string, targetItemCount int, policy RunShipPolicy, scope timelineScope) (PagedItems, error) {
 	w := newActivityScanWalk(q, threadID, timelineTailBound(), false, scope)
-	units, err := walkUnitsOlder(w, targetItemCount, runWindowRows)
+	units, err := walkUnitsOlder(w, targetItemCount, policy, true)
 	if err != nil {
 		return PagedItems{}, err
 	}

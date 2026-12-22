@@ -218,6 +218,8 @@ export {
     ThreadWakes,
     ThreadWorkerSummary,
     ThreadWorkerSummaryPage,
+    ThreadsCatalogSyncRequest,
+    ThreadsCatalogSyncResult,
     TicketBranch,
     TicketForgeProblem,
     TicketPullRequest,

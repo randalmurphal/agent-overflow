@@ -1036,4 +1036,25 @@ describe('keybindings store — resync', () => {
 
     expect(getToasts()).toHaveLength(0);
   });
+
+  it('ignores a held pre-update read that settles after resyncKeybindings observes the update', async () => {
+    let resolveOld!: (v: unknown) => void;
+    let call = 0;
+    setBindingMock('GetKeybindings', () => {
+      call += 1;
+      if (call === 1) {
+        return new Promise((r) => { resolveOld = r; });
+      }
+      return Promise.resolve({ bindings: [{ key: 'mod+shift+p', command: 'palette.open' }] });
+    });
+
+    const staleBoot = loadKeybindings();
+    await resyncKeybindings();
+    expect(keybindingForCommand('palette.open')).toBe('mod+shift+p');
+
+    // Old reply finally arrives — must NOT clobber the newer binding.
+    resolveOld({ bindings: [{ key: 'mod+k', command: 'palette.open' }] });
+    await staleBoot;
+    expect(keybindingForCommand('palette.open')).toBe('mod+shift+p');
+  });
 });

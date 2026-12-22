@@ -297,6 +297,11 @@ export function createThreadItemStreamApply(
     // Another scope's row has no window row and no smoother here.
     if (index === undefined && !inScope) return;
     const current = index === undefined ? undefined : options.getItems()[index];
+    if (index === undefined && inScope && evt.patch.status !== undefined) {
+      // A status transition for an in-scope row outside `items` may settle an
+      // unshipped running member in a collapsed/windowed run; re-dirty running stubs.
+      options.activityRuns?.markUnshippedRunningDirty?.();
+    }
     if (current && evt.patch.status && isItemStatusRegression(current, { status: evt.patch.status, updatedAt: evt.patch.updatedAt })) return;
     streamingReveal.applyPatch(evt.itemId, evt.patch);
   }

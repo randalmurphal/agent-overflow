@@ -10,7 +10,17 @@ export type CatalogKind = keyof CatalogRows;
 export const MAX_CATALOG_ROWS = 5000;
 export const MAX_CATALOG_CHARS = 4 * 1024 * 1024;
 const MAX_ROW_CHARS = 64 * 1024;
-interface Catalog { version: 2; generation: string; stamp: string; rows: unknown[] }
+export interface ThreadsCatalogSyncMeta {
+  readonly rowDigests: Readonly<Record<string, string>>;
+}
+
+interface Catalog {
+  version: 2;
+  generation: string;
+  stamp: string;
+  rows: unknown[];
+  sync?: { rowDigests: Record<string, string> };
+}
 
 export function catalogKey(kind: CatalogKind): string { return `catalog:${kind}`; }
 
@@ -118,8 +128,55 @@ function frozen<T>(value: T): T {
   return value;
 }
 
+function validateThreadsSyncMeta(
+  rawSync: unknown,
+  rows: readonly unknown[],
+): { rowDigests: Record<string, string> } | null {
+  if (!object(rawSync) || !object(rawSync.rowDigests)) {
+    return null;
+  }
+  const digestEntries = Object.entries(rawSync.rowDigests);
+  if (digestEntries.length === 0 || digestEntries.length > rows.length) {
+    return null;
+  }
+  const rowIds = new Set<string>();
+  for (const row of rows) {
+    const id = object(row) && typeof row.id === 'string' ? row.id : '';
+    if (!id || rowIds.has(id)) return null;
+    rowIds.add(id);
+  }
+  const rowDigests: Record<string, string> = {};
+  for (const [id, hash] of digestEntries) {
+    if (!id || typeof hash !== 'string' || !hash || !rowIds.has(id)) return null;
+    rowDigests[id] = hash;
+  }
+  return { rowDigests };
+}
+
+/**
+ * Read the per-row `SyncThreadsCatalog` digests alongside the single persisted
+ * `catalog:threads` rows record.
+ */
+export function readThreadsSyncFromCatalogRecord(
+  raw: unknown,
+  generation: string,
+): { rowDigests: Record<string, string>; rows: Thread[] } | null {
+  if (!object(raw) || raw.version !== 2 || raw.generation !== generation
+    || !Array.isArray(raw.rows) || raw.rows.length > MAX_CATALOG_ROWS) return null;
+  const sync = validateThreadsSyncMeta(raw.sync, raw.rows);
+  if (!sync) return null;
+  let chars = 0;
+  for (const row of raw.rows) {
+    if (!validRow(row, 'threads')) return null;
+    const size = JSON.stringify(row).length;
+    if (size > MAX_ROW_CHARS || (chars += size) > MAX_CATALOG_CHARS) return null;
+  }
+  return { rowDigests: sync.rowDigests, rows: safeRepositoryMetadata(raw.rows) as Thread[] };
+}
+
 export function makeCatalogRecord<K extends CatalogKind>(
   generation: string, kind: K, rows: readonly CatalogRows[K][], stamp: string, cache?: CatalogRowCache,
+  syncMeta?: ThreadsCatalogSyncMeta | null,
 ): Catalog {
   const kept: unknown[] = [];
   let chars = 0;
@@ -139,5 +196,19 @@ export function makeCatalogRecord<K extends CatalogKind>(
     kept.push(entry.plain);
     chars += entry.chars;
   }
-  return { version: 2, generation, stamp, rows: kept };
+  const record: Catalog = { version: 2, generation, stamp, rows: kept };
+  if (kind === 'threads' && syncMeta) {
+    let candidate: ThreadsCatalogSyncMeta = syncMeta;
+    if (kept.length !== rows.length) {
+      const keptDigests: Record<string, string> = {};
+      for (const plain of kept) {
+        const id = object(plain) && typeof plain.id === 'string' ? plain.id : '';
+        if (id && Object.hasOwn(syncMeta.rowDigests, id)) keptDigests[id] = syncMeta.rowDigests[id];
+      }
+      candidate = { rowDigests: keptDigests };
+    }
+    const validated = validateThreadsSyncMeta(candidate, kept);
+    if (validated) record.sync = validated;
+  }
+  return record;
 }

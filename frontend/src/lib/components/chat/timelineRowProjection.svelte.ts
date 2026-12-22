@@ -78,12 +78,15 @@ export function createTimelineRowProjection(
       item => !pending.has(item.id) || !isPendingFlushRow(item),
     ));
     // A retained launch or wait can supply context outside the loaded
-    // span. Only loaded rows can hide a bell or occupy a position.
+    // span. Only loaded rows can hide a bell or occupy a position, plus
+    // completed command task IDs recorded in unshipped/shed run stubs.
     const positions = loaded === items ? undefined : new Set(loaded);
+    const extraCoveredTaskIds = pane.activityRuns.coveredTaskIds();
     const graph = groupItemsBySubagent(filterRedundantNotifications(
       items,
       positions && (item => positions.has(item)),
       bell => pane.activityRuns.noteMemberHidden(bell.id),
+      extraCoveredTaskIds.size > 0 ? extraCoveredTaskIds : undefined,
     ));
     return groupConsecutiveReads(positions
       ? graph.filter(node => positions.has(timelineNodeRepresentativeItem(node)))

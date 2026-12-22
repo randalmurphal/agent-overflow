@@ -183,6 +183,8 @@ export interface ActivityRunCollapseFacts {
    * (`GroupActivityRunsOptions.promptedItemIds`).
    */
   prompted: boolean;
+  /** Pending prompt item ids so the registry can also match unshipped/shed members. */
+  promptedItemIds?: ReadonlySet<string>;
 }
 
 export interface GroupActivityRunsOptions {
@@ -673,6 +675,7 @@ export function groupActivityRuns(
     node.collapsed = options.identity.collapsedFor(node.runId, node.atTail, {
       marked: build.marked,
       prompted: namesAny(build.memberItemIds, options.promptedItemIds),
+      promptedItemIds: options.promptedItemIds,
     });
   }
 

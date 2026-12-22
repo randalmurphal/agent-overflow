@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stageBackend } from '../../test/helpers/backends';
 import { installComputerHydration } from './computerHydration';
 import { refreshSidebarProjections } from './eventsThreadRows';
+import { refreshAgentWakes } from './threadWakes.svelte';
+import { refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import { mirrorFrontendPreferences } from './settings.svelte';
 import { refreshWorkflowRunsSoon } from './workflowRuns.svelte';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
@@ -17,6 +19,8 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { __setBackendStatusForTest, __setTransportHelloForTest } from './transportStatus.svelte';
 
 vi.mock('./eventsThreadRows', () => ({ refreshSidebarProjections: vi.fn() }));
+vi.mock('./threadWakes.svelte', () => ({ refreshAgentWakes: vi.fn() }));
+vi.mock('./threadWorkerSummaries.svelte', () => ({ refreshThreadWorkerSummaries: vi.fn() }));
 vi.mock('./settings.svelte', async (original) => ({ ...await original<object>(), mirrorFrontendPreferences: vi.fn(), loadSettings: vi.fn() }));
 vi.mock('./workflowRuns.svelte', () => ({ refreshWorkflowRunsSoon: vi.fn(), isWorkflowOverlayLoaded: () => false, resyncWorkflowEngineState: vi.fn() }));
 vi.mock('./browserCompanion.svelte', async (original) => ({ ...await original<object>(), refreshBrowserCompanionStates: vi.fn() }));
@@ -197,5 +201,79 @@ it('reads the browser state again on every home connection edge, and on no other
   __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
   await Promise.resolve();
   expect(refreshBrowserCompanionStates).toHaveBeenCalledTimes(2);
+  __setTransportHelloForTest(null, HOME_BACKEND);
+});
+
+it('skips duplicate sidebar and keybindings refreshes on initial HOME boot once loaded, recovers after starting boot, and refreshes on reconnect', async () => {
+  const { listCatalogTreesForTest } = await import('./sidebarCatalogs');
+  const { loadKeybindings, resetKeybindingsStore } = await import('./keybindings.svelte');
+  const keybindings = setBindingMock('GetKeybindings', async () => ({ bindings: [] }));
+  setBindingMock('GetProviderUpdates', async () => []);
+  setBindingMock('GetProviderStatuses', async () => []);
+  setBindingMock('ListThreadLiveActivity', async () => []);
+  setBindingMock('GetRateLimitsSnapshots', async () => []);
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'disconnected', nextAttemptAt: null });
+  __setTransportHelloForTest(null, HOME_BACKEND);
+  listCatalogTreesForTest([HOME_BACKEND]);
+  await loadKeybindings();
+  expect(keybindings).toHaveBeenCalledTimes(1);
+
+  stop = installComputerHydration();
+  await Promise.resolve();
+
+  // Initial HOME boot connect + hello with only HOME attached: boot already
+  // loaded HOME's sidebar and keybindings, so HOME skips a duplicate catalog
+  // fetch while still hydrating sidebar worker summaries and wakes.
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
+  await Promise.resolve();
+  expect(refreshSidebarProjections).not.toHaveBeenCalled();
+  expect(refreshAgentWakes).toHaveBeenCalledTimes(1);
+  expect(refreshThreadWorkerSummaries).toHaveBeenCalledTimes(1);
+  expect(keybindings).toHaveBeenCalledTimes(1);
+
+  // Mid-session outage + reconnect: full refresh must run.
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'reconnecting', nextAttemptAt: null });
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  await Promise.resolve();
+  expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
+  expect(refreshSidebarProjections).toHaveBeenCalledWith();
+  expect(keybindings).toHaveBeenCalledTimes(2);
+  stop();
+  stop = undefined;
+
+  // Initial HOME boot with an offline attached computer that has no catalog
+  // read yet: runs an atomic full sidebar refresh so both computers commit
+  // together (with offline replica rows) without a late-arriving reveal.
+  vi.mocked(refreshSidebarProjections).mockClear();
+  const offlineRemote = stageBackend({ id: 'gpu-offline' });
+  offlineRemote.setStatus('disconnected');
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'disconnected', nextAttemptAt: null });
+  __setTransportHelloForTest(null, HOME_BACKEND);
+  stop = installComputerHydration();
+  await Promise.resolve();
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
+  await Promise.resolve();
+  expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
+  expect(refreshSidebarProjections).toHaveBeenCalledWith();
+  stop();
+  stop = undefined;
+
+  // Boot against a backend reporting "starting": initial loadKeybindings fails
+  // passively; transitioning starting -> connected must load keybindings without
+  // waiting for another reconnect.
+  resetKeybindingsStore();
+  keybindings.mockClear();
+  vi.mocked(refreshSidebarProjections).mockClear();
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'starting', nextAttemptAt: null });
+  __setTransportHelloForTest(null, HOME_BACKEND);
+  stop = installComputerHydration();
+  await Promise.resolve();
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
+  await Promise.resolve();
+  expect(keybindings).toHaveBeenCalledTimes(1);
+  expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
   __setTransportHelloForTest(null, HOME_BACKEND);
 });

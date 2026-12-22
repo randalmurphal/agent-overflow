@@ -3,12 +3,15 @@ import { holdBackendRecovery } from './transportRecovery';
 import { iterPanes } from './panes.svelte';
 import { threadBackend } from '../transport/entityIndex';
 import { resyncDraftsForBackend } from './eventsDraftRows';
-import { resyncKeybindings } from './keybindings.svelte';
+import { ensureKeybindingsLoaded, resyncKeybindings } from './keybindings.svelte';
 import { refreshProviderMemory } from './providerMemory.svelte';
 import { refreshBrowserCompanionStates } from './browserCompanion.svelte';
 // Refresh computer-owned snapshots on reconnect and first attachment. Each
 // read is pinned; one offline or ungranted computer cannot block the others.
 import { refreshSidebarProjections } from './eventsThreadRows';
+import { hasActiveOrLoadedCatalog } from './sidebarCatalogs';
+import { refreshAgentWakes } from './threadWakes.svelte';
+import { refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { isFrontendOnly } from '../transport/runMode';
@@ -37,6 +40,12 @@ export function installComputerHydration(): () => void {
   let stopped = false;
   let scheduled = false;
   const pending = new Set<BackendKey>();
+  const hydratedOnce = new Set<BackendKey>();
+  const hadOutage = new Set<BackendKey>();
+  const initialHomeStatus = getTransportStatusFor(HOME_BACKEND).status;
+  if (initialHomeStatus === 'reconnecting' || initialHomeStatus === 'starting') {
+    hadOutage.add(HOME_BACKEND);
+  }
   function schedule(backend: BackendKey): void {
     if (isFrontendOnly() && backend === HOME_BACKEND) return;
     pending.add(backend);
@@ -48,33 +57,61 @@ export function installComputerHydration(): () => void {
       const targets = [...pending];
       pending.clear();
       let refreshRows = false;
+      let hydratedAny = false;
       for (const backend of targets) {
         if (
           getTransportStatusFor(backend).status !== 'connected'
           || !getTransportHelloFor(backend)
           || getProtocolMismatchFor(backend) !== null
         ) continue;
-        refreshRows = true;
-        hydrate(backend);
+        // On HOME's initial boot handshake (no prior outage), App.svelte's
+        // mount already initiated loadSidebarCatalogs, loadSettings,
+        // loadKeybindings and initial pane SyncThreadWindow. Avoid
+        // superseding HOME's in-flight catalog read with a duplicate fetch,
+        // while still loading any other attached (including offline) computer
+        // that arrived via the bootstrap manifest after mount, and still
+        // hydrating sidebar worker summaries and wakes.
+        const isInitialHomeBoot = backend === HOME_BACKEND
+          && !hydratedOnce.has(HOME_BACKEND)
+          && !hadOutage.has(HOME_BACKEND);
+        hydratedOnce.add(backend);
+        hadOutage.delete(backend);
+        hydratedAny = true;
+        if (!isInitialHomeBoot || !attachedBackends().every((entry) => hasActiveOrLoadedCatalog(entry.id))) {
+          refreshRows = true;
+        }
+        hydrate(backend, isInitialHomeBoot);
       }
-      if (refreshRows) { refreshSidebarProjections(); refreshWorkflowRunsSoon(); }
+      if (refreshRows) {
+        refreshSidebarProjections();
+        refreshWorkflowRunsSoon();
+      } else if (hydratedAny) {
+        void refreshAgentWakes();
+        void refreshThreadWorkerSummaries();
+        refreshWorkflowRunsSoon();
+      }
     });
   }
-  function hydrate(backend: BackendKey): void {
+  function hydrate(backend: BackendKey, isInitialHomeBoot: boolean): void {
     mirrorFrontendPreferences(backend);
     resyncDraftsForBackend(backend);
-    for (const pane of iterPanes()) {
-      const threadId = pane.threadId;
-      if (!threadId || threadBackend(threadId) !== backend || !hasScope('threads:read', backend)) continue;
-      const generation = pane.switchGeneration;
-      holdBackendRecovery(backend, pane.refreshFromBackend(true).catch((error: unknown) => {
-        if (pane.threadId === threadId && pane.switchGeneration === generation && !isPassiveConnectionFailure(error)) {
-          pane.setSessionError(`Could not synchronize conversation: ${String(error)}`, error);
-        }
-      }));
+    if (!isInitialHomeBoot) {
+      for (const pane of iterPanes()) {
+        const threadId = pane.threadId;
+        if (!threadId || threadBackend(threadId) !== backend || !hasScope('threads:read', backend)) continue;
+        const generation = pane.switchGeneration;
+        holdBackendRecovery(backend, pane.refreshFromBackend(true).catch((error: unknown) => {
+          if (pane.threadId === threadId && pane.switchGeneration === generation && !isPassiveConnectionFailure(error)) {
+            pane.setSessionError(`Could not synchronize conversation: ${String(error)}`, error);
+          }
+        }));
+      }
     }
     if (backend === HOME_BACKEND) void loadClientPreferences();
-    if (backend === HOME_BACKEND && hasScope('settings:read', backend)) void resyncKeybindings();
+    if (backend === HOME_BACKEND && hasScope('settings:read', backend)) {
+      if (isInitialHomeBoot) void ensureKeybindingsLoaded();
+      else void resyncKeybindings();
+    }
     // The browser's state channel has no replay: what changed while away is
     // read again.
     if (backend === HOME_BACKEND) refreshBrowserCompanionStates();
@@ -119,7 +156,14 @@ export function installComputerHydration(): () => void {
   // Hello publication is intentionally deduplicated by content. A reconnect
   // to the same boot may repeat identical metadata, so connection edges are
   // independently authoritative. An initial hello can also arrive after open.
-  const cancelStatus = onBackendStatusChange((backend, status) => { if (status.status === 'connected') schedule(backend); });
+  const cancelStatus = onBackendStatusChange((backend, status) => {
+    if (status.status === 'reconnecting'
+      || status.status === 'starting'
+      || (status.status === 'disconnected' && hydratedOnce.has(backend))) {
+      hadOutage.add(backend);
+    }
+    if (status.status === 'connected') schedule(backend);
+  });
   const cancelHello = onBackendHelloChange((backend, hello) => { if (hello) schedule(backend); });
   const cancelMismatch = onBackendProtocolMismatchChange((backend, mismatch) => { if (mismatch === null) schedule(backend); });
   // A frontend-only boot can open its local catalog before mounting the app.

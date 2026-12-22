@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -363,6 +364,86 @@ func TestTurnPreviewWalkMatchesTheView(t *testing.T) {
 	for _, key := range []string{"tl-arms main", "tl-arms-cut main", "tl-arms imp-child-0", "tl-arms-whole loc-child-2", "tl-arms-cut loc-child-2"} {
 		if walked[key] == 0 {
 			t.Errorf("%s walks no row from any position; the check proves nothing there (%v)", key, walked)
+		}
+	}
+}
+
+func TestListCompactNavTicks(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.CreateThread(makeThread("t-compact", "claude")); err != nil {
+		t.Fatal(err)
+	}
+	// Turns 0..4 sequential at item 0, turn 4 steered at item 2, turn 7 at item -1 (head-healed), turns 8..9 at item 0.
+	rows := []Item{
+		{ID: "u0", TurnIndex: 0, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 0"},
+		{ID: "a0", TurnIndex: 0, ItemIndex: 1, Kind: "assistant_text", Role: "assistant", Summary: "ans 0"},
+		{ID: "u1", TurnIndex: 1, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 1"},
+		{ID: "u2", TurnIndex: 2, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 2"},
+		{ID: "a2", TurnIndex: 2, ItemIndex: 1, Kind: "assistant_text", Role: "assistant", Summary: "ans 2"},
+		{ID: "u3", TurnIndex: 3, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 3"},
+		{ID: "u4", TurnIndex: 4, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 4"},
+		{ID: "u4b", TurnIndex: 4, ItemIndex: 2, Kind: "user_text", Role: "user", Summary: "steer 4"},
+		{ID: "u7", TurnIndex: 7, ItemIndex: -1, Kind: "user_text", Role: "user", Summary: "ask 7"},
+		{ID: "u8", TurnIndex: 8, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 8"},
+		{ID: "u9", TurnIndex: 9, ItemIndex: 0, Kind: "user_text", Role: "user", Summary: "ask 9"},
+	}
+	for _, it := range rows {
+		it.ThreadID, it.Status, it.CreatedAt = "t-compact", "completed", 1
+		if err := insertCarded(s, it); err != nil {
+			t.Fatalf("insert %s: %v", it.ID, err)
+		}
+	}
+
+	compact, err := s.ListCompactNavTicks(context.Background(), "t-compact", TimelineSelection{})
+	if err != nil {
+		t.Fatalf("ListCompactNavTicks: %v", err)
+	}
+	wantRuns := []int{
+		0, 0, 5, // turns 0..4 @ item 0
+		4, 2, 1, // turn 4 @ item 2
+		7, -1, 1, // turn 7 @ item -1
+		8, 0, 2, // turns 8..9 @ item 0
+	}
+	if !slices.Equal(compact.Runs, wantRuns) {
+		t.Fatalf("Runs = %v, want %v", compact.Runs, wantRuns)
+	}
+	if compact.FirstItemID != "u0" || compact.LastItemID != "u9" {
+		t.Fatalf("edges = %s..%s, want u0..u9", compact.FirstItemID, compact.LastItemID)
+	}
+
+	// Parity across local, imported, forked, and agent-scoped timelines.
+	sParity := newTestStore(t)
+	seedTimelineParityThread(t, sParity)
+	for _, threadID := range seedTimelineParityForks(t, sParity) {
+		for _, sel := range []TimelineSelection{{}, {ScopeRootID: "imp-child-0"}, {ScopeRootID: "loc-child-2"}} {
+			wantTicks, err := sParity.ListThreadUserMessageTicks(threadID, sel)
+			if err != nil {
+				t.Fatalf("%s %+v ListThreadUserMessageTicks: %v", threadID, sel, err)
+			}
+			compact, err := sParity.ListCompactNavTicks(context.Background(), threadID, sel)
+			if err != nil {
+				t.Fatalf("%s %+v ListCompactNavTicks: %v", threadID, sel, err)
+			}
+			var decoded [][2]int
+			for i := 0; i+2 < len(compact.Runs); i += 3 {
+				startTurn, itemIdx, count := compact.Runs[i], compact.Runs[i+1], compact.Runs[i+2]
+				for k := 0; k < count; k++ {
+					decoded = append(decoded, [2]int{startTurn + k, itemIdx})
+				}
+			}
+			if len(decoded) != len(wantTicks) {
+				t.Fatalf("%s %+v decoded %d compact ticks, want %d", threadID, sel, len(decoded), len(wantTicks))
+			}
+			if len(wantTicks) > 0 {
+				if compact.FirstItemID != wantTicks[0].ID || compact.LastItemID != wantTicks[len(wantTicks)-1].ID {
+					t.Fatalf("%s %+v compact edges = %s..%s, want %s..%s", threadID, sel, compact.FirstItemID, compact.LastItemID, wantTicks[0].ID, wantTicks[len(wantTicks)-1].ID)
+				}
+			}
+			for i, want := range wantTicks {
+				if decoded[i][0] != want.TurnIndex || decoded[i][1] != want.ItemIndex {
+					t.Fatalf("%s %+v tick[%d] = (%d,%d), want (%d,%d)", threadID, sel, i, decoded[i][0], decoded[i][1], want.TurnIndex, want.ItemIndex)
+				}
+			}
 		}
 	}
 }

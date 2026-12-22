@@ -27,6 +27,7 @@ import {
   xorFnv1a64,
   type Fnv1a64,
 } from '../utils/fnv1a';
+import { compareTimelinePositions } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
 import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import type { TimelineSelection, HeldWindow } from '../../../bindings/agent-overflow/internal/store/models';
@@ -99,9 +100,18 @@ export function windowDigest(rows: readonly WindowDigestRow[]): string {
  * record is dirty, or a shed row carries no usable revision — and then
  * the pane describes no window at all.
  */
+export interface HeldRunEdge {
+  turnIndex: number;
+  itemIndex: number;
+  itemId: string;
+}
+
 export interface HeldRunFold {
   count: number;
   digest: Fnv1a64;
+  /** Physical first/last members across held run stubs, when any exist. */
+  oldestEdge?: HeldRunEdge | null;
+  newestEdge?: HeldRunEdge | null;
 }
 
 /** The fold of a pane holding no activity-run stubs at all. */
@@ -143,24 +153,32 @@ export function heldWindowOf(
   selection: TimelineSelection = {},
 ): HeldWindow | null {
   if (!runs) return null;
-  let oldestItemId = '';
-  let newestItemId = '';
+  let oldestEdge: HeldRunEdge | null = null;
+  let newestEdge: HeldRunEdge | null = null;
   let loaded = 0;
   let folded = runs.digest;
   for (const item of items) {
     if (!isWindowedTimelineRow(item, selection)) continue;
     if (item.rev < 0) return null;
     loaded += 1;
-    if (loaded === 1) oldestItemId = item.id;
-    newestItemId = item.id;
+    if (loaded === 1) {
+      oldestEdge = { turnIndex: item.turnIndex, itemIndex: item.itemIndex, itemId: item.id };
+    }
+    newestEdge = { turnIndex: item.turnIndex, itemIndex: item.itemIndex, itemId: item.id };
     folded = xorFnv1a64(folded, windowDigestRowHash(item));
   }
-  if (loaded === 0) return null;
+  if (runs.oldestEdge && (!oldestEdge || compareTimelinePositions(runs.oldestEdge, oldestEdge) < 0)) {
+    oldestEdge = runs.oldestEdge;
+  }
+  if (runs.newestEdge && (!newestEdge || compareTimelinePositions(runs.newestEdge, newestEdge) > 0)) {
+    newestEdge = runs.newestEdge;
+  }
   const count = loaded + runs.count;
+  if (count === 0 || !oldestEdge?.itemId || !newestEdge?.itemId) return null;
   if (count > MAX_HELD_WINDOW_ITEMS) return null;
   return {
-    oldestItemId,
-    newestItemId,
+    oldestItemId: oldestEdge.itemId,
+    newestItemId: newestEdge.itemId,
     count,
     hasMoreOlder,
     hasMoreNewer,

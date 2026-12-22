@@ -66,6 +66,8 @@ export interface ThreadTimelineWindowOptions {
    * (see `snapCutEdgesOffRuns`).
    */
   activityRuns(): ThreadActivityRuns;
+  /** Schedule an authoritative refresh when live tail arrivals raced an in-flight tail load. */
+  onMissedLiveTail?(): void;
 }
 
 /**
@@ -116,10 +118,13 @@ export interface ThreadTimelineWindow {
    * must not apply its page: it reads again against the current window.
    */
   observeWindow(): () => boolean;
-  /** Streaming upsert dropped newer items below/above the window: re-arm the "load newer" affordance. */
+  /** Streaming upsert dropped newer items above the window: re-arm the "load newer" affordance. */
   noteDroppedNewerItems(): void;
   noteDroppedOlderItems(): void;
-  applyConversationCut(boundaryWasLoaded: boolean): void;
+  applyConversationCut(
+    boundaryWasLoaded: boolean,
+    cut?: { turnIndex: number; keptAnchorTurnItemIds: ReadonlySet<string> },
+  ): void;
   /** Mount an authoritative member page, extending the held run at either edge. */
   mountActivityRunMembers(rows: readonly Item[], dropIds: ReadonlySet<string>): void;
   /** Follow repositioned anchors and rows past a held edge, retaining the capped floor. */
@@ -342,6 +347,20 @@ export function createThreadTimelineWindow(
   /** The claim (`EdgeClaim.older` / `.newer`) of the load holding each edge. */
   let loadingOlder = $state<number | null>(null);
   let loadingNewer = $state<number | null>(null);
+  /** Bumped on live refusals past the ceiling; prevents final `loadNewer` / `loadRecentTail` from dropping a newer reply. */
+  let refusedNewerVersion = 0;
+  /** Bumped on live upserts or ceiling refusals; triggers authoritative catch-up if live traffic raced `loadRecentTail`. */
+  let tailLiveVersion = 0;
+
+  function readStale(
+    threadId: string,
+    ownership: ReturnType<typeof threadBackend>,
+    gen: number,
+    claim: EdgeClaim,
+  ): boolean {
+    return gen !== options.getSwitchGeneration() || threadBackend(threadId) !== ownership || !claimHolds(claim);
+  }
+
   /**
    * Per edge: the last page asked at it failed or left it where it was,
    * and the edge has not moved since. A page sets it when it lands or
@@ -475,7 +494,9 @@ export function createThreadTimelineWindow(
     // The page's run stubs describe the members it did NOT ship, against
     // the span it did. Folded here, after the rows are installed, so the
     // records are compared with the window the pane actually holds.
-    options.activityRuns().syncRunSpans(nextItems, paged.runs);
+    // Authoritative replacement: runs absent from this page's stubs leave
+    // the registry and any pre-replacement member fetch is invalidated.
+    options.activityRuns().syncRunSpans(nextItems, paged.runs, undefined, { authoritative: true });
   }
 
   /**
@@ -549,13 +570,11 @@ export function createThreadTimelineWindow(
    *    shape §6 defines, contiguous with the surviving span's older side
    *    — so the run keeps counting them and the header stays right.
    *  - NEWER edge inside a run: a record cannot record members past its
-   *    span, so this edge is moved back to the run's first row, dropping
-   *    the run whole, whenever the kept range survives it. A run LARGER
-   *    than the whole target cannot be moved off: the edge stays inside
-   *    it, the members past it are dropped, and the record goes dirty —
-   *    one debounced stub refresh restates what the run now has after the
-   *    span. Bounded memory wins over an exact count for 200ms; keeping
-   *    such a run whole would defeat the cut entirely.
+   *    span, so this edge is moved off the run: inward to the run's first
+   *    row when no visible row sits inside (`first >= minEnd && first > start`),
+   *    or outward past the run's last row when pulling inward would evict a
+   *    visible member (e.g. a visible completed command followed by its
+   *    suppressed trailing bell).
    *
    * Runs fully outside the kept range need nothing here: they leave with
    * their rows and `activityRuns.applyWindowCut` drops their records in
@@ -565,6 +584,7 @@ export function createThreadTimelineWindow(
     topLevel: readonly Item[],
     start: number,
     end: number,
+    minEnd: number,
   ): { start: number; end: number } {
     const spans = groupActivityRunSpans(topLevel, includes);
     if (spans.length === 0) return { start, end };
@@ -577,9 +597,11 @@ export function createThreadTimelineWindow(
       const first = indexById.get(span.firstItemId);
       const last = indexById.get(span.lastItemId);
       if (first === undefined || last === undefined) continue;
-      if (nextEnd > first && nextEnd <= last && first > start) nextEnd = first;
+      if (nextEnd > first && nextEnd <= last && first > start) {
+        nextEnd = first >= minEnd ? first : last + 1;
+      }
     }
-    return { start, end: nextEnd };
+    return { start, end: Math.min(topLevel.length, nextEnd) };
   }
 
   /**
@@ -588,9 +610,10 @@ export function createThreadTimelineWindow(
    * target is kept in full. Reports which edges were dropped so the
    * commit can mark them loadable again.
    *
-   * The newer edge is then pulled off the inside of an activity run where
-   * that is free (`snapCutEdgesOffRuns`), which can keep FEWER rows than
-   * `targetCount`. The target is a retention target, not a floor.
+   * The newer edge is then moved off the inside of an activity run
+   * (`snapCutEdgesOffRuns`), pulling inward where that drops no visible row
+   * or expanding outward to keep a visible run whole. Both the returned item
+   * slice and cursors derive from the exact same final `[start, end)` range.
    */
   function keepWindowNearReader(
     sourceItems: readonly Item[],
@@ -637,7 +660,8 @@ export function createThreadTimelineWindow(
     }
     start = Math.max(0, start);
     end = Math.min(length, end);
-    const snapped = snapCutEdgesOffRuns(topLevel, start, end);
+    const minEnd = visible ? visible.last + 1 : 0;
+    const snapped = snapCutEdgesOffRuns(topLevel, start, end, minEnd);
     start = Math.max(0, snapped.start);
     end = Math.min(length, snapped.end);
     if (start === 0 && end === length) return unchanged();
@@ -695,7 +719,11 @@ export function createThreadTimelineWindow(
     // Before the swap: a shed row keeps narrow copies of fields that only
     // exist while the `Item` does (§6), so the records have to see both
     // windows while the outgoing rows are still in hand.
-    options.activityRuns().applyWindowCut(options.getItems(), next.items);
+    options.activityRuns().applyWindowCut(
+      options.getItems(),
+      next.items,
+      { oldest: oldestLoadedCursor, newest: newestLoadedCursor },
+    );
     options.replaceTimelineItems(next.items, {
       disposeDropped: true,
       afterCommit: () => {
@@ -798,27 +826,49 @@ export function createThreadTimelineWindow(
     hasMoreNewer = false;
   }
 
-  function applyConversationCut(boundaryWasLoaded: boolean): void {
+  function applyConversationCut(
+    boundaryWasLoaded: boolean,
+    cut?: { turnIndex: number; keptAnchorTurnItemIds: ReadonlySet<string> },
+  ): void {
     // A rewrite of the conversation: no page in flight attaches to it,
     // and no edge is the one a page went nowhere from.
     moveEdges(true, true);
     clearStalledEdges();
     releaseEndedNavigation();
     windowVersion++;
-    if (boundaryWasLoaded || !hasMoreNewer) {
-      hasMoreNewer = false;
-      const items = options.getItems();
-      // The cut changes the tail; preserve the previously loaded head edge.
-      setLoadedCursors(
-        items.length === 0 ? null : (oldestLoadedCursor ?? oldestCursorFromItems(items)),
-        newestCursorFromItems(items),
-      );
+    const items = options.getItems();
+    const splitEmptied = options.activityRuns().applyConversationCut(items, cut);
+    if (boundaryWasLoaded || !hasMoreNewer || splitEmptied) {
+      // When a split cut removed every shipped member of a surviving run while
+      // earlier rows (`items.length > 0`) remain, the surviving unshipped run
+      // members sit AFTER `items` — expose `hasMoreNewer` so the visible
+      // "Load newer" / "Jump to bottom" UI controls remain reachable if the
+      // automatic tail recovery below fails. When no shipped row survived,
+      // expose `hasMoreHistory` so the empty-window Retry / "Load older" UI
+      // remains reachable even if history was previously complete.
+      hasMoreNewer = splitEmptied && items.length > 0;
+      const nextOldest = items.length === 0
+        ? null
+        : (oldestLoadedCursor ?? oldestCursorFromItems(items));
+      const nextNewest = newestCursorFromItems(items);
+      setLoadedCursors(nextOldest, nextNewest);
       recentWindowPrunePending = false;
+      if (splitEmptied && items.length === 0) {
+        hasMoreHistory = true;
+      }
+      // Reverting the entire loaded tail slice while older turns still survive,
+      // or splitting a run so its only shipped anchor was deleted, recovers
+      // through one generation-guarded, error-handled tail read.
+      if ((items.length === 0 && hasMoreHistory) || splitEmptied) {
+        void loadRecentTail();
+      }
     }
   }
 
   function noteDroppedNewerItems(): void {
     hasMoreNewer = true;
+    refusedNewerVersion += 1;
+    tailLiveVersion += 1;
   }
 
   function mountActivityRunMembers(rows: readonly Item[], dropIds: ReadonlySet<string>): void {
@@ -833,7 +883,7 @@ export function createThreadTimelineWindow(
     options.replaceTimelineItems(mergeItemsById(incoming, kept), { disposeDropped: true });
     let oldest = oldestLoadedCursor;
     let newest = newestLoadedCursor;
-    for (const item of rows) {
+    for (const item of incoming) {
       if (!includes(item)) continue;
       const cursor = cursorFromItem(item);
       if (!oldest || compareTimelinePositions(cursor, oldest) < 0) oldest = cursor;
@@ -845,6 +895,7 @@ export function createThreadTimelineWindow(
   function refreshCursorsAfterUpserts(changedItems: readonly Item[], previousItems: readonly Item[]): void {
     const thread = options.getThread();
     if (!thread) return;
+    if (changedItems.length > 0) tailLiveVersion += 1;
     let { oldest, newest } = cursorsAfterItemUpserts(
       oldestLoadedCursor, newestLoadedCursor, previousItems, changedItems, thread.id, options.selection?.(),
     );
@@ -854,13 +905,15 @@ export function createThreadTimelineWindow(
     // such a move: its row is rewritten in place at the new tail, and a
     // cursor left behind it would hide the row until an unrelated append.
     // The moved-outlier rule (`cursorsAfterItemUpserts`) still governs an
-    // edge with unloaded history beyond it. Stubs cover unshipped members
-    // beyond the physical rows; these bounds extend and never shrink to the
-    // shipped slice.
+    // edge with unloaded history beyond it. When a cut left the window empty
+    // (`oldest === null`), the first incoming row (such as an edit-and-resend
+    // replacement) seeds the floor so older history stays loadable even if
+    // tail recovery fails. Stubs cover unshipped members beyond the physical
+    // rows; these bounds extend and never shrink to the shipped slice.
     for (const item of changedItems) {
       if (!includes(item)) continue;
       const cursor = cursorFromItem(item);
-      if (!hasMoreHistory && (!oldest || compareTimelinePositions(cursor, oldest) < 0)) oldest = cursor;
+      if (!oldest || (!hasMoreHistory && compareTimelinePositions(cursor, oldest) < 0)) oldest = cursor;
       if (!hasMoreNewer && (!newest || compareTimelinePositions(cursor, newest) > 0)) newest = cursor;
     }
     if (oldest !== oldestLoadedCursor || newest !== newestLoadedCursor) {
@@ -908,7 +961,12 @@ export function createThreadTimelineWindow(
     if (!currentThread) return loadOlderResult('noop');
     if (!hasMoreHistory || loadingOlder !== null) return loadOlderResult('noop');
     const floor = cloneCursor(oldestLoadedCursor);
-    if (!floor) return loadOlderResult('noop');
+    if (!floor) {
+      // A cut that emptied the partial window before tail recovery settled
+      // leaves no floor; recover the surviving tail instead of stalling.
+      const loaded = await loadRecentTail();
+      return loadOlderResult(loaded ? 'loaded' : 'error', loaded, loaded);
+    }
 
     const ownership = threadBackend(currentThread.id);
     const gen = options.getSwitchGeneration();
@@ -919,14 +977,10 @@ export function createThreadTimelineWindow(
         currentThread.id,
         cursorForBinding(floor),
         LOAD_OLDER_ITEM_BUDGET,
-        timelinePageShape(),
+        timelinePageShape(options.selection?.()),
         options.selection?.(),
       );
-      if (
-        gen !== options.getSwitchGeneration() || threadBackend(currentThread.id) !== ownership ||
-        !claimHolds(claim)
-      )
-        return loadOlderResult('stale');
+      if (readStale(currentThread.id, ownership, gen, claim)) return loadOlderResult('stale');
       const prepend = itemsForThread(
         (paged.items ?? []) as Item[],
         currentThread.id,
@@ -970,7 +1024,7 @@ export function createThreadTimelineWindow(
       // Fold the page's stubs against the merged window, then account for
       // the cut over the same array — both while the rows the cut drops
       // are still in hand (a shed row copies fields off the `Item`).
-      const mergedBounds = { oldest: nextFloor, newest: newestLoadedCursor ?? pagedNewestCursor(paged, merged) };
+      const mergedBounds = { oldest: nextFloor, newest: cloneCursor(newestLoadedCursor) ?? pagedNewestCursor(paged, merged) };
       options.activityRuns().syncRunSpans(merged, paged.runs, mergedBounds);
       if (cut) options.activityRuns().applyWindowCut(merged, next, mergedBounds);
       options.replaceTimelineItems(next, {
@@ -991,11 +1045,7 @@ export function createThreadTimelineWindow(
       await tick();
       return loadOlderResult('loaded', insertedBeforeWindow, insertedRows);
     } catch (err) {
-      if (
-        gen !== options.getSwitchGeneration() || threadBackend(currentThread.id) !== ownership ||
-        !claimHolds(claim)
-      )
-        return loadOlderResult('stale');
+      if (readStale(currentThread.id, ownership, gen, claim)) return loadOlderResult('stale');
       stallOlderIfStillAt(floor);
       console.error('loadOlder failed:', err);
       addErrorToast('Failed to load older messages', err);
@@ -1114,7 +1164,7 @@ export function createThreadTimelineWindow(
         currentThread.id,
         itemID,
         SLICE_AROUND_ITEM_BUDGET,
-        timelinePageShape(),
+        timelinePageShape(options.selection?.()),
         options.selection?.(),
       );
       if (superseded()) return 'superseded';
@@ -1153,20 +1203,17 @@ export function createThreadTimelineWindow(
     const ownership = threadBackend(currentThread.id);
     const gen = options.getSwitchGeneration();
     const claim = claimEdges(false, true);
+    const refusedAtStart = refusedNewerVersion;
     loadingNewer = claim.newer;
     try {
       const paged = await ListItemsAfterCursor(
         currentThread.id,
         cursorForBinding(ceiling),
         LOAD_OLDER_ITEM_BUDGET,
-        timelinePageShape(),
+        timelinePageShape(options.selection?.()),
         options.selection?.(),
       );
-      if (
-        gen !== options.getSwitchGeneration() || threadBackend(currentThread.id) !== ownership ||
-        !claimHolds(claim)
-      )
-        return loadOlderResult('stale');
+      if (readStale(currentThread.id, ownership, gen, claim)) return loadOlderResult('stale');
       const append = itemsForThread(
         (paged.items ?? []) as Item[],
         currentThread.id,
@@ -1202,10 +1249,12 @@ export function createThreadTimelineWindow(
       const nextOldest = cut?.droppedHead
         ? cut.oldestCursor
         : cloneCursor(oldestLoadedCursor) ?? oldestCursorFromItems(next);
-      const nextHasMoreNewer = pagedHasMoreNewer(paged);
+      // Keep `hasMoreNewer` armed if a live row was refused past the ceiling
+      // while this final newer page was in flight.
+      const nextHasMoreNewer = pagedHasMoreNewer(paged) || refusedNewerVersion !== refusedAtStart;
       // Mirror of loadOlder: stubs first, then the cut, both over the
       // merged array while the dropped rows still exist.
-      const mergedBounds = { oldest: oldestLoadedCursor ?? pagedOldestCursor(paged, merged), newest: nextCeiling };
+      const mergedBounds = { oldest: cloneCursor(oldestLoadedCursor) ?? pagedOldestCursor(paged, merged), newest: nextCeiling };
       options.activityRuns().syncRunSpans(merged, paged.runs, mergedBounds);
       if (cut) options.activityRuns().applyWindowCut(merged, next, mergedBounds);
       options.replaceTimelineItems(next, {
@@ -1225,11 +1274,7 @@ export function createThreadTimelineWindow(
       await tick();
       return loadOlderResult('loaded', insertedAfterWindow, insertedRows);
     } catch (err) {
-      if (
-        gen !== options.getSwitchGeneration() || threadBackend(currentThread.id) !== ownership ||
-        !claimHolds(claim)
-      )
-        return loadOlderResult('stale');
+      if (readStale(currentThread.id, ownership, gen, claim)) return loadOlderResult('stale');
       stallNewerIfStillAt(ceiling);
       console.error('loadNewer failed:', err);
       addErrorToast('Failed to load newer messages', err);
@@ -1250,34 +1295,36 @@ export function createThreadTimelineWindow(
     releaseEndedNavigation();
     loadingOlder = claim.older;
     loadingNewer = claim.newer;
+    const refusedAtStart = refusedNewerVersion;
+    const liveAtStart = tailLiveVersion;
+    let missedRefused = false;
+    let missedLive = false;
+    let loadedTail = false;
     try {
       const paged = await ListThreadSliceAround(
         currentThread.id,
         '',
         SLICE_AROUND_ITEM_BUDGET,
-        timelinePageShape(),
+        timelinePageShape(options.selection?.()),
         options.selection?.(),
       );
-      if (
-        gen !== options.getSwitchGeneration() || threadBackend(currentThread.id) !== ownership ||
-        !claimHolds(claim)
-      )
-        return false;
+      if (readStale(currentThread.id, ownership, gen, claim)) return false;
       const next = reconcileItemWindow(
         itemsForThread((paged.items ?? []) as Item[], currentThread.id),
         options.getItems(),
       );
+      missedRefused = refusedNewerVersion !== refusedAtStart && !pagedHasMoreNewer(paged);
+      missedLive = tailLiveVersion !== liveAtStart;
       options.replaceTimelineItems(next, {
         disposeDropped: true,
-        afterCommit: () => applyWindowMetadataFromPaged(paged),
+        afterCommit: () => {
+          applyWindowMetadataFromPaged(paged);
+          if (missedRefused) hasMoreNewer = true;
+        },
       });
-      return true;
+      loadedTail = true;
     } catch (err) {
-      if (
-        gen !== options.getSwitchGeneration() || threadBackend(currentThread.id) !== ownership ||
-        !claimHolds(claim)
-      )
-        return false;
+      if (readStale(currentThread.id, ownership, gen, claim)) return false;
       console.error('loadRecentTail failed:', err);
       addErrorToast('Failed to load latest messages', err);
       return false;
@@ -1285,6 +1332,18 @@ export function createThreadTimelineWindow(
       if (loadingOlder === claim.older) loadingOlder = null;
       if (loadingNewer === claim.newer) loadingNewer = null;
     }
+    const stillSameThread = () =>
+      gen === options.getSwitchGeneration()
+      && options.getThread()?.id === currentThread.id
+      && threadBackend(currentThread.id) === ownership;
+    if (missedRefused) {
+      if (!stillSameThread()) return false;
+      const catchUp = await loadNewer();
+      if (catchUp.status === 'stale' || !stillSameThread()) return false;
+    } else if (missedLive && stillSameThread()) {
+      options.onMissedLiveTail?.();
+    }
+    return loadedTail;
   }
 
   return {

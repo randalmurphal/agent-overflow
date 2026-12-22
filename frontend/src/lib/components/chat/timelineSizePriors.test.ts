@@ -109,4 +109,55 @@ describe('timelineRowStructuralSizeFor', () => {
     expect(timelineRowStructuralSizeFor(leaf('i0'))).toBeUndefined();
     expect(timelineRowStructuralSizeFor(undefined)).toBeUndefined();
   });
+
+  it('prices long code-block assistant messages with a strict content floor and leaves short replies to the kind table', () => {
+    const shortReply = { kind: 'leaf' as const, item: makeItem({ id: 'short', kind: 'assistant_text', summary: 'All done.' }) };
+    expect(timelineRowStructuralSizeFor(shortReply)).toBeUndefined();
+
+    const codeLines = Array.from({ length: 40 }, (_, i) => `const x${i} = ${i};`).join('\n');
+    const longReply = {
+      kind: 'leaf' as const,
+      item: makeItem({
+        id: 'long',
+        kind: 'assistant_text',
+        summary: `Intro paragraph.\n\n\`\`\`ts\n${codeLines}\n\`\`\`\n\nClosing paragraph.`,
+      }),
+    };
+    // 40 code lines * 11 + 1 block * 24 + 2 prose blocks * 12 = 488px (strictly below rendered height).
+    expect(timelineRowStructuralSizeFor(longReply)).toBe(488);
+  });
+
+  it('excludes non-rendering markdown link definitions, Mermaid fences, math blocks, and details from the floor', () => {
+    const linkDefs = Array.from({ length: 30 }, (_, i) => `[ref${i}]: https://example.com/${i}`).join('\n\n');
+    const defsReply = {
+      kind: 'leaf' as const,
+      item: makeItem({ id: 'defs', kind: 'assistant_text', summary: `One line answer.\n\n${linkDefs}` }),
+    };
+    expect(timelineRowStructuralSizeFor(defsReply)).toBeUndefined();
+
+    const mermaidLines = Array.from({ length: 30 }, (_, i) => `  A${i} --> B${i}`).join('\n');
+    const mermaidReply = {
+      kind: 'leaf' as const,
+      item: makeItem({ id: 'mmd', kind: 'assistant_text', summary: `\`\`\`mermaid\ngraph TD\n${mermaidLines}\n\`\`\`` }),
+    };
+    expect(timelineRowStructuralSizeFor(mermaidReply)).toBeUndefined();
+
+    const mathLines = Array.from({ length: 20 }, (_, i) => `x_${i} = ${i}`).join('\n');
+    const mathReply = {
+      kind: 'leaf' as const,
+      item: makeItem({ id: 'math', kind: 'assistant_text', summary: `$$\n${mathLines}\n$$` }),
+    };
+    expect(timelineRowStructuralSizeFor(mathReply)).toBeUndefined();
+
+    const codeLines = Array.from({ length: 30 }, (_, i) => `const y${i} = ${i};`).join('\n');
+    const detailsReply = {
+      kind: 'leaf' as const,
+      item: makeItem({
+        id: 'det',
+        kind: 'assistant_text',
+        summary: `<details><summary>Code</summary>\n\n\`\`\`ts\n${codeLines}\n\`\`\`\n</details>`,
+      }),
+    };
+    expect(timelineRowStructuralSizeFor(detailsReply)).toBeUndefined();
+  });
 });

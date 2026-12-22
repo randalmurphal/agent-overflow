@@ -79,7 +79,7 @@ describe('<AgentPane>', () => {
     for (const toast of getToasts()) removeToast(toast.id);
     setMainPaneLayoutForTest();
     setBindingMock('GetSettings', async () => null);
-    setBindingMock('GetThreadUserMessageTicks', async () => []);
+    setBindingMock('GetTimelineUserMessageTicks', async () => []);
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());
     await loadSettings();
   });
@@ -797,6 +797,112 @@ describe('<AgentPane>', () => {
       agentStateForPane('main', THREAD_ID).setScope('launch-1', 'Explore');
       await waitFor(() => expect(timeline).toHaveTextContent('alpha 3'));
       expect(timeline).not.toHaveTextContent('beta');
+    });
+
+    it('mounts timeline, auto-fills earlier members on expand, and handles interior jumps for a collapsed agent scope run', async () => {
+      await updateSetting('activityRunLiveDefault', 'collapsed');
+      const launch = launchItem({ status: 'completed', isBackground: true });
+      const child0 = makeItem({
+        id: 'c-tool-0',
+        threadId: THREAD_ID,
+        parentId: 'launch-1',
+        turnIndex: 0,
+        itemIndex: 1,
+        kind: 'tool_call',
+        toolName: 'Read',
+        status: 'completed',
+        summary: 'Read alpha.ts',
+      });
+      const child1 = makeItem({
+        id: 'c-tool-1',
+        threadId: THREAD_ID,
+        parentId: 'launch-1',
+        turnIndex: 0,
+        itemIndex: 2,
+        kind: 'tool_call',
+        toolName: 'Bash',
+        status: 'completed',
+        summary: 'Bash check',
+      });
+      const collapsedStub = {
+        firstItemId: 'c-tool-0',
+        lastItemId: 'c-tool-1',
+        firstTurnIndex: 0,
+        firstItemIndex: 1,
+        lastTurnIndex: 0,
+        lastItemIndex: 2,
+        memberCount: 2,
+        loadedFirstItemId: 'c-tool-1',
+        loadedLastItemId: 'c-tool-1',
+        unshippedBefore: 1,
+        unshippedAfter: 0,
+        unshippedDigest: '0000000000000000',
+        unshippedGroups: [
+          { kind: 'tool_call', toolName: 'Read', mcp: '', rows: 1 },
+        ],
+        unshippedPairedLaunchIds: [],
+        shippedSupersededLaunchIds: [],
+        unshippedFailed: false,
+        runningBefore: null,
+        runningAfter: null,
+      };
+      const { ctx } = await setup([launch]);
+      setBindingMock('SyncThreadWindow', async (_tid: string, req: { selection?: { scopeRootId?: string } }) => {
+        if (req?.selection?.scopeRootId === 'launch-1') {
+          return {
+            status: 'stale',
+            epoch: 1,
+            rev: 1,
+            generation: 'g1',
+            scope: { root: launch, lifecycle: launch },
+            page: {
+              items: [child1],
+              oldestCursor: { turnIndex: 0, itemIndex: 1, itemId: 'c-tool-0' },
+              newestCursor: { turnIndex: 0, itemIndex: 2, itemId: 'c-tool-1' },
+              oldestTurnIndex: 0,
+              newestTurnIndex: 0,
+              hasMore: false,
+              hasMoreOlder: false,
+              hasMoreNewer: false,
+              runs: [collapsedStub],
+              scope: { root: launch, lifecycle: launch },
+            },
+          };
+        }
+        return { status: 'fresh', epoch: 1, rev: 1, generation: 'g1' };
+      });
+      setBindingMock('GetThreadItem', async (_tid: string, id: string) => (id === 'c-tool-1' ? child1 : child0));
+      setBindingMock('ListActivityRunMembers', async () => ({
+        items: [child0],
+        stub: {
+          ...collapsedStub,
+          loadedFirstItemId: 'c-tool-0',
+          loadedLastItemId: 'c-tool-1',
+          unshippedBefore: 0,
+          unshippedGroups: [],
+        },
+      }));
+
+      openAgentCompanion('main', THREAD_ID, 'launch-1', 'Explore');
+      const rendered = await renderAgent({ props: { ctx } });
+
+      // Must mount MessageTimeline with the collapsed run header, NOT "No output yet."
+      expect(rendered.queryByTestId('agent-pane-empty')).toBeNull();
+      const header = await rendered.findByTestId('activity-run-header');
+      expect(header).toBeTruthy();
+
+      // Expand the run and verify earlier member auto-fills cleanly.
+      await fireEvent.click(header);
+      await waitFor(() => expect(rendered.getByTestId('agent-pane-timeline')).toHaveTextContent('Read alpha.ts'));
+
+      // Jump to an interior child in that run without triggering "Message is no longer in this thread".
+      setUiRenderTraceEnabled(true);
+      clearUiRenderTrace();
+      agentStateForPane('main', THREAD_ID).openAtItem([{ itemId: 'launch-1', label: 'Explore' }], 'c-tool-0');
+      await waitFor(() => expect(jumps()).toEqual([
+        expect.objectContaining({ itemId: 'c-tool-0', outcome: 'issued', landedItemId: 'c-tool-0' }),
+      ]));
+      expect(getToasts()).toEqual([]);
     });
   });
 });

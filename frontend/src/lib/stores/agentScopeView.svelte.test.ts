@@ -865,4 +865,29 @@ describe('execution digest timeline', () => {
     expect(view.items.map(it => it.id)).toEqual(change === 'move' ? [] : [latest.id]);
     if (change === 'delta') expect(view.items[0].summary).toBe(latest.summary + ' newest');
   });
+
+  it('bumps scoped historyRevision on paged reads without touching main or bumping on page-less fresh reads', async () => {
+    const pane = await setup([root]);
+    const mainBefore = pane.historyRevision;
+    const child = row('child-1', 1);
+    setBindingMock('SyncThreadWindow', async () => ({
+      status: 'stale',
+      generation: 'test',
+      page: { ...page([child]), scope: { root, lifecycle: root } },
+    }));
+    const view = createAgentScopeView(pane, root.id, { viewKey: 'pane:root-rec', openAgentPane: vi.fn() });
+    views.push(view);
+    const scopeBefore = view.pane.historyRevision;
+    view.start();
+    await vi.waitFor(() => expect(view.pane.loading).toBe(false));
+    expect(pane.historyRevision).toBe(mainBefore);
+    expect(view.pane.historyRevision).toBeGreaterThan(scopeBefore);
+
+    // Page-less fresh recovery keeps the held window untouched and must not bump main or scoped historyRevision.
+    const afterInitial = view.pane.historyRevision;
+    setBindingMock('SyncThreadWindow', async () => ({ status: 'fresh', generation: 'test' }));
+    await view.pane.refreshFromBackend();
+    expect(pane.historyRevision).toBe(mainBefore);
+    expect(view.pane.historyRevision).toBe(afterInitial);
+  });
 });

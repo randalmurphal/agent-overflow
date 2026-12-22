@@ -57,7 +57,10 @@ export const REPLICA_ENVELOPE_VERSION = 1;
 // (`activityRunRule`).
 // Schema 10 removes `activityRunRule` now that every backend groups agent
 // messages and notifications as activity-run members on sight.
-export const REPLICA_SCHEMA_VERSION = 10;
+// Schema 11 carries cross-run command bell coverage and detached-launch
+// failure facts on activity-run stubs so reloads preserve collapsed headers
+// and hidden-bell navigation without re-fetching.
+export const REPLICA_SCHEMA_VERSION = 11;
 
 /**
  * Per-envelope caps, deliberately the same numbers `threadItemCache`
@@ -143,35 +146,61 @@ function plainGroupKey(key: ActivityRunGroupKey | null | undefined): ActivityRun
   return { kind: key.kind, toolName: key.toolName, mcp: key.mcp };
 }
 
+function plainStringArray(values: readonly string[] | null | undefined): string[] | undefined {
+  if (!Array.isArray(values) || values.length === 0) return undefined;
+  return [...values];
+}
+
+function plainStringRecord(record: Readonly<Record<string, string | undefined>> | null | undefined): Record<string, string> | undefined {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined;
+  const entries = Object.entries(record);
+  if (entries.length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    if (typeof v === 'string' && v) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function plainRuns(runs: readonly ActivityRunStub[] | null | undefined): ActivityRunStub[] {
   if (!Array.isArray(runs)) return [];
-  return runs.map((run) => ({
-    firstItemId: run.firstItemId,
-    lastItemId: run.lastItemId,
-    firstTurnIndex: run.firstTurnIndex,
-    firstItemIndex: run.firstItemIndex,
-    lastTurnIndex: run.lastTurnIndex,
-    lastItemIndex: run.lastItemIndex,
-    memberCount: run.memberCount,
-    loadedFirstItemId: run.loadedFirstItemId,
-    loadedLastItemId: run.loadedLastItemId,
-    unshippedBefore: run.unshippedBefore,
-    unshippedAfter: run.unshippedAfter,
-    unshippedDigest: run.unshippedDigest,
-    unshippedGroups: (run.unshippedGroups ?? []).map((group: ActivityRunGroup) => ({
-      kind: group.kind,
-      toolName: group.toolName,
-      mcp: group.mcp,
-      rows: group.rows,
-    })),
-    unshippedPairedLaunchIds: [...(run.unshippedPairedLaunchIds ?? [])],
-    shippedSupersededLaunchIds: [...(run.shippedSupersededLaunchIds ?? [])],
-    unshippedFailed: run.unshippedFailed === true,
-    runningBefore: plainGroupKey(run.runningBefore),
-    runningAfter: plainGroupKey(run.runningAfter),
-    // Absent unless true, as the server writes it; readers test `=== true`.
-    unshippedPosts: run.unshippedPosts,
-  }));
+  return runs.map((run) => {
+    const covered = plainStringRecord(run.unshippedCoveredTasks);
+    const bells = plainStringArray(run.unshippedHideableBellTaskIds);
+    const detached = plainStringArray(run.unshippedDetachedLaunchIds);
+    const failedCompletions = plainStringArray(run.unshippedFailedCompletionOf);
+    return {
+      firstItemId: run.firstItemId,
+      lastItemId: run.lastItemId,
+      firstTurnIndex: run.firstTurnIndex,
+      firstItemIndex: run.firstItemIndex,
+      lastTurnIndex: run.lastTurnIndex,
+      lastItemIndex: run.lastItemIndex,
+      memberCount: run.memberCount,
+      loadedFirstItemId: run.loadedFirstItemId,
+      loadedLastItemId: run.loadedLastItemId,
+      unshippedBefore: run.unshippedBefore,
+      unshippedAfter: run.unshippedAfter,
+      unshippedDigest: run.unshippedDigest,
+      unshippedGroups: (run.unshippedGroups ?? []).map((group: ActivityRunGroup) => ({
+        kind: group.kind,
+        toolName: group.toolName,
+        mcp: group.mcp,
+        rows: group.rows,
+      })),
+      unshippedPairedLaunchIds: [...(run.unshippedPairedLaunchIds ?? [])],
+      shippedSupersededLaunchIds: [...(run.shippedSupersededLaunchIds ?? [])],
+      unshippedFailed: run.unshippedFailed === true,
+      runningBefore: plainGroupKey(run.runningBefore),
+      runningAfter: plainGroupKey(run.runningAfter),
+      // Absent unless true, as the server writes it; readers test `=== true`.
+      unshippedPosts: run.unshippedPosts,
+      ...(covered ? { unshippedCoveredTasks: covered } : {}),
+      ...(bells ? { unshippedHideableBellTaskIds: bells } : {}),
+      ...(detached ? { unshippedDetachedLaunchIds: detached } : {}),
+      ...(failedCompletions ? { unshippedFailedCompletionOf: failedCompletions } : {}),
+    };
+  });
 }
 
 function plainSettledTurn(turn: SettledTurn | null | undefined): SettledTurn | null {
@@ -221,6 +250,10 @@ export function estimateBodyChars(body: ReplicaBody): number {
     for (const group of run.unshippedGroups) chars += group.toolName.length + group.mcp.length;
     for (const id of run.unshippedPairedLaunchIds) chars += id.length;
     for (const id of run.shippedSupersededLaunchIds) chars += id.length;
+    for (const [k, v] of Object.entries(run.unshippedCoveredTasks ?? {})) chars += k.length + (v?.length ?? 0);
+    for (const id of run.unshippedHideableBellTaskIds ?? []) chars += id.length;
+    for (const id of run.unshippedDetachedLaunchIds ?? []) chars += id.length;
+    for (const id of run.unshippedFailedCompletionOf ?? []) chars += id.length;
   }
   return chars;
 }
@@ -281,6 +314,22 @@ export function readEnvelope(raw: unknown): ReplicaBody | null {
     if (!isFiniteNumber((run as ActivityRunStub).memberCount)) return null;
     if (!Array.isArray((run as ActivityRunStub).unshippedPairedLaunchIds)) return null;
     if (!Array.isArray((run as ActivityRunStub).shippedSupersededLaunchIds)) return null;
+    const covered = (run as ActivityRunStub).unshippedCoveredTasks;
+    if (covered !== undefined) {
+      if (!covered || typeof covered !== 'object' || Array.isArray(covered)) return null;
+      for (const [k, v] of Object.entries(covered)) {
+        if (!k || typeof v !== 'string' || !v) return null;
+      }
+    }
+    for (const optList of [
+      (run as ActivityRunStub).unshippedHideableBellTaskIds,
+      (run as ActivityRunStub).unshippedDetachedLaunchIds,
+      (run as ActivityRunStub).unshippedFailedCompletionOf,
+    ]) {
+      if (optList !== undefined && (!Array.isArray(optList) || optList.some((v) => typeof v !== 'string' || !v))) {
+        return null;
+      }
+    }
   }
   return {
     epoch: body.epoch,

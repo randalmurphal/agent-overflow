@@ -1223,6 +1223,9 @@ func (s *Server) buildHTTPServer() *http.Server {
 	if assetH == nil {
 		assetH = http.NotFoundHandler()
 	}
+	if !s.cfg.DevAssetProxy {
+		assetH = withAssetCompression(assetH)
+	}
 	assetFinal := withAssetHeaders(assetH, s.csp)
 	if s.cfg.CrossOriginIsolate {
 		assetFinal = withCrossOriginIsolation(assetFinal)
@@ -2360,19 +2363,13 @@ func withAssetHeaders(next http.Handler, csp ContentSecurityPolicy) http.Handler
 		WriteSecurityHeaders(h, csp)
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/assets/"):
-			if loopback.PeerAddress(r.RemoteAddr) {
-				// The only loopback consumer is the embedded webview,
-				// which loads the SPA once per process and never
-				// renavigates: a cached asset can never be reused.
-				// Images it remounts (the per-turn working sprite)
-				// stay loaded in the page instead: see
-				// frontend/src/lib/workingIndicator/retain.ts.
-				// Cacheable scripts DO cost: Blink's in-memory HTTP
-				// cache retains their decoded text for the page's
-				// lifetime (megabytes in the renderer's
-				// web_cache/Script_resources). no-store keeps assets
-				// out of that cache; the rare manual reload refetches
-				// embedded bytes over loopback.
+			if isLocalLoopbackAssetRequest(r) {
+				// Direct loopback webview/localhost loads the SPA once per
+				// process and never renavigates: no-store keeps decoded
+				// scripts out of Blink's in-memory HTTP cache. Remote
+				// clients arriving through a loopback reverse proxy (Tailscale
+				// Serve, Cloudflare Tunnel) carry a non-loopback Host and get
+				// immutable caching across reloads.
 				h.Set("Cache-Control", "no-store")
 				break
 			}
@@ -2545,6 +2542,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// must not resurrect it.
 	sessionID := ""
 	ticketProven := false
+	pairedRemoteSession := false
 	// Parse the raw query explicitly and refuse malformed query strings before
 	// selecting credentials so a malformed ticket parameter (including an
 	// encoded key name like ?%74icket=%ZZ) can never fall back to a
@@ -2572,6 +2570,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sessionID = subject
+		pairedRemoteSession = !status.LocalChannel && !status.LoopbackOnly
 		// The spent ticket authenticates this connection: it was minted
 		// moments ago by a request presenting the session's credential,
 		// and a paired device holds no page credential after a backend
@@ -2591,6 +2590,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sessionID = res.SessionID
+		pairedRemoteSession = sessionID != "" && !res.LocalChannel && !res.LoopbackOnly
 	}
 
 	// A peer that is not on this machine must NAME a session (spec §4,
@@ -2621,7 +2621,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// A LAN-bind toggle rotates the allow-list under the same mu-guarded
 	// swap as the listener; the upgrader must see whichever policy was
 	// in effect when this handshake began.
-	conn, err := upgrade(w, r, s.cred, originPatterns, !isLoopback, ticketProven)
+	// Enable permessage-deflate for off-host peers AND paired remote device
+	// sessions arriving through loopback proxies (Tailscale Serve, Cloudflare
+	// Tunnel, SSH port forwards), while keeping local host webviews uncompressed.
+	enableCompression := !isLoopback || pairedRemoteSession
+	conn, err := upgrade(w, r, s.cred, originPatterns, enableCompression, ticketProven)
 	if err != nil {
 		// upgrade has already written the HTTP error code.
 		logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, "refused")

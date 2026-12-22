@@ -701,6 +701,91 @@ type UserMessageTick struct {
 	ItemIndex int    `json:"itemIndex"`
 }
 
+// navRailTickFilter returns the WHERE clause and arguments selecting
+// reader-authored user message ticks for a resolved timeline scope.
+// Shared by ListCompactNavTicks and ListThreadUserMessageTicks so both
+// nav-rail paths cannot drift.
+func navRailTickFilter(scope timelineScope) (string, []any) {
+	if scope.selection.ScopeRootID == "" {
+		return personMessageFilterFor("items."), nil
+	}
+	filter, filterArgs := scope.filter("items.")
+	filter += " AND " + userMessageTickFilterFor("items.") + " AND NOT " + AgentMessageFilterFor("items.")
+	return filter, filterArgs
+}
+
+// CompactNavTicks encodes every reader-authored user message position in a
+// transcript without per-tick UUIDs. Runs is flat triples
+// [startTurn, itemIndex, count, ...] where count consecutive turns starting at
+// startTurn each carry a tick at itemIndex. FirstItemID / LastItemID let the
+// nav rail's jump-to-first and jump-to-latest buttons resolve without an extra
+// round trip.
+type CompactNavTicks struct {
+	Runs        []int  `json:"runs"`
+	FirstItemID string `json:"firstItemId,omitempty"`
+	LastItemID  string `json:"lastItemId,omitempty"`
+}
+
+// ListCompactNavTicks returns run-length-encoded user message coordinates plus
+// edge item ids from one read snapshot.
+func (s *Store) ListCompactNavTicks(ctx context.Context, threadID string, selection TimelineSelection) (CompactNavTicks, error) {
+	return historyReadSnapshot(ctx, s, "compact nav ticks", func(q sqlQueryer) (_ CompactNavTicks, err error) {
+		scope, err := s.resolveTimelineScope(q, threadID, selection)
+		if err != nil {
+			return CompactNavTicks{}, err
+		}
+		filter, filterArgs := navRailTickFilter(scope)
+		sqlStr, args, err := timelineArms(q, threadID, timelineSelection{
+			Columns: func(string, string) string {
+				return `items.id AS id, items.turn_index AS turn_index, items.item_index AS item_index`
+			},
+			Where: filter, WhereArgs: filterArgs,
+			OrderBy: "turn_index ASC, item_index ASC",
+		})
+		if err != nil {
+			return CompactNavTicks{}, err
+		}
+		rows, err := q.Query(sqlStr, args...)
+		if err != nil {
+			return CompactNavTicks{}, fmt.Errorf("store: list compact nav ticks on thread %s: %w", threadID, err)
+		}
+		defer closeRows(rows, "store: list compact nav ticks", &err)
+
+		out := CompactNavTicks{
+			Runs: []int{},
+		}
+		haveRun := false
+		var runStart, runItem, runCount int
+		for rows.Next() {
+			var id string
+			var turnIndex, itemIndex int
+			if err := rows.Scan(&id, &turnIndex, &itemIndex); err != nil {
+				return CompactNavTicks{}, fmt.Errorf("store: scan compact nav tick on thread %s: %w", threadID, err)
+			}
+			if out.FirstItemID == "" {
+				out.FirstItemID = id
+			}
+			out.LastItemID = id
+			if haveRun && turnIndex == runStart+runCount && itemIndex == runItem {
+				runCount++
+				continue
+			}
+			if haveRun {
+				out.Runs = append(out.Runs, runStart, runItem, runCount)
+			}
+			runStart, runItem, runCount = turnIndex, itemIndex, 1
+			haveRun = true
+		}
+		if err := rows.Err(); err != nil {
+			return CompactNavTicks{}, fmt.Errorf("store: list compact nav ticks on thread %s: %w", threadID, err)
+		}
+		if haveRun {
+			out.Runs = append(out.Runs, runStart, runItem, runCount)
+		}
+		return out, nil
+	})
+}
+
 // ListThreadUserMessageTicks returns every message the person wrote in the
 // thread, oldest first: reader-authored rows less the agents' messages
 // (personMessageFilterFor). Backs the message-nav rail, whose ticks
@@ -718,12 +803,7 @@ func (s *Store) ListThreadUserMessageTicks(threadID string, selection TimelineSe
 		if err != nil {
 			return nil, err
 		}
-		filter := personMessageFilterFor("items.")
-		var filterArgs []any
-		if scope.selection.ScopeRootID != "" {
-			filter, filterArgs = scope.filter("items.")
-			filter += " AND " + userMessageTickFilterFor("items.") + " AND NOT " + AgentMessageFilterFor("items.")
-		}
+		filter, filterArgs := navRailTickFilter(scope)
 
 		sql, args, err := timelineArms(q, threadID, timelineSelection{
 			Columns: func(string, string) string {

@@ -40,6 +40,8 @@ import { expandActivityRunsFor } from './activity-run-helpers.js';
 
 const LIST_ITEMS_BEFORE_CURSOR = 162135710;
 const LIST_ITEMS_AFTER_CURSOR = 2915892537;
+const LIST_THREAD_SLICE_AROUND = 4176102096;
+const SYNC_THREAD_WINDOW = 3841902986;
 const RECORD_SUMMARY = 'Discarded by Claude after a stalled response';
 
 const j = (value: unknown): string => JSON.stringify(value);
@@ -47,11 +49,12 @@ const j = (value: unknown): string => JSON.stringify(value);
 /**
  * Holds paging answers at the socket. Newer pages are held from the start;
  * older pages pass `olderPagesAllowed` times, then are held too, so a spec
- * that needs exactly one window cut gets exactly one. Counts the paging
- * requests and the item pushes that carried `discardedBy`: the wire refresh
- * after a record.
+ * that needs an exact number of older pages before the window cut gets them.
+ * Counts the paging requests, the initial page item count, and the item
+ * pushes that carried `discardedBy`: the wire refresh after a record.
  */
 interface PagingHold {
+  initialItems: number;
   olderRequests: number;
   newerRequests: number;
   olderResponses: number;
@@ -61,14 +64,18 @@ interface PagingHold {
 }
 
 async function holdPaging(page: Page, olderPagesAllowed: number): Promise<PagingHold> {
+  const initialIds = new Set<string>();
   const olderIds = new Set<string>();
   const newerIds = new Set<string>();
   const heldFrames: string[] = [];
-  const hold: PagingHold = { olderRequests: 0, newerRequests: 0, olderResponses: 0, markedPushes: 0, heldNewer: 0, releaseNewer: () => {} };
+  const hold: PagingHold = { initialItems: 0, olderRequests: 0, newerRequests: 0, olderResponses: 0, markedPushes: 0, heldNewer: 0, releaseNewer: () => {} };
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
     const server = socket.connectToServer();
     socket.onMessage(message => {
       const frame = JSON.parse(String(message));
+      if (frame.type === 'rpc' && (frame.methodId === LIST_THREAD_SLICE_AROUND || frame.methodId === SYNC_THREAD_WINDOW)) {
+        initialIds.add(String(frame.id));
+      }
       if (frame.type === 'rpc' && frame.methodId === LIST_ITEMS_BEFORE_CURSOR) {
         olderIds.add(String(frame.id));
         hold.olderRequests += 1;
@@ -87,6 +94,10 @@ async function holdPaging(page: Page, olderPagesAllowed: number): Promise<Paging
       if (text.startsWith('{"type":"rpc"')) {
         const frame = JSON.parse(text);
         const id = String(frame.id);
+        if (initialIds.delete(id) && hold.initialItems === 0) {
+          const items = frame.result?.items ?? frame.result?.page?.items;
+          if (Array.isArray(items)) hold.initialItems = items.length;
+        }
         if (newerIds.has(id)) {
           hold.heldNewer += 1;
           heldFrames.push(text);
@@ -272,18 +283,20 @@ test('a discarded reasoning row served without its record still shows the cue', 
   await expect(cue).toBeVisible();
 });
 
-// The live path. 210 seeded exchanges (420 rows) and a live turn of 814
-// rows: 398 tool calls, the streamed block the CLI abandons (row 399 of the
-// turn), its record (row 400), the retry, 398 more tool calls in runs of 30
-// with a line of prose between runs, and the closing answer. Tool calls
-// before the cut, not prose, because prose rows reveal at a reading pace
-// and a run collapses to a header. The tail window holds the newest 200
-// seeded rows plus the turn (1014 rows); the first older page makes 1214,
-// over ACTIVE_TIMELINE_WINDOW_MAX_ITEMS, and the cut keeps the oldest
-// ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS (800): the 400 paged-in rows and the
-// turn through the discarded row. The record is the first row dropped;
-// neither cut edge lands inside a run, so nothing snaps. The rows after it
-// take more than one newer page.
+// The live path. 400 seeded exchanges (800 rows) and a live turn whose
+// pre-cut tool count is sized from the initial 36 KiB page so that after
+// three 200-row older pages (600 more seeded rows):
+//   - loaded seeded + user prompt + pre-cut tools + cut row = 800
+//     (ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS),
+//   - total loaded rows = 1214 (over ACTIVE_TIMELINE_WINDOW_MAX_ITEMS, 1200,
+//     while the second older page stays at 1014 <= 1200),
+//   - the cut keeps the oldest 800 rows (through the discarded row) and
+//     drops the record first; neither cut edge lands inside a run, so
+//     nothing snaps.
+// After the retry sit 398 trailing tool calls in runs of 30 with a line of
+// prose between runs (each run's newest member carries a retained 14 KB
+// file_path so collapsed-run newer pages exceed 160 KiB and span more than
+// one newer page) and the closing answer.
 //
 // The page shows the turn's end only after the reveal gate has released its
 // prose one row at a time (stores/threadRevealGate.svelte.ts): the retry,
@@ -291,13 +304,20 @@ test('a discarded reasoning row served without its record still shows the cue', 
 // it. That sequence grows with the turn and with how slowly the page
 // paints, so the spec waits for the turn to complete and then for each
 // prose row in order, each step under the default timeout.
+const LIVE_OLDER_PAGES = 3;
+const LIVE_OLDER_PAGE_ROWS = 200;
+const LIVE_WINDOW_TARGET_ITEMS = 800;
+const LIVE_TRAILING_TOOLS = 398;
 const LIVE_CUT_TEXT = 'The live answer Claude streamed before the stall and then dropped.';
 const LIVE_RETRY_TEXT = 'The live answer Claude gave after the retry.';
 const LIVE_LAST_TEXT = 'The live turn ends here.';
-/** Where each run of tool calls after the retry starts; a note follows every run but the last. */
-const LIVE_RUN_STARTS = Array.from({ length: Math.ceil(398 / 30) }, (_, i) => 398 + i * 30);
+const LIVE_ANCHOR_PATH_PAD = 'x'.repeat(14_000);
+
+function liveRunStarts(preCutTools: number): number[] {
+  return Array.from({ length: Math.ceil(LIVE_TRAILING_TOOLS / 30) }, (_, i) => preCutTools + i * 30);
+}
+
 const liveNote = (runStart: number): string => `Checked ${runStart + 30}.`;
-const LIVE_NOTES = LIVE_RUN_STARTS.filter(from => from + 30 < 796).map(liveNote);
 
 /**
  * Waits for the reveal gate to release `texts`, the turn's prose in
@@ -317,44 +337,50 @@ async function expectRevealedInOrder(scroller: Locator, texts: string[]): Promis
   }
 }
 
-/** Streams the live turn, then pages older once so the cut drops the record; returns at the window's top. */
+/** Streams the live turn, then pages older three times so the cut drops the record; returns at the window's top. */
 async function openLiveCut(harness: HarnessApp, page: Page, hold: PagingHold): Promise<{ scroller: Locator; cutRow: Locator; record: Locator }> {
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: 'abandoned-cut', repo: {}, threads: [{ title: 'Cut live', provider: 'claude', turns: [
-      { userText: 'Earlier question', items: [answer('Earlier answer.')], repeat: 210 },
+      { userText: 'Earlier question', items: [answer('Earlier answer.')], repeat: 400 },
     ] }] }],
   });
   const threadId = seed.projects[0].threadIds[0];
-  await harness.rpc('HarnessSetScenario', { scenario: liveScenario(LIVE_CUT_TEXT, LIVE_RETRY_TEXT, LIVE_LAST_TEXT) });
 
   await harness.open(page);
   await page.getByTestId('thread-row').getByText('Cut live', { exact: true }).click();
   const scroller = page.getByTestId('message-timeline-scroll');
   await expect(scroller.getByText('Earlier answer.', { exact: true }).last()).toBeVisible();
+  await expect.poll(() => hold.initialItems).toBeGreaterThan(0);
+
+  const preCutTools = LIVE_WINDOW_TARGET_ITEMS - (hold.initialItems + LIVE_OLDER_PAGES * LIVE_OLDER_PAGE_ROWS + 2);
+  expect(preCutTools).toBeGreaterThan(0);
+  const totalTools = preCutTools + LIVE_TRAILING_TOOLS;
+  const notes = liveRunStarts(preCutTools).filter(from => from + 30 < totalTools).map(liveNote);
+  await harness.rpc('HarnessSetScenario', { scenario: liveScenario(preCutTools, LIVE_CUT_TEXT, LIVE_RETRY_TEXT, LIVE_LAST_TEXT) });
 
   await startMock(harness, threadId);
   await harness.send(threadId, 'Cut question');
   await awaitTurnCompleted(harness, threadId);
-  await expectRevealedInOrder(scroller, [LIVE_RETRY_TEXT, ...LIVE_NOTES, LIVE_LAST_TEXT]);
+  await expectRevealedInOrder(scroller, [LIVE_RETRY_TEXT, ...notes, LIVE_LAST_TEXT]);
   await expect(scroller.getByText(LIVE_LAST_TEXT, { exact: true })).toBeVisible();
-  await expect.poll(async () => (await listItems(harness, threadId)).filter(item => item.kind === 'tool_call' && item.status === 'completed').length).toBe(796);
+  await expect.poll(async () => (await listItems(harness, threadId)).filter(item => item.kind === 'tool_call' && item.status === 'completed').length).toBe(totalTools);
   const records = (await listItems(harness, threadId)).filter(item => item.kind === 'notification' && item.toolName === 'abandoned_blocks');
   expect(records).toHaveLength(1);
   // The refresh after the record pushed the row marked; the window must
   // have taken that push, not kept the copy it held.
   await expect.poll(() => hold.markedPushes).toBeGreaterThan(0);
 
-  // One older page: the window passes its cap and the cut drops the newest
-  // end, the record first. Stop scrolling to the top once the first request
-  // is on the wire so a slow poll interval never triggers a second held older
-  // page after the first page's cooldown expires.
+  // Three older pages (+600 seeded rows): the window passes its cap on the
+  // third page and the cut drops the newest end, the record first. Stop
+  // scrolling to the top once the third request is on the wire so a slow
+  // poll interval never triggers a fourth held older page.
   await expect.poll(async () => {
-    if (hold.olderRequests === 0) {
+    if (hold.olderRequests < LIVE_OLDER_PAGES) {
       await scroller.evaluate(el => { el.scrollTop = el.scrollTop === 0 ? 200 : 0; });
     }
     return hold.olderResponses;
-  }).toBeGreaterThan(0);
-  expect(hold.olderRequests).toBe(1);
+  }).toBeGreaterThanOrEqual(LIVE_OLDER_PAGES);
+  expect(hold.olderRequests).toBe(LIVE_OLDER_PAGES);
 
   const cutRow = scroller.locator('[data-item-id][data-item-kind="assistant_text"]', { hasText: LIVE_CUT_TEXT });
   const record = scroller.getByTestId('abandoned-blocks-notification');
@@ -367,7 +393,7 @@ async function openLiveCut(harness: HarnessApp, page: Page, hold: PagingHold): P
 // for good). The newer page extends the other edge, so it still lands on
 // release, and auto-load at the newest edge keeps firing after it.
 test('a newer page held while an older page starts still lands, and paging newer continues', async ({ harness, page }) => {
-  const hold = await holdPaging(page, 1);
+  const hold = await holdPaging(page, LIVE_OLDER_PAGES);
   const { scroller, cutRow, record } = await openLiveCut(harness, page, hold);
   await reachNewestEdge(scroller, cutRow, record, hold, LIVE_CUT_TEXT);
 
@@ -396,7 +422,8 @@ test('a newer page held while an older page starts still lands, and paging newer
 });
 
 /** The live turn, in the 2.1.300 envelope: `api_message_id` beside the inner event. */
-function liveScenario(cutText: string, retryText: string, lastText: string): unknown {
+function liveScenario(preCutTools: number, cutText: string, retryText: string, lastText: string): unknown {
+  const totalTools = preCutTools + LIVE_TRAILING_TOOLS;
   const stream = (apiMessageId: string, event: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
     j({ type: 'stream_event', event, session_id: 's', parent_tool_use_id: null, api_message_id: apiMessageId, ...extra });
   const snapshot = (id: string, text: string, stopReason: string | null = null): string =>
@@ -409,15 +436,21 @@ function liveScenario(cutText: string, retryText: string, lastText: string): unk
   const msgCut = 'msg_live_cut';
   const chunk = (text: string): string[] => text.match(/[\s\S]{1,24}/g) ?? [];
   // After the retry, 398 more tool calls in runs of 30, a line of prose
-  // between runs: a newer page ships at most 30 members of a run, so runs
-  // this short ship whole and the newer side spans more than one page.
+  // between runs (the newest member of each run carries a retained 14 KB
+  // file_path so collapsed-run newer pages exceed 160 KiB and span > 1 page).
   const trailing: string[] = [];
-  for (const from of LIVE_RUN_STARTS) {
-    trailing.push(...fillers(from, Math.min(30, 796 - from)));
-    if (from + 30 < 796) trailing.push(snapshot(`msg_live_note_${from}`, liveNote(from)));
+  for (const from of liveRunStarts(preCutTools)) {
+    const count = Math.min(30, totalTools - from);
+    if (count > 1) trailing.push(...fillers(from, count - 1));
+    const anchor = from + count - 1;
+    trailing.push(
+      toolUseLine(`msg_fill_${anchor}`, `tool_fill_${anchor}`, 'Read', { file_path: `/tmp/${LIVE_ANCHOR_PATH_PAD}/${anchor}.txt` }),
+      toolResultLine(`tool_fill_${anchor}`, 'done'),
+    );
+    if (from + 30 < totalTools) trailing.push(snapshot(`msg_live_note_${from}`, liveNote(from)));
   }
   return claudeScenario('claude-abandoned-live-cut', [
-    emitBurst(fillers(0, 398)),
+    emitBurst(fillers(0, preCutTools)),
     emit([
       stream(msgCut, { type: 'message_start', message: { id: msgCut, role: 'assistant', model: 'claude-mock-1', content: [], stop_reason: null, usage: { input_tokens: 10, output_tokens: 1 } } }),
       stream(msgCut, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),

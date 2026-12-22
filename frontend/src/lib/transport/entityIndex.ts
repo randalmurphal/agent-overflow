@@ -34,8 +34,30 @@ export interface ThreadMetadataRead {
   readonly deletedWorkflowItems: ReadonlySet<string>;
   release(): void;
 }
+const SYNC_THREADS_CATALOG_ID = 3307904322;
+
+function openMetadataRead(backend: BackendKey): { held: MetadataRead; release: () => void } {
+  const held: MetadataRead = { claims: new Map(), deletedProjects: new Set(), deletedWorkflowItems: new Set(), detached: false };
+  let pending = metadataReads.get(backend);
+  if (!pending) { pending = new Set(); metadataReads.set(backend, pending); }
+  pending.add(held);
+  return {
+    held,
+    release() {
+      pending.delete(held);
+      if (pending.size === 0 && metadataReads.get(backend) === pending) metadataReads.delete(backend);
+    },
+  };
+}
+
+function claimRejectsRow(claim: ThreadOwner, epoch: number, backend: BackendKey): boolean {
+  const claimEpoch = claim.epoch ?? 0;
+  return claimEpoch > epoch || (claimEpoch === epoch && (claim.rivals !== undefined || claim.backend !== backend));
+}
+
 export function captureThreadMetadataRead(methodId: number, backend: BackendKey): ThreadMetadataRead | undefined {
   const single = methodId === 1098302047; // GetThread
+  const syncCatalog = methodId === SYNC_THREADS_CATALOG_ID;
   const ref = ROW_THREAD_REF_BY_METHOD[methodId];
   const projectRead =
     ROW_ENTITY_BY_METHOD[methodId] === 'project' ||
@@ -44,33 +66,62 @@ export function captureThreadMetadataRead(methodId: number, backend: BackendKey)
     methodId === WORKFLOW_GET_ITEM_ID ||
     methodId === WORKFLOW_GET_RUN_MAP_ID ||
     RESULT_FAMILIES[methodId]?.family === 'workflowItem';
-  if (!single && ROW_ENTITY_BY_METHOD[methodId] !== 'thread' && ref === undefined && !projectRead && !workflowProjectRead) return undefined;
-  const held: MetadataRead = { claims: new Map(), deletedProjects: new Set(), deletedWorkflowItems: new Set(), detached: false };
-  let pending = metadataReads.get(backend);
-  if (!pending) { pending = new Set(); metadataReads.set(backend, pending); }
-  pending.add(held);
+  if (!single && !syncCatalog && ROW_ENTITY_BY_METHOD[methodId] !== 'thread' && ref === undefined && !projectRead && !workflowProjectRead) return undefined;
+  const { held, release } = openMetadataRead(backend);
   return {
     deletedProjects: held.deletedProjects,
     deletedWorkflowItems: held.deletedWorkflowItems,
     verify(result) {
       if (held.detached) throw new Error('Computer was removed during this read.');
       if (held.claims.size === 0 || projectRead || workflowProjectRead) return;
-      const rows = single ? [result] : Array.isArray(result) ? result : [];
+      const rows = single
+        ? [result]
+        : syncCatalog
+          ? (Array.isArray((result as { threads?: unknown } | null)?.threads) ? (result as { threads: unknown[] }).threads : [])
+          : Array.isArray(result) ? result : [];
       for (const row of rows) {
         if (!row || typeof row !== 'object') continue;
         const id = (row as Record<string, unknown>)[ref ?? 'id'];
         const claim = typeof id === 'string' ? held.claims.get(id) : undefined;
-        const epoch = (row as { ownershipEpoch?: number }).ownershipEpoch ?? 0;
-        if (claim && ((claim.epoch ?? 0) > epoch
-          || ((claim.epoch ?? 0) === epoch && (claim.rivals !== undefined || claim.backend !== backend)))) {
+        if (!claim) continue;
+        const epoch = typeof (row as { ownershipEpoch?: unknown }).ownershipEpoch === 'number'
+          ? (row as { ownershipEpoch: number }).ownershipEpoch
+          : 0;
+        if (claimRejectsRow(claim, epoch, backend)) {
           throw new Error('Conversation ownership changed during this read. Refresh to load its current computer.');
         }
       }
     },
-    release() {
-      pending.delete(held);
-      if (pending.size === 0 && metadataReads.get(backend) === pending) metadataReads.delete(backend);
+    release,
+  };
+}
+
+export interface ThreadCatalogOwnershipGuard {
+  /** Filter rows whose ownership was superseded by a newer or foreign claim while this read lived. */
+  filter<T extends { id: string; ownershipEpoch?: number }>(rows: T[]): T[];
+  release(): void;
+}
+
+/**
+ * Capture live ownership claims for the full lifetime of a computer's thread
+ * catalog share (across both the RPC and any held-groups phase) so fresh/delta
+ * reconstruction cannot resurrect a migrated row after its destination detaches
+ * while still admitting equal epochs for the same uncontested owner.
+ */
+export function captureThreadCatalogGuard(backend: BackendKey): ThreadCatalogOwnershipGuard {
+  const { held, release } = openMetadataRead(backend);
+  return {
+    filter(rows) {
+      if (held.detached) return [];
+      if (held.claims.size === 0) return rows;
+      return rows.filter((row) => {
+        const claim = held.claims.get(row.id);
+        if (!claim) return true;
+        const epoch = typeof row.ownershipEpoch === 'number' ? row.ownershipEpoch : 0;
+        return !claimRejectsRow(claim, epoch, backend);
+      });
     },
+    release,
   };
 }
 
@@ -411,6 +462,10 @@ export function noteRowsFromCall(
   skipDeletedProjects?: ReadonlySet<string>,
   skipDeletedWorkflowItems?: ReadonlySet<string>,
 ): void {
+  if (methodId === SYNC_THREADS_CATALOG_ID && result && typeof result === 'object') {
+    const synced = (result as { threads?: unknown }).threads;
+    if (Array.isArray(synced)) noteThreadRows(synced, backendId);
+  }
   const single = SINGLE_ENTITY_BY_METHOD[methodId];
   const kind = single ?? ROW_ENTITY_BY_METHOD[methodId];
   const rows = single ? [result] : result;

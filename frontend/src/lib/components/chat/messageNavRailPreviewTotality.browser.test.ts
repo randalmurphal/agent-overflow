@@ -117,7 +117,7 @@ function captureErrors(): { errors: string[]; stop: () => void } {
 
 describe('message nav rail preview totality', () => {
   it('survives the anchor dying in the same flush that invalidates the rail top', async () => {
-    setBindingMock('GetThreadUserMessageTicks', async () => []);
+    setBindingMock('GetTimelineUserMessageTicks', async () => []);
     const items = turnItems(6);
     const nodes = items.map(leaf);
     const { getByTestId, queryByTestId, rerender } = render(MessageNavRail, {

@@ -16,11 +16,13 @@ import { makeThread } from '../../../test/helpers/chat';
 import type { Item } from '../../types/models';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import MessageNavRail from './MessageNavRail.svelte';
 import {
   NAV_RAIL_TICK_LEFT_PX,
   TICK_FULL_WIDTH_PX,
   TICK_REST_WIDTH_PX,
+  type CompactNavTicksPayload,
 } from './messageNavRail';
 
 function item(partial: Partial<Item>): Item {
@@ -47,6 +49,7 @@ function makePane(overrides: Partial<ThreadPane> = {}): ThreadPane {
   const pane = {
     threadId: 't1',
     switchGeneration: 0,
+    historyRevision: 0,
     hasMoreHistory: false,
     hasMoreNewer: false,
     items: [] as Item[],
@@ -63,8 +66,22 @@ const threeMessageNodes: TimelineNode[] = [
   leaf({ id: 'u3', summary: 'third ask', turnIndex: 2 }),
 ];
 
-function renderRail(props: Record<string, unknown> = {}, baseline: unknown[] = []) {
-  setBindingMock('GetThreadUserMessageTicks', async () => baseline);
+function compactFrom(ticks: { id: string; turnIndex: number; itemIndex: number }[]): CompactNavTicksPayload {
+  const runs: number[] = [];
+  for (const t of ticks) runs.push(t.turnIndex, t.itemIndex, 1);
+  return {
+    runs,
+    firstItemId: ticks[0]?.id ?? '',
+    lastItemId: ticks[ticks.length - 1]?.id ?? '',
+  };
+}
+
+function renderRail(
+  props: Record<string, unknown> = {},
+  baseline: { id: string; turnIndex: number; itemIndex: number }[] | CompactNavTicksPayload = [],
+) {
+  const payload = Array.isArray(baseline) ? compactFrom(baseline) : baseline;
+  setBindingMock('GetTimelineNavTicks', async () => payload);
   const onJumpToItem = vi.fn();
   const utils = render(MessageNavRail, {
     props: {
@@ -132,28 +149,38 @@ describe('MessageNavRail', () => {
     });
   });
 
+  it('skips fetching nav ticks when the entire thread fits in the loaded window', async () => {
+    const fetchTicks = vi.fn(async () => ({ runs: [0, 0, 3], firstItemId: 'u1', lastItemId: 'u3', epoch: 1, rev: 1 }));
+    setBindingMock('GetTimelineNavTicks', fetchTicks);
+    render(MessageNavRail, {
+      props: {
+        pane: makePane({ hasMoreHistory: false, hasMoreNewer: false }),
+        nodes: threeMessageNodes,
+        getListRef: () => undefined,
+        onJumpToItem: vi.fn(),
+      },
+    });
+    await tick();
+    await tick();
+    expect(fetchTicks).not.toHaveBeenCalled();
+  });
+
   it('does not refetch or blink the baseline when the thread object is replaced with the same id', async () => {
-    // The 2026-08-19 shift+tab flash: mode.cycle → UpdateThreadMode →
-    // syncThread replaces the pane's thread OBJECT with the same id, and
-    // the baseline effect keyed on pane.threadId through a plain getter —
-    // no equality cutoff — so every toggle cleared the whole-thread tick
-    // list and refetched it, blinking the rail (below NAV_RAIL_MIN_TICKS
-    // it unmounted outright). Needs a REAL pane: the fake-object panes
-    // above cannot reproduce the $state invalidation.
+    // Mode toggles replace the pane's thread OBJECT with the same id;
+    // the rail must keep its baseline and avoid refetching.
     let fetches = 0;
-    const baseline = [
-      { id: 'old1', turnIndex: 0, itemIndex: 0 },
-      { id: 'old2', turnIndex: 1, itemIndex: 0 },
-    ];
-    setBindingMock('GetThreadUserMessageTicks', async () => {
+    setBindingMock('GetTimelineNavTicks', async () => {
       fetches += 1;
-      return baseline;
+      return { runs: [0, 0, 2], firstItemId: 'old1', lastItemId: 'old2', epoch: 1, rev: 1 };
     });
     const pane = createThreadPane();
     pane.replaceThread(makeThread({ id: 't1', mode: 'chat' }));
+    const windowedPane = Object.create(pane, {
+      hasMoreHistory: { get: () => true },
+    }) as ThreadPane;
     const { getByTestId } = render(MessageNavRail, {
       props: {
-        pane,
+        pane: windowedPane,
         nodes: threeMessageNodes,
         getListRef: () => undefined,
         onJumpToItem: vi.fn(),
@@ -161,11 +188,6 @@ describe('MessageNavRail', () => {
     });
     const tickCount = () =>
       getByTestId('message-nav-rail').querySelectorAll('[data-current]').length;
-    // The loaded window's 3 ticks render; the baseline read ran once.
-    // (A real pane with no loaded items reports no window, so the
-    // baseline does not splice — the FETCH COUNT is the pin here: the
-    // incident's blink was this effect re-running, clearing the baseline
-    // and fetching again.)
     await waitFor(() => expect(fetches).toBe(1));
     expect(tickCount()).toBe(3);
 
@@ -176,7 +198,7 @@ describe('MessageNavRail', () => {
     expect(fetches).toBe(1);
     expect(tickCount()).toBe(3);
 
-    // A genuine thread switch still reloads the baseline.
+    // A genuine thread switch still loads the incoming thread's baseline.
     pane.replaceThread(makeThread({ id: 't2', mode: 'chat' }));
     await waitFor(() => expect(fetches).toBe(2));
   });
@@ -198,10 +220,17 @@ describe('MessageNavRail', () => {
       item({ id: 'u3', parentId, summary: 'third ask', turnIndex: 2 }),
     ];
     try {
-      const ticks = vi.fn(async () => []);
-      setBindingMock('GetTimelineUserMessageTicks', ticks);
-      const pane = makePane({ items, agentScopeRootId: parentId });
-      const { getByTestId, queryByTestId } = renderRail({ pane, nodes: items.map(leaf) });
+      const ticks = vi.fn(async () => ({ runs: [], firstItemId: '', lastItemId: '' }));
+      setBindingMock('GetTimelineNavTicks', ticks);
+      const pane = makePane({ items, agentScopeRootId: parentId, hasMoreHistory: true });
+      const { getByTestId, queryByTestId } = render(MessageNavRail, {
+        props: {
+          pane,
+          nodes: items.map(leaf),
+          getListRef: () => undefined,
+          onJumpToItem: vi.fn(),
+        },
+      });
       expect(ticks).toHaveBeenCalledWith(pane.threadId, { scopeRootId: parentId });
       const strip = getByTestId('nav-rail-strip');
       expect(queryByTestId('nav-rail-preview')).toBeNull();
@@ -286,5 +315,313 @@ describe('MessageNavRail', () => {
     expect(card.textContent).toContain('ancient ask');
     expect(card.textContent).toContain('ancient reply');
     expect(previewCalls).toEqual([['t1', 'old1']]);
+  });
+
+  it('hydrates full tick ids once across hover and click without duplicating GetTimelineUserMessageTicks', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveHydrate!: (value: { id: string; turnIndex: number; itemIndex: number }[]) => void;
+      const hydrateTicks = vi.fn(() => new Promise<{ id: string; turnIndex: number; itemIndex: number }[]>((r) => {
+        resolveHydrate = r;
+      }));
+      setBindingMock('GetTimelineUserMessageTicks', hydrateTicks);
+      setBindingMock('GetThreadTurnPreview', async () => ({ userText: 'mid ask', assistantText: 'mid reply' }));
+      setBindingMock('GetTimelineNavTicks', async () => ({
+        runs: [0, 0, 3],
+        firstItemId: 'u0',
+        lastItemId: 'u2',
+      }));
+      const onJumpToItem = vi.fn();
+      const { getByTestId } = render(MessageNavRail, {
+        props: {
+          pane: makePane({ threadId: 't-pos', hasMoreHistory: true, items: [item({ id: 'u2', turnIndex: 2 })] }),
+          nodes: [leaf({ id: 'u2', turnIndex: 2 })],
+          getListRef: () => undefined,
+          onJumpToItem,
+        },
+      });
+      await vi.runAllTimersAsync();
+      await tick();
+      const strip = getByTestId('nav-rail-strip');
+      // Hovering starts one shared GetTimelineUserMessageTicks hydration.
+      const move = new MouseEvent('mousemove', { bubbles: true });
+      Object.defineProperty(move, 'offsetY', { value: 14 });
+      strip.dispatchEvent(move);
+      // Bare mousemove does NOT trigger tick-id hydration before preview grace expires.
+      const hover = new MouseEvent('mousemove', { bubbles: true });
+      Object.defineProperty(hover, 'offsetY', { value: 14 });
+      strip.dispatchEvent(hover);
+      await vi.advanceTimersByTimeAsync(40);
+      await tick();
+      expect(hydrateTicks).not.toHaveBeenCalled();
+
+      // Hovering past the preview grace hydrates full tick IDs once.
+      await vi.advanceTimersByTimeAsync(90);
+      await tick();
+      expect(hydrateTicks).toHaveBeenCalledTimes(1);
+      expect(hydrateTicks).toHaveBeenCalledWith('t-pos', { scopeRootId: '' });
+
+      // Clicking middle tick while hydration is still in flight reuses the exact same promise.
+      const click = new MouseEvent('click', { bubbles: true });
+      Object.defineProperty(click, 'offsetY', { value: 14 });
+      strip.dispatchEvent(click);
+      expect(hydrateTicks).toHaveBeenCalledTimes(1);
+
+      resolveHydrate([
+        { id: 'u0', turnIndex: 0, itemIndex: 0 },
+        { id: 'mid-real-id', turnIndex: 1, itemIndex: 0 },
+        { id: 'u2', turnIndex: 2, itemIndex: 0 },
+      ]);
+      await vi.runAllTimersAsync();
+      await tick();
+      expect(onJumpToItem).toHaveBeenCalledWith('mid-real-id');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a late tick-id hydration after a newer loaded click supersedes it and surfaces hydration errors', async () => {
+    let resolveA!: (value: { id: string; turnIndex: number; itemIndex: number }[]) => void;
+    let callCount = 0;
+    const hydrateTicks = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<{ id: string; turnIndex: number; itemIndex: number }[]>((r) => {
+          resolveA = r;
+        });
+      }
+      return Promise.reject(new Error('hydration timeout'));
+    });
+    setBindingMock('GetTimelineUserMessageTicks', hydrateTicks);
+    setBindingMock('GetTimelineNavTicks', async () => ({
+      runs: [0, 0, 4],
+      firstItemId: 'u0',
+      lastItemId: 'u3',
+    }));
+    const onJumpToItem = vi.fn();
+    const rail1 = render(MessageNavRail, {
+      props: {
+        pane: makePane({ threadId: 't-race', hasMoreHistory: true, items: [item({ id: 'u3', turnIndex: 3 })] }),
+        nodes: [leaf({ id: 'u3', turnIndex: 3 })],
+        getListRef: () => undefined,
+        onJumpToItem,
+      },
+    });
+    await waitFor(() => {
+      expect(rail1.getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(4);
+    });
+    const strip = rail1.getByTestId('nav-rail-strip');
+    // Click unloaded tick 1 (offsetY = 14 -> index 1), leaving hydration pending.
+    const clickA = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(clickA, 'offsetY', { value: 14 });
+    strip.dispatchEvent(clickA);
+    expect(hydrateTicks).toHaveBeenCalledTimes(1);
+
+    // Immediately click loaded tick 3 (offsetY = 38 -> index 3).
+    const clickB = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(clickB, 'offsetY', { value: 38 });
+    strip.dispatchEvent(clickB);
+    expect(onJumpToItem).toHaveBeenCalledTimes(1);
+    expect(onJumpToItem).toHaveBeenCalledWith('u3');
+
+    // Late hydration reply for tick 1 arrives -> must NOT override click B!
+    resolveA([
+      { id: 'u0', turnIndex: 0, itemIndex: 0 },
+      { id: 'u1-late', turnIndex: 1, itemIndex: 0 },
+      { id: 'u2', turnIndex: 2, itemIndex: 0 },
+      { id: 'u3', turnIndex: 3, itemIndex: 0 },
+    ]);
+    await Promise.resolve();
+    await tick();
+    expect(onJumpToItem).toHaveBeenCalledTimes(1);
+    rail1.unmount();
+
+    // Separate mounted rail where hydration rejects -> surfaces error toast on click.
+    const rail2 = render(MessageNavRail, {
+      props: {
+        pane: makePane({ threadId: 't-race-err', hasMoreHistory: true, items: [item({ id: 'u3', turnIndex: 3 })] }),
+        nodes: [leaf({ id: 'u3', turnIndex: 3 })],
+        getListRef: () => undefined,
+        onJumpToItem: vi.fn(),
+      },
+    });
+    await waitFor(() => {
+      expect(rail2.getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(4);
+    });
+    const beforeToasts = getToasts().length;
+    const clickErr = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(clickErr, 'offsetY', { value: 26 });
+    rail2.getByTestId('nav-rail-strip').dispatchEvent(clickErr);
+    expect(hydrateTicks).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(getToasts().length).toBeGreaterThan(beforeToasts));
+    rail2.unmount();
+  });
+
+  it('cancels delayed tick-id hydration via the shared timeline restore controller on reader gesture or non-rail jump', async () => {
+    const { createTimelineRestore } = await import('./timelineRestore.svelte');
+    let resolveHydrate!: (value: { id: string; turnIndex: number; itemIndex: number }[]) => void;
+    let rejectHydrate!: (err: Error) => void;
+    let hydrateCall = 0;
+    const hydrateTicks = vi.fn(() => {
+      hydrateCall += 1;
+      if (hydrateCall === 1) {
+        return new Promise<{ id: string; turnIndex: number; itemIndex: number }[]>((r) => {
+          resolveHydrate = r;
+        });
+      }
+      return new Promise<{ id: string; turnIndex: number; itemIndex: number }[]>((_r, rej) => {
+        rejectHydrate = rej;
+      });
+    });
+    setBindingMock('GetTimelineUserMessageTicks', hydrateTicks);
+    setBindingMock('GetTimelineNavTicks', async () => ({
+      runs: [0, 0, 4],
+      firstItemId: 'u0',
+      lastItemId: 'u3',
+    }));
+
+    const loaded = [item({ id: 'u3', turnIndex: 3 })];
+    const pane = Object.assign(
+      makePane({ threadId: 't-shared-nav', hasMoreHistory: true, items: loaded }),
+      { releaseEndedNavigation: vi.fn() },
+    );
+    const restore = createTimelineRestore({
+      getPane: () => pane as never,
+      getListRef: () => undefined,
+      getScrollEl: () => undefined,
+      getRevealedNodes: () => [leaf({ id: 'u3', turnIndex: 3 })],
+      getGroupedNodes: () => [leaf({ id: 'u3', turnIndex: 3 })],
+      windowVerified: () => true,
+      resolveTimelineNode: () => null,
+      persistSizePriorsExact: vi.fn(),
+      resetAutoLoadGates: vi.fn(),
+      stick: {
+        pauseAutoScroll: vi.fn(),
+        resumeAutoScroll: vi.fn(),
+        scrollToBottom: vi.fn(),
+        reconcilePinnedBottom: vi.fn(),
+        reconcileOnMount: vi.fn(),
+        isAtBottom: () => true,
+        autoScrollInFlight: () => false,
+        armWarmup: vi.fn(),
+        observe: vi.fn(),
+        preserveScrollAnchor: vi.fn(),
+        markStructuralContentPending: vi.fn(),
+        followReplacement: vi.fn(),
+        cancelRestore: vi.fn(),
+        userScroll: vi.fn(),
+        dispose: vi.fn(),
+      } as never,
+    });
+    const onJumpToItem = vi.fn();
+    const { getByTestId, unmount } = render(MessageNavRail, {
+      props: {
+        pane,
+        nodes: [leaf({ id: 'u3', turnIndex: 3 })],
+        getListRef: () => undefined,
+        onJumpToItem,
+        beginNavigation: () => restore.beginNavigation(),
+      },
+    });
+    await waitFor(() => {
+      expect(getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(4);
+    });
+    const strip = getByTestId('nav-rail-strip');
+
+    // Case A: click unloaded tick, then user wheels the transcript -> late reply must NOT steal viewport.
+    const clickA = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(clickA, 'offsetY', { value: 14 });
+    strip.dispatchEvent(clickA);
+    await waitFor(() => expect(resolveHydrate).toBeTypeOf('function'));
+    restore.noteReaderGesture();
+    resolveHydrate([
+      { id: 'u0', turnIndex: 0, itemIndex: 0 },
+      { id: 'u1-late', turnIndex: 1, itemIndex: 0 },
+      { id: 'u2', turnIndex: 2, itemIndex: 0 },
+      { id: 'u3', turnIndex: 3, itemIndex: 0 },
+    ]);
+    await Promise.resolve();
+    await tick();
+    expect(onJumpToItem).not.toHaveBeenCalled();
+
+    // Case B: click unloaded tick on a fresh rail, then a non-rail jump (e.g. search/Latest) claims navigation
+    // before hydration rejects -> must neither jump nor show an error toast.
+    unmount();
+    const rail2 = render(MessageNavRail, {
+      props: {
+        pane: makePane({ threadId: 't-shared-nav-2', hasMoreHistory: true, items: loaded }),
+        nodes: [leaf({ id: 'u3', turnIndex: 3 })],
+        getListRef: () => undefined,
+        onJumpToItem,
+        beginNavigation: () => restore.beginNavigation(),
+      },
+    });
+    await waitFor(() => {
+      expect(rail2.getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(4);
+    });
+    const toastsBefore = getToasts().length;
+    const clickB = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(clickB, 'offsetY', { value: 14 });
+    rail2.getByTestId('nav-rail-strip').dispatchEvent(clickB);
+    await waitFor(() => expect(rejectHydrate).toBeTypeOf('function'));
+    restore.beginNavigation();
+    rejectHydrate(new Error('network abort'));
+    await Promise.resolve();
+    await tick();
+    expect(onJumpToItem).not.toHaveBeenCalled();
+    expect(getToasts().length).toBe(toastsBefore);
+    rail2.unmount();
+  });
+
+  it('refetches nav ticks on same-generation historyRevision bumps without blanking existing ticks while in flight', async () => {
+    let resolveThird!: (val: unknown) => void;
+    const fetchTicks = vi.fn()
+      .mockRejectedValueOnce(new Error('offline boot'))
+      .mockResolvedValueOnce({ runs: [0, 0, 2], firstItemId: 'u0', lastItemId: 'u1' })
+      .mockImplementationOnce(() => new Promise((r) => { resolveThird = r; }));
+    setBindingMock('GetTimelineNavTicks', fetchTicks);
+
+    const loadedItem = item({ id: 'u5', turnIndex: 5 });
+    const nodes = [leaf({ id: 'u5', turnIndex: 5 })];
+    const onJumpToItem = vi.fn();
+
+    const { getByTestId, rerender, unmount } = render(MessageNavRail, {
+      props: {
+        pane: makePane({ threadId: 't-rec-mounted', switchGeneration: 1, historyRevision: 1, hasMoreHistory: true, items: [loadedItem] }),
+        nodes,
+        getListRef: () => undefined,
+        onJumpToItem,
+      },
+    });
+    await waitFor(() => expect(fetchTicks).toHaveBeenCalledTimes(1));
+
+    // Same-generation historyRevision bump (e.g. reconnect recovery) retries and loads 3 ticks (u0, u1 + loaded u5).
+    await rerender({
+      pane: makePane({ threadId: 't-rec-mounted', switchGeneration: 1, historyRevision: 2, hasMoreHistory: true, items: [loadedItem] }),
+      nodes,
+      getListRef: () => undefined,
+      onJumpToItem,
+    });
+    await waitFor(() => {
+      expect(getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(3);
+    });
+
+    // Another authoritative refresh bumps historyRevision while reply is held:
+    // existing 3 ticks MUST stay rendered until replacement arrives (no blanking).
+    await rerender({
+      pane: makePane({ threadId: 't-rec-mounted', switchGeneration: 1, historyRevision: 3, hasMoreHistory: true, items: [loadedItem] }),
+      nodes,
+      getListRef: () => undefined,
+      onJumpToItem,
+    });
+    await waitFor(() => expect(resolveThird).toBeTypeOf('function'));
+    expect(getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(3);
+
+    resolveThird({ runs: [0, 0, 5], firstItemId: 'u0', lastItemId: 'u4' });
+    await waitFor(() => {
+      expect(getByTestId('message-nav-rail').querySelectorAll('[data-current]').length).toBe(6);
+    });
+    expect(fetchTicks).toHaveBeenCalledTimes(3);
+    unmount();
   });
 });

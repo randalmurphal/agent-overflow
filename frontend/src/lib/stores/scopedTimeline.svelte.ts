@@ -94,13 +94,14 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     getItems, replaceTimelineItems, installTimelineItems, getThread: () => thread, windowedRowCount: itemWindow.windowedRowCount,
     getSwitchGeneration: () => generation, getScrollController: () => scroll.controller,
     activityRuns: () => runs, selection: () => selection,
+    onMissedLiveTail: () => contextRefresh.request({ immediate: true }),
   });
   const runs = createThreadActivityRuns({
     openLive: activityRunOpenLive, windowRows: activityRunWindowRows,
     windowVerified: () => !loading, scrollController: () => scroll.controller, items: getItems,
     windowBounds: () => ({ oldest: window.oldestLoadedCursor, newest: window.newestLoadedCursor }),
     threadId: () => disposed ? null : thread.id, selection: () => selection,
-    pageShape: timelinePageShape, mountRunMembers: window.mountActivityRunMembers,
+    pageShape: () => timelinePageShape(selection), mountRunMembers: window.mountActivityRunMembers,
     reloadWindow: () => refresh(),
     reportFetchFailure: (message, error, silent) => {
       reportFrontendDiagnostic('scoped timeline member load failed', errString(error));
@@ -191,7 +192,7 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
       const survives = (item: Item) => item.turnIndex < cut.turnIndex
         || (item.turnIndex === cut.turnIndex && kept.has(item.id));
       remove(new Set(getItems().filter(item => !survives(item)).map(item => item.id)));
-      window.applyConversationCut(false);
+      window.applyConversationCut(false, { turnIndex: cut.turnIndex, keptAnchorTurnItemIds: kept });
       if (scope?.root && !survives(scope.root as Item)) { gone = true; generation++; }
       else contextRefresh.request();
       return;
@@ -228,7 +229,14 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
   }
   function apply(observation: WindowObservation) {
     if (observation.kind !== 'snapshot') { applyMutation(observation); return; }
-    if (observation.gone) { gone = true; generation++; return; }
+    if (observation.gone) {
+      gone = true;
+      generation++;
+      runs.clear();
+      installTimelineItems([], { disposeDropped: true });
+      window.resetAfterLoadError();
+      return;
+    }
     gone = false;
     const context = observation.scope ?? observation.page?.scope;
     if (context && (!scope || observation.contextVersion === contextVersion)) {

@@ -2,7 +2,11 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"strings"
 	"time"
@@ -341,6 +345,108 @@ func (a *App) GetThreadDefaults(opts CreateThreadOptions) (ThreadDefaults, error
 func (a *App) ListThreads() (rows []store.Thread, err error) {
 	defer a.firstReads.read(firstReadThreads)(&err)
 	return a.threadApplication().List()
+}
+
+// ThreadsCatalogSyncRequest carries the client's optional order+row digest
+// and per-row digests so SyncThreadsCatalog can answer with "fresh" (no rows),
+// "delta" (changed/new rows + OrderedIDs), or "full".
+type ThreadsCatalogSyncRequest struct {
+	HaveDigest   string            `json:"haveDigest,omitempty"`
+	KnownDigests map[string]string `json:"knownDigests,omitempty"`
+}
+
+// ThreadsCatalogSyncResult is the response of SyncThreadsCatalog.
+// Status is:
+//   - "fresh": unchanged in membership, row content, and sort order
+//   - "delta": changed/new rows in Threads plus their RowDigests and exact
+//     server OrderedIDs
+//   - "full": complete catalog and per-row RowDigests
+type ThreadsCatalogSyncResult struct {
+	Status     string            `json:"status"`
+	Threads    []store.Thread    `json:"threads,omitempty"`
+	RowDigests map[string]string `json:"rowDigests,omitempty"`
+	OrderedIDs []string          `json:"orderedIds,omitempty"`
+}
+
+const maxKnownThreadDigests = 5000
+
+func catalogOrderDigest(ids []string, rowDigests map[string]string) string {
+	orderHash := fnv.New64a()
+	for _, id := range ids {
+		_, _ = orderHash.Write([]byte(id))
+		_, _ = orderHash.Write([]byte{':'})
+		_, _ = orderHash.Write([]byte(rowDigests[id]))
+		_, _ = orderHash.Write([]byte{'\n'})
+	}
+	return fmt.Sprintf("%016x", orderHash.Sum64())
+}
+
+func computeThreadCatalogDigests(rows []store.Thread) (string, map[string]string, error) {
+	rowDigests := make(map[string]string, len(rows))
+	ids := make([]string, len(rows))
+	for i := range rows {
+		raw, err := json.Marshal(rows[i])
+		if err != nil {
+			return "", nil, fmt.Errorf("marshal thread %s digest: %w", rows[i].ID, err)
+		}
+		sum := sha256.Sum256(raw)
+		rowDigests[rows[i].ID] = hex.EncodeToString(sum[:8])
+		ids[i] = rows[i].ID
+	}
+	return catalogOrderDigest(ids, rowDigests), rowDigests, nil
+}
+
+// SyncThreadsCatalog returns the sidebar thread list conditionally: "fresh"
+// when the whole catalog (content + order) matches HaveDigest, "delta" with
+// only changed/added rows and exact server OrderedIDs when KnownDigests
+// matches at least one row, or "full".
+//
+//ao:scope threads:read
+//ao:route all
+func (a *App) SyncThreadsCatalog(_ context.Context, req ThreadsCatalogSyncRequest) (result ThreadsCatalogSyncResult, err error) {
+	defer a.firstReads.read(firstReadThreads)(&err)
+	rows, err := a.threadApplication().List()
+	if err != nil {
+		return ThreadsCatalogSyncResult{}, err
+	}
+	if rows == nil {
+		rows = []store.Thread{}
+	}
+	fullDigest, rowDigests, err := computeThreadCatalogDigests(rows)
+	if err != nil {
+		return ThreadsCatalogSyncResult{}, err
+	}
+	if req.HaveDigest != "" && req.HaveDigest == fullDigest {
+		return ThreadsCatalogSyncResult{Status: "fresh"}, nil
+	}
+	if len(req.KnownDigests) > 0 && len(req.KnownDigests) <= maxKnownThreadDigests {
+		var changed []store.Thread
+		changedDigests := make(map[string]string)
+		orderedIDs := make([]string, len(rows))
+		for i := range rows {
+			id := rows[i].ID
+			orderedIDs[i] = id
+			rh := rowDigests[id]
+			if known, ok := req.KnownDigests[id]; ok && known == rh {
+				continue
+			}
+			changed = append(changed, rows[i])
+			changedDigests[id] = rh
+		}
+		if len(changed) < len(rows) {
+			return ThreadsCatalogSyncResult{
+				Status:     "delta",
+				Threads:    changed,
+				RowDigests: changedDigests,
+				OrderedIDs: orderedIDs,
+			}, nil
+		}
+	}
+	return ThreadsCatalogSyncResult{
+		Status:     "full",
+		Threads:    rows,
+		RowDigests: rowDigests,
+	}, nil
 }
 
 // ListArchivedThreads returns every archived thread for the settings panel.

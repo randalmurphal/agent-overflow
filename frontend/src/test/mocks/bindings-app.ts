@@ -230,6 +230,8 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // the pane opens it (app_thread_bindings.go MarkThreadReadShown).
   MarkThreadReadShown: async () => undefined,
   GetThreadUserMessageTicks: async () => [],
+  GetTimelineUserMessageTicks: async () => [],
+  GetTimelineNavTicks: async () => ({ runs: [], firstItemId: '', lastItemId: '' }),
   ListThreadProposedPlans: async () => [],
   ListRecentTurns: async () => [],
   ListLiveBackgroundTasks: async () => [],
@@ -416,6 +418,14 @@ export const CancelThreadTransfer = dispatch('CancelThreadTransfer');
 export const DiscardUnpreparedThreadTransfer = dispatch('DiscardUnpreparedThreadTransfer');
 export const GetThread = dispatch('GetThread');
 export const ListThreads = dispatch('ListThreads');
+export const SyncThreadsCatalog = (...args: unknown[]) => {
+  const explicit = mocks.get('SyncThreadsCatalog');
+  if (explicit) return explicit(...args);
+  return Promise.resolve(ListThreads()).then((threads) => ({
+    status: 'full',
+    threads: Array.isArray(threads) ? threads : [],
+  }));
+};
 export const MarkThreadRead = dispatch('MarkThreadRead');
 export const MarkThreadReadShown = dispatch('MarkThreadReadShown');
 export const MarkThreadsRead = dispatch('MarkThreadsRead');
@@ -532,6 +542,16 @@ export const GetRateLimitsSnapshots = dispatch('GetRateLimitsSnapshots');
 export const ListProviderAccounts = dispatch('ListProviderAccounts');
 export const StartProviderLogin = dispatch('StartProviderLogin');
 export const GetProviderLoginState = dispatch('GetProviderLoginState');
+export const ListActiveProviderLogins = (providers: string[] = []) => {
+  const explicit = mocks.get('ListActiveProviderLogins');
+  if (explicit) return explicit(providers);
+  return Promise.all(providers.map((provider) => GetProviderLoginState(provider))).then((results) =>
+    results.filter((state) =>
+      state && typeof state === 'object'
+      && (state as { phase?: string }).phase !== 'idle'
+      && (state as { phase?: string }).phase !== 'succeeded'
+      && (state as { phase?: string }).phase !== 'failed'));
+};
 export const SubmitProviderLoginCode = dispatch('SubmitProviderLoginCode');
 export const CancelProviderLogin = dispatch('CancelProviderLogin');
 export const SwitchProviderAccount = dispatch('SwitchProviderAccount');
@@ -1129,6 +1149,7 @@ export const GetWorkspaceActivity = dispatch('GetWorkspaceActivity');
 export const GetThreadItem = dispatch('GetThreadItem');
 export const GetThreadUserMessageTicks = dispatch('GetThreadUserMessageTicks');
 export const GetTimelineUserMessageTicks = dispatch('GetTimelineUserMessageTicks');
+export const GetTimelineNavTicks = dispatch('GetTimelineNavTicks');
 export const GetThreadUserMessageHistory = dispatch('GetThreadUserMessageHistory');
 export const GetThreadTurnPreview = dispatch('GetThreadTurnPreview');
 

@@ -4,7 +4,7 @@ import { stageBackend } from '../../test/helpers/backends';
 import { takePinnedBackend, withBackendTarget } from '../transport/backends';
 import { noteThread } from '../transport/entityIndex';
 import { threadFindBackend } from './timelineSelectionSupport';
-import { GetThreadUserMessageTicks, SearchThreadItems, ListItemsAfterCursor, ListItemsBeforeCursor, ListThreadSliceAround } from './bindings';
+import { GetTimelineNavTicks, SearchThreadItems, ListItemsAfterCursor, ListItemsBeforeCursor, ListThreadSliceAround } from './bindings';
 
 const cursor = { turnIndex: 0, itemIndex: 0, itemId: 'first' };
 
@@ -12,20 +12,18 @@ it('routes main-thread and scoped reads to the matching bindings', async () => {
   const around = setBindingMock('ListThreadSliceAround', async () => ({}));
   const before = setBindingMock('ListItemsBeforeCursor', async () => ({}));
   const after = setBindingMock('ListItemsAfterCursor', async () => ({}));
-  const ticks = setBindingMock('GetThreadUserMessageTicks', async () => []);
-  const scopedTicks = setBindingMock('GetTimelineUserMessageTicks', async () => []);
+  const navTicks = setBindingMock('GetTimelineNavTicks', async () => ({ runs: [] }));
   await ListThreadSliceAround('thread', '', 20, { runWindowRows: 8 });
   await ListItemsBeforeCursor('thread', cursor, 20, {});
   await ListItemsAfterCursor('thread', cursor, 20, {});
-  await GetThreadUserMessageTicks('thread');
+  await GetTimelineNavTicks('thread');
   expect(around).toHaveBeenCalledExactlyOnceWith('thread', '', 20, { runWindowRows: 8, selection: {} });
   expect(before).toHaveBeenCalledExactlyOnceWith('thread', cursor, 20, { selection: {} });
   expect(after).toHaveBeenCalledExactlyOnceWith('thread', cursor, 20, { selection: {} });
-  expect(ticks).toHaveBeenCalledExactlyOnceWith('thread');
-  expect(scopedTicks).not.toHaveBeenCalled();
+  expect(navTicks).toHaveBeenCalledWith('thread', {});
 
-  await GetThreadUserMessageTicks('thread', { scopeRootId: 'agent' });
-  expect(scopedTicks).toHaveBeenCalledExactlyOnceWith('thread', { scopeRootId: 'agent' });
+  await GetTimelineNavTicks('thread', { scopeRootId: 'agent' });
+  expect(navTicks).toHaveBeenCalledWith('thread', { scopeRootId: 'agent' });
 });
 
 it('preserves an explicit RPC target without consuming the routing pin', async () => {

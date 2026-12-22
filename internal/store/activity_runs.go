@@ -1,7 +1,10 @@
 package store
 
 import (
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // Activity runs on the server (docs/architecture/timeline-window-pages.md
@@ -93,6 +96,36 @@ func (r activityScanRow) isFoldedNotification() bool {
 	return !standing
 }
 
+func isAgentToolName(toolName string) bool {
+	switch strings.TrimSpace(toolName) {
+	case "Agent", "Task", "SendMessage":
+		return true
+	default:
+		return false
+	}
+}
+
+func isOutOfBandLaunchToolName(toolName string) bool {
+	switch strings.TrimSpace(toolName) {
+	case "Agent", "Task", "Skill", "SendMessage", "collab_agent", "codex_review", "wait_agent":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r activityScanRow) isOutOfBandLaunchCandidate() bool {
+	return r.Kind == "terminal_interaction" || (r.Kind == "tool_call" && isOutOfBandLaunchToolName(r.ToolName))
+}
+
+func (r activityScanRow) isCompletedCommandLifecycle() bool {
+	return (r.Kind == toolCompletionKind || (r.Kind == "tool_call" && r.Status == "completed")) && !isAgentToolName(r.ToolName)
+}
+
+func (r activityScanRow) isHideableCommandBell() bool {
+	return r.Kind == notificationKind && r.TaskID != "" && !isAgentToolName(r.ToolName) && !r.WatchTask
+}
+
 // isFailedStatus and isRunningStatus are §4's status rules.
 // `declined` is a user decision, not a failure.
 func (r activityScanRow) isFailedStatus() bool {
@@ -169,14 +202,11 @@ type ActivityRunStub struct {
 	LastItemIndex  int `json:"lastItemIndex"`
 	// MemberCount counts every physical member, shipped or not.
 	MemberCount int `json:"memberCount"`
-	// LoadedFirstItemID and LoadedLastItemID bound the shipped span, and
-	// are "" when the page ships no member of this run.
+	// LoadedFirstItemID and LoadedLastItemID bound the shipped span.
 	LoadedFirstItemID string `json:"loadedFirstItemId"`
 	LoadedLastItemID  string `json:"loadedLastItemId"`
 	// UnshippedBefore and UnshippedAfter count the members outside the
-	// shipped span on each side. With an empty shipped span every member
-	// counts as UnshippedBefore: the run reads as entirely earlier
-	// history, which is the direction a first fetch takes.
+	// shipped span on each side.
 	UnshippedBefore int `json:"unshippedBefore"`
 	UnshippedAfter  int `json:"unshippedAfter"`
 	// UnshippedDigest is WindowDigest over every unshipped member, so a
@@ -210,6 +240,29 @@ type ActivityRunStub struct {
 	// a posts run when any member is, so a client holding part of the run
 	// reads its mode from its shipped members and this.
 	UnshippedPosts bool `json:"unshippedPosts,omitempty"`
+	// UnshippedCoveredTasks maps distinct Claude task_ids of completed
+	// non-agent command lifecycle rows inside unshipped members of this run
+	// to the covering row's item ID (preferring tool_completion over tool_call,
+	// matching notificationCoverIds). Frontend notificationFilter.ts uses the
+	// keys to suppress redundant command bells elsewhere on the timeline while
+	// this run is collapsed, and timelineScroll.ts uses the target ID to load
+	// and reveal the covering row when jumping to a hidden bell.
+	UnshippedCoveredTasks map[string]string `json:"unshippedCoveredTasks,omitempty"`
+	// UnshippedHideableBellTaskIDs lists task_ids of unshipped hideable
+	// non-watch command bells inside this run that were not covered within
+	// this run itself, so cross-run covering rows suppress their display
+	// count identically to an expanded run.
+	UnshippedHideableBellTaskIDs []string `json:"unshippedHideableBellTaskIds,omitempty"`
+	// UnshippedDetachedLaunchIDs lists unshipped member IDs that may receive
+	// an ending completion in a later run (subagent/wait/terminal launches not
+	// ended in this run), sorted by id, so an out-of-run failed completion
+	// still marks this collapsed run's header failed.
+	UnshippedDetachedLaunchIDs []string `json:"unshippedDetachedLaunchIds,omitempty"`
+	// UnshippedFailedCompletionOf lists launch IDs named by unshipped failed
+	// ending tool_completions in this run whose launch is outside this run,
+	// sorted by id, so an earlier collapsed or expanded launch run preserves
+	// its failure indicator.
+	UnshippedFailedCompletionOf []string `json:"unshippedFailedCompletionOf,omitempty"`
 
 	// unshippedDigestBits is UnshippedDigest before rendering. Both are
 	// written by setUnshippedDigest and only there, so the fold does not
@@ -249,6 +302,10 @@ type activityFoldRow struct {
 	completionOfMember string
 	endsMember         bool
 	postsMarked        bool
+	coveredTaskID      string
+	hideableBellTaskID string
+	detachedLaunchID   string
+	failedCompletionOf string
 }
 
 // buildActivityRunStub aggregates one run against the members the page
@@ -275,12 +332,19 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 	// its launch's status, only when the launch is a member of the SAME
 	// run. The value is whether an ending completion supersedes it.
 	var completedMembers map[string]bool
+	var sameRunCoveredTasks map[string]bool
 	for _, row := range rows {
 		if ended, ok := completionTargets[row.ID]; ok {
 			if completedMembers == nil {
 				completedMembers = make(map[string]bool)
 			}
 			completedMembers[row.ID] = ended
+		}
+		if row.isCompletedCommandLifecycle() && row.TaskID != "" {
+			if sameRunCoveredTasks == nil {
+				sameRunCoveredTasks = make(map[string]bool)
+			}
+			sameRunCoveredTasks[row.TaskID] = true
 		}
 	}
 
@@ -305,6 +369,11 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 	}
 
 	groups := map[ActivityRunGroupKey]int{}
+	var unshippedCovered map[string]string
+	var unshippedCoveredFromCompletion map[string]bool
+	var unshippedBells []string
+	var unshippedDetachedLaunches []string
+	var unshippedFailedCompletions map[string]struct{}
 	var digest uint64
 	// With no shipped span every member reads as earlier history, so the
 	// whole run counts before it and the newest running member is the
@@ -320,12 +389,31 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 			running:     row.isRunningStatus(),
 			postsMarked: row.PostsMarked,
 		}
+		if row.isCompletedCommandLifecycle() && row.TaskID != "" {
+			fold.coveredTaskID = row.TaskID
+		}
+		if row.isHideableCommandBell() && row.TaskID != "" {
+			if sameRunCoveredTasks[row.TaskID] {
+				// Same-run redundant command bell is hidden by
+				// notificationFilter.ts once rendered; keep physical
+				// UnshippedBefore/UnshippedAfter and digest exact while
+				// omitting the hidden bell from header display counts.
+				fold.displayRows = 0
+			} else {
+				fold.hideableBellTaskID = row.TaskID
+			}
+		}
 		fold.supersededByMember = completedMembers[row.ID]
+		if !fold.supersededByMember && row.isOutOfBandLaunchCandidate() {
+			fold.detachedLaunchID = row.ID
+		}
 		if launch := row.completionOf(); launch != "" {
 			if _, ok := completedMembers[launch]; ok {
 				fold.completionOfMember = launch
 				fold.endsMember = row.endsLaunch()
 				fold.displayRows = 0
+			} else if row.endsLaunch() && row.isFailedStatus() {
+				fold.failedCompletionOf = launch
 			}
 		}
 		if i >= shippedFrom && i < shippedTo {
@@ -335,6 +423,29 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 		digest ^= windowDigestRowHash(WindowDigestRow{ID: fold.id, Rev: fold.rev})
 		if fold.displayRows > 0 {
 			groups[fold.key] += fold.displayRows
+		}
+		if fold.coveredTaskID != "" {
+			if unshippedCovered == nil {
+				unshippedCovered = make(map[string]string)
+				unshippedCoveredFromCompletion = make(map[string]bool)
+			}
+			isCompletion := fold.key.Kind == toolCompletionKind
+			if _, exists := unshippedCovered[fold.coveredTaskID]; !exists || (isCompletion && !unshippedCoveredFromCompletion[fold.coveredTaskID]) {
+				unshippedCovered[fold.coveredTaskID] = fold.id
+				unshippedCoveredFromCompletion[fold.coveredTaskID] = isCompletion
+			}
+		}
+		if fold.hideableBellTaskID != "" {
+			unshippedBells = append(unshippedBells, fold.hideableBellTaskID)
+		}
+		if fold.detachedLaunchID != "" {
+			unshippedDetachedLaunches = append(unshippedDetachedLaunches, fold.detachedLaunchID)
+		}
+		if fold.failedCompletionOf != "" {
+			if unshippedFailedCompletions == nil {
+				unshippedFailedCompletions = make(map[string]struct{})
+			}
+			unshippedFailedCompletions[fold.failedCompletionOf] = struct{}{}
 		}
 		stub.UnshippedPosts = stub.UnshippedPosts || fold.postsMarked
 		beforeSpan := emptySpan || i < shippedFrom
@@ -359,6 +470,25 @@ func buildActivityRunStub(rows []activityScanRow, shippedFrom, shippedTo int) Ac
 	}
 	stub.setUnshippedDigest(digest)
 	stub.UnshippedGroups = sortedActivityRunGroups(groups)
+	if len(unshippedCovered) > 0 {
+		stub.UnshippedCoveredTasks = unshippedCovered
+	}
+	if len(unshippedBells) > 0 {
+		sort.Strings(unshippedBells)
+		stub.UnshippedHideableBellTaskIDs = unshippedBells
+	}
+	if len(unshippedDetachedLaunches) > 0 {
+		sort.Strings(unshippedDetachedLaunches)
+		stub.UnshippedDetachedLaunchIDs = unshippedDetachedLaunches
+	}
+	if len(unshippedFailedCompletions) > 0 {
+		failed := make([]string, 0, len(unshippedFailedCompletions))
+		for id := range unshippedFailedCompletions {
+			failed = append(failed, id)
+		}
+		sort.Strings(failed)
+		stub.UnshippedFailedCompletionOf = failed
+	}
 	stub.setLaunchLists()
 	return stub
 }
@@ -423,6 +553,28 @@ func (p *ActivityRunStub) foldShippedMember(fold activityFoldRow, older bool) {
 		p.UnshippedGroups = sortedActivityRunGroups(groups)
 	}
 	p.UnshippedPosts = p.UnshippedPosts || fold.postsMarked
+	if fold.coveredTaskID != "" {
+		nextCovered := maps.Clone(p.UnshippedCoveredTasks)
+		if nextCovered == nil {
+			nextCovered = make(map[string]string, 1)
+		}
+		if _, exists := nextCovered[fold.coveredTaskID]; !exists || fold.key.Kind == toolCompletionKind {
+			nextCovered[fold.coveredTaskID] = fold.id
+		}
+		p.UnshippedCoveredTasks = nextCovered
+	}
+	if fold.hideableBellTaskID != "" {
+		p.UnshippedHideableBellTaskIDs = append(slices.Clip(p.UnshippedHideableBellTaskIDs), fold.hideableBellTaskID)
+		sort.Strings(p.UnshippedHideableBellTaskIDs)
+	}
+	if fold.detachedLaunchID != "" && !slices.Contains(p.UnshippedDetachedLaunchIDs, fold.detachedLaunchID) {
+		p.UnshippedDetachedLaunchIDs = append(slices.Clip(p.UnshippedDetachedLaunchIDs), fold.detachedLaunchID)
+		sort.Strings(p.UnshippedDetachedLaunchIDs)
+	}
+	if fold.failedCompletionOf != "" && !slices.Contains(p.UnshippedFailedCompletionOf, fold.failedCompletionOf) {
+		p.UnshippedFailedCompletionOf = append(slices.Clip(p.UnshippedFailedCompletionOf), fold.failedCompletionOf)
+		sort.Strings(p.UnshippedFailedCompletionOf)
+	}
 	if !fold.supersededByMember {
 		if fold.failed {
 			p.UnshippedFailed = true

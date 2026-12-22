@@ -5,11 +5,12 @@
 // remote-hosted backend.
 //
 // The wire is intentionally small: a JSON-RPC-shaped request/response
-// pair plus a server-initiated event push frame. Non-loopback
-// connections negotiate permessage-deflate compression and receive
+// pair plus a server-initiated event push frame. Non-loopback connections
+// and paired remote device sessions proxied over loopback negotiate
+// permessage-deflate compression; non-loopback connections also receive
 // coalesced event batches (type:"batch") to reduce wire overhead.
-// Loopback connections skip both — immediate per-event dispatch with
-// no compression on a shared-memory pipe.
+// Direct local host webview connections skip compression on the
+// shared-memory pipe.
 //
 // All wire messages are JSON text frames. Binary frames are rejected.
 package transport

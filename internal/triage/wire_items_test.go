@@ -124,7 +124,7 @@ func TestSubagentTurnLeavesEveryPushedRowProvable(t *testing.T) {
 		Count:        len(topLevel),
 		Digest:       store.WindowDigest(held),
 	}
-	sync, err := st.SyncThreadWindow(context.Background(), "t1", "", 200, 200, stamp, &window, store.TimelineSelection{})
+	sync, err := st.SyncThreadWindow(context.Background(), "t1", "", 200, store.RunShipPolicy{WindowRows: 200}, stamp, &window, store.TimelineSelection{})
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}

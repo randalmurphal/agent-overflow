@@ -4897,6 +4897,20 @@ export class PageShape {
      */
     "maxBytes"?: number;
 
+    /**
+     * CollapsedRuns asks the server to ship a single visible anchor member
+     * for completed historical collapsed activity runs and load additional
+     * members on demand when expanded.
+     */
+    "collapsedRuns"?: boolean;
+
+    /**
+     * OpenTailRun tells the server whether the client renders the thread's
+     * newest non-posts activity run expanded on arrival
+     * (activityRunLiveDefault === 'expanded').
+     */
+    "openTailRun"?: boolean;
+
     /** Creates a new PageShape instance. */
     constructor($$source: Partial<PageShape> = {}) {
 
@@ -7466,6 +7480,8 @@ export class SyncThreadWindowRequest {
      */
     "runWindowRows"?: number;
     "maxBytes"?: number;
+    "collapsedRuns"?: boolean;
+    "openTailRun"?: boolean;
 
     /**
      * HaveWindow describes the ROWS the caller already holds, and is nil
@@ -7504,13 +7520,13 @@ export class SyncThreadWindowRequest {
      */
     static createFrom($$source: any = {}): SyncThreadWindowRequest {
         const $$createField0_0 = $$createType9;
-        const $$createField8_0 = $$createType123;
+        const $$createField10_0 = $$createType123;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
             $$parsedSource["selection"] = $$createField0_0($$parsedSource["selection"]);
         }
         if ("haveWindow" in $$parsedSource) {
-            $$parsedSource["haveWindow"] = $$createField8_0($$parsedSource["haveWindow"]);
+            $$parsedSource["haveWindow"] = $$createField10_0($$parsedSource["haveWindow"]);
         }
         return new SyncThreadWindowRequest($$parsedSource as Partial<SyncThreadWindowRequest>);
     }
@@ -9727,6 +9743,78 @@ export class ThreadWorkerSummaryPage {
 }
 
 /**
+ * ThreadsCatalogSyncRequest carries the client's optional order+row digest
+ * and per-row digests so SyncThreadsCatalog can answer with "fresh" (no rows),
+ * "delta" (changed/new rows + OrderedIDs), or "full".
+ */
+export class ThreadsCatalogSyncRequest {
+    "haveDigest"?: string;
+    "knownDigests"?: { [_ in string]?: string };
+
+    /** Creates a new ThreadsCatalogSyncRequest instance. */
+    constructor($$source: Partial<ThreadsCatalogSyncRequest> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ThreadsCatalogSyncRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ThreadsCatalogSyncRequest {
+        const $$createField1_0 = $$createType23;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("knownDigests" in $$parsedSource) {
+            $$parsedSource["knownDigests"] = $$createField1_0($$parsedSource["knownDigests"]);
+        }
+        return new ThreadsCatalogSyncRequest($$parsedSource as Partial<ThreadsCatalogSyncRequest>);
+    }
+}
+
+/**
+ * ThreadsCatalogSyncResult is the response of SyncThreadsCatalog.
+ * Status is:
+ *   - "fresh": unchanged in membership, row content, and sort order
+ *   - "delta": changed/new rows in Threads plus their RowDigests and exact
+ *     server OrderedIDs
+ *   - "full": complete catalog and per-row RowDigests
+ */
+export class ThreadsCatalogSyncResult {
+    "status": string;
+    "threads"?: store$0.Thread[];
+    "rowDigests"?: { [_ in string]?: string };
+    "orderedIds"?: string[];
+
+    /** Creates a new ThreadsCatalogSyncResult instance. */
+    constructor($$source: Partial<ThreadsCatalogSyncResult> = {}) {
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ThreadsCatalogSyncResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ThreadsCatalogSyncResult {
+        const $$createField1_0 = $$createType178;
+        const $$createField2_0 = $$createType23;
+        const $$createField3_0 = $$createType8;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("threads" in $$parsedSource) {
+            $$parsedSource["threads"] = $$createField1_0($$parsedSource["threads"]);
+        }
+        if ("rowDigests" in $$parsedSource) {
+            $$parsedSource["rowDigests"] = $$createField2_0($$parsedSource["rowDigests"]);
+        }
+        if ("orderedIds" in $$parsedSource) {
+            $$parsedSource["orderedIds"] = $$createField3_0($$parsedSource["orderedIds"]);
+        }
+        return new ThreadsCatalogSyncResult($$parsedSource as Partial<ThreadsCatalogSyncResult>);
+    }
+}
+
+/**
  * TicketBranch is a branch of a ticket's Work, as the project's branch
  * listing reads it (gitops.Core.ListBranches): where it is checked out,
  * and ahead and behind its upstream.
@@ -9817,8 +9905,8 @@ export class TicketForgeProblem {
      * Creates a new TicketForgeProblem instance from a string or object.
      */
     static createFrom($$source: any = {}): TicketForgeProblem {
-        const $$createField1_0 = $$createType177;
-        const $$createField4_0 = $$createType179;
+        const $$createField1_0 = $$createType179;
+        const $$createField4_0 = $$createType181;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repo" in $$parsedSource) {
             $$parsedSource["repo"] = $$createField1_0($$parsedSource["repo"]);
@@ -9961,11 +10049,11 @@ export class TicketWork {
      * Creates a new TicketWork instance from a string or object.
      */
     static createFrom($$source: any = {}): TicketWork {
-        const $$createField1_0 = $$createType181;
-        const $$createField2_0 = $$createType183;
-        const $$createField3_0 = $$createType185;
-        const $$createField4_0 = $$createType187;
-        const $$createField5_0 = $$createType188;
+        const $$createField1_0 = $$createType183;
+        const $$createField2_0 = $$createType185;
+        const $$createField3_0 = $$createType187;
+        const $$createField4_0 = $$createType189;
+        const $$createField5_0 = $$createType190;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("pullRequests" in $$parsedSource) {
             $$parsedSource["pullRequests"] = $$createField1_0($$parsedSource["pullRequests"]);
@@ -10041,6 +10129,20 @@ export class TimelinePageOptions {
      * to it.
      */
     "maxBytes"?: number;
+
+    /**
+     * CollapsedRuns asks the server to ship a single visible anchor member
+     * for completed historical collapsed activity runs and load additional
+     * members on demand when expanded.
+     */
+    "collapsedRuns"?: boolean;
+
+    /**
+     * OpenTailRun tells the server whether the client renders the thread's
+     * newest non-posts activity run expanded on arrival
+     * (activityRunLiveDefault === 'expanded').
+     */
+    "openTailRun"?: boolean;
     "selection"?: store$0.TimelineSelection;
 
     /** Creates a new TimelinePageOptions instance. */
@@ -10053,10 +10155,10 @@ export class TimelinePageOptions {
      * Creates a new TimelinePageOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TimelinePageOptions {
-        const $$createField3_0 = $$createType9;
+        const $$createField5_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
-            $$parsedSource["selection"] = $$createField3_0($$parsedSource["selection"]);
+            $$parsedSource["selection"] = $$createField5_0($$parsedSource["selection"]);
         }
         return new TimelinePageOptions($$parsedSource as Partial<TimelinePageOptions>);
     }
@@ -10178,7 +10280,7 @@ export class TrackerConnection {
      * Creates a new TrackerConnection instance from a string or object.
      */
     static createFrom($$source: any = {}): TrackerConnection {
-        const $$createField16_0 = $$createType190;
+        const $$createField16_0 = $$createType192;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("problem" in $$parsedSource) {
             $$parsedSource["problem"] = $$createField16_0($$parsedSource["problem"]);
@@ -10226,9 +10328,9 @@ export class TrackerDashboardsView {
      * Creates a new TrackerDashboardsView instance from a string or object.
      */
     static createFrom($$source: any = {}): TrackerDashboardsView {
-        const $$createField0_0 = $$createType192;
-        const $$createField1_0 = $$createType194;
-        const $$createField2_0 = $$createType195;
+        const $$createField0_0 = $$createType194;
+        const $$createField1_0 = $$createType196;
+        const $$createField2_0 = $$createType197;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("dashboards" in $$parsedSource) {
             $$parsedSource["dashboards"] = $$createField0_0($$parsedSource["dashboards"]);
@@ -10370,7 +10472,7 @@ export class UnsavedThreadRowsEvent {
      * Creates a new UnsavedThreadRowsEvent instance from a string or object.
      */
     static createFrom($$source: any = {}): UnsavedThreadRowsEvent {
-        const $$createField1_0 = $$createType197;
+        const $$createField1_0 = $$createType199;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rows" in $$parsedSource) {
             $$parsedSource["rows"] = $$createField1_0($$parsedSource["rows"]);
@@ -10504,7 +10606,7 @@ export class UserMessageRevertedEvent {
      * Creates a new UserMessageRevertedEvent instance from a string or object.
      */
     static createFrom($$source: any = {}): UserMessageRevertedEvent {
-        const $$createField2_0 = $$createType198;
+        const $$createField2_0 = $$createType200;
         const $$createField7_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("replacement" in $$parsedSource) {
@@ -10547,7 +10649,7 @@ export class VerifyEditDiffsRequest {
      * Creates a new VerifyEditDiffsRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): VerifyEditDiffsRequest {
-        const $$createField2_0 = $$createType200;
+        const $$createField2_0 = $$createType202;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField2_0($$parsedSource["files"]);
@@ -10811,7 +10913,7 @@ export class WorkflowDefinitionCatalog {
      * Creates a new WorkflowDefinitionCatalog instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowDefinitionCatalog {
-        const $$createField1_0 = $$createType202;
+        const $$createField1_0 = $$createType204;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("workflows" in $$parsedSource) {
             $$parsedSource["workflows"] = $$createField1_0($$parsedSource["workflows"]);
@@ -10848,7 +10950,7 @@ export class WorkflowDefinitionInput {
      * Creates a new WorkflowDefinitionInput instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowDefinitionInput {
-        const $$createField3_0 = $$createType203;
+        const $$createField3_0 = $$createType205;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("enum" in $$parsedSource) {
             $$parsedSource["enum"] = $$createField3_0($$parsedSource["enum"]);
@@ -10910,8 +11012,8 @@ export class WorkflowDefinitionListing {
      * Creates a new WorkflowDefinitionListing instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowDefinitionListing {
-        const $$createField5_0 = $$createType205;
-        const $$createField6_0 = $$createType207;
+        const $$createField5_0 = $$createType207;
+        const $$createField6_0 = $$createType209;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("phases" in $$parsedSource) {
             $$parsedSource["phases"] = $$createField5_0($$parsedSource["phases"]);
@@ -10991,7 +11093,7 @@ export class WorkflowDiscardPreview {
     static createFrom($$source: any = {}): WorkflowDiscardPreview {
         const $$createField1_0 = $$createType8;
         const $$createField2_0 = $$createType8;
-        const $$createField3_0 = $$createType209;
+        const $$createField3_0 = $$createType211;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("members" in $$parsedSource) {
             $$parsedSource["members"] = $$createField1_0($$parsedSource["members"]);
@@ -11160,7 +11262,7 @@ export class WorkflowDiscardWorktree {
      */
     static createFrom($$source: any = {}): WorkflowDiscardWorktree {
         const $$createField7_0 = $$createType8;
-        const $$createField9_0 = $$createType211;
+        const $$createField9_0 = $$createType213;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("dirtyFiles" in $$parsedSource) {
             $$parsedSource["dirtyFiles"] = $$createField7_0($$parsedSource["dirtyFiles"]);
@@ -11214,7 +11316,7 @@ export class WorkflowDispositionReceipt {
      * Creates a new WorkflowDispositionReceipt instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowDispositionReceipt {
-        const $$createField7_0 = $$createType213;
+        const $$createField7_0 = $$createType215;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("discarded" in $$parsedSource) {
             $$parsedSource["discarded"] = $$createField7_0($$parsedSource["discarded"]);
@@ -11308,15 +11410,15 @@ export class WorkflowItemDetailView {
      * Creates a new WorkflowItemDetailView instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowItemDetailView {
-        const $$createField0_0 = $$createType214;
+        const $$createField0_0 = $$createType216;
         const $$createField1_0 = $$createType8;
         const $$createField2_0 = $$createType8;
-        const $$createField3_0 = $$createType216;
-        const $$createField4_0 = $$createType218;
-        const $$createField5_0 = $$createType219;
-        const $$createField6_0 = $$createType221;
-        const $$createField7_0 = $$createType222;
-        const $$createField8_0 = $$createType223;
+        const $$createField3_0 = $$createType218;
+        const $$createField4_0 = $$createType220;
+        const $$createField5_0 = $$createType221;
+        const $$createField6_0 = $$createType223;
+        const $$createField7_0 = $$createType224;
+        const $$createField8_0 = $$createType225;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("item" in $$parsedSource) {
             $$parsedSource["item"] = $$createField0_0($$parsedSource["item"]);
@@ -11584,7 +11686,7 @@ export class WorkflowPRReviewComments {
      * Creates a new WorkflowPRReviewComments instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowPRReviewComments {
-        const $$createField1_0 = $$createType225;
+        const $$createField1_0 = $$createType227;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("threads" in $$parsedSource) {
             $$parsedSource["threads"] = $$createField1_0($$parsedSource["threads"]);
@@ -11953,11 +12055,11 @@ export class WorkflowRunMapRun {
      * Creates a new WorkflowRunMapRun instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowRunMapRun {
-        const $$createField13_0 = $$createType227;
-        const $$createField17_0 = $$createType229;
-        const $$createField18_0 = $$createType231;
-        const $$createField19_0 = $$createType232;
-        const $$createField20_0 = $$createType234;
+        const $$createField13_0 = $$createType229;
+        const $$createField17_0 = $$createType231;
+        const $$createField18_0 = $$createType233;
+        const $$createField19_0 = $$createType234;
+        const $$createField20_0 = $$createType236;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("skeleton" in $$parsedSource) {
             $$parsedSource["skeleton"] = $$createField13_0($$parsedSource["skeleton"]);
@@ -12143,8 +12245,8 @@ export class WorkflowRunMapView {
      * Creates a new WorkflowRunMapView instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkflowRunMapView {
-        const $$createField1_0 = $$createType236;
-        const $$createField2_0 = $$createType238;
+        const $$createField1_0 = $$createType238;
+        const $$createField2_0 = $$createType240;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("runs" in $$parsedSource) {
             $$parsedSource["runs"] = $$createField1_0($$parsedSource["runs"]);
@@ -12264,7 +12366,7 @@ export class WorkspaceActivity {
      * Creates a new WorkspaceActivity instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceActivity {
-        const $$createField2_0 = $$createType240;
+        const $$createField2_0 = $$createType242;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("busyThreads" in $$parsedSource) {
             $$parsedSource["busyThreads"] = $$createField2_0($$parsedSource["busyThreads"]);
@@ -12300,7 +12402,7 @@ export class WorkspaceFileSearchResult {
      * Creates a new WorkspaceFileSearchResult instance from a string or object.
      */
     static createFrom($$source: any = {}): WorkspaceFileSearchResult {
-        const $$createField0_0 = $$createType242;
+        const $$createField0_0 = $$createType244;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField0_0($$parsedSource["files"]);
@@ -12411,8 +12513,8 @@ export class WorktreeRemoval {
      * Creates a new WorktreeRemoval instance from a string or object.
      */
     static createFrom($$source: any = {}): WorktreeRemoval {
-        const $$createField0_0 = $$createType243;
-        const $$createField1_0 = $$createType245;
+        const $$createField0_0 = $$createType245;
+        const $$createField1_0 = $$createType178;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("workspace" in $$parsedSource) {
             $$parsedSource["workspace"] = $$createField0_0($$parsedSource["workspace"]);
@@ -12827,75 +12929,75 @@ const $$createType173 = ThreadPeerCause.createFrom;
 const $$createType174 = $Create.Nullable($$createType173);
 const $$createType175 = ThreadWorkerSummary.createFrom;
 const $$createType176 = $Create.Array($$createType175);
-const $$createType177 = git$0.RepoReference.createFrom;
-const $$createType178 = forgeapp$0.ForgeErrorDetail.createFrom;
-const $$createType179 = $Create.Nullable($$createType178);
-const $$createType180 = TicketPullRequest.createFrom;
-const $$createType181 = $Create.Array($$createType180);
-const $$createType182 = TicketBranch.createFrom;
+const $$createType177 = store$0.Thread.createFrom;
+const $$createType178 = $Create.Array($$createType177);
+const $$createType179 = git$0.RepoReference.createFrom;
+const $$createType180 = forgeapp$0.ForgeErrorDetail.createFrom;
+const $$createType181 = $Create.Nullable($$createType180);
+const $$createType182 = TicketPullRequest.createFrom;
 const $$createType183 = $Create.Array($$createType182);
-const $$createType184 = TicketWorkProblem.createFrom;
+const $$createType184 = TicketBranch.createFrom;
 const $$createType185 = $Create.Array($$createType184);
-const $$createType186 = TicketForgeProblem.createFrom;
+const $$createType186 = TicketWorkProblem.createFrom;
 const $$createType187 = $Create.Array($$createType186);
-const $$createType188 = $Create.Array($$createType177);
-const $$createType189 = TrackerProblem.createFrom;
-const $$createType190 = $Create.Nullable($$createType189);
-const $$createType191 = trackerdash$0.DashboardView.createFrom;
-const $$createType192 = $Create.Array($$createType191);
-const $$createType193 = trackerdash$0.ProposalView.createFrom;
+const $$createType188 = TicketForgeProblem.createFrom;
+const $$createType189 = $Create.Array($$createType188);
+const $$createType190 = $Create.Array($$createType179);
+const $$createType191 = TrackerProblem.createFrom;
+const $$createType192 = $Create.Nullable($$createType191);
+const $$createType193 = trackerdash$0.DashboardView.createFrom;
 const $$createType194 = $Create.Array($$createType193);
-const $$createType195 = trackerapp$0.BoardTilesView.createFrom;
-const $$createType196 = UnsavedThreadRow.createFrom;
-const $$createType197 = $Create.Array($$createType196);
-const $$createType198 = $Create.Nullable($$createType145);
-const $$createType199 = EditDiffVerifyFile.createFrom;
-const $$createType200 = $Create.Array($$createType199);
-const $$createType201 = WorkflowDefinitionListing.createFrom;
+const $$createType195 = trackerdash$0.ProposalView.createFrom;
+const $$createType196 = $Create.Array($$createType195);
+const $$createType197 = trackerapp$0.BoardTilesView.createFrom;
+const $$createType198 = UnsavedThreadRow.createFrom;
+const $$createType199 = $Create.Array($$createType198);
+const $$createType200 = $Create.Nullable($$createType145);
+const $$createType201 = EditDiffVerifyFile.createFrom;
 const $$createType202 = $Create.Array($$createType201);
-const $$createType203 = $Create.Array($Create.Any);
-const $$createType204 = WorkflowDefinitionPhase.createFrom;
-const $$createType205 = $Create.Array($$createType204);
-const $$createType206 = WorkflowDefinitionInput.createFrom;
+const $$createType203 = WorkflowDefinitionListing.createFrom;
+const $$createType204 = $Create.Array($$createType203);
+const $$createType205 = $Create.Array($Create.Any);
+const $$createType206 = WorkflowDefinitionPhase.createFrom;
 const $$createType207 = $Create.Array($$createType206);
-const $$createType208 = WorkflowDiscardWorktree.createFrom;
+const $$createType208 = WorkflowDefinitionInput.createFrom;
 const $$createType209 = $Create.Array($$createType208);
-const $$createType210 = gitdiff$0.Commit.createFrom;
+const $$createType210 = WorkflowDiscardWorktree.createFrom;
 const $$createType211 = $Create.Array($$createType210);
-const $$createType212 = WorkflowDiscardResult.createFrom;
-const $$createType213 = $Create.Nullable($$createType212);
-const $$createType214 = WorkflowItemView.createFrom;
-const $$createType215 = WorkflowItemPhaseView.createFrom;
-const $$createType216 = $Create.Array($$createType215);
-const $$createType217 = WorkflowItemUnitView.createFrom;
+const $$createType212 = gitdiff$0.Commit.createFrom;
+const $$createType213 = $Create.Array($$createType212);
+const $$createType214 = WorkflowDiscardResult.createFrom;
+const $$createType215 = $Create.Nullable($$createType214);
+const $$createType216 = WorkflowItemView.createFrom;
+const $$createType217 = WorkflowItemPhaseView.createFrom;
 const $$createType218 = $Create.Array($$createType217);
-const $$createType219 = $Create.Map($Create.Any, $Create.Any);
-const $$createType220 = WorkflowArtifact.createFrom;
-const $$createType221 = $Create.Array($$createType220);
-const $$createType222 = store$0.WorkItemUsage.createFrom;
-const $$createType223 = WorkflowRunSpend.createFrom;
-const $$createType224 = git$0.ReviewThread.createFrom;
-const $$createType225 = $Create.Array($$createType224);
-const $$createType226 = WorkflowRunMapSkeletonPhase.createFrom;
+const $$createType219 = WorkflowItemUnitView.createFrom;
+const $$createType220 = $Create.Array($$createType219);
+const $$createType221 = $Create.Map($Create.Any, $Create.Any);
+const $$createType222 = WorkflowArtifact.createFrom;
+const $$createType223 = $Create.Array($$createType222);
+const $$createType224 = store$0.WorkItemUsage.createFrom;
+const $$createType225 = WorkflowRunSpend.createFrom;
+const $$createType226 = git$0.ReviewThread.createFrom;
 const $$createType227 = $Create.Array($$createType226);
-const $$createType228 = WorkflowRunMapPhaseAttempt.createFrom;
+const $$createType228 = WorkflowRunMapSkeletonPhase.createFrom;
 const $$createType229 = $Create.Array($$createType228);
-const $$createType230 = WorkflowRunMapUnit.createFrom;
+const $$createType230 = WorkflowRunMapPhaseAttempt.createFrom;
 const $$createType231 = $Create.Array($$createType230);
-const $$createType232 = $Create.Nullable($$createType223);
-const $$createType233 = WorkflowAgentRunBudget.createFrom;
-const $$createType234 = $Create.Nullable($$createType233);
-const $$createType235 = WorkflowRunMapRun.createFrom;
-const $$createType236 = $Create.Array($$createType235);
-const $$createType237 = WorkflowRunMapRefusal.createFrom;
-const $$createType238 = $Create.Nullable($$createType237);
-const $$createType239 = BusyThread.createFrom;
-const $$createType240 = $Create.Array($$createType239);
-const $$createType241 = workspacefiles$0.WorkspaceFile.createFrom;
+const $$createType232 = WorkflowRunMapUnit.createFrom;
+const $$createType233 = $Create.Array($$createType232);
+const $$createType234 = $Create.Nullable($$createType225);
+const $$createType235 = WorkflowAgentRunBudget.createFrom;
+const $$createType236 = $Create.Nullable($$createType235);
+const $$createType237 = WorkflowRunMapRun.createFrom;
+const $$createType238 = $Create.Array($$createType237);
+const $$createType239 = WorkflowRunMapRefusal.createFrom;
+const $$createType240 = $Create.Nullable($$createType239);
+const $$createType241 = BusyThread.createFrom;
 const $$createType242 = $Create.Array($$createType241);
-const $$createType243 = GitWorkspaceState.createFrom;
-const $$createType244 = store$0.Thread.createFrom;
-const $$createType245 = $Create.Array($$createType244);
+const $$createType243 = workspacefiles$0.WorkspaceFile.createFrom;
+const $$createType244 = $Create.Array($$createType243);
+const $$createType245 = GitWorkspaceState.createFrom;
 const $$createType246 = $Create.Array($$createType8);
 const $$createType247 = WorktreeSetupStep.createFrom;
 const $$createType248 = $Create.Array($$createType247);

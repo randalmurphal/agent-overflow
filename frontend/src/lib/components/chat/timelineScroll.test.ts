@@ -113,6 +113,122 @@ describe('timelineScroll', () => {
     expect(resolveVisibleTimelineNode([], items, 'bell')).toBeNull();
   });
 
+  it('resolves a hidden command bell whose covering lifecycle row sits in a separate collapsed run stub', async () => {
+    const { createTimelineRestore } = await import('./timelineRestore.svelte');
+    const { createThreadActivityRuns } = await import('../../stores/threadActivityRuns.svelte');
+    const { ActivityRunStub } = await import('../../../../bindings/agent-overflow/internal/store/models');
+
+    const prose = makeItem({ id: 'p0', turnIndex: 0, itemIndex: 5, kind: 'assistant_text', summary: 'middle' });
+    const bell = makeItem({
+      id: 'bell-cross',
+      turnIndex: 1,
+      itemIndex: 0,
+      kind: 'notification',
+      toolName: 'task_notification',
+      summary: 'Background command completed',
+      meta: JSON.stringify({ task_id: 'T-STUB' }),
+    });
+    const coveringBash = makeItem({
+      id: 'bash-stub',
+      turnIndex: 0,
+      itemIndex: 0,
+      kind: 'tool_call',
+      toolName: 'Bash',
+      status: 'completed',
+      meta: JSON.stringify({ task_id: 'T-STUB' }),
+    });
+    const shippedTail = makeItem({
+      id: 'read-shipped',
+      threadId: 't-bell-jump',
+      turnIndex: 0,
+      itemIndex: 1,
+      kind: 'tool_call',
+      toolName: 'Read',
+      status: 'completed',
+    });
+
+    let loadedItems = [shippedTail, prose, bell];
+    const runs = createThreadActivityRuns({
+      threadId: () => 't-bell-jump',
+      items: () => loadedItems,
+      openLive: () => false,
+      windowVerified: () => true,
+      windowRows: () => 10,
+      scrollController: () => null,
+      pageShape: () => ({ inlinePreviews: false, runWindowRows: 10, maxBytes: 160 << 10, collapsedRuns: true, openTailRun: false }),
+      windowBounds: () => ({ oldest: null, newest: null }),
+      mountRunMembers: () => {},
+      reloadWindow: async () => {},
+      reportFetchFailure: () => {},
+    });
+    runs.syncRunSpans(loadedItems, [new ActivityRunStub({
+      firstItemId: 'bash-stub',
+      lastItemId: 'read-shipped',
+      firstTurnIndex: 0,
+      firstItemIndex: 0,
+      lastTurnIndex: 0,
+      lastItemIndex: 1,
+      memberCount: 2,
+      loadedFirstItemId: 'read-shipped',
+      loadedLastItemId: 'read-shipped',
+      unshippedBefore: 1,
+      unshippedAfter: 0,
+      unshippedDigest: '0000000000000000',
+      unshippedGroups: [{ kind: 'tool_call', toolName: 'Bash', mcp: '', rows: 1 }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+      unshippedCoveredTasks: { 'T-STUB': 'bash-stub' },
+    })], undefined, { authoritative: true });
+
+    const currentNodes = () => groupItemsBySubagent(
+      filterRedundantNotifications(loadedItems, undefined, undefined, runs.coveredTaskIds(loadedItems)),
+    );
+    const readAt = vi.fn();
+    const loadUntilItem = vi.fn(async (id: string) => {
+      if (id === 'bell-cross') return 'loaded' as const;
+      if (id === 'bash-stub') {
+        loadedItems = [coveringBash, shippedTail, prose, bell];
+        return 'loaded' as const;
+      }
+      return 'missing' as const;
+    });
+    const restore = createTimelineRestore({
+      getPane: () => ({
+        paneId: 'main',
+        threadId: 't-bell-jump',
+        scrollStateKey: 't-bell-jump',
+        switchGeneration: 1,
+        loading: false,
+        hasMoreNewer: false,
+        items: loadedItems,
+        getItemById: (id: string) => loadedItems.find((it) => it.id === id),
+        activityRuns: runs,
+        loadUntilItem,
+        releaseEndedNavigation: () => {},
+      }) as never,
+      getListRef: () => ({ getScrollOffset: () => 0, scrollToIndex: vi.fn() }) as never,
+      getScrollEl: () => undefined,
+      getRevealedNodes: currentNodes,
+      getGroupedNodes: currentNodes,
+      resolveTimelineNode: (id, nodes) => resolveVisibleTimelineNode(nodes, loadedItems, id),
+      stick: { owner: 'reading', cancelRestore: () => {}, readAt } as never,
+      persistSizePriorsExact: () => {},
+      windowVerified: () => true,
+      resetAutoLoadGates: () => {},
+    });
+
+    // Jumping to the hidden bell resolves through the unshipped stub's cover mapping,
+    // loads the covering Bash row, and lands on it instead of failing unresolved.
+    const landed = await restore.scrollToItem('bell-cross');
+    expect(landed).toBe(true);
+    expect(loadUntilItem).toHaveBeenCalledWith('bell-cross', expect.any(Function));
+    expect(loadUntilItem).toHaveBeenCalledWith('bash-stub', expect.any(Function));
+    expect(readAt).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
+  });
+
   it('captures an anchor at the current scroll offset', () => {
     const nodes = groupItemsBySubagent([
       makeItem({ id: 'a', summary: 'first' }),

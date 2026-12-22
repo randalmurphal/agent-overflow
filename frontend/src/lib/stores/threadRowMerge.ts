@@ -50,6 +50,13 @@ export function mergeThreadRowWithLocal(updated: Thread): Thread {
   const lastReadAt = mergeReadMarker(updated.id, updated.lastReadAt, localReadMarkers);
   const latestTurnCompletedAt = mergeLatestTurnCompletedAt(latestCompletions);
   const updatedAt = mergeLatestActivityAt(activityMarkers);
+  if (
+    updatedAt === updated.updatedAt
+    && lastReadAt === updated.lastReadAt
+    && latestTurnCompletedAt === updated.latestTurnCompletedAt
+  ) {
+    return updated;
+  }
   return { ...updated, updatedAt, lastReadAt, latestTurnCompletedAt };
 }
 

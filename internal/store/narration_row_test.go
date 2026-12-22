@@ -44,7 +44,7 @@ func settleAsNarration(t *testing.T, s *Store, threadID, itemID string) Item {
 
 func tailPage(t *testing.T, s *Store, threadID string) PagedItems {
 	t.Helper()
-	page, err := s.ListThreadSliceAround(context.Background(), threadID, "", 60, 30, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), threadID, "", 60, RunShipPolicy{WindowRows: 30}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("tail slice: %v", err)
 	}

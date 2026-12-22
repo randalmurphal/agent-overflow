@@ -37,10 +37,12 @@ import {
   activityRunSummary,
   type ActivityRunSummary,
 } from '../components/chat/activityRunSummary';
-import type { ActivityRunStubFacts } from '../stores/activityRunStubs';
+import { isOutOfBandLaunchItem, type ActivityRunStubFacts } from '../stores/activityRunStubs';
 import type { Item } from '../types/models';
 import { makeItem } from '../../test/helpers/chat';
 import { STANDING_WARNING_KINDS } from './notificationKind';
+import { completedCommandTaskIds, filterRedundantNotifications } from './notificationFilter';
+import { completionEndsLaunch } from './parkedStop';
 
 interface VectorItem {
   id: string;
@@ -69,6 +71,10 @@ interface VectorStub {
   runningBefore: { kind: string; toolName: string; mcp: string } | null;
   runningAfter: { kind: string; toolName: string; mcp: string } | null;
   unshippedPosts?: boolean;
+  unshippedCoveredTasks?: Record<string, string>;
+  unshippedHideableBellTaskIds?: string[];
+  unshippedDetachedLaunchIds?: string[];
+  unshippedFailedCompletionOf?: string[];
 }
 
 interface VectorRun {
@@ -125,6 +131,10 @@ function factsOf(stub: VectorStub): ActivityRunStubFacts {
     shed: [],
     loadedFirstItemId: stub.loadedFirstItemId,
     loadedLastItemId: stub.loadedLastItemId,
+    unshippedCoveredTasks: stub.unshippedCoveredTasks,
+    unshippedHideableBellTaskIds: stub.unshippedHideableBellTaskIds,
+    unshippedDetachedLaunchIds: stub.unshippedDetachedLaunchIds,
+    unshippedFailedCompletionOf: stub.unshippedFailedCompletionOf,
   };
 }
 
@@ -154,6 +164,10 @@ function pageStubOf(run: VectorRun, stub: VectorStub, items: readonly Item[]): A
     runningBefore: stub.runningBefore,
     runningAfter: stub.runningAfter,
     ...(stub.unshippedPosts === undefined ? {} : { unshippedPosts: stub.unshippedPosts }),
+    ...(stub.unshippedCoveredTasks ? { unshippedCoveredTasks: stub.unshippedCoveredTasks } : {}),
+    ...(stub.unshippedHideableBellTaskIds ? { unshippedHideableBellTaskIds: stub.unshippedHideableBellTaskIds } : {}),
+    ...(stub.unshippedDetachedLaunchIds ? { unshippedDetachedLaunchIds: stub.unshippedDetachedLaunchIds } : {}),
+    ...(stub.unshippedFailedCompletionOf ? { unshippedFailedCompletionOf: stub.unshippedFailedCompletionOf } : {}),
   } as ActivityRunStub;
 }
 
@@ -226,15 +240,47 @@ describe('activity-run shared vectors', () => {
         expect(projectedModes(items, [])).toEqual(vector.runs.map((run) => run.posts === true));
       });
 
+      const allCoveredTaskIds = completedCommandTaskIds(items);
+      const outOfRunFailedLaunches = new Set<string>();
+      for (const item of items) {
+        if (
+          item.kind === 'tool_completion'
+          && item.completionOf
+          && completionEndsLaunch(item)
+          && (item.status === 'errored' || item.status === 'killed')
+        ) {
+          outOfRunFailedLaunches.add(item.completionOf);
+        }
+      }
+
       for (const run of vector.runs) {
         const runItems = run.memberIds.map((id) => itemById.get(id)!);
-        const whole = activityRunSummary(runItems, null);
+        const filteredRunItems = filterRedundantNotifications(runItems, undefined, undefined, allCoveredTaskIds);
+        const hasOutOfBandLaunch = runItems.some(isOutOfBandLaunchItem);
+        const whole = activityRunSummary(
+          filteredRunItems,
+          null,
+          null,
+          allCoveredTaskIds,
+          hasOutOfBandLaunch ? outOfRunFailedLaunches : undefined,
+        );
         const posts = run.posts === true;
 
         for (const stub of run.stubs) {
           const shipped = stub.shippedIds.join(',') || '(none)';
-          const loaded = stub.shippedIds.map((id) => itemById.get(id)!);
-          const partial = activityRunSummary(loaded, null, factsOf(stub));
+          const loaded = filterRedundantNotifications(
+            stub.shippedIds.map((id) => itemById.get(id)!),
+            undefined,
+            undefined,
+            allCoveredTaskIds,
+          );
+          const partial = activityRunSummary(
+            loaded,
+            null,
+            factsOf(stub),
+            allCoveredTaskIds,
+            hasOutOfBandLaunch ? outOfRunFailedLaunches : undefined,
+          );
 
           it(`run ${run.firstItemId} shipping [${shipped}] counts what the whole run counts`, () => {
             expect(countsOf(partial)).toEqual(countsOf(whole));

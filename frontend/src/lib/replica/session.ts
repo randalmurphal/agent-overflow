@@ -47,8 +47,10 @@ import { attachedBackends } from '../transport/backends';
 import { rememberedIdentity, forgetRememberedIdentity } from '../transport/rememberedIdentity';
 import { currentCatalogStamp, invalidateCatalogStamp, observeCatalogStamp } from './catalogStamp';
 import {
-  catalogKey, makeCatalogRecord, readCatalogRecord, type CatalogKind, type CatalogRowCache, type CatalogRows,
+  catalogKey, makeCatalogRecord, readCatalogRecord, readThreadsSyncFromCatalogRecord,
+  type CatalogKind, type CatalogRowCache, type CatalogRows, type ThreadsCatalogSyncMeta,
 } from './catalog';
+import type { Thread } from '../types/models';
 import {
   UNKNOWN_BACKEND_IDENTITY,
   onBackendIdentity,
@@ -778,6 +780,7 @@ export interface TreeCatalog<K extends CatalogKind> {
   readonly rows: readonly CatalogRows[K][];
   readonly stamp: string | null;
   readonly cache?: CatalogRowCache;
+  readonly syncMeta?: ThreadsCatalogSyncMeta | null;
 }
 
 /** Write `backend`'s three catalog records in one transaction. */
@@ -790,9 +793,9 @@ export async function putReplicaTree(
     if (!db || !session || session.offline) return 'gone';
     const entries: [string, unknown][] = [];
     for (const kind of CATALOG_KINDS) {
-      const { rows, stamp, cache } = catalogs[kind] as TreeCatalog<typeof kind>;
+      const { rows, stamp, cache, syncMeta } = catalogs[kind] as TreeCatalog<typeof kind>;
       if (!stamp || currentCatalogStamp(backend, kind) !== stamp) return 'stale-stamp';
-      entries.push([catalogKey(kind), makeCatalogRecord(session.identity.generation, kind, rows, stamp, cache)]);
+      entries.push([catalogKey(kind), makeCatalogRecord(session.identity.generation, kind, rows, stamp, cache, syncMeta)]);
     }
     await writeRecords(db, META_STORE, entries);
     noteSuccess();
@@ -800,6 +803,42 @@ export async function putReplicaTree(
   } catch (error) {
     noteFailure('write catalog tree', error);
     return 'failed';
+  }
+}
+
+/**
+ * Report synchronously whether `backend` has a known identity or remembered
+ * identity with IndexedDB available so callers can avoid awaiting IDB when no
+ * durable threads-sync cache can exist yet.
+ */
+export function hasReplicaThreadsSyncCandidate(backend: BackendKey): boolean {
+  if (disabled || !indexedDbAvailable()) return false;
+  const held = sessions.get(backend);
+  if (held?.blocked) return false;
+  return Boolean(held?.identity.backendId || rememberedIdentity(backend)?.backendId);
+}
+
+/**
+ * Read the last committed server thread catalog snapshot and its digest from
+ * the single `catalog:threads` record for `backend`. Used as the conditional
+ * validator for `SyncThreadsCatalog` without duplicating rows in IDB.
+ */
+export async function getReplicaThreadsSync(
+  backend: BackendKey,
+): Promise<{ generation: string; rowDigests: Record<string, string>; rows: Thread[] } | null> {
+  const token = replicaToken(backend);
+  try {
+    const db = await activeDb(token);
+    if (!db) return null;
+    const raw = await readRecord(db, META_STORE, catalogKey('threads'));
+    const session = sessionOf(token);
+    if (!session) return null;
+    const parsed = readThreadsSyncFromCatalogRecord(raw, session.identity.generation);
+    noteSuccess();
+    return parsed ? { ...parsed, generation: session.identity.generation } : null;
+  } catch (error) {
+    noteFailure('read threads sync cache', error);
+    return null;
   }
 }
 

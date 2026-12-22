@@ -52,6 +52,22 @@ type PageShape struct {
 	// trimmed to. 0 means itemWindowMaxBytes; anything larger is capped
 	// to it.
 	MaxBytes int `json:"maxBytes,omitempty"`
+	// CollapsedRuns asks the server to ship a single visible anchor member
+	// for completed historical collapsed activity runs and load additional
+	// members on demand when expanded.
+	CollapsedRuns bool `json:"collapsedRuns,omitempty"`
+	// OpenTailRun tells the server whether the client renders the thread's
+	// newest non-posts activity run expanded on arrival
+	// (activityRunLiveDefault === 'expanded').
+	OpenTailRun bool `json:"openTailRun,omitempty"`
+}
+
+func (s PageShape) runShipPolicy() store.RunShipPolicy {
+	return store.RunShipPolicy{
+		WindowRows:   s.RunWindowRows,
+		CollapseRuns: s.CollapsedRuns,
+		OpenTailRun:  s.OpenTailRun,
+	}
 }
 
 // normalize is the one place a caller-supplied shape becomes the shape a
@@ -92,7 +108,7 @@ func projectPage(paged store.PagedItems, shape PageShape, anchor int) store.Page
 	paged.Scope = projectScopeContext(paged.Scope, shape)
 	paged.Items = itemwire.ProjectItems(slicesx.OrEmpty(paged.Items), shape.InlinePreviews)
 	from, to := admittedRange(paged.Items, anchor, shape.MaxBytes-scopeContextBytes(paged.Scope))
-	return paged.TrimShipped(from, to)
+	return paged.TrimShippedForAnchor(from, to, anchor)
 }
 
 // projectItemSlice is projectPage for the loads that return a bare slice

@@ -307,8 +307,10 @@ test('a large group shows its first members, reveals the rest, and keeps the rev
 });
 
 const LIST_THREADS = 1090132042;
+const SYNC_THREADS_CATALOG = 3307904322;
 const LIST_THREAD_GROUPS = 2176447381;
 const LIST_PROJECTS = 2721360259;
+const isThreadsCatalogRead = (method?: number) => method === LIST_THREADS || method === SYNC_THREADS_CATALOG;
 
 interface SidebarFrame { order: string; tops: number[] }
 
@@ -405,8 +407,8 @@ for (const held of ['groups', 'threads'] as const) {
     const group = await harness.rpc<ThreadGroup>('CreateThreadGroup', projectId, 'Big group');
     await harness.rpc('SetThreadGroup', threadIds.slice(0, 11), group.id);
 
-    const heldMethod = held === 'groups' ? LIST_THREAD_GROUPS : LIST_THREADS;
-    const otherMethod = held === 'groups' ? LIST_THREADS : LIST_THREAD_GROUPS;
+    const isHeld = held === 'groups' ? (m?: number) => m === LIST_THREAD_GROUPS : isThreadsCatalogRead;
+    const isOther = held === 'groups' ? isThreadsCatalogRead : (m?: number) => m === LIST_THREAD_GROUPS;
     const requests = new Map<string, number>();
     const otherAnswers: string[] = [];
     let holding = true;
@@ -421,11 +423,11 @@ for (const held of ['groups', 'threads'] as const) {
       server.onMessage((message) => {
         const frame = JSON.parse(String(message)) as { type?: string; id?: string };
         const method = frame.type === 'rpc' && frame.id ? requests.get(frame.id) : undefined;
-        if (method === heldMethod && holding) {
+        if (isHeld(method) && holding) {
           heldReplies.push(() => socket.send(message));
           return;
         }
-        if (method === otherMethod) otherAnswers.push(frame.id!);
+        if (isOther(method)) otherAnswers.push(frame.id!);
         socket.send(message);
       });
     });
@@ -490,8 +492,8 @@ for (const held of ['projects', 'threads'] as const) {
     const group = await harness.rpc<ThreadGroup>('CreateThreadGroup', projectId, 'A group');
     await harness.rpc('SetThreadGroup', threadIds.slice(0, 2), group.id);
 
-    const heldMethod = held === 'projects' ? LIST_PROJECTS : LIST_THREADS;
-    const otherMethod = held === 'projects' ? LIST_THREADS : LIST_PROJECTS;
+    const isHeld = held === 'projects' ? (m?: number) => m === LIST_PROJECTS : isThreadsCatalogRead;
+    const isOther = held === 'projects' ? isThreadsCatalogRead : (m?: number) => m === LIST_PROJECTS;
     const requests = new Map<string, number>();
     const otherAnswers: string[] = [];
     let holding = true;
@@ -506,11 +508,11 @@ for (const held of ['projects', 'threads'] as const) {
       server.onMessage((message) => {
         const frame = JSON.parse(String(message)) as { type?: string; id?: string };
         const method = frame.type === 'rpc' && frame.id ? requests.get(frame.id) : undefined;
-        if (method === heldMethod && holding) {
+        if (isHeld(method) && holding) {
           heldReplies.push(() => socket.send(message));
           return;
         }
-        if (method === otherMethod) otherAnswers.push(frame.id!);
+        if (isOther(method)) otherAnswers.push(frame.id!);
         socket.send(message);
       });
     });
@@ -664,7 +666,7 @@ test('a refresh whose thread read fails, and then its retry\'s, keeps the rows s
     });
     server.onMessage((message) => {
       const frame = JSON.parse(String(message)) as { type?: string; id?: string; events?: Array<{ channel?: string; seq?: number }>; channel?: string; seq?: number };
-      if (frame.type === 'rpc' && frame.id && requests.get(frame.id) === LIST_THREADS) {
+      if (frame.type === 'rpc' && frame.id && isThreadsCatalogRead(requests.get(frame.id))) {
         if (failing > 0) {
           failing--;
           if (failing === 0) holding = true;

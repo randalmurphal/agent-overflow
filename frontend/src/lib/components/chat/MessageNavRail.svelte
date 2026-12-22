@@ -10,7 +10,7 @@
   // mid-gap). Clicking a tick jumps to that message instantly — the
   // jump path pages unloaded history in.
   //
-  // Tick sourcing: the store baseline (GetThreadUserMessageTicks, one
+  // Tick sourcing: the store baseline (GetTimelineNavTicks, one
   // read per thread switch) spliced under the loaded window's
   // live-derived ticks (`mergeNavTicks`), so sends, reverts, and
   // streaming reveals track with no refetch while unloaded history
@@ -46,12 +46,18 @@
   } from '../../stores/threadPaneRoles';
   import type { TimelineNode } from '../../utils/subagentGrouping';
   import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
-  import { GetThreadTurnPreview, GetThreadUserMessageTicks } from '../../stores/bindings';
+  import {
+    GetThreadTurnPreview,
+    GetTimelineNavTicks,
+    GetTimelineUserMessageTicks,
+  } from '../../stores/bindings';
+  import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import Icon from '../primitives/Icon.svelte';
   import {
     NAV_RAIL_HIT_WIDTH_PX,
     NAV_RAIL_MIN_TICKS,
     NAV_RAIL_TICK_LEFT_PX,
+    decodeCompactNavTicks,
     deriveNavTicks,
     itemWindowBounds,
     mergeNavTicks,
@@ -66,6 +72,8 @@
     tickTransform,
     turnPreview,
     type BaselineTick,
+    type CompactNavTicksPayload,
+    type NavTick,
     type NavTickPreview,
   } from './messageNavRail';
   import { createNavRailViewportSync } from './messageNavRailSync';
@@ -76,11 +84,13 @@
     nodes,
     getListRef,
     onJumpToItem,
+    beginNavigation,
   }: {
     pane: PaneSession & TimelineSource & TimelineWindow;
     nodes: TimelineNode[];
     getListRef(): TimelineVirtualizerHandle | undefined;
     onJumpToItem(id: string): void;
+    beginNavigation?(): () => boolean;
   } = $props();
 
   // The rail's geometry is px (it pairs with the rows' px gutter), so the
@@ -123,23 +133,49 @@
   // ============================================================
 
   let baseline: BaselineTick[] = $state.raw([]);
+  let idsHydrated = false;
+  let hydrateIdsInFlight: { key: string; promise: Promise<BaselineTick[] | null> } | null = null;
+  let lastScopeKey = '';
+  let fetchedSessionKey = '';
+  let jumpIntentToken = 0;
+  let destroyed = false;
 
-  // One read per thread switch (switchGeneration covers same-thread
-  // reloads). The loaded-window splice keeps the merged list truthful
-  // between reads, so no event plumbing is needed for sends/reverts.
+  // Wait until the initial window settles so non-windowed threads (where every
+  // user message is already in `pane.items`) skip the RPC completely. Keying
+  // the fetch on `pane.historyRevision` refetches compact coordinates after any
+  // authoritative history recovery while keeping existing ticks rendered until
+  // the replacement lands (clearing only on thread/generation/scope changes).
   $effect(() => {
     const threadId = pane.threadId;
     const generation = pane.switchGeneration;
-    baseline = [];
-    remotePreviews = {};
-    resetHover();
-    if (!threadId) return;
+    const scopeRootId = pane.agentScopeRootId ?? '';
+    const historyRevision = pane.historyRevision;
+    const loading = pane.loading;
+    const hasUnloaded = pane.hasMoreHistory || pane.hasMoreNewer;
+    const scopeKey = `${threadId ?? ''}\0${generation}\0${scopeRootId}`;
+    const sessionKey = `${scopeKey}\0${historyRevision}`;
+    if (scopeKey !== lastScopeKey) {
+      lastScopeKey = scopeKey;
+      fetchedSessionKey = '';
+      idsHydrated = false;
+      hydrateIdsInFlight = null;
+      jumpIntentToken += 1;
+      baseline = [];
+      remotePreviews = {};
+      resetHover();
+    }
+    if (!threadId || loading || !hasUnloaded) return;
+    if (fetchedSessionKey === sessionKey) return;
+    fetchedSessionKey = sessionKey;
     void (async () => {
       try {
-        const ticks = (await GetThreadUserMessageTicks(threadId, { scopeRootId: pane.agentScopeRootId })) as BaselineTick[];
-        if (pane.threadId !== threadId || pane.switchGeneration !== generation) return;
-        baseline = ticks ?? [];
+        const compact = (await GetTimelineNavTicks(threadId, { scopeRootId })) as CompactNavTicksPayload;
+        if (!sameSession(threadId, generation, scopeRootId, historyRevision)) return;
+        baseline = decodeCompactNavTicks(compact);
+        idsHydrated = false;
+        hydrateIdsInFlight = null;
       } catch (err) {
+        if (fetchedSessionKey === sessionKey) fetchedSessionKey = '';
         // The rail degrades to loaded-window ticks; jumping and the
         // fill still work, only unloaded history is off the map.
         console.error('Failed to load nav rail ticks:', err);
@@ -256,22 +292,71 @@
 
   // Previews for unloaded ticks, fetched once the rail's entry grace has
   // elapsed and cached for the thread's lifetime in this pane (reset with
-  // the baseline).
+  // the baseline). Unresolved coordinate ticks hydrate all tick IDs once on
+  // first rail hover or click via GetTimelineUserMessageTicks.
   let remotePreviews: Record<string, NavTickPreview> = $state.raw({});
   const remotePreviewInFlight = new Set<string>();
 
-  function fetchRemotePreview(threadId: string, id: string): void {
+  function sameSession(threadId: string, generation: number, scopeRootId: string, historyRevision: number): boolean {
+    return !destroyed
+      && pane.threadId === threadId
+      && pane.switchGeneration === generation
+      && (pane.agentScopeRootId ?? '') === scopeRootId
+      && untrack(() => pane.historyRevision) === historyRevision;
+  }
+
+  function ensureTickIds(
+    threadId: string,
+    generation: number,
+    scopeRootId: string,
+    historyRevision: number,
+  ): Promise<BaselineTick[] | null> {
+    if (idsHydrated) return Promise.resolve(baseline);
+    const key = `${threadId}\0${generation}\0${scopeRootId}\0${historyRevision}`;
+    if (hydrateIdsInFlight?.key === key) return hydrateIdsInFlight.promise;
+    const promise = (GetTimelineUserMessageTicks(threadId, { scopeRootId }) as Promise<BaselineTick[] | null>)
+      .then((rows) => {
+        const full = Array.isArray(rows)
+          ? rows.map((row) => ({ id: row.id, turnIndex: row.turnIndex, itemIndex: row.itemIndex }))
+          : [];
+        if (sameSession(threadId, generation, scopeRootId, historyRevision)) {
+          baseline = full;
+          idsHydrated = true;
+        }
+        return full;
+      })
+      .finally(() => {
+        if (hydrateIdsInFlight?.promise === promise) hydrateIdsInFlight = null;
+      });
+    hydrateIdsInFlight = { key, promise };
+    return promise;
+  }
+
+  function fetchRemotePreview(threadId: string, tick: NavTick): void {
     const generation = pane.switchGeneration;
-    const requestKey = `${threadId}\0${generation}\0${id}`;
+    const scopeRootId = pane.agentScopeRootId ?? '';
+    const historyRevision = untrack(() => pane.historyRevision);
+    if (tick.unresolved) {
+      void ensureTickIds(threadId, generation, scopeRootId, historyRevision).catch((err) => {
+        if (sameSession(threadId, generation, scopeRootId, historyRevision)) {
+          console.error('Failed to hydrate nav rail tick ids:', err);
+        }
+      });
+      return;
+    }
+    const cacheKey = tick.id;
+    const requestKey = `${threadId}\0${generation}\0${scopeRootId}\0${historyRevision}\0${cacheKey}`;
     if (remotePreviewInFlight.has(requestKey)) return;
     remotePreviewInFlight.add(requestKey);
     void (async () => {
       try {
-        const p = (await GetThreadTurnPreview(threadId, id)) as NavTickPreview;
-        if (pane.threadId !== threadId || pane.switchGeneration !== generation) return;
-        remotePreviews = { ...remotePreviews, [id]: p };
+        const p = (await GetThreadTurnPreview(threadId, tick.id)) as NavTickPreview;
+        if (!sameSession(threadId, generation, scopeRootId, historyRevision)) return;
+        remotePreviews = { ...remotePreviews, [cacheKey]: p };
       } catch (err) {
-        console.error('Failed to load nav rail preview:', err);
+        if (sameSession(threadId, generation, scopeRootId, historyRevision)) {
+          console.error('Failed to load nav rail preview:', err);
+        }
       } finally {
         remotePreviewInFlight.delete(requestKey);
       }
@@ -289,7 +374,7 @@
     if (remotePreviews[tick.id]) return;
     const threadId = pane.threadId;
     if (!threadId) return;
-    fetchRemotePreview(threadId, tick.id);
+    fetchRemotePreview(threadId, tick);
   });
 
   // Guard BEFORE touching pane.items so an idle rail tracks only the
@@ -366,13 +451,53 @@
     resetHover();
   }
 
+  function jumpToTick(tick: NavTick | undefined): void {
+    if (!tick) return;
+    const token = ++jumpIntentToken;
+    if (!tick.unresolved) {
+      onJumpToItem(tick.id);
+      return;
+    }
+    const threadId = pane.threadId;
+    if (!threadId) return;
+    const generation = pane.switchGeneration;
+    const scopeRootId = pane.agentScopeRootId ?? '';
+    const historyRevision = untrack(() => pane.historyRevision);
+    // Reserve the shared timeline navigation claim synchronously before
+    // awaiting tick IDs so a wheel scroll, search jump, or Latest click
+    // cancels this pending jump cleanly instead of being overridden.
+    const isNavLive = beginNavigation?.();
+    void (async () => {
+      try {
+        const full = await ensureTickIds(threadId, generation, scopeRootId, historyRevision);
+        if (
+          jumpIntentToken !== token
+          || (isNavLive && !isNavLive())
+          || !sameSession(threadId, generation, scopeRootId, historyRevision)
+        ) return;
+        const match = full?.find((row) => row.turnIndex === tick.turnIndex && row.itemIndex === tick.itemIndex);
+        if (!match?.id) {
+          addToast('warning', 'Message is no longer in this thread');
+          return;
+        }
+        onJumpToItem(match.id);
+      } catch (err) {
+        if (
+          jumpIntentToken !== token
+          || (isNavLive && !isNavLive())
+          || !sameSession(threadId, generation, scopeRootId, historyRevision)
+        ) return;
+        console.error('Failed to resolve nav rail jump target:', err);
+        addErrorToast('Failed to jump to that message', err);
+      }
+    })();
+  }
+
   function handleStripClick(event: MouseEvent): void {
     // Re-resolve from the click's own position — the hover index can be
     // stale if the pointer moved during the press.
     const idx = indexFromStripOffsetY(event.offsetY);
-    const tick = ticks[idx];
-    if (!tick) return;
-    onJumpToItem(tick.id);
+    jumpToTick(ticks[idx]);
   }
 
   // ============================================================
@@ -436,6 +561,8 @@
   });
 
   $effect(() => () => {
+    destroyed = true;
+    jumpIntentToken += 1;
     previewActivationTimer = undefined;
     previewLife.dispose();
     sync.cancel();
@@ -564,7 +691,7 @@
           aria-label="Jump to first message"
           title="Jump to first message"
           data-testid="nav-rail-jump-first"
-          onclick={() => onJumpToItem(ticks[0].id)}
+          onclick={() => jumpToTick(ticks[0])}
         >
           <Icon icon={ChevronsUp} size={13} strokeWidth={2.5} class="max-h-full max-w-full" />
         </button>
@@ -576,7 +703,7 @@
           aria-label="Jump to latest message"
           title="Jump to latest message"
           data-testid="nav-rail-jump-latest"
-          onclick={() => onJumpToItem(ticks[ticks.length - 1].id)}
+          onclick={() => jumpToTick(ticks[ticks.length - 1])}
         >
           <Icon icon={ChevronsDown} size={13} strokeWidth={2.5} class="max-h-full max-w-full" />
         </button>

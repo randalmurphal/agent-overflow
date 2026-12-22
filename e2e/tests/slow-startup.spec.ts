@@ -17,7 +17,9 @@ import { launchHarness, type HarnessApp } from '../src/harness.js';
 import type { SeedResult } from './fixtures.js';
 
 const LIST_THREADS = 1090132042;
+const SYNC_THREADS_CATALOG = 3307904322;
 const LIST_PROJECTS = 2721360259;
+const isThreadsCatalogRead = (methodId?: number) => methodId === LIST_THREADS || methodId === SYNC_THREADS_CATALOG;
 
 interface StartingReport {
   reason: string;
@@ -85,6 +87,12 @@ test('a held boot shows its phase, never an empty sidebar, and loads once ready'
     await expect(page.getByTestId('pane-host-empty')).toBeVisible();
     await expect(page.getByTestId('sidebar-catalog-status')).toHaveCount(0);
     await expect(page.getByTestId('sidebar-projects-empty')).toBeVisible();
+    // Keybindings must load on the starting -> connected transition without
+    // requiring a reconnect (client has no built-in shortcut defaults).
+    await page.keyboard.press('ControlOrMeta+Shift+K');
+    await expect(page.getByTestId('command-palette-input')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('command-palette-input')).toHaveCount(0);
     expect((await readBootstrap(harness)).status).toBe(200);
     expect(problems()).toEqual([]);
   } finally {
@@ -116,7 +124,7 @@ test('a catalog answering after the startup deadline shows loading, then its row
       const server = socket.connectToServer();
       socket.onMessage((message) => {
         const frame = JSON.parse(String(message)) as { type?: string; id?: string; methodId?: number };
-        if (frame.type === 'rpc' && frame.id && (frame.methodId === LIST_THREADS || frame.methodId === LIST_PROJECTS)) {
+        if (frame.type === 'rpc' && frame.id && (isThreadsCatalogRead(frame.methodId) || frame.methodId === LIST_PROJECTS)) {
           delayed++;
           pending.add(frame.id);
         }
@@ -186,13 +194,12 @@ test('a thread deleted while the thread catalog is out does not strand it loadin
       ],
     }] });
     const deletedId = seeded.projects[0].threadIds[1];
-    // The page reads the thread catalog twice on a cold load: at boot and on
-    // its first hello. Hold both answers, which list both threads, delete
-    // one, and release them inside the startup deadline once the deletion's
-    // thread:updated frame has reached the page, as on a backend whose
-    // post-boot work slows its list reads. No read starts after the push,
-    // so only those two answers can load the catalog.
-    const BOOT_AND_HELLO_READS = 2;
+    // Cold boot reads the thread catalog once without a duplicate hello
+    // refresh. Hold that answer (which lists both threads), delete one, and
+    // release it inside the startup deadline once the deletion's
+    // thread:updated frame has reached the page. No read starts after the
+    // push, so only that held answer can load the catalog.
+    const BOOT_READS = 1;
     const heldAnswers: string[] = [];
     let readsBeforePush = 0;
     let readsAfterPush = 0;
@@ -204,7 +211,7 @@ test('a thread deleted while the thread catalog is out does not strand it loadin
       const release = () => { for (const answer of heldAnswers.splice(0)) socket.send(answer); };
       socket.onMessage((message) => {
         const frame = JSON.parse(String(message)) as { type?: string; id?: string; methodId?: number };
-        if (frame.type === 'rpc' && frame.id && frame.methodId === LIST_THREADS) {
+        if (frame.type === 'rpc' && frame.id && isThreadsCatalogRead(frame.methodId)) {
           if (pushed) readsAfterPush++;
           else {
             readsBeforePush++;
@@ -218,7 +225,7 @@ test('a thread deleted while the thread catalog is out does not strand it loadin
         if (frame.type === 'rpc' && frame.id && pending.delete(frame.id)) {
           heldAnswers.push(String(message));
           if (pushed) release();
-          else if (!deleted && heldAnswers.length === BOOT_AND_HELLO_READS) {
+          else if (!deleted && heldAnswers.length === BOOT_READS) {
             deleted = true;
             void harness.rpc('DeleteThread', deletedId);
           }
@@ -237,7 +244,7 @@ test('a thread deleted while the thread catalog is out does not strand it loadin
     await expect(page.getByTestId('thread-row').filter({ hasText: 'Kept conversation' })).toHaveCount(1, { timeout: 20_000 });
     await expect(page.getByTestId('sidebar-catalog-status')).toHaveCount(0);
     await expect(page.getByTestId('thread-row').filter({ hasText: 'Deleted conversation' })).toHaveCount(0);
-    expect({ readsBeforePush, readsAfterPush, pushed }).toEqual({ readsBeforePush: BOOT_AND_HELLO_READS, readsAfterPush: 0, pushed: true });
+    expect({ readsBeforePush, readsAfterPush, pushed }).toEqual({ readsBeforePush: BOOT_READS, readsAfterPush: 0, pushed: true });
     expect(problems()).toEqual([]);
   } finally {
     await page.close();

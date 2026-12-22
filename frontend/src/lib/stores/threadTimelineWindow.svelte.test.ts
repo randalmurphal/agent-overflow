@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
+import { getToasts } from './toast.svelte';
 import { type Item } from '../types/models';
 import type { PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
@@ -2611,5 +2612,525 @@ describe('activity-run tail growth after a jump', () => {
       makeItem({ id: 'reply', threadId: 't', turnIndex: 0, itemIndex: 6, kind: 'assistant_text' }),
     ]);
     expect(pane.items.map((it) => it.id)).toEqual(['p0', 'a', 'reply']);
+  });
+
+  it('reverts collapsed 1-shipped runs cleanly and reloads surviving tail when a partial window empties', async () => {
+    const pane = createThreadPane();
+    const oneShippedStub = (first: string, last: string, turn: number, firstIdx: number, lastIdx: number) => ({
+      firstItemId: first, lastItemId: last, memberCount: 3,
+      firstTurnIndex: turn, firstItemIndex: firstIdx, lastTurnIndex: turn, lastItemIndex: lastIdx,
+      loadedFirstItemId: last, loadedLastItemId: last,
+      unshippedBefore: 2, unshippedAfter: 0, unshippedDigest: '0000000000000000',
+      unshippedGroups: [{ kind: 'tool_call', toolName: 'Bash', mcp: '', rows: 2 }],
+      unshippedPairedLaunchIds: [], shippedSupersededLaunchIds: [],
+      unshippedFailed: false, runningBefore: null, runningAfter: null,
+    });
+
+    // 1. Revert a turn containing a collapsed 1-shipped run -> drops run and item.
+    setBindingMock('ListThreadSliceAround', async () => ({
+      items: [
+        makeItem({ id: 'u0', threadId: 't-rev', turnIndex: 0, itemIndex: 0, kind: 'user_text' }),
+        makeItem({ id: 'r1_last', threadId: 't-rev', turnIndex: 1, itemIndex: 3, kind: 'tool_call', toolName: 'Bash' }),
+      ],
+      oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'u0' },
+      newestCursor: { turnIndex: 1, itemIndex: 3, itemId: 'r1_last' },
+      oldestTurnIndex: 0, newestTurnIndex: 1,
+      hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+      runs: [oneShippedStub('r1_first', 'r1_last', 1, 1, 3)],
+    }));
+    await pane.switchThread(makeThread({ id: 't-rev' }));
+    expect(pane.activityRuns.snapshotStubs()?.map((r) => r.firstItemId)).toEqual(['r1_first']);
+    pane.removeRevertedItems(1, []);
+    expect(pane.activityRuns.snapshotStubs()).toEqual([]);
+    expect(pane.items.map((it) => it.id)).toEqual(['u0']);
+
+    // Reverting turn 0 on a thread with hasMoreOlder=false clears everything to empty without reloading.
+    const emptyReloadSpy = setBindingMock('ListThreadSliceAround', async () => {
+      throw new Error('must not reload when thread is truly empty');
+    });
+    pane.removeRevertedItems(0, []);
+    expect(pane.items).toEqual([]);
+    expect(pane.activityRuns.snapshotStubs()).toEqual([]);
+    expect(pane.oldestLoadedCursor).toBeNull();
+    expect(pane.newestLoadedCursor).toBeNull();
+    expect(emptyReloadSpy).not.toHaveBeenCalled();
+
+    // Reverting the entire loaded tail when older turns survive (hasMoreOlder=true)
+    // reloads the surviving tail through ListThreadSliceAround instead of stranding empty.
+    const survivingOlder = [makeItem({ id: 'u-old', threadId: 't-partial-rev', turnIndex: 1, itemIndex: 0, kind: 'user_text' })];
+    let sliceCalls = 0;
+    setBindingMock('ListThreadSliceAround', async () => {
+      sliceCalls += 1;
+      if (sliceCalls === 1) {
+        return {
+          items: [
+            makeItem({ id: 'r5_last', threadId: 't-partial-rev', turnIndex: 5, itemIndex: 9, kind: 'tool_call', toolName: 'Bash' }),
+            makeItem({ id: 'a-tail', threadId: 't-partial-rev', turnIndex: 5, itemIndex: 10, kind: 'assistant_text' }),
+          ],
+          oldestCursor: { turnIndex: 5, itemIndex: 0, itemId: 'r5_first' },
+          newestCursor: { turnIndex: 5, itemIndex: 10, itemId: 'a-tail' },
+          oldestTurnIndex: 5, newestTurnIndex: 5,
+          hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+          runs: [oneShippedStub('r5_first', 'r5_last', 5, 0, 9)],
+        };
+      }
+      return {
+        items: survivingOlder,
+        oldestCursor: { turnIndex: 1, itemIndex: 0, itemId: 'u-old' },
+        newestCursor: { turnIndex: 1, itemIndex: 0, itemId: 'u-old' },
+        oldestTurnIndex: 1, newestTurnIndex: 1,
+        hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+        runs: [],
+      };
+    });
+    await pane.switchThread(makeThread({ id: 't-partial-rev' }));
+    expect(pane.hasMoreHistory).toBe(true);
+    pane.removeRevertedItems(5, []);
+    await vi.waitFor(() => expect(pane.items.map((it) => it.id)).toEqual(['u-old']));
+    expect(sliceCalls).toBe(2);
+    expect(pane.hasMoreHistory).toBe(false);
+    pane.clear();
+  });
+
+  it('keeps older history reachable and preserves replacement/live rows when edit-and-resend empties a partial tail', async () => {
+    const { applyUserMessageReverted } = await import('./eventsMessageRevert');
+    const { buildPane } = await import('../../test/helpers/chat');
+    const threadId = 't-edit-resend-cut';
+    const pane = await buildPane(makeThread({ id: 't-seed' }));
+    try {
+      // Case A: tail recovery rejects after edit-and-resend empties a partial tail;
+      // replacement must seed oldestLoadedCursor so loadOlder() still recovers earlier turns.
+      let releaseTailA!: (rejectWith: Error) => void;
+      let sliceCallsA = 0;
+      setBindingMock('ListThreadSliceAround', async () => {
+        sliceCallsA += 1;
+        if (sliceCallsA === 1) {
+          return {
+            items: [makeItem({ id: 'tail-u5', threadId, turnIndex: 5, itemIndex: 0, kind: 'user_text' })],
+            oldestCursor: { turnIndex: 5, itemIndex: 0, itemId: 'tail-u5' },
+            newestCursor: { turnIndex: 5, itemIndex: 0, itemId: 'tail-u5' },
+            oldestTurnIndex: 5, newestTurnIndex: 5,
+            hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+            runs: [],
+          };
+        }
+        return new Promise((_res, rej) => { releaseTailA = rej; });
+      });
+      await pane.switchThread(makeThread({ id: threadId }));
+      const replacementA = makeItem({ id: 'repl-u5', threadId, turnIndex: 5, itemIndex: 0, kind: 'user_text', summary: 'edited prompt' });
+      applyUserMessageReverted({
+        threadId,
+        userItemId: 'tail-u5',
+        turnIndex: 5,
+        keptAnchorTurnItemIds: [],
+        replacement: replacementA,
+        historyRev: 10,
+      } as never);
+      await vi.waitFor(() => expect(releaseTailA).toBeTypeOf('function'));
+      releaseTailA(new Error('offline'));
+      await Promise.resolve();
+      await tick();
+
+      // Replacement established a usable floor even though hasMoreHistory is true and recovery failed.
+      expect(pane.items.map((it) => it.id)).toEqual(['repl-u5']);
+      expect(pane.oldestLoadedCursor?.itemId).toBe('repl-u5');
+      expect(pane.hasMoreHistory).toBe(true);
+      setBindingMock('ListItemsBeforeCursor', async () => ({
+        items: [makeItem({ id: 'older-u1', threadId, turnIndex: 1, itemIndex: 0, kind: 'user_text' })],
+        oldestCursor: { turnIndex: 1, itemIndex: 0, itemId: 'older-u1' },
+        newestCursor: { turnIndex: 1, itemIndex: 0, itemId: 'older-u1' },
+        oldestTurnIndex: 1, newestTurnIndex: 1,
+        hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+        runs: [],
+      }));
+      expect((await pane.loadOlder()).status).toBe('loaded');
+      expect(pane.items.map((it) => it.id)).toEqual(['older-u1', 'repl-u5']);
+
+      // Case B: tail recovery resolves late AFTER replacement + newer streaming provider output landed;
+      // onMissedLiveTail schedules an authoritative refresh so neither replacement nor newer output is lost.
+      let releaseTailB!: (val: unknown) => void;
+      let sliceCallsB = 0;
+      const threadIdB = 't-edit-resend-late';
+      const oldB4 = makeItem({ id: 'old-b4', threadId: threadIdB, turnIndex: 4, itemIndex: 0, kind: 'assistant_text' });
+      const replacementB = makeItem({ id: 'repl-b5', threadId: threadIdB, turnIndex: 5, itemIndex: 0, kind: 'user_text', summary: 'edited B' });
+      const liveAssistant = makeItem({ id: 'live-a5', threadId: threadIdB, turnIndex: 5, itemIndex: 1, kind: 'assistant_text', status: 'streaming', summary: 'streaming reply' });
+      setBindingMock('ListThreadSliceAround', async () => {
+        sliceCallsB += 1;
+        if (sliceCallsB === 1) {
+          return {
+            items: [makeItem({ id: 'tail-b5', threadId: threadIdB, turnIndex: 5, itemIndex: 0, kind: 'user_text' })],
+            oldestCursor: { turnIndex: 5, itemIndex: 0, itemId: 'tail-b5' },
+            newestCursor: { turnIndex: 5, itemIndex: 0, itemId: 'tail-b5' },
+            oldestTurnIndex: 5, newestTurnIndex: 5,
+            hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+            runs: [],
+          };
+        }
+        if (sliceCallsB === 2) {
+          return new Promise((res) => { releaseTailB = res; });
+        }
+        return makeTimelinePage([oldB4, replacementB, liveAssistant], { hasMoreOlder: false, hasMoreNewer: false });
+      });
+      await pane.switchThread(makeThread({ id: threadIdB }));
+      applyUserMessageReverted({
+        threadId: threadIdB,
+        userItemId: 'tail-b5',
+        turnIndex: 5,
+        keptAnchorTurnItemIds: [],
+        replacement: replacementB,
+        historyRev: 20,
+      } as never);
+      await vi.waitFor(() => expect(releaseTailB).toBeTypeOf('function'));
+      pane.applyProviderItemUpserts([liveAssistant]);
+      // Stale tail recovery returns turns 1..4 without repl-b5 or live-a5.
+      releaseTailB(makeTimelinePage([oldB4], { hasMoreOlder: false, hasMoreNewer: false }));
+      await vi.waitFor(() => expect(pane.items.map((it) => it.id)).toEqual(['old-b4', 'repl-b5', 'live-a5']));
+      expect(pane.newestLoadedCursor?.itemId).toBe('live-a5');
+      expect(pane.activityRuns.loadedItems(pane.items).map((it) => it.id)).toEqual(['old-b4', 'repl-b5', 'live-a5']);
+    } finally {
+      pane?.clear();
+    }
+  });
+
+  it('triggers authoritative catch-up when live messages race Jump to Latest or final loadNewer, without refreshing a newly switched thread', async () => {
+    const threadId = 't-latest-race';
+    const pane = createThreadPane();
+    const rowA = makeItem({ id: 'a', threadId, turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', status: 'running', rev: 1 });
+    const rowC = makeItem({ id: 'c', threadId, turnIndex: 5, itemIndex: 0, kind: 'assistant_text', status: 'completed', summary: 'reply c', rev: 5 });
+    const rowD = makeItem({ id: 'd', threadId, turnIndex: 5, itemIndex: 1, kind: 'assistant_text', status: 'completed', summary: 'reply d', rev: 6 });
+
+    // 1. Clicking Latest while scrolled up on a slow link and a new message D arrives past ceiling:
+    // Latest keeps hasMoreNewer=true and catches up via loadNewer() delivering [c, d].
+    let resolveLatest!: (val: unknown) => void;
+    let sliceCount = 0;
+    setBindingMock('ListThreadSliceAround', async () => {
+      sliceCount += 1;
+      if (sliceCount === 1) return makeTimelinePage([rowA], { hasMoreOlder: false, hasMoreNewer: true });
+      return new Promise((r) => { resolveLatest = r; });
+    });
+    const afterCatchup = setBindingMock('ListItemsAfterCursor', async () =>
+      makeTimelinePage([rowD], { hasMoreOlder: false, hasMoreNewer: false }),
+    );
+
+    await pane.switchThread(makeThread({ id: threadId }));
+    expect(pane.hasMoreNewer).toBe(true);
+    const latestPromise = pane.loadRecentTail();
+    await vi.waitFor(() => expect(resolveLatest).toBeTypeOf('function'));
+    pane.applyProviderItemUpserts([rowD]);
+    resolveLatest(makeTimelinePage([rowC], { hasMoreOlder: true, hasMoreNewer: false }));
+    expect(await latestPromise).toBe(true);
+    expect(afterCatchup).toHaveBeenCalledOnce();
+    expect(pane.items.map((it) => it.id)).toEqual(['c', 'd']);
+    expect(pane.newestLoadedCursor?.itemId).toBe('d');
+    expect(pane.hasMoreNewer).toBe(false);
+
+    // 2. Mirror for final loadNewer: a refused row beyond ceiling keeps hasMoreNewer=true,
+    // while an update to an already-held row does not leave hasMoreNewer stuck true.
+    const threadId2 = 't-newer-race';
+    const rowE = makeItem({ id: 'e', threadId: threadId2, turnIndex: 2, itemIndex: 0, kind: 'assistant_text', rev: 2 });
+    const rowF = makeItem({ id: 'f', threadId: threadId2, turnIndex: 2, itemIndex: 1, kind: 'assistant_text', rev: 3 });
+    setBindingMock('ListThreadSliceAround', async () => makeTimelinePage([
+      makeItem({ id: 'a2', threadId: threadId2, turnIndex: 0, itemIndex: 0, kind: 'assistant_text', rev: 1 }),
+    ], { hasMoreOlder: false, hasMoreNewer: true }));
+    let resolveNewer!: (val: unknown) => void;
+    setBindingMock('ListItemsAfterCursor', () => new Promise((r) => { resolveNewer = r; }));
+    await pane.switchThread(makeThread({ id: threadId2 }));
+    const newerPromise = pane.loadNewer();
+    await vi.waitFor(() => expect(resolveNewer).toBeTypeOf('function'));
+    pane.applyProviderItemUpserts([rowF]);
+    resolveNewer(makeTimelinePage([rowE], { hasMoreOlder: false, hasMoreNewer: false }));
+    await newerPromise;
+    expect(pane.hasMoreNewer).toBe(true);
+
+    const threadId3 = 't-newer-held-only';
+    const heldTool = makeItem({ id: 'h0', threadId: threadId3, turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', status: 'running', rev: 1 });
+    const heldToolDone = makeItem({ id: 'h0', threadId: threadId3, turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', status: 'completed', rev: 2 });
+    const tailRow = makeItem({ id: 'h1', threadId: threadId3, turnIndex: 1, itemIndex: 0, kind: 'assistant_text', status: 'completed', rev: 3 });
+    setBindingMock('ListThreadSliceAround', async () => makeTimelinePage([heldTool], { hasMoreOlder: false, hasMoreNewer: true }));
+    let resolveNewer3!: (val: unknown) => void;
+    setBindingMock('ListItemsAfterCursor', () => new Promise((r) => { resolveNewer3 = r; }));
+    await pane.switchThread(makeThread({ id: threadId3 }));
+    const newerPromise3 = pane.loadNewer();
+    await vi.waitFor(() => expect(resolveNewer3).toBeTypeOf('function'));
+    pane.applyProviderItemUpserts([heldToolDone]);
+    resolveNewer3(makeTimelinePage([tailRow], { hasMoreOlder: false, hasMoreNewer: false }));
+    await newerPromise3;
+    expect(pane.hasMoreNewer).toBe(false);
+    expect(pane.items.map((it) => it.id)).toEqual(['h0', 'h1']);
+
+    // 3. Switching to thread B while A's Latest is in flight returns false and triggers zero extra reads on B.
+    const threadA = 't-stale-latest-a';
+    const threadB = 't-stale-latest-b';
+    const a0 = makeItem({ id: 'a0', threadId: threadA, turnIndex: 0, itemIndex: 0, kind: 'assistant_text', rev: 1 });
+    const aC = makeItem({ id: 'ac', threadId: threadA, turnIndex: 5, itemIndex: 0, kind: 'assistant_text', rev: 5 });
+    const aD = makeItem({ id: 'ad', threadId: threadA, turnIndex: 5, itemIndex: 1, kind: 'assistant_text', rev: 6 });
+    const b0 = makeItem({ id: 'b0', threadId: threadB, turnIndex: 0, itemIndex: 0, kind: 'assistant_text', rev: 1 });
+    let resolveLatestA!: (val: unknown) => void;
+    let aSlices = 0;
+    let bSliceReads = 0;
+    setBindingMock('ListThreadSliceAround', (tid: string) => {
+      if (tid === threadB) {
+        bSliceReads += 1;
+        return Promise.resolve(makeTimelinePage([b0], { hasMoreOlder: false, hasMoreNewer: false }));
+      }
+      aSlices += 1;
+      if (aSlices === 1) return Promise.resolve(makeTimelinePage([a0], { hasMoreOlder: false, hasMoreNewer: true }));
+      return new Promise((r) => { resolveLatestA = r; });
+    });
+    await pane.switchThread(makeThread({ id: threadA }));
+    const latestA = pane.loadRecentTail();
+    await vi.waitFor(() => expect(resolveLatestA).toBeTypeOf('function'));
+    pane.applyProviderItemUpserts([aD]);
+    await pane.switchThread(makeThread({ id: threadB }));
+    const bSlicesAfterSwitch = bSliceReads;
+    resolveLatestA(makeTimelinePage([aC], { hasMoreOlder: true, hasMoreNewer: false }));
+    expect(await latestA).toBe(false);
+    await tick();
+    await flushMicrotasks();
+    expect(bSliceReads).toBe(bSlicesAfterSwitch);
+    expect(pane.thread?.id).toBe(threadB);
+    expect(pane.items.map((it) => it.id)).toEqual(['b0']);
+    pane.clear();
+  });
+
+  it('recovers cleanly when a split revert cuts the only shipped member of a collapsed run, exposing reachable retry flags with or without surviving rows', async () => {
+    const { ActivityRunStub } = await import('../../../bindings/agent-overflow/internal/store/models');
+    const threadId = 't-split-revert-run';
+    const pane = createThreadPane();
+    const p0 = makeItem({ id: 'p0', threadId, turnIndex: 0, itemIndex: 0, kind: 'assistant_text', summary: 'before', rev: 1 });
+    const r0 = makeItem({ id: 'r0', threadId, turnIndex: 0, itemIndex: 1, kind: 'tool_call', toolName: 'Bash', rev: 2 });
+    const r2 = makeItem({ id: 'r2', threadId, turnIndex: 0, itemIndex: 3, kind: 'tool_call', toolName: 'Bash', rev: 4 });
+    const p3 = makeItem({ id: 'p3', threadId, turnIndex: 0, itemIndex: 4, kind: 'assistant_text', summary: 'after', rev: 5 });
+    const collapsedStub = new ActivityRunStub({
+      firstItemId: 'r0',
+      lastItemId: 'r2',
+      firstTurnIndex: 0,
+      firstItemIndex: 1,
+      lastTurnIndex: 0,
+      lastItemIndex: 3,
+      memberCount: 3,
+      loadedFirstItemId: 'r2',
+      loadedLastItemId: 'r2',
+      unshippedBefore: 2,
+      unshippedAfter: 0,
+      unshippedDigest: '0000000000000001',
+      unshippedGroups: [{ kind: 'tool_call', toolName: 'Bash', mcp: '', rows: 2 }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+    });
+
+    let sliceCall = 0;
+    let rejectRecovery!: (err: Error) => void;
+    setBindingMock('ListThreadSliceAround', async () => {
+      sliceCall += 1;
+      if (sliceCall === 1) {
+        return makeTimelinePage([p0, r2, p3], { runs: [collapsedStub] });
+      }
+      if (sliceCall === 2) {
+        return new Promise((_res, rej) => { rejectRecovery = rej; });
+      }
+      return makeTimelinePage([p0, r0], { runs: [] });
+    });
+
+    await pane.switchThread(makeThread({ id: threadId }));
+    expect(pane.items.map((it) => it.id)).toEqual(['p0', 'r2', 'p3']);
+
+    // Case A: p0 survives while r0 sits unshipped AFTER p0. Failed recovery MUST set hasMoreNewer=true
+    // so both "Load newer" (ListItemsAfterCursor(p0)) and "Jump to bottom" (loadRecentTail) recover r0.
+    const toastsBefore = getToasts().length;
+    pane.removeRevertedItems(0, ['p0', 'r0']);
+    await vi.waitFor(() => expect(rejectRecovery).toBeTypeOf('function'));
+    rejectRecovery(new Error('network blip'));
+    await vi.waitFor(() => expect(getToasts().length).toBeGreaterThan(toastsBefore));
+    expect(pane.hasMoreNewer).toBe(true);
+    expect(pane.newestLoadedCursor?.itemId).toBe('p0');
+
+    setBindingMock('ListItemsAfterCursor', async () => makeTimelinePage([r0], { hasMoreOlder: false, hasMoreNewer: false }));
+    expect((await pane.loadNewer()).status).toBe('loaded');
+    expect(pane.items.map((it) => it.id)).toEqual(['p0', 'r0']);
+    expect(pane.hasMoreNewer).toBe(false);
+
+    // Case B: NO shipped row survives (r2 cut, r0 unshipped survives, previously complete history hasMoreHistory=false).
+    // Failed recovery MUST set hasMoreHistory=true so the empty-window Retry control shows.
+    const threadIdEmpty = 't-split-revert-empty';
+    const r0b = makeItem({ id: 'r0b', threadId: threadIdEmpty, turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', rev: 1 });
+    const r2b = makeItem({ id: 'r2b', threadId: threadIdEmpty, turnIndex: 0, itemIndex: 2, kind: 'tool_call', toolName: 'Bash', rev: 3 });
+    const emptyStub = new ActivityRunStub({
+      ...collapsedStub,
+      firstItemId: 'r0b', lastItemId: 'r2b', firstItemIndex: 0, lastItemIndex: 2,
+      loadedFirstItemId: 'r2b', loadedLastItemId: 'r2b',
+    });
+    let emptySlice = 0;
+    let rejectEmpty!: (err: Error) => void;
+    setBindingMock('ListThreadSliceAround', async () => {
+      emptySlice += 1;
+      if (emptySlice === 1) return makeTimelinePage([r2b], { runs: [emptyStub], hasMoreOlder: false, hasMoreNewer: false });
+      if (emptySlice === 2) return new Promise((_res, rej) => { rejectEmpty = rej; });
+      return makeTimelinePage([r0b], { runs: [], hasMoreOlder: false, hasMoreNewer: false });
+    });
+    await pane.switchThread(makeThread({ id: threadIdEmpty }));
+    expect(pane.hasMoreHistory).toBe(false);
+    pane.removeRevertedItems(0, ['r0b']);
+    await vi.waitFor(() => expect(rejectEmpty).toBeTypeOf('function'));
+    rejectEmpty(new Error('offline'));
+    await Promise.resolve();
+    await tick();
+    expect(pane.items).toEqual([]);
+    expect(pane.hasMoreHistory).toBe(true);
+    expect(await pane.loadRecentTail()).toBe(true);
+    expect(pane.items.map((it) => it.id)).toEqual(['r0b']);
+    expect(pane.hasMoreHistory).toBe(false);
+    pane.clear();
+  });
+
+  it('snaps older-page retention cuts outward past a trailing suppressed bell so the visible command and cursor stay aligned', async () => {
+    const threadId = 't-bell-cut';
+    const pane = createThreadPane();
+    // 1000 initial rows where index 820 is a visible completed Bash command and index 821 is its suppressed bell.
+    const initial: Item[] = [];
+    for (let i = 0; i < 1000; i += 1) {
+      if (i === 820) {
+        initial.push(makeItem({
+          id: 'cmd-820', threadId, turnIndex: 820, itemIndex: 0, kind: 'tool_call', toolName: 'Bash',
+          status: 'completed', meta: JSON.stringify({ task_id: 'task-820' }), rev: 1,
+        }));
+      } else if (i === 821) {
+        initial.push(makeItem({
+          id: 'bell-821', threadId, turnIndex: 820, itemIndex: 1, kind: 'notification', toolName: 'task_notification',
+          status: 'completed', meta: JSON.stringify({ task_id: 'task-820' }), rev: 1,
+        }));
+      } else {
+        initial.push(makeItem({
+          id: `m-${i}`, threadId, turnIndex: i, itemIndex: 0, kind: 'assistant_text', rev: 1,
+        }));
+      }
+    }
+    setBindingMock('ListThreadSliceAround', async () => ({
+      items: initial,
+      oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'm-0' },
+      newestCursor: { turnIndex: 999, itemIndex: 0, itemId: 'm-999' },
+      oldestTurnIndex: 0, newestTurnIndex: 999,
+      hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+      runs: [],
+    }));
+    await pane.switchThread(makeThread({ id: threadId }));
+
+    // Reader is scrolled to prose + cmd-820 (its suppressed bell-821 is NOT in visibleTimelineItemIds).
+    pane.attachScrollController(stubScrollController({
+      visibleTimelineItemIds: () => new Set(['m-818', 'm-819', 'cmd-820']),
+    }));
+
+    // Older page pushes total past ACTIVE_TIMELINE_WINDOW_MAX_ITEMS (1200) -> trims the newer end right after cmd-820.
+    const older = Array.from({ length: 400 }, (_, i) =>
+      makeItem({ id: `pre-${i}`, threadId, turnIndex: -400 + i, itemIndex: 0, kind: 'assistant_text', rev: 1 }),
+    );
+    setBindingMock('ListItemsBeforeCursor', async () => ({
+      items: older,
+      oldestCursor: { turnIndex: -400, itemIndex: 0, itemId: 'pre-0' },
+      newestCursor: { turnIndex: -1, itemIndex: 0, itemId: 'pre-399' },
+      oldestTurnIndex: -400, newestTurnIndex: -1,
+      hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+      runs: [],
+    }));
+    await pane.loadOlder();
+
+    // Outward snap MUST retain both cmd-820 and its same-run bell-821, and newestLoadedCursor MUST match items.at(-1)!
+    expect(pane.items.some((it) => it.id === 'cmd-820')).toBe(true);
+    expect(pane.items.some((it) => it.id === 'bell-821')).toBe(true);
+    expect(pane.newestLoadedCursor?.itemId).toBe(pane.items.at(-1)?.id);
+    expect(pane.hasMoreNewer).toBe(true);
+    pane.clear();
+  });
+
+  it('preserves a scrolled-up viewport and exposes newer history on 200->201 gap recovery without evicting row 0', async () => {
+    const threadId = 't-gap-scrolled-up';
+    const pane = createThreadPane();
+    const rows200 = Array.from({ length: 200 }, (_, i) =>
+      makeItem({ id: `row-${i}`, threadId, turnIndex: i, itemIndex: 0, kind: 'assistant_text', rev: 1 }),
+    );
+    const row200 = makeItem({ id: 'row-200', threadId, turnIndex: 200, itemIndex: 0, kind: 'assistant_text', rev: 2 });
+    const sliceCalls: Array<string> = [];
+    let afterGap = false;
+    setBindingMock('ListThreadSliceAround', async (_tid: string, anchor: string) => {
+      sliceCalls.push(anchor);
+      if (!afterGap) {
+        return {
+          items: rows200,
+          oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'row-0' },
+          newestCursor: { turnIndex: 199, itemIndex: 0, itemId: 'row-199' },
+          oldestTurnIndex: 0, newestTurnIndex: 199,
+          hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+          runs: [],
+        };
+      }
+      // Anchored on row-0 returns 0..199 with hasMoreNewer=true (row-200 lies past it).
+      if (anchor === 'row-0') {
+        return {
+          items: rows200,
+          oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'row-0' },
+          newestCursor: { turnIndex: 199, itemIndex: 0, itemId: 'row-199' },
+          oldestTurnIndex: 0, newestTurnIndex: 199,
+          hasMore: false, hasMoreOlder: false, hasMoreNewer: true,
+          runs: [],
+        };
+      }
+      // Unanchored tail would drop row-0!
+      return {
+        items: [...rows200.slice(1), row200],
+        oldestCursor: { turnIndex: 1, itemIndex: 0, itemId: 'row-1' },
+        newestCursor: { turnIndex: 200, itemIndex: 0, itemId: 'row-200' },
+        oldestTurnIndex: 1, newestTurnIndex: 200,
+        hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+        runs: [],
+      };
+    });
+    const beforeSpy = setBindingMock('ListItemsBeforeCursor', async () => {
+      throw new Error('anchored slice already covers row-0');
+    });
+    await pane.switchThread(makeThread({ id: threadId }));
+    // Reader is scrolled up viewing row-0 while hasMoreNewer is still false.
+    pane.attachScrollController(stubScrollController({
+      visibleTimelineItemIds: () => new Set(['row-0', 'row-1']),
+    }));
+    afterGap = true;
+    sliceCalls.length = 0;
+
+    await pane.refreshFromBackend(true);
+    expect(sliceCalls).toEqual(['row-0']);
+    expect(beforeSpy).not.toHaveBeenCalled();
+    expect(pane.items[0].id).toBe('row-0');
+    expect(pane.hasMoreNewer).toBe(true);
+    pane.clear();
+  });
+
+  it('bounds gap recovery to one RPC when a cold collapsed page already covers the captured floor', async () => {
+    const threadId = 't-gap-single-rpc';
+    const pane = createThreadPane();
+    const coldRows = Array.from({ length: 25 }, (_, i) =>
+      makeItem({ id: `cold-${788 + i}`, threadId, turnIndex: 788 + i, itemIndex: 0, kind: 'assistant_text', rev: 1 }),
+    );
+    const coldPage = {
+      items: coldRows,
+      oldestCursor: { turnIndex: 788, itemIndex: 0, itemId: 'cold-788' },
+      newestCursor: { turnIndex: 812, itemIndex: 0, itemId: 'cold-812' },
+      oldestTurnIndex: 788, newestTurnIndex: 812,
+      hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+      runs: [],
+    };
+    const sliceSpy = setBindingMock('ListThreadSliceAround', async () => coldPage);
+    const beforeSpy = setBindingMock('ListItemsBeforeCursor', async () => {
+      throw new Error('gap recovery should stop at the captured floor without walking 800 rows');
+    });
+    await pane.switchThread(makeThread({ id: threadId }));
+    sliceSpy.mockClear();
+
+    await pane.refreshFromBackend(true);
+    expect(sliceSpy).toHaveBeenCalledOnce();
+    expect(beforeSpy).not.toHaveBeenCalled();
+    expect(pane.items.map((it) => it.id)).toEqual(coldRows.map((it) => it.id));
+    pane.clear();
   });
 });

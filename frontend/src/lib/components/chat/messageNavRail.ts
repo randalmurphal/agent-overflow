@@ -16,20 +16,66 @@ import { isOutputRow } from '../../utils/postsRows';
  * (engine geometry exists only for loaded ticks).
  */
 export interface NavTick {
-  /** Item id — the jump target. */
+  /** Item id (or synthetic `@pos:t:i` key while `unresolved` is true). */
   id: string;
   /** Position pair, the splice key between baseline and loaded ticks. */
   turnIndex: number;
   itemIndex: number;
   /** Row index in `revealedNodes`; null for an unloaded tick. */
   nodeIndex: number | null;
+  /** True when `id` is a coordinate key not yet resolved to an item id. */
+  unresolved?: boolean;
 }
 
-/** One store-baseline tick, the wire shape of GetThreadUserMessageTicks. */
+/** One store-baseline tick. */
 export interface BaselineTick {
   id: string;
   turnIndex: number;
   itemIndex: number;
+  unresolved?: boolean;
+}
+
+/** Wire shape returned by `GetTimelineNavTicks`. */
+export interface CompactNavTicksPayload {
+  runs?: number[] | null;
+  firstItemId?: string;
+  lastItemId?: string;
+}
+
+/**
+ * Decode run-length-encoded `[startTurn, itemIndex, count, ...]` triples from
+ * `GetTimelineNavTicks` into baseline ticks. The first and last ticks take the
+ * real edge item ids so jump-to-first / jump-to-latest resolve with zero extra
+ * round trips; interior unloaded ticks hydrate their real ids on first rail
+ * hover or click.
+ */
+export function decodeCompactNavTicks(compact: CompactNavTicksPayload | null | undefined): BaselineTick[] {
+  const runs = compact?.runs;
+  if (!runs || runs.length < 3) return [];
+  const out: BaselineTick[] = [];
+  for (let i = 0; i + 2 < runs.length; i += 3) {
+    const startTurn = runs[i];
+    const itemIndex = runs[i + 1];
+    const count = runs[i + 2];
+    for (let k = 0; k < count; k += 1) {
+      const turnIndex = startTurn + k;
+      out.push({
+        id: `@pos:${turnIndex}:${itemIndex}`,
+        turnIndex,
+        itemIndex,
+        unresolved: true,
+      });
+    }
+  }
+  if (out.length === 0) return out;
+  if (compact?.firstItemId) {
+    out[0] = { ...out[0], id: compact.firstItemId, unresolved: false };
+  }
+  if (compact?.lastItemId) {
+    const last = out.length - 1;
+    out[last] = { ...out[last], id: compact.lastItemId, unresolved: false };
+  }
+  return out;
 }
 
 /**

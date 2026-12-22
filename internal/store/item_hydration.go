@@ -109,16 +109,16 @@ func buildSelectedTimelineBranches(local, imported func(thread, rev string) stri
 		  CROSS JOIN items AS items
 		    ON items.thread_id = ? AND items.id = selected.id
 		  LEFT JOIN payloads AS payloads
-		    ON payloads.thread_id = items.thread_id AND payloads.id = items.payload_id` + localJoin + `
+		    ON payloads.thread_id = items.thread_id AND payloads.id = items.payload_id AND items.payload_id <> ''` + localJoin + `
 		UNION ALL
 		SELECT ` + imported("refs.thread_id", importedItemRevExpr) + `
 		  FROM selected
 		  CROSS JOIN import_history_items AS items ON items.id = selected.id
 		  CROSS JOIN thread_import_chunks AS refs ON refs.chunk_id = items.chunk_id
 		  LEFT JOIN payloads AS local_payloads
-		    ON local_payloads.thread_id = refs.thread_id AND local_payloads.id = items.payload_id
+		    ON local_payloads.thread_id = refs.thread_id AND local_payloads.id = items.payload_id AND items.payload_id <> ''
 		  LEFT JOIN import_history_payloads AS imported_payloads
-		    ON imported_payloads.chunk_id = items.chunk_id AND imported_payloads.id = items.payload_id
+		    ON imported_payloads.chunk_id = items.chunk_id AND imported_payloads.id = items.payload_id AND items.payload_id <> ''
 		  LEFT JOIN thread_import_item_overrides AS overrides
 		    ON overrides.thread_id = refs.thread_id AND overrides.item_id = items.id
 		 WHERE refs.thread_id = ? AND overrides.item_id IS NULL`
@@ -131,7 +131,7 @@ func buildSelectedTimelineBranches(local, imported func(thread, rev string) stri
 		  CROSS JOIN items AS items
 		    ON items.thread_id = l.ancestor_id AND items.id = selected.id
 		  LEFT JOIN payloads AS payloads
-		    ON payloads.thread_id = items.thread_id AND payloads.id = items.payload_id
+		    ON payloads.thread_id = items.thread_id AND payloads.id = items.payload_id AND items.payload_id <> ''
 		 WHERE l.thread_id = ?
 		   AND ` + inheritedItemVisibleSQL + `
 		UNION ALL
@@ -142,9 +142,9 @@ func buildSelectedTimelineBranches(local, imported func(thread, rev string) stri
 		  CROSS JOIN thread_import_chunks AS refs
 		    ON refs.chunk_id = items.chunk_id AND refs.thread_id = l.ancestor_id
 		  LEFT JOIN payloads AS local_payloads
-		    ON local_payloads.thread_id = refs.thread_id AND local_payloads.id = items.payload_id
+		    ON local_payloads.thread_id = refs.thread_id AND local_payloads.id = items.payload_id AND items.payload_id <> ''
 		  LEFT JOIN import_history_payloads AS imported_payloads
-		    ON imported_payloads.chunk_id = items.chunk_id AND imported_payloads.id = items.payload_id
+		    ON imported_payloads.chunk_id = items.chunk_id AND imported_payloads.id = items.payload_id AND items.payload_id <> ''
 		  LEFT JOIN thread_import_item_overrides AS overrides
 		    ON overrides.thread_id = refs.thread_id AND overrides.item_id = items.id
 		 WHERE l.thread_id = ? AND overrides.item_id IS NULL

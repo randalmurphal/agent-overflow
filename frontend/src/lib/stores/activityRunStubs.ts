@@ -36,8 +36,18 @@ import { parseJsonObject } from '../utils/parseJsonObject';
 import { completionEndsLaunch } from '../utils/parkedStop';
 import { isSettledBackgroundLaunch } from '../utils/chatRowState';
 import { inPostsTurn } from '../utils/postsRows';
-import { windowDigestRowHash } from './threadWindowDigest';
+import { extractClaudeTaskID } from '../utils/claudeTaskMeta';
+import { isCompletedCommandLifecycle, isHideableCommandBell } from '../utils/notificationFilter';
+import { isPotentialSubagentLaunch } from '../utils/subagentLaunch';
+import { windowDigestRowHash, type HeldRunEdge, type HeldRunFold } from './threadWindowDigest';
 import type { ActivityRunSpan } from '../utils/activityRunSpans';
+
+/** Matches Go `isOutOfBandLaunchCandidate` and `activityRunGrouping` out-of-band check. */
+export function isOutOfBandLaunchItem(item: Pick<Item, 'kind' | 'toolName'>): boolean {
+  if (item.kind === 'terminal_interaction') return true;
+  if (item.kind !== 'tool_call') return false;
+  return isPotentialSubagentLaunch(item as Item) || (item.toolName ?? '').trim() === 'wait_agent';
+}
 
 /**
  * A member the pane dropped from memory, narrowed to what the header and
@@ -63,6 +73,14 @@ export interface ShedRow {
   settledBackground?: boolean;
   /** True when the row belongs to a posts turn (`inPostsTurn`). */
   posts?: boolean;
+  /** Task ID if this shed row is a completed non-agent command lifecycle row. */
+  coveredTaskId?: string;
+  /** Task ID if this shed row is a hideable non-watch command bell. */
+  hideableBellTaskId?: string;
+  /** True when this shed row can receive an out-of-run ending completion. */
+  detachedLaunch?: boolean;
+  /** Launch ID when this shed row is a failed ending tool_completion. */
+  failedCompletionOf?: string;
 }
 
 /** Narrow a loaded member into the copy a shed row keeps. */
@@ -79,6 +97,22 @@ export function shedRowOf(item: Item): ShedRow {
   };
   if (isSettledBackgroundLaunch(item)) row.settledBackground = true;
   if (inPostsTurn(item)) row.posts = true;
+  if (isCompletedCommandLifecycle(item)) {
+    const taskId = extractClaudeTaskID(item);
+    if (taskId) row.coveredTaskId = taskId;
+  } else if (isHideableCommandBell(item)) {
+    const taskId = extractClaudeTaskID(item);
+    if (taskId) row.hideableBellTaskId = taskId;
+  }
+  if (isOutOfBandLaunchItem(item)) row.detachedLaunch = true;
+  if (
+    item.kind === 'tool_completion'
+    && item.completionOf
+    && completionEndsLaunch(item)
+    && (item.status === 'errored' || item.status === 'killed')
+  ) {
+    row.failedCompletionOf = item.completionOf;
+  }
   return row;
 }
 
@@ -424,16 +458,39 @@ export function windowDigestContribution(record: ActivityRunRecord): Fnv1a64 | n
  */
 export function heldRunsFold(
   records: ActivityRunRecords,
-): { count: number; digest: Fnv1a64 } | null {
+): HeldRunFold | null {
   let count = 0;
   let digest = FNV1A64_ZERO;
+  let oldestEdge: HeldRunEdge | null = null;
+  let newestEdge: HeldRunEdge | null = null;
   for (const record of records.values()) {
     const contribution = windowDigestContribution(record);
     if (!contribution) return null;
     count += physicalCount(record);
     digest = xorFnv1a64(digest, contribution);
+    const stub = record.stub;
+    if (stub.firstItemId !== '') {
+      const first: HeldRunEdge = {
+        turnIndex: stub.firstTurnIndex,
+        itemIndex: stub.firstItemIndex,
+        itemId: stub.firstItemId,
+      };
+      if (!oldestEdge || compareTimelinePositions(first, oldestEdge) < 0) {
+        oldestEdge = first;
+      }
+    }
+    if (stub.lastItemId !== '') {
+      const last: HeldRunEdge = {
+        turnIndex: stub.lastTurnIndex,
+        itemIndex: stub.lastItemIndex,
+        itemId: stub.lastItemId,
+      };
+      if (!newestEdge || compareTimelinePositions(last, newestEdge) > 0) {
+        newestEdge = last;
+      }
+    }
   }
-  return { count, digest };
+  return { count, digest, oldestEdge, newestEdge };
 }
 
 /**
@@ -456,6 +513,10 @@ export interface ActivityRunStubFacts {
   shed: readonly ShedRow[];
   loadedFirstItemId: string;
   loadedLastItemId: string;
+  unshippedCoveredTasks?: Readonly<Record<string, string | undefined>>;
+  unshippedHideableBellTaskIds?: readonly string[];
+  unshippedDetachedLaunchIds?: readonly string[];
+  unshippedFailedCompletionOf?: readonly string[];
 }
 
 /** Read a record's header and boundary inputs. */
@@ -474,7 +535,48 @@ export function stubFacts(record: ActivityRunRecord): ActivityRunStubFacts {
     shed: record.shed,
     loadedFirstItemId: record.loadedFirstItemId,
     loadedLastItemId: record.loadedLastItemId,
+    unshippedCoveredTasks: stub.unshippedCoveredTasks,
+    unshippedHideableBellTaskIds: stub.unshippedHideableBellTaskIds,
+    unshippedDetachedLaunchIds: stub.unshippedDetachedLaunchIds,
+    unshippedFailedCompletionOf: stub.unshippedFailedCompletionOf,
   };
+}
+
+/** Map completed non-agent command task_ids inside unshipped/shed records to their covering item IDs. */
+export function coveredTasksOfRecords(records: ActivityRunRecords): Map<string, string> {
+  const out = new Map<string, string>();
+  const fromCompletion = new Set<string>();
+  for (const record of records.values()) {
+    for (const [taskId, itemId] of Object.entries(record.stub.unshippedCoveredTasks ?? {})) {
+      if (itemId && !out.has(taskId)) out.set(taskId, itemId);
+    }
+    for (const row of record.shed) {
+      if (!row.coveredTaskId) continue;
+      const isCompletion = row.kind === 'tool_completion';
+      if (!out.has(row.coveredTaskId) || (isCompletion && !fromCompletion.has(row.coveredTaskId))) {
+        out.set(row.coveredTaskId, row.id);
+        if (isCompletion) fromCompletion.add(row.coveredTaskId);
+      }
+    }
+  }
+  return out;
+}
+
+/** Collect every completed non-agent command task_id held inside unshipped/shed run records. */
+export function coveredTaskIdsOfRecords(records: ActivityRunRecords): Set<string> {
+  return new Set(coveredTasksOfRecords(records).keys());
+}
+
+/** Collect launch IDs named by failed ending completions inside unshipped/shed run records. */
+export function failedCompletionLaunchesOfRecords(records: ActivityRunRecords): Set<string> {
+  const out = new Set<string>();
+  for (const record of records.values()) {
+    for (const id of record.stub.unshippedFailedCompletionOf ?? []) out.add(id);
+    for (const row of record.shed) {
+      if (row.failedCompletionOf) out.add(row.failedCompletionOf);
+    }
+  }
+  return out;
 }
 
 /**
@@ -550,6 +652,28 @@ export function foldedStub(
   let unshippedFailed = record.stub.unshippedFailed;
   let runningBefore = record.stub.runningBefore;
   let superseded = [...record.stub.shippedSupersededLaunchIds];
+  const coveredTasks: Record<string, string> = {};
+  for (const [taskId, itemId] of Object.entries(record.stub.unshippedCoveredTasks ?? {})) {
+    if (itemId) coveredTasks[taskId] = itemId;
+  }
+  const sameRunCovered = new Set<string>(Object.keys(coveredTasks));
+  const hideableBells = [...(record.stub.unshippedHideableBellTaskIds ?? [])];
+  const detachedLaunches = new Set<string>(record.stub.unshippedDetachedLaunchIds ?? []);
+  const failedCompletions = new Set<string>(record.stub.unshippedFailedCompletionOf ?? []);
+  for (const row of record.shed) {
+    if (row.coveredTaskId) {
+      sameRunCovered.add(row.coveredTaskId);
+      if (!coveredTasks[row.coveredTaskId] || row.kind === 'tool_completion') {
+        coveredTasks[row.coveredTaskId] = row.id;
+      }
+    }
+  }
+  for (const item of loadedMembers) {
+    if (isCompletedCommandLifecycle(item)) {
+      const tid = extractClaudeTaskID(item);
+      if (tid) sameRunCovered.add(tid);
+    }
+  }
 
   for (const row of record.shed) {
     digest = xorFnv1a64(digest, windowDigestRowHash(row));
@@ -559,7 +683,13 @@ export function foldedStub(
       && memberIds.has(row.completionOf)
         ? row.completionOf
         : '';
-    const displayRows = completionOfMember === '' ? row.fileRows : 0;
+    const suppressedBell = Boolean(row.hideableBellTaskId && sameRunCovered.has(row.hideableBellTaskId));
+    if (row.hideableBellTaskId && !suppressedBell) hideableBells.push(row.hideableBellTaskId);
+    if (row.detachedLaunch && !completedByMember.has(row.id)) detachedLaunches.add(row.id);
+    if (row.failedCompletionOf && !memberIds.has(row.failedCompletionOf)) {
+      failedCompletions.add(row.failedCompletionOf);
+    }
+    const displayRows = completionOfMember === '' && !suppressedBell ? row.fileRows : 0;
     if (displayRows > 0) {
       const key: ActivityRunGroupKey = {
         kind: row.kind,
@@ -603,6 +733,10 @@ export function foldedStub(
     runningBefore,
     // As the server writes it (`omitempty`): absent unless true.
     ...(unheldPosts(record) ? { unshippedPosts: true } : {}),
+    ...(Object.keys(coveredTasks).length > 0 ? { unshippedCoveredTasks: coveredTasks } : {}),
+    ...(hideableBells.length > 0 ? { unshippedHideableBellTaskIds: hideableBells.sort() } : {}),
+    ...(detachedLaunches.size > 0 ? { unshippedDetachedLaunchIds: [...detachedLaunches].sort() } : {}),
+    ...(failedCompletions.size > 0 ? { unshippedFailedCompletionOf: [...failedCompletions].sort() } : {}),
   };
 }
 

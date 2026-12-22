@@ -651,20 +651,20 @@ window once.
 ## 5. `SyncThreadWindow` RPC
 
 Replaces `ListThreadSliceAround` on the cold-open path (the paging
-RPCs, `ListRecentTurns`, `GetThreadLiveState`, `SwitchThread`,
-`AutoResumeThread` are unchanged).
+RPCs, `ListRecentTurns`, `GetThreadLiveState`, `SwitchThread` are unchanged).
 
 ```go
 type SyncThreadWindowRequest struct {
-    AnchorItemID string // '' = tail, else saved scroll anchor
-    ItemBudget   int    // SLICE_AROUND_ITEM_BUDGET (200)
-    HaveEpoch    int64  // -1 = no replica
-    HaveRev      int64  // -1 = no replica / stamp unknown
+    AnchorItemID string      // '' = tail, else saved scroll anchor
+    ItemBudget   int         // INITIAL_SYNC_ITEM_BUDGET (80) on cold open, SLICE_AROUND_ITEM_BUDGET (200) on refresh
+    HaveEpoch    int64       // -1 = no replica
+    HaveRev      int64       // -1 = no replica / stamp unknown
     HaveWindow   *HeldWindow // nil when the caller holds no rows
 }
 
-// HeldWindow describes the rows the caller already holds, so a caller
-// without an attested stamp can still be answered `fresh`.
+// HeldWindow describes the physical range the caller already holds,
+// including edges owned by partially-loaded activity run stubs, so a
+// caller without an attested stamp can still be answered `fresh`.
 type HeldWindow struct {
     OldestItemID string
     NewestItemID string
@@ -702,11 +702,27 @@ history, §3.1), and an `EXISTS` probe on either side must agree with
 `HasMoreOlder` / `HasMoreNewer`. The digest query selects `(id, rev)`
 only and never joins payloads.
 
-The digest is FNV-1a 64-bit over `id + 0x1f + decimal rev + 0x1e` per
-row in window order, rendered as 16 lowercase hex characters. Go and
-TypeScript implementations are pinned to one vector fixture
-(`internal/store/testdata/window_digest_vectors.json`, copied byte-for-byte
-to `frontend/src/test/fixtures/windowDigestVectors.json`).
+The digest is the order-free XOR of FNV-1a 64-bit hashes of
+`id + 0x1f + decimal rev` per physical row, rendered as 16 lowercase hex
+characters. Go and TypeScript implementations are pinned to one vector
+fixture (`internal/store/testdata/window_digest_vectors.json`, copied
+byte-for-byte to `frontend/src/test/fixtures/windowDigestVectors.json`).
+When a held window starts or ends with a partially-loaded activity run
+stub, `OldestItemID`/`NewestItemID` extend to the physical stub edges so
+`verifyHeldWindowTx` covers the whole range.
+
+Sidebar thread catalog sync uses `SyncThreadsCatalog`: the client tracks
+per-row digests on untouched server row objects via `WeakMap` (persisted
+in the single `catalog:threads` IndexedDB record committed by
+`computerCatalogWriter`) and sends `knownDigests` plus, when all held rows
+have server digests, an FNV-1a 64-bit `haveDigest` over the ordered
+`(id, rowDigest)` list in a single round trip. The server answers
+`"fresh"` when unchanged, `"delta"` (`orderedIds`, changed `threads`, and
+`rowDigests` for the changed rows) when at least one row matches, or
+`"full"` (`threads` and `rowDigests`). Local row mutations or
+`threadRowMerge` overrides create new row objects that drop out of the
+`WeakMap`, so those rows are omitted from `knownDigests` and re-read as
+server truth on the next `"delta"` rather than echoed back on `"fresh"`.
 
 `fresh` means the same thing whichever step produced it: the caller's
 rows ARE the read, so it may attest them with the returned stamp and

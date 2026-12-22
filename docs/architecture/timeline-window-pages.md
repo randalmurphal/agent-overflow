@@ -71,8 +71,11 @@ window (§3).
 ### Transcript selection
 
 Paging keeps its four positional arguments: `TimelinePageOptions` carries the
-existing flat shape fields plus `selection`. Main-thread navigation keeps
-`GetThreadUserMessageTicks`; scoped navigation uses `GetTimelineUserMessageTicks`.
+existing flat shape fields plus `selection`. The message nav rail loads
+compact run-length-encoded coordinates and edge item ids via
+`GetTimelineNavTicks` and hydrates the full id list once on first preview
+activation or unresolved click via `GetTimelineUserMessageTicks`
+(`GetThreadUserMessageTicks` remains for direct callers).
 
 Selection is independent of `PageShape`. An empty selection reads the main
 thread's top-level rows. A scoped selection reads direct children of its
@@ -131,6 +134,15 @@ type ActivityRunStub struct {
                                       // member on each side, or nil
     UnshippedPosts bool              // an unshipped member of a posts
                                       // turn; omitted when false
+    UnshippedCoveredTasks map[string]string // completed non-agent command
+                                            // task_id -> covering item id
+                                            // held inside unshipped members
+    UnshippedHideableBellTaskIDs []string // unshipped hideable command bells
+                                          // not already covered in this run
+    UnshippedDetachedLaunchIDs []string // unshipped detached launches not
+                                        // ended inside this run
+    UnshippedFailedCompletionOf []string // unshipped failed ending completions
+                                         // whose launch lies outside this run
 }
 
 type ActivityRunGroupKey struct {
@@ -151,9 +163,7 @@ asking the server (§6).
 
 Cursors may name unshipped rows: a page whose newest unit is a run ends at
 that run's `LastItemID` even when the shipped span stops earlier. The
-cursor pagers accept such a cursor because they resolve it by id. A stub
-with an empty shipped span counts every member as `UnshippedBefore` and
-resolves both running edges on that side.
+cursor pagers accept such a cursor because they resolve it by id.
 
 ### 2.1 Composition
 
@@ -165,12 +175,20 @@ page) composes the same way:
    run's edges by scanning to the nearest non-member on each side.
 2. Walk outward in **units**, a prose row or a whole run, alternating
    sides for the around-slice exactly as the half budgets do today, or one
-   side for the cursor pagers. A run unit ships its `runWindowRows`
-   newest members, except the anchor's run, which ships `runWindowRows`
-   members centered on the newest member at or before the anchor's
-   coordinate (the anchor itself, or the row a child anchor renders under).
-   A side stops when its shipped-row count reaches its budget; the unit
-   that crosses the budget is still admitted whole (bounded by
+   side for the cursor pagers. When `CollapsedRuns` is unset, a run unit
+   ships its `runWindowRows` newest members. When `CollapsedRuns` is true,
+   historical collapsed runs ship one newest non-hideable member (plus any
+   trailing same-run covered bells within `runWindowRows`, so `[Bash, Bell]`
+   leaves no phantom `unshippedAfter`) and auto-fill the remaining
+   `runWindowRows - 1` earlier members via `ListActivityRunMembers` when
+   expanded; runs with an active non-superseded running/streaming member,
+   the anchor run (centered on the anchor), a cursor-straddling run, a
+   bounded all-hideable-bell run, and (when `OpenTailRun` is true) the
+   thread's newest non-posts run still ship up to `runWindowRows` members.
+   A side stops when its shipped-row count reaches its budget or the scan
+   reaches `maxWalkScannedRows` (`max(budget * 4, 600)` physical rows) so
+   large collapsed runs cannot trigger unbounded scans on run-heavy threads;
+   the unit that crosses the budget is still admitted whole (bounded by
    `MaxActivityRunWindowRows`, 200).
 3. The scan reads a narrow projection through `timelineArms` in chunks:
    `id, turn_index, item_index, kind, tool_name, status, completion_of,
@@ -220,6 +238,8 @@ type PageShape struct {
                         // so 0 takes the setting default (30)
     MaxBytes       int  // projected bytes the caller wants; clamped to
                         // itemWindowMaxBytes (512 KiB); 0 = the ceiling
+    CollapsedRuns  bool // ship collapsed historical runs with 1 newest non-hideable member
+    OpenTailRun    bool // ship the newest non-posts run when live default is expanded
 }
 ```
 
@@ -301,6 +321,22 @@ Group facts the server must produce identically to the client:
   instead of live. Both are derived from the shipped span alone
   (`setLaunchLists`), so the byte trim (§2.2) recomputes them after it
   folds, whatever order it reaches a launch and its completions in.
+- **Notification suppression.** A hideable command bell whose `task_id` is
+  covered by a completed non-agent command lifecycle row in the same run
+  counts zero display rows in `UnshippedGroups` while staying in physical
+  `UnshippedBefore`/`UnshippedAfter` and `UnshippedDigest`. Unshipped
+  completed command `task_id` -> covering item ID mappings
+  (`UnshippedCoveredTasks`) and non-same-run hideable command bells
+  (`UnshippedHideableBellTaskIDs`) ride the stub so cross-run bells
+  suppress identically before and after expansion and jumps to a hidden
+  bell load and reveal its covering row. Watch / Monitor bells are never
+  suppressed.
+- **Cross-run detached launch failures.** Unshipped subagent, wait, and
+  terminal launches not ended inside the run (`UnshippedDetachedLaunchIDs`)
+  and unshipped failed ending completions whose launch is outside the run
+  (`UnshippedFailedCompletionOf`) ride the stub so a separated failed
+  completion marks the earlier launch run failed in collapsed and expanded
+  states alike, while non-ending `parked` stops do not.
 - **Failed** is `status IN ('errored','killed')`; **running** is
   `status IN ('running','streaming')`, newest wins per side.
 
@@ -345,13 +381,23 @@ unstamped row cannot verify; sending one would only cost the same page).
 
 Rules:
 
+- **Authoritative replacement vs incremental merge.** Authoritative window
+  replacements (`SyncThreadWindow` page, `ListThreadSliceAround`, initial
+  slice, `loadRecentTail`) replace the held run set and cancel stale
+  in-flight member fetches; `gone` clears all run records. Conversation
+  reverts drop runs wholly at or after the cut turn, invalidate split
+  runs for stub refresh, and reload the window when a split revert removes
+  every surviving shipped member of a run.
 - **Window edges move only across rows the client holds.** Retention
   (`keepWindowNearReader`, the hard ceiling, `cutWindowByRootCursor`)
-  drops prose rows and whole runs outside its cut, and sheds the loaded
-  members of a run that straddles it; it never drops a run whose stub it
-  would still need. Subagent panes and expanded tray digests own separate
-  scoped windows; pruning the main timeline does not affect their rows.
-  Each timeline renders only its own loaded window (`itemsWithinLoadedWindow`).
+  snaps cut edges off run boundaries (snapping outward whenever an inward
+  snap would drop a visible row), derives the retained rows and cursors
+  from the same interval, drops prose rows and whole runs outside its cut,
+  and sheds the loaded members of a run that straddles it; it never drops
+  a run whose stub it would still need. Subagent panes and expanded tray
+  digests own separate scoped windows; pruning the main timeline does not
+  affect their rows. Each timeline renders only its own loaded window
+  (`itemsWithinLoadedWindow`).
 - **Upserts.** A pushed row whose coordinates fall inside a held run but
   outside its loaded span is not inserted; it marks the stub dirty, and
   the pane refreshes it (`ListActivityRunMembers` with `Limit` 0,

@@ -227,6 +227,53 @@ describe('cold-open window sync', () => {
     await pane.switchThread(makeThread({ id: THREAD_ID }));
 
     expect(pane.items.map((it) => it.id)).toEqual(['i0', 'i9']);
+    expect(pane.newestLoadedCursor?.itemId).toBe('i9');
+    expect(pane.activityRuns.loadedItems(pane.items).map((it) => it.id)).toEqual(['i0', 'i9']);
+  });
+
+  it('advances newestLoadedCursor so a live member arriving during sync joins a collapsed tail run', async () => {
+    const tailStub = {
+      firstItemId: 't0',
+      lastItemId: 't1',
+      firstTurnIndex: 0,
+      firstItemIndex: 1,
+      lastTurnIndex: 0,
+      lastItemIndex: 2,
+      memberCount: 2,
+      loadedFirstItemId: 't1',
+      loadedLastItemId: 't1',
+      unshippedBefore: 1,
+      unshippedAfter: 0,
+      unshippedDigest: '0000000000000000',
+      unshippedGroups: [{ kind: 'tool_call', toolName: 'Read', mcp: '', rows: 1 }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+    };
+    const pane = createThreadPane();
+    installSync(() => {
+      pane.applyProviderItemUpserts([row('t2', { itemIndex: 3, kind: 'tool_call', toolName: 'Bash', status: 'running' })]);
+      return {
+        status: 'stale',
+        epoch: 1,
+        rev: 6,
+        page: {
+          ...page([
+            row('u0', { itemIndex: 0, kind: 'user_text', role: 'user' }),
+            row('t1', { itemIndex: 2, kind: 'tool_call', toolName: 'Read' }),
+          ]),
+          newestCursor: { turnIndex: 0, itemIndex: 2, itemId: 't1' },
+          runs: [tailStub],
+        },
+      };
+    });
+
+    await pane.switchThread(makeThread({ id: THREAD_ID }));
+    expect(pane.items.map((it) => it.id)).toEqual(['u0', 't1', 't2']);
+    expect(pane.newestLoadedCursor?.itemId).toBe('t2');
+    expect(pane.activityRuns.loadedItems(pane.items).map((it) => it.id)).toEqual(['u0', 't1', 't2']);
   });
 
   it('an L1 hit still fires the sync and reconciles a stale answer', async () => {
@@ -954,5 +1001,180 @@ describe('cold-open window sync', () => {
     expect(pane.items).toEqual([]);
     expect(pane.generalErrorKind).toBe('history-load');
     vi.restoreAllMocks();
+  });
+
+  it('preserves cross-run bell suppression and detached-launch failure across IndexedDB reload and page-less fresh', async () => {
+    const { filterRedundantNotifications } = await import('../utils/notificationFilter');
+    const { activityRunSummary } = await import('../components/chat/activityRunSummary');
+    const runAShipped = row('bash-cover-1', {
+      turnIndex: 0,
+      itemIndex: 1,
+      kind: 'tool_call',
+      toolName: 'Bash',
+      status: 'completed',
+      meta: JSON.stringify({ task_id: 'bg-task-9' }),
+      rev: 4,
+    });
+    const prose = row('p0', { turnIndex: 0, itemIndex: 5, kind: 'assistant_text', summary: 'middle', rev: 5 });
+    const bell = row('bell-1', {
+      turnIndex: 1,
+      itemIndex: 0,
+      kind: 'notification',
+      toolName: 'task_notification',
+      summary: 'Background command completed',
+      meta: JSON.stringify({ task_id: 'bg-task-9' }),
+      rev: 6,
+    });
+    const runBShipped = row('runB-tail', {
+      turnIndex: 2,
+      itemIndex: 1,
+      kind: 'tool_call',
+      toolName: 'Read',
+      status: 'completed',
+      rev: 7,
+    });
+    const runA = {
+      firstItemId: 'ag-launch-1',
+      lastItemId: 'bash-cover-1',
+      firstTurnIndex: 0,
+      firstItemIndex: 0,
+      lastTurnIndex: 0,
+      lastItemIndex: 1,
+      memberCount: 2,
+      loadedFirstItemId: 'bash-cover-1',
+      loadedLastItemId: 'bash-cover-1',
+      unshippedBefore: 1,
+      unshippedAfter: 0,
+      unshippedDigest: '0000000000000000',
+      unshippedGroups: [
+        { kind: 'tool_call', toolName: 'Agent', mcp: '', rows: 1 },
+      ],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+      unshippedCoveredTasks: { 'bg-task-unshipped': 'bash-unshipped-0' },
+      unshippedDetachedLaunchIds: ['ag-launch-1'],
+    };
+    const runB = {
+      firstItemId: 'comp-fail-1',
+      lastItemId: 'runB-tail',
+      firstTurnIndex: 2,
+      firstItemIndex: 0,
+      lastTurnIndex: 2,
+      lastItemIndex: 1,
+      memberCount: 2,
+      loadedFirstItemId: 'runB-tail',
+      loadedLastItemId: 'runB-tail',
+      unshippedBefore: 1,
+      unshippedAfter: 0,
+      unshippedDigest: '0000000000000000',
+      unshippedGroups: [{ kind: 'tool_completion', toolName: 'Agent', mcp: '', rows: 1 }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: true,
+      runningBefore: null,
+      runningAfter: null,
+      unshippedFailedCompletionOf: ['ag-launch-1'],
+    };
+
+    // Write the initial window through real IndexedDB replica persistence.
+    await putReplicaWindow(THREAD_ID, {
+      ...replicaBody([runAShipped, prose, bell, runBShipped], 2, 10),
+      oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'ag-launch-1' },
+      newestCursor: { turnIndex: 2, itemIndex: 1, itemId: 'runB-tail' },
+      runs: [runA, runB],
+    });
+    // Reload into a fresh pane backed only by IndexedDB + a page-less `fresh` reply.
+    threadItemCache.clear();
+    installSync(() => ({ status: 'fresh', epoch: 2, rev: 10 }));
+    const pane = createThreadPane();
+    await pane.switchThread(makeThread({ id: THREAD_ID }));
+
+    // 1. Cross-run bell suppression and unshipped covered tasks survive reload without re-fetching a page.
+    expect(pane.activityRuns.coveredTaskItemId('bg-task-unshipped')).toBe('bash-unshipped-0');
+    const visible = filterRedundantNotifications(pane.items, undefined, undefined, pane.activityRuns.coveredTaskIds(pane.items));
+    expect(visible.map((it) => it.id)).toEqual(['bash-cover-1', 'p0', 'runB-tail']);
+
+    // 2. Detached-launch failure from runB still marks collapsed runA failed after reload.
+    pane.activityRuns.beginPass();
+    const resA = pane.activityRuns.resolve([['bash-cover-1']], THREAD_ID);
+    pane.activityRuns.endPass();
+    const summaryA = activityRunSummary(
+      [runAShipped],
+      'claude',
+      pane.activityRuns.summaryFacts(resA.runId),
+      pane.activityRuns.coveredTaskIds(pane.items),
+      pane.activityRuns.failedOutOfRunLaunchIds(pane.items),
+    );
+    expect(summaryA.hasFailure).toBe(true);
+  });
+
+  it('re-dirties and refreshes a held running stub when a status-only settle patch arrives for an unshipped member', async () => {
+    vi.useFakeTimers();
+    try {
+      const pane = createThreadPane();
+      const runEndRow = row('run-end', { itemIndex: 2, kind: 'thinking', status: 'completed', updatedAt: 200 });
+      const settledStub = {
+        firstItemId: 'run-start',
+        lastItemId: 'run-end',
+        firstTurnIndex: 0,
+        firstItemIndex: 1,
+        lastTurnIndex: 0,
+        lastItemIndex: 2,
+        memberCount: 2,
+        loadedFirstItemId: 'run-end',
+        loadedLastItemId: 'run-end',
+        unshippedBefore: 1,
+        unshippedAfter: 0,
+        unshippedDigest: '0000000000000000',
+        unshippedGroups: [{ kind: 'thinking', toolName: '', mcp: '', rows: 1 }],
+        unshippedPairedLaunchIds: [],
+        shippedSupersededLaunchIds: [],
+        unshippedFailed: false,
+        runningBefore: null,
+        runningAfter: null,
+      };
+      setBindingMock('SyncThreadWindow', async () => ({
+        status: 'rewritten',
+        epoch: 1,
+        rev: 5,
+        generation: 'gen-1',
+        page: {
+          ...page([runEndRow]),
+          oldestCursor: { turnIndex: 0, itemIndex: 1, itemId: 'run-start' },
+          newestCursor: { turnIndex: 0, itemIndex: 2, itemId: 'run-end' },
+          runs: [{
+            ...settledStub,
+            runningBefore: { kind: 'thinking', toolName: '', mcp: '' },
+          }],
+        },
+      }));
+      const stubRefresh = setBindingMock('ListActivityRunMembers', async () => ({ items: [], stub: settledStub }));
+
+      await pane.switchThread(makeThread({ id: THREAD_ID }));
+      pane.activityRuns.beginPass();
+      const beforeRes = pane.activityRuns.resolve([['run-end']], THREAD_ID);
+      pane.activityRuns.endPass();
+      expect(pane.activityRuns.summaryFacts(beforeRes.runId)?.runningBefore).not.toBeNull();
+
+      // Status-only settle patch arrives for the unshipped running member -> marks stub dirty and refreshes it.
+      pane.applyItemPatch({
+        threadId: THREAD_ID,
+        itemId: 'run-start',
+        patch: { status: 'completed', updatedAt: 501, rev: 6 },
+      } as never);
+
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(stubRefresh).toHaveBeenCalled();
+      pane.activityRuns.beginPass();
+      const afterRes = pane.activityRuns.resolve([['run-end']], THREAD_ID);
+      pane.activityRuns.endPass();
+      expect(pane.activityRuns.summaryFacts(afterRes.runId)?.runningBefore).toBeNull();
+      pane.clear();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

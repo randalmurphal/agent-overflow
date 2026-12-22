@@ -25,7 +25,7 @@ function bounds(run: ActivityRunStub): { first: TimelineCursor; last: TimelineCu
 export async function refreshRetainedRunWindows(
   threadId: string,
   page: PagedItems,
-  previous: readonly (ActivityRunSpan & { readerPinned?: boolean })[],
+  previous: readonly (ActivityRunSpan & { readerPinned?: boolean; expanded?: boolean; atPhysicalEnd?: boolean })[],
   shape: TimelinePageShape,
   isCurrent: () => boolean,
   selection: TimelineSelection = {},
@@ -34,7 +34,7 @@ export async function refreshRetainedRunWindows(
   const pageItems = page.items;
   const present = new Set(pageItems.map(item => item.id));
   const retained = previous.filter(span => {
-    if ((!span.readerPinned && span.items.length <= shape.runWindowRows)
+    if ((!span.readerPinned && !span.expanded && span.items.length <= shape.runWindowRows)
       || !span.items.some(item => !present.has(item.id))) return false;
     if (!followingTail || span.readerPinned || span.items.some(item => present.has(item.id))) return true;
     const oldLast = cursor(span.items[span.items.length - 1]);
@@ -44,14 +44,23 @@ export async function refreshRetainedRunWindows(
     // a "later" boundary and reread history the reader did not ask for.
     return !page.runs.some(run => {
       const range = bounds(run);
-      return compareTimelinePositions(oldLast, range.first) >= 0
-        && compareTimelinePositions(oldLast, range.last) <= 0
-        && pageItems.some(item => item.id === run.loadedFirstItemId && compareTimelinePositions(item, oldLast) > 0);
+      if (compareTimelinePositions(oldLast, range.first) < 0 || compareTimelinePositions(oldLast, range.last) > 0) return false;
+      const freshFirst = pageItems.find(item => item.id === run.loadedFirstItemId);
+      if (!freshFirst || compareTimelinePositions(freshFirst, oldLast) <= 0) return false;
+      // A collapsed run only ships a 1-row anchor; keep an expanded span so we
+      // restore the full latest window atomically instead of flashing 1 row.
+      if (span.expanded && run.unshippedBefore > 0) {
+        const freshCount = pageItems.filter(item =>
+          compareTimelinePositions(item, range.first) >= 0 && compareTimelinePositions(item, range.last) <= 0,
+        ).length;
+        if (freshCount < shape.runWindowRows) return false;
+      }
+      return true;
     });
   });
   if (retained.length === 0) return page;
   const backend = requireEntityBackend(threadBackend(threadId));
-  const readShape = { ...shape, runWindowRows: ACTIVITY_RUN_WINDOW_ROWS_MAX };
+  const readShape = { ...shape, runWindowRows: ACTIVITY_RUN_WINDOW_ROWS_MAX, collapsedRuns: false };
   // Owned here, so each span's read updates it in place.
   const result = { ...page };
   const pending = [...retained];
@@ -59,23 +68,68 @@ export async function refreshRetainedRunWindows(
     const span = pending.pop()!;
     let floor = cursor(span.items[0]);
     let ceiling = cursor(span.items[span.items.length - 1]);
-    // A live run can gain a member while this pane is away. When the new
-    // page's shipped span overlaps the old one, keep its new edge in the
-    // contiguous window we restate. Otherwise the old span's stub counts
-    // the arrival as "later" even though the reader was following the run.
+    // A live run can gain members and/or be closed by prose while this pane is
+    // away. When the reader was following the run's physical end (unpinned):
+    //  - if the fresh page shipped an overlapping span, extend `ceiling` to it;
+    //  - if the fresh page collapsed the now-closed run (shipping a 1-row
+    //    anchor past `ceiling`) whose physical end advanced past `ceiling`, fetch
+    //    the fresh bounded tail ending at the stub's last coordinate. Select that
+    //    latest slice directly on disjoint growth (+70), or extend `ceiling` to
+    //    preserve the overlap (+1) so the newest output is never hidden behind "later".
+    let resolvedViaTailSlice = false;
     if (!span.readerPinned) {
       for (const run of page.runs) {
         const range = bounds(run);
         if (compareTimelinePositions(ceiling, range.first) < 0 || compareTimelinePositions(ceiling, range.last) > 0) continue;
-        const freshFirst = pageItems.find(item => item.id === run.loadedFirstItemId);
-        const freshLast = pageItems.find(item => item.id === run.loadedLastItemId);
-        if (freshFirst && freshLast && compareTimelinePositions(freshFirst, ceiling) <= 0
-          && compareTimelinePositions(freshLast, ceiling) > 0) {
+        const freshFirst = run.loadedFirstItemId ? pageItems.find(item => item.id === run.loadedFirstItemId) : undefined;
+        const freshLast = run.loadedLastItemId ? pageItems.find(item => item.id === run.loadedLastItemId) : undefined;
+        const isCollapsedPastCeiling = !freshFirst || compareTimelinePositions(freshFirst, ceiling) > 0;
+        if (isCollapsedPastCeiling) {
+          if ((span.atPhysicalEnd ?? true) && compareTimelinePositions(range.last, ceiling) > 0) {
+            const existingInRun = pageItems.filter(item =>
+              compareTimelinePositions(item, range.first) >= 0 && compareTimelinePositions(item, range.last) <= 0,
+            );
+            const needed = Math.max(0, shape.runWindowRows - existingInRun.length);
+            let tailItems: Item[] = [...(existingInRun as Item[])];
+            let tailStub: ActivityRunStub = run;
+            if (needed > 0 && run.unshippedBefore > 0) {
+              const tailAnswer = await withBackendTarget(backend, () => ListActivityRunMembers(threadId, {
+                selection,
+                runFirstItemId: run.firstItemId,
+                loadedFirstItemId: run.loadedFirstItemId,
+                loadedLastItemId: run.loadedLastItemId,
+                direction: 'before',
+                limit: needed,
+                shape,
+              }));
+              if (!isCurrent()) return page;
+              tailItems = mergeItemsById((tailAnswer.items ?? []) as Item[], tailItems);
+              tailStub = tailAnswer.stub;
+            }
+            if (tailItems.length > 0) {
+              const tailFirst = cursor(tailItems[0]);
+              const disjoint = compareTimelinePositions(tailFirst, ceiling) > 0;
+              const coversOldFloor = compareTimelinePositions(tailFirst, floor) <= 0;
+              if (disjoint || coversOldFloor) {
+                Object.assign(result, {
+                  items: mergeItemsById(tailItems, result.items as Item[]),
+                  runs: [...result.runs.filter(existing => existing.firstItemId !== run.firstItemId), tailStub],
+                });
+                resolvedViaTailSlice = true;
+              } else {
+                ceiling = range.last;
+              }
+            }
+          }
+          break;
+        }
+        if (freshLast && compareTimelinePositions(freshLast, ceiling) > 0) {
           ceiling = cursor(freshLast);
         }
         break;
       }
     }
+    if (resolvedViaTailSlice) continue;
     let before = { ...ceiling, itemIndex: ceiling.itemIndex + 1, itemId: '' };
     const incomingRows: Item[] = [];
     const runs = new Map<string, ActivityRunStub>();

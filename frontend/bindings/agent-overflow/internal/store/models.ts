@@ -171,17 +171,14 @@ export class ActivityRunStub {
     "memberCount": number;
 
     /**
-     * LoadedFirstItemID and LoadedLastItemID bound the shipped span, and
-     * are "" when the page ships no member of this run.
+     * LoadedFirstItemID and LoadedLastItemID bound the shipped span.
      */
     "loadedFirstItemId": string;
     "loadedLastItemId": string;
 
     /**
      * UnshippedBefore and UnshippedAfter count the members outside the
-     * shipped span on each side. With an empty shipped span every member
-     * counts as UnshippedBefore: the run reads as entirely earlier
-     * history, which is the direction a first fetch takes.
+     * shipped span on each side.
      */
     "unshippedBefore": number;
     "unshippedAfter": number;
@@ -237,6 +234,41 @@ export class ActivityRunStub {
      * reads its mode from its shipped members and this.
      */
     "unshippedPosts"?: boolean;
+
+    /**
+     * UnshippedCoveredTasks maps distinct Claude task_ids of completed
+     * non-agent command lifecycle rows inside unshipped members of this run
+     * to the covering row's item ID (preferring tool_completion over tool_call,
+     * matching notificationCoverIds). Frontend notificationFilter.ts uses the
+     * keys to suppress redundant command bells elsewhere on the timeline while
+     * this run is collapsed, and timelineScroll.ts uses the target ID to load
+     * and reveal the covering row when jumping to a hidden bell.
+     */
+    "unshippedCoveredTasks"?: { [_ in string]?: string };
+
+    /**
+     * UnshippedHideableBellTaskIDs lists task_ids of unshipped hideable
+     * non-watch command bells inside this run that were not covered within
+     * this run itself, so cross-run covering rows suppress their display
+     * count identically to an expanded run.
+     */
+    "unshippedHideableBellTaskIds"?: string[];
+
+    /**
+     * UnshippedDetachedLaunchIDs lists unshipped member IDs that may receive
+     * an ending completion in a later run (subagent/wait/terminal launches not
+     * ended in this run), sorted by id, so an out-of-run failed completion
+     * still marks this collapsed run's header failed.
+     */
+    "unshippedDetachedLaunchIds"?: string[];
+
+    /**
+     * UnshippedFailedCompletionOf lists launch IDs named by unshipped failed
+     * ending tool_completions in this run whose launch is outside this run,
+     * sorted by id, so an earlier collapsed or expanded launch run preserves
+     * its failure indicator.
+     */
+    "unshippedFailedCompletionOf"?: string[];
 
     /** Creates a new ActivityRunStub instance. */
     constructor($$source: Partial<ActivityRunStub> = {}) {
@@ -307,6 +339,10 @@ export class ActivityRunStub {
         const $$createField14_0 = $$createType5;
         const $$createField16_0 = $$createType7;
         const $$createField17_0 = $$createType7;
+        const $$createField19_0 = $$createType8;
+        const $$createField20_0 = $$createType5;
+        const $$createField21_0 = $$createType5;
+        const $$createField22_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("unshippedGroups" in $$parsedSource) {
             $$parsedSource["unshippedGroups"] = $$createField12_0($$parsedSource["unshippedGroups"]);
@@ -322,6 +358,18 @@ export class ActivityRunStub {
         }
         if ("runningAfter" in $$parsedSource) {
             $$parsedSource["runningAfter"] = $$createField17_0($$parsedSource["runningAfter"]);
+        }
+        if ("unshippedCoveredTasks" in $$parsedSource) {
+            $$parsedSource["unshippedCoveredTasks"] = $$createField19_0($$parsedSource["unshippedCoveredTasks"]);
+        }
+        if ("unshippedHideableBellTaskIds" in $$parsedSource) {
+            $$parsedSource["unshippedHideableBellTaskIds"] = $$createField20_0($$parsedSource["unshippedHideableBellTaskIds"]);
+        }
+        if ("unshippedDetachedLaunchIds" in $$parsedSource) {
+            $$parsedSource["unshippedDetachedLaunchIds"] = $$createField21_0($$parsedSource["unshippedDetachedLaunchIds"]);
+        }
+        if ("unshippedFailedCompletionOf" in $$parsedSource) {
+            $$parsedSource["unshippedFailedCompletionOf"] = $$createField22_0($$parsedSource["unshippedFailedCompletionOf"]);
         }
         return new ActivityRunStub($$parsedSource as Partial<ActivityRunStub>);
     }
@@ -473,7 +521,7 @@ export class Attachment {
      * Creates a new Attachment instance from a string or object.
      */
     static createFrom($$source: any = {}): Attachment {
-        const $$createField8_0 = $$createType8;
+        const $$createField8_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("shell" in $$parsedSource) {
             $$parsedSource["shell"] = $$createField8_0($$parsedSource["shell"]);
@@ -569,6 +617,41 @@ export class ChatBarFavorite {
     static createFrom($$source: any = {}): ChatBarFavorite {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ChatBarFavorite($$parsedSource as Partial<ChatBarFavorite>);
+    }
+}
+
+/**
+ * CompactNavTicks encodes every reader-authored user message position in a
+ * transcript without per-tick UUIDs. Runs is flat triples
+ * [startTurn, itemIndex, count, ...] where count consecutive turns starting at
+ * startTurn each carry a tick at itemIndex. FirstItemID / LastItemID let the
+ * nav rail's jump-to-first and jump-to-latest buttons resolve without an extra
+ * round trip.
+ */
+export class CompactNavTicks {
+    "runs": number[];
+    "firstItemId"?: string;
+    "lastItemId"?: string;
+
+    /** Creates a new CompactNavTicks instance. */
+    constructor($$source: Partial<CompactNavTicks> = {}) {
+        if (!("runs" in $$source)) {
+            this["runs"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CompactNavTicks instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CompactNavTicks {
+        const $$createField0_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("runs" in $$parsedSource) {
+            $$parsedSource["runs"] = $$createField0_0($$parsedSource["runs"]);
+        }
+        return new CompactNavTicks($$parsedSource as Partial<CompactNavTicks>);
     }
 }
 
@@ -758,7 +841,7 @@ export class DiffReviewPRContext {
      * Creates a new DiffReviewPRContext instance from a string or object.
      */
     static createFrom($$source: any = {}): DiffReviewPRContext {
-        const $$createField2_0 = $$createType10;
+        const $$createField2_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("comments" in $$parsedSource) {
             $$parsedSource["comments"] = $$createField2_0($$parsedSource["comments"]);
@@ -792,7 +875,7 @@ export class DiffReviewPRContextEntry {
      * Creates a new DiffReviewPRContextEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): DiffReviewPRContextEntry {
-        const $$createField2_0 = $$createType12;
+        const $$createField2_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("thread" in $$parsedSource) {
             $$parsedSource["thread"] = $$createField2_0($$parsedSource["thread"]);
@@ -829,7 +912,7 @@ export class DiffReviewSourceRef {
      * Creates a new DiffReviewSourceRef instance from a string or object.
      */
     static createFrom($$source: any = {}): DiffReviewSourceRef {
-        const $$createField4_0 = $$createType14;
+        const $$createField4_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("pr" in $$parsedSource) {
             $$parsedSource["pr"] = $$createField4_0($$parsedSource["pr"]);
@@ -890,7 +973,7 @@ export class DiffReviewThreadContext {
      * Creates a new DiffReviewThreadContext instance from a string or object.
      */
     static createFrom($$source: any = {}): DiffReviewThreadContext {
-        const $$createField3_0 = $$createType16;
+        const $$createField3_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("comments" in $$parsedSource) {
             $$parsedSource["comments"] = $$createField3_0($$parsedSource["comments"]);
@@ -1101,7 +1184,7 @@ export class Item {
      * Creates a new Item instance from a string or object.
      */
     static createFrom($$source: any = {}): Item {
-        const $$createField0_0 = $$createType17;
+        const $$createField0_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("completionLaunch" in $$parsedSource) {
             $$parsedSource["completionLaunch"] = $$createField0_0($$parsedSource["completionLaunch"]);
@@ -1224,11 +1307,11 @@ export class PagedItems {
      * Creates a new PagedItems instance from a string or object.
      */
     static createFrom($$source: any = {}): PagedItems {
-        const $$createField0_0 = $$createType19;
+        const $$createField0_0 = $$createType21;
         const $$createField1_0 = $$createType1;
-        const $$createField2_0 = $$createType20;
-        const $$createField3_0 = $$createType21;
-        const $$createField4_0 = $$createType21;
+        const $$createField2_0 = $$createType22;
+        const $$createField3_0 = $$createType23;
+        const $$createField4_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("scope" in $$parsedSource) {
             $$parsedSource["scope"] = $$createField0_0($$parsedSource["scope"]);
@@ -1336,8 +1419,8 @@ export class PastThreadsPage {
      * Creates a new PastThreadsPage instance from a string or object.
      */
     static createFrom($$source: any = {}): PastThreadsPage {
-        const $$createField0_0 = $$createType23;
-        const $$createField1_0 = $$createType25;
+        const $$createField0_0 = $$createType25;
+        const $$createField1_0 = $$createType27;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("threads" in $$parsedSource) {
             $$parsedSource["threads"] = $$createField0_0($$parsedSource["threads"]);
@@ -1464,7 +1547,7 @@ export class ProjectWithCounts {
      * Creates a new ProjectWithCounts instance from a string or object.
      */
     static createFrom($$source: any = {}): ProjectWithCounts {
-        const $$createField0_0 = $$createType26;
+        const $$createField0_0 = $$createType28;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("project" in $$parsedSource) {
             $$parsedSource["project"] = $$createField0_0($$parsedSource["project"]);
@@ -2224,10 +2307,10 @@ export class Thread {
      * Creates a new Thread instance from a string or object.
      */
     static createFrom($$source: any = {}): Thread {
-        const $$createField28_0 = $$createType28;
-        const $$createField36_0 = $$createType29;
+        const $$createField28_0 = $$createType30;
+        const $$createField36_0 = $$createType31;
         const $$createField43_0 = $$createType5;
-        const $$createField53_0 = $$createType31;
+        const $$createField53_0 = $$createType33;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attention" in $$parsedSource) {
             $$parsedSource["attention"] = $$createField28_0($$parsedSource["attention"]);
@@ -2339,7 +2422,7 @@ export class ThreadFindAnswer {
      * Creates a new ThreadFindAnswer instance from a string or object.
      */
     static createFrom($$source: any = {}): ThreadFindAnswer {
-        const $$createField0_0 = $$createType32;
+        const $$createField0_0 = $$createType34;
         const $$createField2_0 = $$createType1;
         const $$createField3_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -2441,7 +2524,7 @@ export class ThreadFindSince {
      * Creates a new ThreadFindSince instance from a string or object.
      */
     static createFrom($$source: any = {}): ThreadFindSince {
-        const $$createField2_0 = $$createType33;
+        const $$createField2_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
             $$parsedSource["selection"] = $$createField2_0($$parsedSource["selection"]);
@@ -2823,8 +2906,8 @@ export class TimelineDigestContext {
      * Creates a new TimelineDigestContext instance from a string or object.
      */
     static createFrom($$source: any = {}): TimelineDigestContext {
-        const $$createField0_0 = $$createType34;
-        const $$createField1_0 = $$createType34;
+        const $$createField0_0 = $$createType36;
+        const $$createField1_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("after" in $$parsedSource) {
             $$parsedSource["after"] = $$createField0_0($$parsedSource["after"]);
@@ -2865,8 +2948,8 @@ export class TimelineScopeContext {
     static createFrom($$source: any = {}): TimelineScopeContext {
         const $$createField0_0 = $$createType0;
         const $$createField1_0 = $$createType0;
-        const $$createField2_0 = $$createType17;
-        const $$createField3_0 = $$createType36;
+        const $$createField2_0 = $$createType19;
+        const $$createField3_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("root" in $$parsedSource) {
             $$parsedSource["root"] = $$createField0_0($$parsedSource["root"]);
@@ -3437,32 +3520,34 @@ const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $Create.Array($Create.Any);
 const $$createType6 = ActivityRunGroupKey.createFrom;
 const $$createType7 = $Create.Nullable($$createType6);
-const $$createType8 = AttachmentShell.createFrom;
-const $$createType9 = DiffReviewPRContextEntry.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = DiffReviewThreadContext.createFrom;
-const $$createType12 = $Create.Nullable($$createType11);
-const $$createType13 = DiffReviewPRContext.createFrom;
+const $$createType8 = $Create.Map($Create.Any, $Create.Any);
+const $$createType9 = AttachmentShell.createFrom;
+const $$createType10 = $Create.Array($Create.Any);
+const $$createType11 = DiffReviewPRContextEntry.createFrom;
+const $$createType12 = $Create.Array($$createType11);
+const $$createType13 = DiffReviewThreadContext.createFrom;
 const $$createType14 = $Create.Nullable($$createType13);
-const $$createType15 = DiffReviewThreadComment.createFrom;
-const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = $Create.Nullable($$createType0);
-const $$createType18 = TimelineScopeContext.createFrom;
-const $$createType19 = $Create.Nullable($$createType18);
-const $$createType20 = $Create.Array($$createType2);
-const $$createType21 = TimelineCursor.createFrom;
-const $$createType22 = Thread.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = PastThreadsCursor.createFrom;
-const $$createType25 = $Create.Nullable($$createType24);
-const $$createType26 = Project.createFrom;
-const $$createType27 = ThreadAttention.createFrom;
-const $$createType28 = $Create.Nullable($$createType27);
-const $$createType29 = ThreadOrigin.createFrom;
-const $$createType30 = ThreadTicketLink.createFrom;
-const $$createType31 = $Create.Nullable($$createType30);
-const $$createType32 = ThreadFindSince.createFrom;
-const $$createType33 = TimelineSelection.createFrom;
-const $$createType34 = $Create.Nullable($$createType21);
-const $$createType35 = TimelineDigestContext.createFrom;
-const $$createType36 = $Create.Nullable($$createType35);
+const $$createType15 = DiffReviewPRContext.createFrom;
+const $$createType16 = $Create.Nullable($$createType15);
+const $$createType17 = DiffReviewThreadComment.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $Create.Nullable($$createType0);
+const $$createType20 = TimelineScopeContext.createFrom;
+const $$createType21 = $Create.Nullable($$createType20);
+const $$createType22 = $Create.Array($$createType2);
+const $$createType23 = TimelineCursor.createFrom;
+const $$createType24 = Thread.createFrom;
+const $$createType25 = $Create.Array($$createType24);
+const $$createType26 = PastThreadsCursor.createFrom;
+const $$createType27 = $Create.Nullable($$createType26);
+const $$createType28 = Project.createFrom;
+const $$createType29 = ThreadAttention.createFrom;
+const $$createType30 = $Create.Nullable($$createType29);
+const $$createType31 = ThreadOrigin.createFrom;
+const $$createType32 = ThreadTicketLink.createFrom;
+const $$createType33 = $Create.Nullable($$createType32);
+const $$createType34 = ThreadFindSince.createFrom;
+const $$createType35 = TimelineSelection.createFrom;
+const $$createType36 = $Create.Nullable($$createType23);
+const $$createType37 = TimelineDigestContext.createFrom;
+const $$createType38 = $Create.Nullable($$createType37);

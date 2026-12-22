@@ -158,7 +158,9 @@ test.describe('scrolling across replies', () => {
     await waitForScrollSettle(list);
     const initialHeight = await list.evaluate((el) => el.scrollHeight);
     const step = 490;
-    for (let i = 0; i < 3; i++) {
+    // Cross the 1200px overscan buffer already measured around scrollTop / 2
+    // so later steps enter unmeasured older replies in the initial page.
+    for (let i = 0; i < 5; i++) {
       const before = await list.evaluate((el, selector) => {
         const box = el.getBoundingClientRect();
         const line = [...el.querySelectorAll(selector)].find((p) => p.getBoundingClientRect().top >= box.top + 50);

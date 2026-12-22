@@ -54,21 +54,38 @@ function isHideableBell(item: Item): boolean {
 }
 
 /** A row that says a plain command ended, and so hides its bell. */
-function isCompletedCommandLifecycle(item: Item): boolean {
+export function isCompletedCommandLifecycle(item: Item): boolean {
   return (item.kind === 'tool_completion' || (item.kind === 'tool_call' && item.status === 'completed'))
     && !isAgentRow(item);
+}
+
+/** A bell the filter may hide: a command's, outside a watch task. */
+export function isHideableCommandBell(item: Item): boolean {
+  return isHideableBell(item);
+}
+
+/** Collect every completed non-agent command task_id present in `items`. */
+export function completedCommandTaskIds(items: readonly Item[]): Set<string> {
+  const ids = new Set<string>();
+  for (const it of items) {
+    if (!isCompletedCommandLifecycle(it)) continue;
+    const id = extractClaudeTaskID(it);
+    if (id) ids.add(id);
+  }
+  return ids;
 }
 
 export function filterRedundantNotifications(
   items: readonly Item[],
   rendersLifecycle: (item: Item) => boolean = () => true,
   onHidden?: (bell: Item) => void,
+  extraCoveredTaskIds?: ReadonlySet<string>,
 ): readonly Item[] {
   // Hot path: no command bells → nothing to filter, return the original
   // array reference so downstream `$derived` chains see no change.
   if (!items.some(isCommandBell)) return items;
 
-  const completedTaskIDs = new Set<string>();
+  const completedTaskIDs = new Set<string>(extraCoveredTaskIds);
   for (const it of items) {
     if (!isCompletedCommandLifecycle(it) || !rendersLifecycle(it)) continue;
     const id = extractClaudeTaskID(it);

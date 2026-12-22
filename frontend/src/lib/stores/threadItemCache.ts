@@ -246,6 +246,10 @@ function estimateSnapshotChars(snapshot: ThreadItemSnapshot): number {
     for (const group of run.unshippedGroups) chars += group.toolName.length + group.mcp.length;
     for (const id of run.unshippedPairedLaunchIds) chars += id.length;
     for (const id of run.shippedSupersededLaunchIds) chars += id.length;
+    for (const [k, v] of Object.entries(run.unshippedCoveredTasks ?? {})) chars += k.length + (v?.length ?? 0);
+    for (const id of run.unshippedHideableBellTaskIds ?? []) chars += id.length;
+    for (const id of run.unshippedDetachedLaunchIds ?? []) chars += id.length;
+    for (const id of run.unshippedFailedCompletionOf ?? []) chars += id.length;
   }
   return chars;
 }

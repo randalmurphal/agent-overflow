@@ -51,8 +51,10 @@ type SyncThreadWindowRequest struct {
 	// does: both describe the SCREEN asking, and one backend serves
 	// several that disagree. RunWindowRows is clamped to the settings
 	// bounds, MaxBytes to itemWindowMaxBytes.
-	RunWindowRows int `json:"runWindowRows,omitempty"`
-	MaxBytes      int `json:"maxBytes,omitempty"`
+	RunWindowRows int  `json:"runWindowRows,omitempty"`
+	MaxBytes      int  `json:"maxBytes,omitempty"`
+	CollapsedRuns bool `json:"collapsedRuns,omitempty"`
+	OpenTailRun   bool `json:"openTailRun,omitempty"`
 	// HaveWindow describes the ROWS the caller already holds, and is nil
 	// when it holds none. It is the answer to the case the stamps cannot
 	// serve: a turn on the open thread moves the thread's rev, so the
@@ -102,7 +104,7 @@ func (a *App) SyncThreadWindow(callerCtx context.Context, threadID string, req S
 
 	shape := req.shape()
 	result, err := a.store.SyncThreadWindow(ctx, threadID, req.AnchorItemID,
-		clampSliceItemBudget(req.ItemBudget), shape.RunWindowRows, store.HistoryStamp{
+		clampSliceItemBudget(req.ItemBudget), shape.runShipPolicy(), store.HistoryStamp{
 			Rev:   req.HaveRev,
 			Epoch: req.HaveEpoch,
 		}, req.HaveWindow, req.Selection)
@@ -144,6 +146,8 @@ func (r SyncThreadWindowRequest) shape() PageShape {
 		InlinePreviews: r.InlinePreviews,
 		RunWindowRows:  r.RunWindowRows,
 		MaxBytes:       r.MaxBytes,
+		CollapsedRuns:  r.CollapsedRuns,
+		OpenTailRun:    r.OpenTailRun,
 	}.normalize()
 }
 

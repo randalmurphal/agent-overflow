@@ -87,6 +87,13 @@ type activityScanRow struct {
 	// PostsFolded is true for model prose or a generated image of a posts
 	// turn that is not a post (postsScanSQL): it joins its run.
 	PostsFolded bool
+	// TaskID is meta.task_id on non-agent command lifecycle and notification
+	// rows, used to match frontend notificationFilter.ts suppression rules
+	// without changing physical member counts.
+	TaskID string
+	// WatchTask is meta.watch_task === true on Monitor notification rows,
+	// which are exempt from redundant-bell suppression.
+	WatchTask bool
 }
 
 func (r activityScanRow) cursor() TimelineCursor {
@@ -126,7 +133,9 @@ func activityScanColumns(payloadKind, payloadMeta, posts, rev string) string {
     ` + fileChange(inputFilePathCountExpr("items.meta")) + `,
     ` + agentMessageRowExpr("items.meta") + `,
     ` + backgroundSettledRowExpr("items.meta") + `,
-    ` + postsScanSQL(posts)
+    ` + postsScanSQL(posts) + `,
+    COALESCE(CASE WHEN items.kind IN ('tool_call', 'tool_completion', 'notification') AND json_valid(items.meta) AND json_type(items.meta, '$.task_id') = 'text' THEN json_extract(items.meta, '$.task_id') END, ''),
+    CASE WHEN items.kind = 'notification' AND json_valid(items.meta) AND json_type(items.meta, '$.watch_task') = 'true' THEN 1 ELSE 0 END`
 }
 
 func backgroundSettledRowExpr(itemMeta string) string {
@@ -240,6 +249,7 @@ func queryActivityScanRows(q sqlQueryer, threadID string, capacity int, sel idSe
 		&totalFiles, &diffFiles, &inputFiles,
 		&row.AgentMessage, &row.BackgroundSettled,
 		&posts,
+		&row.TaskID, &row.WatchTask,
 	}
 	for rows.Next() {
 		row = activityScanRow{}

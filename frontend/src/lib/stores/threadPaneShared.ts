@@ -3,9 +3,10 @@ import type { ScrollObservationKind } from '../utils/scroll/index.svelte';
 import type { SmoothingClock } from '../markdown/smoothing/PerItemSmoother';
 import type { ActiveTurn } from './threadStatuses.svelte';
 import { getSettings } from './settings.svelte';
-import { activityRunWindowRows } from './activityRunPrefs.svelte';
+import { activityRunOpenLive, activityRunWindowRows } from './activityRunPrefs.svelte';
 import type { DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import type { PageShape } from '../../../bindings/agent-overflow/internal/app/models';
+import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { nowMs } from '../utils/clock';
 import { createStore } from '../utils/store.svelte';
 
@@ -85,6 +86,23 @@ export function wantsInlinePreviews(): boolean {
 export const TIMELINE_PAGE_MAX_BYTES = 160 << 10;
 
 /**
+ * Projected bytes an initial `SyncThreadWindow` open may cost when
+ * collapsed runs ship one newest member per run. With each collapsed run
+ * costing one projected row instead of tens of KiB, 36 KiB covers several
+ * full turns (well past `maybeFillViewport`'s threshold) without shipping
+ * dozens of offscreen turns over slow connections.
+ */
+export const INITIAL_TIMELINE_PAGE_MAX_BYTES = 36 << 10;
+
+/**
+ * Row/unit ceiling for an initial `SyncThreadWindow` open when collapsed
+ * runs are enabled. Covers ~26 full `user + collapsed run + assistant`
+ * turns without forcing SQLite to walk 200 units only for the byte cap
+ * to trim most of them back.
+ */
+export const INITIAL_SYNC_ITEM_BUDGET = 80;
+
+/**
  * How this client wants a history page shaped: the projection it paints,
  * how many members of each activity run its screen can mount, and the
  * byte ceiling it wants the page trimmed to.
@@ -97,12 +115,23 @@ export const TIMELINE_PAGE_MAX_BYTES = 160 << 10;
  */
 export type TimelinePageShape = Required<PageShape>;
 
-export function timelinePageShape(): TimelinePageShape {
+export function timelinePageShape(selection?: TimelineSelection): TimelinePageShape {
+  // Digest and tools-only scoped views render run rows unfolded with no
+  // collapsible run header, so they need member rows shipped inline.
+  const collapsedRuns = !(selection?.tools || selection?.digestItemId);
   return {
     inlinePreviews: wantsInlinePreviews(),
     runWindowRows: activityRunWindowRows(),
     maxBytes: TIMELINE_PAGE_MAX_BYTES,
+    collapsedRuns,
+    openTailRun: activityRunOpenLive(),
   };
+}
+
+export function initialTimelinePageShape(selection?: TimelineSelection): TimelinePageShape {
+  const shape = timelinePageShape(selection);
+  if (!shape.collapsedRuns) return shape;
+  return { ...shape, maxBytes: INITIAL_TIMELINE_PAGE_MAX_BYTES };
 }
 
 /**

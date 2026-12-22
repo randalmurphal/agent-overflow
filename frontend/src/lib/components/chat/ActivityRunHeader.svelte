@@ -25,6 +25,7 @@
   import { agentMessageFromItem } from '../../utils/agentMessage';
   import { threadMachine } from '../../stores/attachedBackends.svelte';
   import { NOTIFICATION_COUNT_KEY, activityRunSummary } from './activityRunSummary';
+  import { isOutOfBandLaunchItem } from '../../stores/activityRunStubs';
   import { agentSenderLabel } from './agentThreadOrigin';
   import { notificationLine } from '../../utils/notificationKind';
   import { TOOL_KIND_COLOR_CLASS } from './toolCardHeader';
@@ -94,14 +95,43 @@
   ));
   let summary = $derived.by(() => {
     void summaryKey;
+    const needsCovered = untrack(() => {
+      const facts = pane.activityRuns.summaryFacts(run.runId);
+      return Boolean(
+        facts?.unshippedHideableBellTaskIds?.length
+        || facts?.shed.some((row) => Boolean(row.hideableBellTaskId)),
+      );
+    });
+    const needsFailedLaunches = untrack(() => {
+      const facts = pane.activityRuns.summaryFacts(run.runId);
+      if (facts?.unshippedDetachedLaunchIds?.length || facts?.shed.some((row) => Boolean(row.detachedLaunch))) {
+        return true;
+      }
+      return run.summaryItemIds.some((id) => {
+        const item = pane.getItemById(id);
+        return item !== undefined && isOutOfBandLaunchItem(item);
+      });
+    });
+    // Only subscribe to `pane.structuralItems` when this run actually has an
+    // out-of-run bell or detached launch dependency.
+    const structural = needsCovered || needsFailedLaunches ? pane.structuralItems : undefined;
     return untrack(() => {
       const items = run.summaryItemIds
         .map((id) => pane.getItemById(id))
         .filter((item) => item !== undefined);
+      const facts = pane.activityRuns.summaryFacts(run.runId);
+      const covered = needsCovered && structural
+        ? pane.activityRuns.coveredTaskIds(structural)
+        : undefined;
+      const failedLaunches = needsFailedLaunches && structural
+        ? pane.activityRuns.failedOutOfRunLaunchIds(structural)
+        : undefined;
       const current = activityRunSummary(
         items,
         pane.thread?.provider,
-        pane.activityRuns.summaryFacts(run.runId),
+        facts,
+        covered,
+        failedLaunches,
       );
       return scopeCanBeRunning ? current : { ...current, runningLabel: null };
     });

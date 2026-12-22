@@ -8,7 +8,7 @@ import { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store
 import type { ThreadPane } from './thread.svelte';
 import type { Item } from '../types/models';
 
-const shape = { runWindowRows: 30, inlinePreviews: false, maxBytes: 524288 };
+const shape = { runWindowRows: 30, inlinePreviews: false, maxBytes: 524288, collapsedRuns: true, openTailRun: true };
 const row = (i: number, overrides: Partial<Item> = {}) => makeItem({ id: `r${i}`, threadId: 't',
   itemIndex: i, turnIndex: 0, kind: 'tool_call', toolName: 'Bash', rev: i + 1, ...overrides });
 function run(first: number, last: number, loadedFirst: number, loadedLast: number) {
@@ -81,6 +81,74 @@ it('keeps the fresh tail without rereading a disjoint old span while following',
   const result = await refreshRetainedRunWindows('t', fresh, groupActivityRunSpans(rows(0, 39)), shape, () => true, {}, true);
   expect(result).toBe(fresh);
   expect(read).not.toHaveBeenCalled();
+
+  // An expanded live tail (expanded: true, readerPinned: false) with a disjoint
+  // fresh tail must ALSO keep 70..99 rather than restoring old 0..29 behind "later".
+  const liveExpanded = groupActivityRunSpans(rows(0, 30)).map(span => ({ ...span, expanded: true, readerPinned: false }));
+  const liveResult = await refreshRetainedRunWindows('t', fresh, liveExpanded, shape, () => true, {}, true);
+  expect(liveResult).toBe(fresh);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('re-reads an explicitly expanded historical run when the fresh page collapsed it to 1 shipped anchor', async () => {
+  const collapsedStub = run(0, 29, 29, 29);
+  const prose = row(30, { kind: 'assistant_text', toolName: '', summary: 'after' });
+  const fresh = page([row(29), prose], [collapsedStub]);
+  const previous = groupActivityRunSpans(rows(0, 30)).map(span => ({ ...span, expanded: true, readerPinned: false }));
+  setBindingMock('ListItemsBeforeCursor', async () => page(rows(0, 30), [run(0, 29, 0, 29)]));
+  setBindingMock('ListActivityRunMembers', async () => ({ items: [], stub: run(0, 29, 0, 29) }));
+  const result = await refreshRetainedRunWindows('t', fresh, previous, shape, () => true, {}, true);
+  expect(result.items.map(item => item.id)).toEqual([...rows(0, 30), prose].map(item => item.id));
+});
+
+it('follows an expanded unpinned run when it grows by +1 or +70 and closes with prose during a gap (1-shipped store shape)', async () => {
+  // +1 growth (0..29 -> 0..30) followed by closing prose (31): fresh page ships 1 anchor (r30) + prose31.
+  const stub30 = run(0, 30, 30, 30);
+  const prose31 = row(31, { kind: 'assistant_text', toolName: '', summary: 'closed' });
+  const fresh30 = page([row(30), prose31], [stub30]);
+  const prev30 = groupActivityRunSpans(rows(0, 30)).map(span => ({
+    ...span, expanded: true, readerPinned: false, atPhysicalEnd: true,
+  }));
+  const plus1MemberCalls = setBindingMock('ListActivityRunMembers', async (_thread, req: { loadedFirstItemId: string; loadedLastItemId: string; direction: string; limit: number }) => {
+    if (req.limit > 0) {
+      expect(req).toMatchObject({ loadedFirstItemId: 'r30', loadedLastItemId: 'r30', direction: 'before', limit: 29 });
+      return { items: rows(1, 29), stub: run(0, 30, 1, 30) };
+    }
+    return { items: [], stub: run(0, 30, 0, 30) };
+  });
+  setBindingMock('ListItemsBeforeCursor', async () => page(rows(0, 31), [run(0, 30, 0, 30)]));
+  const resPlus1 = await refreshRetainedRunWindows('t', fresh30, prev30, shape, () => true, {}, true);
+  expect(plus1MemberCalls).toHaveBeenCalledTimes(2);
+  expect(resPlus1.items.map(it => it.id)).toEqual([...rows(0, 31), prose31].map(it => it.id));
+  expect(resPlus1.runs[0].unshippedAfter).toBe(0);
+
+  // +70 disjoint growth (0..29 -> 0..99) followed by closing prose (100): fresh page ships 1 anchor (r99) + prose100.
+  // Resolves latest slice 70..99 in 1 ListActivityRunMembers call (limit: 29 before r99, no duplicate r99).
+  const stub99 = run(0, 99, 99, 99);
+  const prose100 = row(100, { kind: 'assistant_text', toolName: '', summary: 'closed far' });
+  const fresh99 = page([row(99), prose100], [stub99]);
+  const beforeCalls = setBindingMock('ListItemsBeforeCursor', async () => {
+    throw new Error('disjoint closed tail should resolve directly via ListActivityRunMembers');
+  });
+  const memberCalls = setBindingMock('ListActivityRunMembers', async (_thread, req: { loadedFirstItemId: string; loadedLastItemId: string; direction: string; limit: number }) => {
+    expect(req).toMatchObject({ loadedFirstItemId: 'r99', loadedLastItemId: 'r99', direction: 'before', limit: 29 });
+    return { items: rows(70, 29), stub: run(0, 99, 70, 99) };
+  });
+  const resPlus70 = await refreshRetainedRunWindows('t', fresh99, prev30, shape, () => true, {}, true);
+  expect(memberCalls).toHaveBeenCalledOnce();
+  expect(beforeCalls).not.toHaveBeenCalled();
+  expect(resPlus70.items.map(it => it.id)).toEqual([...rows(70, 30), prose100].map(it => it.id));
+  expect(resPlus70.runs[0].unshippedAfter).toBe(0);
+
+  // Pinned reader stays at 0..29 even when closed run grew to 99 and fresh shipped r99.
+  const pinnedPrev = groupActivityRunSpans(rows(0, 30)).map(span => ({
+    ...span, expanded: true, readerPinned: true, atPhysicalEnd: true,
+  }));
+  setBindingMock('ListItemsBeforeCursor', async () => page(rows(0, 30), [run(0, 99, 0, 29)]));
+  setBindingMock('ListActivityRunMembers', async () => ({ items: [], stub: run(0, 99, 0, 29) }));
+  const resPinned = await refreshRetainedRunWindows('t', fresh99, pinnedPrev, shape, () => true, {}, true);
+  expect(resPinned.items.map(it => it.id)).toEqual([...rows(0, 30), prose100].map(it => it.id));
+  expect(resPinned.runs[0].unshippedAfter).toBe(70);
 });
 
 it('retains a reader-pinned old span when the fresh tail is disjoint', async () => {

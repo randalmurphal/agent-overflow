@@ -412,7 +412,12 @@ describe('heldRunsFold', () => {
   });
 
   it('is zero for no records at all', () => {
-    expect(heldRunsFold(new Map())).toEqual({ count: 0, digest: { hi: 0, lo: 0 } });
+    expect(heldRunsFold(new Map())).toEqual({
+      count: 0,
+      digest: { hi: 0, lo: 0 },
+      oldestEdge: null,
+      newestEdge: null,
+    });
   });
 });
 

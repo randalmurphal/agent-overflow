@@ -1,6 +1,14 @@
 import { computerCatalogWriter } from './computerCatalogWriter';
 import { computerCatalog, retainUnavailableComputerRows, type CatalogPart, type ComputerRows } from './computerRows';
-import { currentThreadRow, noteThread, onThreadOwnershipChanged, threadBackend, threadGroupBackend } from '../transport/entityIndex';
+import { fnv1a64, formatFnv1a64 } from '../utils/fnv1a';
+import {
+  captureThreadCatalogGuard,
+  currentThreadRow,
+  noteThread,
+  onThreadOwnershipChanged,
+  threadBackend,
+  threadGroupBackend,
+} from '../transport/entityIndex';
 import type { Thread } from '../types/models';
 import { clearPayloadCacheForThread } from '../utils/payloadDataCache';
 import { clearPersistedScope } from './reviewPaneScope';
@@ -13,11 +21,15 @@ import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
-import { ListThreads, MarkThreadReadShown, MarkThreadsRead, MarkThreadUnread } from './bindings';
+import { MarkThreadReadShown, MarkThreadsRead, MarkThreadUnread, SyncThreadsCatalog } from './bindings';
 import { dropActivityRailUiPrefs, dropLiveTodoUiPrefs } from './liveTodoState.svelte';
 import { threadItemCache } from './threadItemCache';
 import { removeReplicaWindow } from '../replica';
-import { invalidateReplicaCatalog } from '../replica/session';
+import {
+  getReplicaThreadsSync, hasReplicaThreadsSyncCandidate, invalidateReplicaCatalog,
+} from '../replica/session';
+import { MAX_CATALOG_ROWS, type ThreadsCatalogSyncMeta } from '../replica/catalog';
+import { getBackendIdentity } from '../transport/backendIdentity';
 
 import { forgetLiveUsageSnapshot } from './threadContextWindow';
 import { clearThreadStatus } from './threadStatuses.svelte';
@@ -27,7 +39,7 @@ import { forgetQueueForThread } from './sendQueue.svelte';
 import { notifyStandingAgentEnded } from './standingAgentEnded';
 import { releaseThreadTerminalState } from './terminalStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
-import { onBackendDetached, withBackendTarget } from '../transport/backends';
+import { getPinnedBackend, onBackendDetached, withBackendTarget } from '../transport/backends';
 import { threadOwner } from '../transport/threadOwner';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { claimLocalReadMarker, forgetLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
@@ -52,11 +64,25 @@ const threads = store.raw<readonly Thread[]>(() => []);
 // neither be that proxy nor change when the pane writes to it. The list is
 // the store's own array for the same reason.
 const owned = new WeakSet<Thread>();
+// Maps an exact, untouched server Thread row object to its server-computed
+// digest for its backend/generation. Local mutations, threadRowMerge overrides,
+// and past-assistant rewrites create new row objects that automatically fall
+// out of this map so local overrides are never stamped with server digests
+// while untouched rows still carry their digests across reloads.
+interface ServerRowMeta {
+  readonly backend: BackendKey;
+  readonly generation: string;
+  readonly digest: string;
+}
+const serverRowMeta = new WeakMap<Thread, ServerRowMeta>();
+
 function storeThreads(rows: readonly Thread[]): void {
   const next = rows.slice();
   for (let i = 0; i < next.length; i++) {
     if (owned.has(next[i])) continue;
     const row = { ...next[i] };
+    const meta = serverRowMeta.get(next[i]);
+    if (meta) serverRowMeta.set(row, meta);
     // Development and test builds reject a write into a stored row.
     if (import.meta.env.DEV) Object.freeze(row);
     owned.add(row);
@@ -80,7 +106,33 @@ function setThreads(rows: readonly Thread[]): void {
     notifyStandingAgentEnded(row.id);
   }
 }
-const catalogWriter = computerCatalogWriter('threads', () => threads.current as Thread[], setThreads, (row) => threadBackend(row.id), { rowsAreValues: true });
+// Track whether we already consulted IDB once for a backend in this page
+// session so subsequent catalog rounds never re-open or block on IDB.
+const replicaSyncHydrated = store.collection(new Set<BackendKey>());
+
+const catalogWriter = computerCatalogWriter(
+  'threads',
+  () => threads.current as Thread[],
+  setThreads,
+  (row) => threadBackend(row.id),
+  {
+    rowsAreValues: true,
+    syncMeta: (backend, storedRows): ThreadsCatalogSyncMeta | null => {
+      const generation = getBackendIdentity(backend).generation;
+      if (!generation || storedRows.length === 0) return null;
+      const rowDigests: Record<string, string> = {};
+      let matchedCount = 0;
+      for (const row of storedRows) {
+        const meta = serverRowMeta.get(row);
+        if (meta && meta.backend === backend && meta.generation === generation) {
+          rowDigests[row.id] = meta.digest;
+          matchedCount += 1;
+        }
+      }
+      return matchedCount > 0 ? { rowDigests } : null;
+    },
+  },
+);
 
 /**
  * An assistant has one current thread. A handoff lists the new thread
@@ -117,8 +169,8 @@ function pastAssistantThread(row: Thread): Thread {
 // Ownership changes before the destination's row is applied. Fence the
 // former owner's offline snapshot and rewrite it without the moved row;
 // otherwise removing the destination could expose the old offline snapshot.
-// A read of the former owner still in flight needs nothing: admission
-// (currentThreadRow) drops the moved row from its answer.
+// In-flight catalog reads (including fresh/delta reconstructions and held
+// groups) are fenced by `captureThreadCatalogGuard` on `computerCatalog`.
 onThreadOwnershipChanged((id, previousBackend) => {
   forgetLocalReadMarker(id);
   dropOwedRead(id);
@@ -144,8 +196,143 @@ export function getThreads(): readonly Thread[] {
   return threads.current;
 }
 
+type ThreadsSyncWire = {
+  status?: string;
+  threads?: Thread[];
+  rowDigests?: Record<string, string>;
+  orderedIds?: string[];
+};
+
+/** Matches Go `computeThreadCatalogDigests` (FNV-1a 64-bit over ASCII `id:digest\n`). */
+function catalogOrderDigest(
+  rows: readonly Thread[],
+  digests: Readonly<Record<string, string>>,
+): string {
+  let input = '';
+  for (const row of rows) {
+    input += `${row.id}:${digests[row.id]}\n`;
+  }
+  return formatFnv1a64(fnv1a64(input));
+}
+
 async function listThreadRows(): Promise<Thread[]> {
-  return await ListThreads() as Thread[];
+  const backend: BackendKey = getPinnedBackend() ?? HOME_BACKEND;
+  const initialGeneration = getBackendIdentity(backend).generation;
+  let baseRows: Thread[] = [];
+  let knownDigests: Record<string, string> = {};
+  const heldById = new Map<string, Thread>();
+  let allBaseRowsHaveDigest = true;
+
+  for (const row of threads.current) {
+    if (threadBackend(row.id) !== backend) continue;
+    baseRows.push(row);
+    const meta = serverRowMeta.get(row);
+    if (meta && meta.backend === backend && (!initialGeneration || meta.generation === initialGeneration)) {
+      knownDigests[row.id] = meta.digest;
+      heldById.set(row.id, row);
+    } else {
+      allBaseRowsHaveDigest = false;
+    }
+  }
+
+  if (heldById.size === 0 && !replicaSyncHydrated.has(backend) && hasReplicaThreadsSyncCandidate(backend)) {
+    replicaSyncHydrated.add(backend);
+    const durable = await getReplicaThreadsSync(backend);
+    if (durable && (!initialGeneration || durable.generation === initialGeneration)) {
+      baseRows = durable.rows;
+      knownDigests = {};
+      allBaseRowsHaveDigest = durable.rows.length > 0;
+      for (const row of durable.rows) {
+        const rh = durable.rowDigests[row.id];
+        if (rh) {
+          knownDigests[row.id] = rh;
+          heldById.set(row.id, row);
+        } else {
+          allBaseRowsHaveDigest = false;
+        }
+      }
+    }
+  }
+
+  if (heldById.size > MAX_CATALOG_ROWS) {
+    knownDigests = {};
+    heldById.clear();
+    allBaseRowsHaveDigest = false;
+  }
+
+  const haveDigest = allBaseRowsHaveDigest && baseRows.length > 0 && heldById.size === baseRows.length
+    ? catalogOrderDigest(baseRows, knownDigests)
+    : '';
+  const syncRequest = (digest: string, digests: Record<string, string>) =>
+    withBackendTarget(backend, () => SyncThreadsCatalog({ haveDigest: digest, knownDigests: digests })) as Promise<ThreadsSyncWire | null>;
+
+  let res = await syncRequest(haveDigest, knownDigests);
+  const liveGeneration = getBackendIdentity(backend).generation;
+  const sameLineage = !initialGeneration || !liveGeneration || initialGeneration === liveGeneration;
+
+  let resolvedRows: Thread[] | null = null;
+  let resolvedDigests: Record<string, string> = {};
+
+  if (res?.status === 'fresh') {
+    if (haveDigest !== '' && sameLineage) {
+      resolvedRows = baseRows.slice();
+      resolvedDigests = knownDigests;
+    } else {
+      res = await syncRequest('', {});
+    }
+  }
+
+  if (resolvedRows === null && res?.status === 'delta') {
+    if (heldById.size > 0 && sameLineage && Array.isArray(res.orderedIds)) {
+      const changedById = new Map<string, Thread>();
+      for (const row of res.threads ?? []) changedById.set(row.id, row);
+      const merged: Thread[] = [];
+      const nextDigests: Record<string, string> = {};
+      const seen = new Set<string>();
+      let valid = true;
+      for (const id of res.orderedIds) {
+        if (seen.has(id)) { valid = false; break; }
+        seen.add(id);
+        const changed = changedById.get(id);
+        if (changed) {
+          merged.push(changed);
+          const rh = res.rowDigests?.[id];
+          if (rh) nextDigests[id] = rh;
+        } else {
+          const held = heldById.get(id);
+          if (!held) { valid = false; break; }
+          merged.push(held);
+          if (knownDigests[id]) nextDigests[id] = knownDigests[id];
+        }
+      }
+      if (valid) {
+        resolvedRows = merged;
+        resolvedDigests = nextDigests;
+      } else {
+        res = await syncRequest('', {});
+      }
+    } else {
+      res = await syncRequest('', {});
+    }
+  }
+
+  if (resolvedRows === null) {
+    if (res?.status !== 'full' || (res.threads != null && !Array.isArray(res.threads))) {
+      throw new Error(`Unexpected SyncThreadsCatalog status: ${res?.status ?? 'empty'}`);
+    }
+    // Go encodes empty slices/maps with omitempty, so a valid empty full
+    // catalog omits `threads` and `rowDigests` on the wire.
+    resolvedRows = Array.isArray(res.threads) ? res.threads.slice() : [];
+    resolvedDigests = res.rowDigests && typeof res.rowDigests === 'object' ? { ...res.rowDigests } : {};
+  }
+
+  if (liveGeneration) {
+    for (const row of resolvedRows) {
+      const rh = resolvedDigests[row.id];
+      if (rh) serverRowMeta.set(row, { backend, generation: liveGeneration, digest: rh });
+    }
+  }
+  return resolvedRows;
 }
 
 function noteThreadRow(row: Thread, backend: BackendKey): void {
@@ -179,7 +366,7 @@ export function threadCatalogPart(reconcile: (rows: Thread[]) => void): CatalogP
       reconcile(threadRowsWith(result));
       settleCatalogAnswers('threads', result.answered);
     },
-    catalog: computerCatalog('threads'),
+    catalog: computerCatalog('threads', captureThreadCatalogGuard),
     admit: currentThreadRow,
   };
 }
@@ -738,7 +925,10 @@ export function dropThreadsForDetachedBackend(ids: readonly string[]): void {
   if (kept.length !== threads.current.length) storeThreads(kept);
 }
 
-onBackendDetached(({ threadIds }) => dropThreadsForDetachedBackend(threadIds));
+onBackendDetached(({ backendId, threadIds }) => {
+  replicaSyncHydrated.delete(backendId);
+  dropThreadsForDetachedBackend(threadIds);
+});
 
 /**
  * Returns the thread with the given id, or undefined if the sidebar doesn't
