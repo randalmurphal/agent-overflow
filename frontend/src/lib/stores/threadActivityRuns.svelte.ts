@@ -948,13 +948,18 @@ export function createThreadActivityRuns(
     };
 
     if (authoritative && records.size > 0) {
-      const incomingKeys = new Set((stubs ?? []).map((stub) => stub.firstItemId));
+      const incomingByKey = new Map((stubs ?? []).map((stub) => [stub.firstItemId, stub]));
       for (const [key, record] of Array.from(records)) {
-        if (!incomingKeys.has(key)) {
+        const incoming = incomingByKey.get(key);
+        if (!incoming) {
           dropRecord(key);
-        } else {
-          // Fence any pre-replacement member fetch so a stale expansion from
-          // before a rewrite cannot mount onto the replacement page.
+        } else if (
+          incoming.firstTurnIndex !== record.stub.firstTurnIndex
+          || incoming.firstItemIndex !== record.stub.firstItemIndex
+        ) {
+          // Fence pre-replacement member fetches when the run's coordinates
+          // were rewritten; same-run refreshes preserve in-flight reader
+          // boundary fetches whose requested edge still matches.
           record.cutVersion += 1;
         }
       }

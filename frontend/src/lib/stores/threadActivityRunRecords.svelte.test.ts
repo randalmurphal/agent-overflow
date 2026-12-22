@@ -915,3 +915,49 @@ it('uses the selected transcript when excluding context from unloaded run interv
   expect(f.runs.loadedItems(items).map(item => item.id)).toEqual(['b', 'c', 'd']);
   expect(f.runs.snapshotStubs()).toEqual([activityRunStub()]);
 });
+
+it('keeps an in-flight boundary fetch across a same-edge authoritative refresh, but fences rewritten coordinates', async () => {
+  const { f, runId } = heldRun();
+  let answer!: (value: unknown) => void;
+  setBindingMock('ListActivityRunMembers', () => new Promise(resolve => { answer = resolve; }));
+
+  // Reader starts loading earlier members before 'b'.
+  const request = f.runs.fetchMembers(runId, { direction: 'before', limit: 5 });
+
+  // While the boundary fetch is in flight, an authoritative sync refreshes
+  // the same run at the same coordinates and loaded edge (e.g. a retained
+  // run refresh after an unshipped prefix member settled).
+  f.runs.syncRunSpans(
+    f.items,
+    [activityRunStub({ unshippedDigest: '0000000000009999' })],
+    undefined,
+    { authoritative: true },
+  );
+
+  // Releasing the boundary fetch must still mount 'a' and clear unshippedBefore.
+  answer({
+    items: [activityRunRow('a', 1, { itemIndex: 0 })],
+    stub: activityRunStub({ loadedFirstItemId: 'a', unshippedBefore: 0 }),
+  });
+  const held = await request;
+  expect(held).toEqual(['a', 'b', 'c', 'd']);
+  expect(f.mounted).toHaveLength(1);
+  expect(f.runs.snapshotStubs()?.[0]).toMatchObject({ loadedFirstItemId: 'a', unshippedBefore: 0 });
+
+  // A true coordinate rewrite of the same key during an in-flight fetch still fences it.
+  let answerRewritten!: (value: unknown) => void;
+  setBindingMock('ListActivityRunMembers', () => new Promise(resolve => { answerRewritten = resolve; }));
+  const rewrittenReq = f.runs.fetchMembers(runId, { direction: 'after', limit: 5 });
+  f.runs.syncRunSpans(
+    f.items,
+    [activityRunStub({ firstTurnIndex: 2, loadedFirstItemId: 'a', unshippedBefore: 0 })],
+    undefined,
+    { authoritative: true },
+  );
+  answerRewritten({
+    items: [activityRunRow('e', 5)],
+    stub: activityRunStub({ firstTurnIndex: 2, loadedFirstItemId: 'a', loadedLastItemId: 'e', unshippedBefore: 0, unshippedAfter: 0 }),
+  });
+  expect(await rewrittenReq).toEqual([]);
+  expect(f.mounted).toHaveLength(1);
+});
