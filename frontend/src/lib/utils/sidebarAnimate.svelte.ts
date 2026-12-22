@@ -60,10 +60,16 @@ export function createSidebarMotion<T>(items: () => readonly T[], key: (item: T)
       for (const move of moves) move.y -= move.anchor.getBoundingClientRect().top - top;
       for (const { row, y } of moves) {
         if (!y) continue;
+        // Animate the offset in app.css. Animating transform directly gives
+        // each crossed row its own compositor layer in Chromium and WebView.
+        row.element.setAttribute('data-sidebar-sliding', '');
         row.slide = animateAndRelease(row.element,
-          { transform: [`translateY(${y}px)`, 'translateY(0)'] },
+          { '--sidebar-slide': [`${y}px`, '0px'] },
           { duration: 180, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)' },
-          () => { row.slide = undefined; },
+          () => {
+            row.element.removeAttribute('data-sidebar-sliding');
+            row.slide = undefined;
+          },
         );
       }
     });

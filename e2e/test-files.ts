@@ -43,6 +43,7 @@ export const PROJECT_FILES = {
       /[\\/]compact-posts-run\.spec\.ts$/,
       /[\\/]compact-tool-clocks\.spec\.ts$/,
       /[\\/]compact-pan-x-fade\.spec\.ts$/,
+      /[\\/]compact-pin-motion\.spec\.ts$/,
       /[\\/]compact-protocol-mismatch\.spec\.ts$/,
       /[\\/]compact-reader-stop-scroll\.spec\.ts$/,
       /[\\/]compact-send-next-draft\.spec\.ts$/,
