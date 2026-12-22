@@ -146,8 +146,12 @@ for (const { reducedMotion, length } of [
   });
 }
 
-for (const confirm of [false, true]) {
-  test(`Stop during compaction ${confirm ? 'after' : 'before'} prompt confirmation`, async ({ harness, page, isMobile }) => {
+for (const { name, confirm, missingTerminal } of [
+  { name: 'before prompt confirmation', confirm: false, missingTerminal: false },
+  { name: 'after prompt confirmation', confirm: true, missingTerminal: false },
+  { name: 'then terminate an unconfirmed turn', confirm: false, missingTerminal: true },
+]) {
+  test(`Stop during compaction ${name}`, async ({ harness, page, isMobile }) => {
     const turn = { threadId: '${THREAD_ID}', turnId: '${TURN_ID}' };
     const frame = (method: string, params: object) => JSON.stringify({ jsonrpc: '2.0', method, params });
     const started = frame('turn/started', { threadId: turn.threadId, turn: { id: turn.turnId } });
@@ -156,7 +160,7 @@ for (const confirm of [false, true]) {
       type: 'userMessage', id: 'prompt', clientId: '${CLIENT_ID}', content: [{ type: 'text', text: '${USER_INPUT}' }],
     } });
     await harness.rpc('HarnessSetScenario', { scenario: {
-      version: 1, name: 'pending-stop', provider: 'codex',
+      version: 1, name: 'pending-stop', provider: 'codex', codex: { omitInterruptTerminal: missingTerminal },
       turns: [{ steps: [
         emit([started, compacting]), { waitSignal: { name: 'confirm' } },
         emit([received]), { waitSignal: { name: 'finish' } },
@@ -190,7 +194,17 @@ for (const confirm of [false, true]) {
     }
     if (isMobile) await stop.tap();
     else await input.press('Escape');
-    await expect(page.getByText('Stopped by user', { exact: true })).toBeVisible();
+    const stopped = page.getByText('Stopped by user', { exact: true });
+    if (missingTerminal) {
+      const terminate = page.getByRole('button', { name: 'Terminate session', exact: true });
+      await expect(terminate).toBeVisible();
+      await expect(input).not.toBeEditable();
+      await expect(stopped).toHaveCount(0);
+      if (isMobile) await terminate.tap();
+      else await terminate.click();
+      await expect(page.getByText('may already have been sent')).toBeVisible();
+    }
+    await expect(stopped).toBeVisible();
     await expect(input).toBeEditable();
     await expect(input).toHaveValue(confirm ? '' : text);
     await expect(input).toHaveCSS('color', editableColor);
