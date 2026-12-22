@@ -47,14 +47,11 @@ describe('<SendButton>', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('reads as sending, with no action, while a sent message awaits its confirmation', async () => {
+  it('offers Stop as soon as the turn starts and keeps the spinner until confirmation', async () => {
     const onSend = vi.fn();
     const onInterrupt = vi.fn();
-    // The dispatch window and an active turn both offer Stop on their
-    // own; a pending send outranks them.
-    const { getByTestId, queryByTestId } = render(SendButton, {
-      props: { canSend: false, isTurnActive: true, sendInFlight: true, sendPending: true, onSend, onInterrupt },
-    });
+    const props = { canSend: false, isTurnActive: false, sendInFlight: true, sendPending: true, onSend, onInterrupt };
+    const { getByTestId, queryByTestId, rerender } = render(SendButton, { props });
     expect(queryByTestId('composer-interrupt')).toBeNull();
     const btn = getByTestId('composer-send') as HTMLButtonElement;
     expect(btn.hasAttribute('data-pending')).toBe(true);
@@ -66,6 +63,20 @@ describe('<SendButton>', () => {
     await fireEvent.click(btn);
     expect(onSend).not.toHaveBeenCalled();
     expect(onInterrupt).not.toHaveBeenCalled();
+
+    await rerender({ ...props, isTurnActive: true });
+    expect(getByTestId('composer-interrupt')).toBe(btn);
+    expect(btn.disabled).toBe(false);
+    expect(btn.getAttribute('aria-label')).toBe('Interrupt current turn');
+    expect(btn.title).toBe('Interrupt current turn');
+    expect(btn.querySelector('[data-testid="stepped-spinner"]')).not.toBeNull();
+    await fireEvent.click(btn);
+    expect(onInterrupt).toHaveBeenCalledOnce();
+    expect(onSend).not.toHaveBeenCalled();
+
+    await rerender({ ...props, isTurnActive: true, sendPending: false });
+    expect(getByTestId('composer-interrupt')).toBe(btn);
+    expect(btn.querySelector('[data-testid="stepped-spinner"]')).toBeNull();
   });
 
   it('is not marked pending when no send awaits confirmation', () => {

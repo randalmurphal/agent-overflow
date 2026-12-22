@@ -507,7 +507,8 @@ describe('<Composer>', () => {
       workspacePath: '/tmp/placeholder',
       projectPath: '/tmp/placeholder',
     });
-    const create = setBindingMock('CreateThread', async () => created);
+    const creation = deferred<typeof created>();
+    const create = setBindingMock('CreateThread', async () => creation.promise);
     const save = setBindingMock('SaveDraft', async () => {});
     const send = setBindingMock('SendMessageWithOptions', async () => created);
 
@@ -517,6 +518,10 @@ describe('<Composer>', () => {
     await fireEvent.input(textarea, { target: { value: 'first send' } });
     await fireEvent.click(getByTestId('composer-send'));
 
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(textarea.readOnly).toBe(true);
+    expect(getByTestId('composer-send').hasAttribute('data-pending')).toBe(true);
+    creation.resolve(created);
     await waitFor(() => expect(send).toHaveBeenCalledWith('materialized-send', 'first send', sentWith({
       attachmentIds: [],
     })));

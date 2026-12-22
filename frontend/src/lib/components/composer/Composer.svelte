@@ -133,6 +133,11 @@
   let emptyDraftCleanupKey: string | null = null;
 
   const holding = $derived(pane.sendAwaitingConfirmation);
+  // Preparation can include creating the thread or its worktree. Keep the
+  // submitted draft visible through that wait and the provider confirmation.
+  const pendingMessage = $derived.by(() =>
+    holding || (preparingSend && hasDraftContent && !shellMode && !routesThroughQueue),
+  );
 
   let isDisabled = $derived(!pane.canCompose || draft.moving);
   // Sending rides `threads:operate`, answering a prompt rides
@@ -205,7 +210,7 @@
   // An engine that cannot capture for any source the computer has on shows
   // no mic rather than one that fails.
   let showDictation = $derived(
-    !isDisabled && !holding && access.send === 'granted' && !askCopy && dictationMachine !== null
+    !isDisabled && !pendingMessage && access.send === 'granted' && !askCopy && dictationMachine !== null
       && dictationSource(dictationMachine, dictationEngine) !== null,
   );
   // Hiding the mic mid-recording (a sign-out, a lost grant) abandons the
@@ -830,8 +835,6 @@
     // settle below runs after an await, and the pane binding can have
     // moved by then.
     const sendPane = pane;
-    // No row is drawn for the message here. The Send button reads as
-    // pending until the backend's row or queue entry for it arrives.
     sendPane.awaitSendConfirmation(sendOptions.sendId, () => {
       if (draft.threadId === threadId && draftSnapshotMatchesPersistedState(draft.snapshot(), snapshot)) {
         draft.clearLocalForSend();
@@ -1217,7 +1220,7 @@
       {draft}
       value={inputValue}
       disabled={inputDisabled}
-      readOnly={holding && !hasUserInputPrompt}
+      readOnly={pendingMessage && !hasUserInputPrompt}
       {placeholder}
       oninput={handleInputValue}
       onSubmitEnter={submitFromEnter}
@@ -1272,7 +1275,7 @@
           {canSend}
           {isTurnActive}
           sendInFlight={isSendInFlight(pane.threadId, pane.sendInFlight)}
-          sendPending={holding && !isTurnActive}
+          sendPending={pendingMessage}
           {sendAction}
           {sendLabel}
           sendDisabledReason={preparingSend

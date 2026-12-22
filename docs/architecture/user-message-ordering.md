@@ -29,7 +29,9 @@ message does not rename it; numeric IDs in stored history remain valid. Only
 row coordinates determine ordering.
 
 For an idle send, the originating pane keeps the submitted text and
-attachments visible and read-only in the composer. It tracks the send ID
+attachments visible and read-only in the composer. The text is muted and
+the button shows a spinner. Once a turn starts, Stop is available inside
+the spinner, including during compaction. The pane tracks the send ID
 with `awaitSendConfirmation`. Other panes show the shared pending preview.
 A provider write or a `queue_flushed` frame alone leaves the message
 pending, even after the RPC returns. A matching user row from a live event
@@ -207,8 +209,10 @@ the message follows the queue through session teardown or replacement.
 Session teardown takes unconfirmed sends before clearing live state.
 Session death and **Terminate session** restore the person's text to the
 composer. An explicit `StopSession` or archive drops the queue. Composer
-Stop interrupts the turn and waits for the provider's terminal event
-([Stop and revert](revert-modes.md)). See the
+Stop interrupts the turn. If the opening input was still awaiting
+confirmation when Stop was pressed, triage waits for the turn outcome
+before writing the stop marker. A confirmed prompt precedes the marker,
+and a normal finish gets none ([Stop and revert](revert-modes.md)). See the
 [app guide](../../internal/app/AGENTS.md) for other teardown paths.
 
 App messages follow their own recovery rules. Answers, reminders and

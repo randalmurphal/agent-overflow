@@ -23,20 +23,9 @@
   interface Props {
     canSend: boolean;
     isTurnActive: boolean;
-    /**
-     * Stop-button gate. True between the moment the user clicks Send and
-     * the moment SendMessage resolves (i.e. before `provider:turn_started`
-     * arrives). Treated as equivalent to `isTurnActive` for rendering the
-     * stop variant.
-     */
+    /** An in-flight send can offer Stop before a turn opens unless the composer still holds its input. */
     sendInFlight?: boolean;
-    /**
-     * The message was dispatched and the backend has shown no evidence of
-     * it yet. It is nowhere on screen, so the button says it is on its
-     * way and offers no action until the row or the queue entry arrives.
-     * The spinner is drawn over the button's own content, which stays in
-     * flow unseen, so the button keeps its width.
-     */
+    /** The composer is holding a submitted message until confirmation. */
     sendPending?: boolean;
     action?: SendButtonAction;
     label?: string;
@@ -75,15 +64,11 @@
 
   const PENDING_LABEL = 'Sending message';
 
-  // Treat the dispatch window the same as a wire-active turn for the Stop
-  // affordance, but only when there's nothing meaningful to send. A draft
-  // typed mid-turn makes this a Send button by design: Send submits the
-  // draft to the thread's queue (`Composer.send()` picks the enqueue
-  // branch when `isTurnActive` is true). The `thread.interrupt` command
-  // (Escape by default) still interrupts the turn then.
+  // Confirmation controls the spinner. An active turn can be stopped
+  // even while its opening prompt is pending. A new draft still wins.
   let operationBlocked = $derived(Boolean(disabledReason));
   let showPending = $derived(sendPending && !canSend);
-  let showStop = $derived(!operationBlocked && !showPending && (isTurnActive || sendInFlight) && !canSend);
+  let showStop = $derived(!operationBlocked && !canSend && (isTurnActive || (sendInFlight && !sendPending)));
 
   function handleClick(): void {
     if (showStop) {
@@ -95,9 +80,8 @@
 
   // The button is disabled when there is no available action, or while a
   // thread operation must settle before another Send can reuse its turn.
-  let disabled = $derived(operationBlocked || showPending || (!showStop && !canSend));
-  // A pending button is disabled but not dimmed: it reports progress, not
-  // an unavailable action.
+  let disabled = $derived(operationBlocked || (!showStop && !canSend));
+  // Keep the spinner legible even when there is no action yet.
   let disabledClass = $derived(showPending
     ? 'disabled:cursor-default disabled:hover:scale-100'
     : 'disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100');
@@ -132,7 +116,7 @@
 {#snippet pendingSpinner()}
   {#if showPending}
     <span class="absolute inset-0 inline-flex items-center justify-center" data-testid="composer-send-spinner">
-      <SteppedSpinner size={16} class="opacity-100" />
+      <SteppedSpinner size={showStop ? 30 : 16} class="opacity-100" />
     </span>
   {/if}
 {/snippet}
@@ -218,8 +202,8 @@
     data-testid={showStop ? 'composer-interrupt' : 'composer-send'}
     data-pending={showPending || null}
     aria-busy={showPending}
-    aria-label={showPending ? PENDING_LABEL : showStop ? interruptLabel : idleLabel}
-    title={showPending ? PENDING_LABEL : showStop ? interruptLabel : (disabledReason ?? idleLabel)}
+    aria-label={showStop ? interruptLabel : showPending ? PENDING_LABEL : idleLabel}
+    title={showStop ? interruptLabel : showPending ? PENDING_LABEL : (disabledReason ?? idleLabel)}
     class={[
       'inline-flex h-8 items-center justify-center rounded-full shrink-0',
       singleTarget,
@@ -233,10 +217,10 @@
       disabledClass,
     ].join(' ')}
   >
+    {@render pendingSpinner()}
     {#if showStop}
-      <Icon icon={Square} size={12} strokeWidth={2.5} class="opacity-100" />
+      <Icon icon={Square} size={showPending ? 9 : 12} strokeWidth={2.5} class="opacity-100" />
     {:else}
-      {@render pendingSpinner()}
       <span class={['inline-flex items-center gap-1.5', showPending ? 'invisible' : ''].join(' ')} data-testid="composer-send-content">
         {#if action === 'implement'}
           <Icon icon={Play} size={13} strokeWidth={2.5} class="opacity-100" />

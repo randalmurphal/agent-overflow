@@ -42,7 +42,7 @@ type threadState struct {
 	// (the map's comma-ok).
 	openTurn    int
 	openTurnSet bool
-	// waitingStop is a Stop of a send whose turn had not opened, held until
+	// waitingStop is a Stop during turn opening or prompt confirmation, held until
 	// that turn settles (stop_waiting_send.go). The host writes it, so it
 	// is not process state: a session commit drops it by name
 	// (MarkThreadActive), because the replacement reuses turn indexes. How

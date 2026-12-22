@@ -609,3 +609,51 @@ func TestStoppingSessionFollowsWaitingSendOnly(t *testing.T) {
 		t.Fatal("later round inherited the Stop")
 	}
 }
+
+// During compaction the turn can be open before the provider records
+// its input. The interrupt reply and the echo can arrive in either order.
+func TestStopDuringOpeningConfirmation(t *testing.T) {
+	for _, tc := range []string{"interrupt first", "normal finish before ack", "already confirmed"} {
+		t.Run(tc, func(t *testing.T) {
+			r, st, _ := newTestRouter(t)
+			createTestThread(t, st, "t1")
+			now := time.Now()
+			row := store.Item{
+				ID: "user:0:flush:1", ThreadID: "t1", Kind: "user_text", Role: "user",
+				Status: "completed", Summary: "prompt", CreatedAt: now.UnixMilli(), UpdatedAt: now.UnixMilli(),
+			}
+			r.RegisterPendingFlushTurnStartWithExpectation("t1", "queued", row, now.UnixMilli(), PendingSendExpectation{ByClientID: true})
+			handleStopEvent(t, r, provider.ProviderEvent{ThreadID: "t1", Kind: provider.EventTurnStart, Timestamp: now})
+			echo := provider.ProviderEvent{Kind: provider.EventUserText, ThreadID: "t1", Content: row.Summary,
+				Meta: json.RawMessage(`{"provider_item_id":"prompt-id","client_id":"user:0:flush:1"}`), Timestamp: now}
+			if tc == "already confirmed" {
+				handleStopEvent(t, r, echo)
+			}
+			sample := r.SampleInterrupt("t1")
+			tok := r.MarkFlushSendsInterrupted("t1", sample.Turn)
+			if tc == "normal finish before ack" {
+				handleStopEvent(t, r, echo)
+				handleStopEvent(t, r, turnCompleteEvent("t1", "end_turn"))
+			}
+			if _, err := r.MarkInterrupt("t1", sample, tok, StoppedByUser); err != nil {
+				t.Fatal(err)
+			}
+			switch tc {
+			case "normal finish before ack":
+				requireNoStoppedRow(t, st, "t1")
+				return
+			case "already confirmed":
+				requireOneStoppedRow(t, st, "t1", 0)
+			default:
+				requireNoStoppedRow(t, st, "t1")
+				handleStopEvent(t, r, echo)
+			}
+			handleStopEvent(t, r, turnCompleteEvent("t1", "interrupted"))
+			stopID := requireOneStoppedRow(t, st, "t1", 0)
+			items, err := st.ListItems("t1")
+			if err != nil || len(items) != 2 || items[0].ID != row.ID || items[1].ID != stopID {
+				t.Fatalf("want prompt followed by Stop, got %+v (%v)", items, err)
+			}
+		})
+	}
+}
