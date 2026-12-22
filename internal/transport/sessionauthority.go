@@ -25,8 +25,10 @@ const (
 
 // SessionAuthResult is the typed outcome of SessionAuthority.Resolve.
 type SessionAuthResult struct {
-	SessionID string
-	Outcome   SessionAuthOutcome
+	SessionID    string
+	Outcome      SessionAuthOutcome
+	LocalChannel bool
+	LoopbackOnly bool
 }
 
 // SessionAuthority is the complete session admission boundary. A nil authority

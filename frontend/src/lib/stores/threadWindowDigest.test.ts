@@ -191,4 +191,16 @@ describe('heldWindowOf', () => {
       count: MAX_HELD_WINDOW_ITEMS,
     });
   });
+
+  it('uses physical run stub edges when a partially loaded run extends beyond loaded items', () => {
+    const items = [row('m5', 5, { itemIndex: 5 }), row('p6', 6, { itemIndex: 6 })];
+    const unshipped = parseFnv1a64(windowDigest([{ id: 'm1', rev: 1 }]))!;
+    const held = heldWindowOf(items, true, false, {
+      count: 1,
+      digest: unshipped,
+      oldestEdge: { turnIndex: 0, itemIndex: 1, itemId: 'm1' },
+      newestEdge: { turnIndex: 0, itemIndex: 5, itemId: 'm5' },
+    });
+    expect(held).toMatchObject({ oldestItemId: 'm1', newestItemId: 'p6', count: 3 });
+  });
 });

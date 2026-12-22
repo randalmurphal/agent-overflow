@@ -293,6 +293,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetThreadWorkerSummary", ID: 2442730827, Scope: "threads:read", Route: "thread"},                                                 // main.App.GetThreadWorkerSummary
 	{Name: "GetThreadWorktreeSetup", ID: 49371251, Scope: "terminal:operate", Route: "thread"},                                               // main.App.GetThreadWorktreeSetup
 	{Name: "GetTicketWork", ID: 1106773146, Scope: "git:operate", Route: "home"},                                                             // main.App.GetTicketWork
+	{Name: "GetTimelineNavTicks", ID: 330729921, Scope: "threads:read", Route: "thread", CallerBound: true},                                  // main.App.GetTimelineNavTicks
 	{Name: "GetTimelineUserMessageTicks", ID: 3815301456, Scope: "threads:read", Route: "thread"},                                            // main.App.GetTimelineUserMessageTicks
 	{Name: "GetUIState", ID: 3380106838, Scope: "session", Route: "home"},                                                                    // main.App.GetUIState
 	{Name: "GetUpdaterStatus", ID: 1305652590, Scope: "host", Route: "home"},                                                                 // main.App.GetUpdaterStatus
@@ -332,6 +333,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "IsWSL", ID: 2789068977, Scope: "threads:read", Route: "home"},                                                                    // main.App.IsWSL
 	{Name: "KeepTrackerWidget", ID: 2951524960, Scope: "tracker:operate", Route: "home"},                                                     // main.App.KeepTrackerWidget
 	{Name: "LinkTrackerIssues", ID: 4036611847, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                            // main.App.LinkTrackerIssues
+	{Name: "ListActiveProviderLogins", ID: 4057342452, Scope: "access:admin", Route: "home"},                                                 // main.App.ListActiveProviderLogins
 	{Name: "ListActivityRunMembers", ID: 1602023272, Scope: "threads:read", Route: "thread", CallerBound: true},                              // main.App.ListActivityRunMembers
 	{Name: "ListAgentComputers", ID: 2526318276, Scope: "terminal:operate", Route: "selected"},                                               // main.App.ListAgentComputers
 	{Name: "ListArchivedThreads", ID: 2451527188, Scope: "threads:read", Route: "all"},                                                       // main.App.ListArchivedThreads
@@ -631,6 +633,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SyncDeviceSettings", ID: 2803452393, Scope: "session", Route: "home"},                                                            // main.App.SyncDeviceSettings
 	{Name: "SyncOwnDevices", ID: 1289411773, Scope: "session", Route: "home", Remote: true},                                                  // main.App.SyncOwnDevices
 	{Name: "SyncThreadWindow", ID: 3841902986, Scope: "threads:read", Route: "thread", CallerBound: true},                                    // main.App.SyncThreadWindow
+	{Name: "SyncThreadsCatalog", ID: 3307904322, Scope: "threads:read", Route: "all"},                                                        // main.App.SyncThreadsCatalog
 	{Name: "TerminateCodexBackgroundTerminal", ID: 870653875, Scope: "threads:operate", Route: "thread"},                                     // main.App.TerminateCodexBackgroundTerminal
 	{Name: "TerminateStoppingSession", ID: 2057272664, Scope: "threads:operate", Route: "thread"},                                            // main.App.TerminateStoppingSession
 	{Name: "ThreadOwnerChanges", ID: 3558393553, Scope: "threads:read", Route: "selected", CallerBound: true, Budget: 1 * time.Minute},       // main.App.ThreadOwnerChanges

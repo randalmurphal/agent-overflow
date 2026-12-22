@@ -365,6 +365,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     // Declared below; the arrow keeps the read lazy, like the item
     // window's collaborators above.
     activityRuns: () => activityRuns,
+    onMissedLiveTail: () => switchLoad.requestRefresh(),
   });
   const pendingInteractiveState = createThreadPendingInteractiveState();
   // Activity-run registry: stable run identity across window edges, plus
@@ -1248,7 +1249,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
       const removed = removeMatchedItems(
         (it) => it.turnIndex > turnIndex || (it.turnIndex === turnIndex && !kept.has(it.id)),
       );
-      timelineWindow.applyConversationCut(boundaryWasLoaded);
+      timelineWindow.applyConversationCut(boundaryWasLoaded, { turnIndex, keptAnchorTurnItemIds: kept });
       return removed;
     },
 

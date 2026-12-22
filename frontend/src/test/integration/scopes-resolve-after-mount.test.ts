@@ -78,7 +78,7 @@ describe('App mounted before the bootstrap manifest resolves', () => {
  * must not decide on the placeholder, and must run once the manifest lands.
  */
 describe('a saved pane restored before the bootstrap manifest resolves', () => {
-  const operateCalls = ['SwitchThread', 'AutoResumeThread', 'GetThreadLiveState', 'ListPendingInteractiveRequests'];
+  const operateCalls = ['SwitchThread', 'GetThreadLiveState', 'ListPendingInteractiveRequests'];
 
   beforeEach(() => {
     resetAppState();
@@ -138,12 +138,11 @@ describe('a saved pane restored before the bootstrap manifest resolves', () => {
     setPageGrantsFromBootstrap(false);
     __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     await waitFor(() => {
-      for (const name of ['SwitchThread', 'AutoResumeThread', 'GetThreadLiveState']) {
+      for (const name of ['SwitchThread', 'GetThreadLiveState']) {
         expect(getBindingMock(name), `${name} once granted`).toHaveBeenCalledWith('thread-1');
       }
     });
     expect(getBindingMock('SwitchThread')).toHaveBeenCalledTimes(1);
-    expect(getBindingMock('AutoResumeThread')).toHaveBeenCalledTimes(1);
     expect(paneIds()).toEqual(['main']);
     expect(consoleError).not.toHaveBeenCalled();
   });
@@ -160,7 +159,6 @@ describe('a saved pane restored before the bootstrap manifest resolves', () => {
     __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     await waitFor(() => expect(getBindingMock('GetThreadLiveState')).toHaveBeenCalledWith('thread-2'));
     expect(getBindingMock('SwitchThread')?.mock.calls).toEqual([['thread-2']]);
-    expect(getBindingMock('AutoResumeThread')?.mock.calls).toEqual([['thread-2']]);
     expect(getBindingMock('GetThreadLiveState')).not.toHaveBeenCalledWith('thread-1');
   });
 

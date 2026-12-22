@@ -71,6 +71,8 @@ describe('syncRunSpans', () => {
     expect(f.runs.heldRunFold()).toEqual({
       count: 2,
       digest: expect.objectContaining({}),
+      oldestEdge: { turnIndex: 0, itemIndex: 1, itemId: 'a' },
+      newestEdge: { turnIndex: 0, itemIndex: 5, itemId: 'e' },
     });
     expect(formatFnv1a64(f.runs.heldRunFold()!.digest)).toBe(
       windowDigest([{ id: 'a', rev: 1 }, { id: 'e', rev: 5 }]),
@@ -596,7 +598,12 @@ it('extends a held tail run over live appends without asking the server', async 
     await vi.advanceTimersByTimeAsync(2000);
     expect(rpc).not.toHaveBeenCalled();
     expect(f.runs.revision).toBe(revision + 2);
-    expect(f.runs.heldRunFold()).toEqual({ count: 1, digest: expect.anything() });
+    expect(f.runs.heldRunFold()).toEqual({
+      count: 1,
+      digest: expect.anything(),
+      oldestEdge: { turnIndex: 0, itemIndex: 1, itemId: 'a' },
+      newestEdge: { turnIndex: 0, itemIndex: 5, itemId: 'f' },
+    });
     expect(formatFnv1a64(f.runs.heldRunFold()!.digest)).toBe(windowDigest([{ id: 'a', rev: 1 }]));
     expect(f.runs.snapshotStubs()).toEqual([{
       ...tailStub(), lastItemId: 'f', lastItemIndex: 5, memberCount: 6, loadedLastItemId: 'f',

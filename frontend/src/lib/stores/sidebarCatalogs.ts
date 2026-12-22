@@ -200,6 +200,15 @@ export function catalogTreeListed(backend: BackendKey): boolean {
   return listed.get(backend);
 }
 
+/**
+ * True while `backend` already has a sidebar catalog round in flight or has
+ * already listed its tree, so an initial connect handshake does not supersede
+ * an active boot read with a duplicate fetch.
+ */
+export function hasActiveOrLoadedCatalog(backend: BackendKey): boolean {
+  return reads.has(backend) || listed.get(backend);
+}
+
 /** What a computer's sidebar lists are still waiting on (`computerCatalogPending`). */
 export interface CatalogPending {
   /** The first catalog that has not loaded: projects before threads. */
@@ -416,9 +425,9 @@ function commitReads(list: readonly ComputerRead[]): void {
 // A held thread answer's owners are recorded when its window ends, so a
 // pane the restore opens on one of its threads routes to that computer.
 function noteHeldOwners(read: ComputerRead, result: ShareResult<Thread>): void {
-  if (read.ownersNoted) return;
+  if (read.ownersNoted || !result.share.pending.current()) return;
   read.ownersNoted = true;
-  for (const row of result.rows) read.threads.part.note(row, read.backend);
+  for (const row of result.share.pending.replay(result.rows)) read.threads.part.note(row, read.backend);
 }
 
 // The unresolved rounds that can still read what `round` withholds: itself

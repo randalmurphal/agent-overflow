@@ -199,7 +199,7 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
     'refreshProviderAccountUsage()',
   ),
   StartProviderLogin: owned(PROVIDER_ACCOUNTS_STORE, 'startProviderLogin()'),
-  GetProviderLoginState: owned(PROVIDER_ACCOUNTS_STORE, 'hydrateProviderLogins()'),
+  ListActiveProviderLogins: owned(PROVIDER_ACCOUNTS_STORE, 'hydrateProviderLogins()'),
   SubmitProviderLoginCode: owned(PROVIDER_ACCOUNTS_STORE, 'submitProviderLoginCode()'),
   CancelProviderLogin: owned(PROVIDER_ACCOUNTS_STORE, 'cancelProviderLogin()'),
   // The attached-machine list is one fact with a two-step pairing hanging

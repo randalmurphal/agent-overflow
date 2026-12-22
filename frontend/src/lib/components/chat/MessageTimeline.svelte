@@ -753,6 +753,19 @@
     {:else if pane.historyWindowPending}
       <!-- Keep a cached or replica window available for verification without
            painting a state the backend has not confirmed. -->
+    {:else if pane.items.length === 0 && !getActiveTurn(pane.threadId) && !pane.loading && (pane.loadingOlder || pane.loadingNewer)}
+      <div class="flex items-center justify-center w-[100cqw] h-full text-fg-subtle text-sm" role="status" aria-live="polite">
+        <span class="animate-pulse">Loading thread...</span>
+      </div>
+    {:else if pane.items.length === 0 && !getActiveTurn(pane.threadId) && !pane.loading && pane.hasMoreHistory}
+      <div class="flex flex-col items-center justify-center gap-2 w-[100cqw] h-full px-6 py-8 text-sm text-fg-subtle" role="status">
+        <span>Earlier messages could not be loaded.</span>
+        <button
+          type="button"
+          class="text-accent hover:underline"
+          onclick={() => { void pane.loadRecentTail(); }}
+        >Retry</button>
+      </div>
     {:else if pane.items.length === 0 && !getActiveTurn(pane.threadId) && !pane.loading}
       <div class="flex min-h-full w-[100cqw] items-center justify-center px-6 py-8" data-testid="empty-thread-greeting">
         <h2 class="min-w-0 max-w-2xl text-center text-2xl font-normal leading-snug tracking-tight text-text-secondary text-balance [overflow-wrap:anywhere] compact:text-xl">
@@ -1000,6 +1013,7 @@
       {pane}
       nodes={revealedNodes}
       getListRef={() => listRef}
+      beginNavigation={() => restore.beginNavigation()}
       onJumpToItem={(id) => {
         void jump.jumpToItem(id);
       }}

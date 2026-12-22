@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -140,7 +141,7 @@ func TestTrimShippedTracksSplitPairsInFoldOrder(t *testing.T) {
 	spec[2], spec[30] = 'c', 'c'
 	ids := seedRunThread(t, s, "t", string(spec))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, 30, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, RunShipPolicy{WindowRows: 30}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -201,7 +202,7 @@ func TestTailPageShipsTheNewestMembersOfAWholeRun(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", "p"+strings.Repeat("t", 50))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, 10, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("tail slice: %v", err)
 	}
@@ -238,7 +239,7 @@ func TestAnchoredPageCentersTheAnchorRun(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", runSpec(50))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, 10, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -278,7 +279,7 @@ func TestCursorPagesResolveACursorOnAnUnshippedRow(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", runSpec(50))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, 10, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -298,7 +299,7 @@ func TestCursorPagesResolveACursorOnAnUnshippedRow(t *testing.T) {
 		}
 	}
 
-	older, err := s.ListItemsBeforeCursor(context.Background(), "t", page.OldestCursor, 10, 10, TimelineSelection{})
+	older, err := s.ListItemsBeforeCursor(context.Background(), "t", page.OldestCursor, 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("page before an unshipped cursor: %v", err)
 	}
@@ -309,7 +310,7 @@ func TestCursorPagesResolveACursorOnAnUnshippedRow(t *testing.T) {
 		t.Errorf("older page carries %d runs, want none", len(older.Runs))
 	}
 
-	newer, err := s.ListItemsAfterCursor(context.Background(), "t", page.NewestCursor, 10, 10, TimelineSelection{})
+	newer, err := s.ListItemsAfterCursor(context.Background(), "t", page.NewestCursor, 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("page after an unshipped cursor: %v", err)
 	}
@@ -325,7 +326,7 @@ func TestCursorPagesAdmitWholeUnits(t *testing.T) {
 	ids := seedRunThread(t, s, "t", runSpec(40))
 	tail := TimelineCursor{TurnIndex: 0, ItemIndex: 41, ItemID: ids[41]}
 
-	older, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 5, 10, TimelineSelection{})
+	older, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 5, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("older page: %v", err)
 	}
@@ -339,7 +340,7 @@ func TestCursorPagesAdmitWholeUnits(t *testing.T) {
 	assertPageAccounts(t, s, "t", older, ids[1:41])
 
 	head := TimelineCursor{TurnIndex: 0, ItemIndex: 0, ItemID: ids[0]}
-	newer, err := s.ListItemsAfterCursor(context.Background(), "t", head, 5, 10, TimelineSelection{})
+	newer, err := s.ListItemsAfterCursor(context.Background(), "t", head, 5, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("newer page: %v", err)
 	}
@@ -365,7 +366,7 @@ func TestAbandonedBlocksRecordJoinsTheRunItFollows(t *testing.T) {
 		s := newTestStore(t)
 		ids := seedRunThread(t, s, "t", tc.spec)
 		tail := TimelineCursor{TurnIndex: 0, ItemIndex: len(ids), ItemID: "after-tail"}
-		page, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 10, 10, TimelineSelection{})
+		page, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 		if err != nil {
 			t.Fatalf("%s: page: %v", tc.spec, err)
 		}
@@ -439,7 +440,7 @@ func TestAgentMessagesAndNotificationsPageOnSight(t *testing.T) {
 		}
 		ctx := context.Background()
 		tail := TimelineCursor{TurnIndex: 0, ItemIndex: len(ids), ItemID: "after-tail"}
-		older, err := s.ListItemsBeforeCursor(ctx, "t", tail, 50, 10, TimelineSelection{})
+		older, err := s.ListItemsBeforeCursor(ctx, "t", tail, 50, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 		if err != nil {
 			t.Fatalf("%s: older page: %v", name, err)
 		}
@@ -447,7 +448,7 @@ func TestAgentMessagesAndNotificationsPageOnSight(t *testing.T) {
 		assertPageAccounts(t, s, "t", older, ids)
 
 		head := TimelineCursor{TurnIndex: 0, ItemIndex: -1, ItemID: "before-head"}
-		newer, err := s.ListItemsAfterCursor(ctx, "t", head, 50, 10, TimelineSelection{})
+		newer, err := s.ListItemsAfterCursor(ctx, "t", head, 50, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 		if err != nil {
 			t.Fatalf("%s: newer page: %v", name, err)
 		}
@@ -458,14 +459,14 @@ func TestAgentMessagesAndNotificationsPageOnSight(t *testing.T) {
 			if id != "" && id[0] != 'm' && id[0] != 'n' && id[0] != 'a' {
 				continue
 			}
-			around, err := s.ListThreadSliceAround(ctx, "t", id, 50, 10, TimelineSelection{})
+			around, err := s.ListThreadSliceAround(ctx, "t", id, 50, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 			if err != nil {
 				t.Fatalf("%s: slice around %q: %v", name, id, err)
 			}
 			check("slice around "+id, around)
 		}
 
-		synced, err := s.SyncThreadWindow(ctx, "t", "", 50, 10, HistoryStamp{Epoch: -1, Rev: -1}, nil, TimelineSelection{})
+		synced, err := s.SyncThreadWindow(ctx, "t", "", 50, RunShipPolicy{WindowRows: 10}, HistoryStamp{Epoch: -1, Rev: -1}, nil, TimelineSelection{})
 		if err != nil {
 			t.Fatalf("%s: sync: %v", name, err)
 		}
@@ -511,7 +512,7 @@ func TestForwardPageKeepsAGrownRunWhole(t *testing.T) {
 	ids := seedRunThread(t, s, "t", "p"+strings.Repeat("t", 20))
 	cursor := TimelineCursor{TurnIndex: 0, ItemIndex: 10, ItemID: ids[10]}
 
-	page, err := s.ListItemsAfterCursor(context.Background(), "t", cursor, 50, 10, TimelineSelection{})
+	page, err := s.ListItemsAfterCursor(context.Background(), "t", cursor, 50, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("forward page: %v", err)
 	}
@@ -536,7 +537,7 @@ func TestTrimShippedFoldsDroppedRowsIntoTheStub(t *testing.T) {
 	// The anchor unit spends the at-or-before budget on its own 20
 	// centered members, so the page is t5..t24 plus the prose row after
 	// the run, over a range of the whole run plus that row.
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 40, 20, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 40, RunShipPolicy{WindowRows: 20}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -601,7 +602,7 @@ func TestTrimShippedDropsARunThatLosesItsWholeSpan(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", "ttppp")
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, 10, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("tail slice: %v", err)
 	}
@@ -679,7 +680,7 @@ func TestImportedRowsClassifyThroughTheirOwnArm(t *testing.T) {
 	}
 
 	const runWindow = 10
-	page, err := s.ListThreadSliceAround(context.Background(), "imp", "", 200, runWindow, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "imp", "", 200, RunShipPolicy{WindowRows: runWindow}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("window: %v", err)
 	}
@@ -707,7 +708,7 @@ func TestImportedRowsClassifyThroughTheirOwnArm(t *testing.T) {
 	if err := s.UpdatePayloadMeta("imp", "pay-edit", `{"inlineDiff":{"totalFiles":7}}`); err != nil {
 		t.Fatalf("overlay the imported payload: %v", err)
 	}
-	page, err = s.ListThreadSliceAround(context.Background(), "imp", "", 200, runWindow, TimelineSelection{})
+	page, err = s.ListThreadSliceAround(context.Background(), "imp", "", 200, RunShipPolicy{WindowRows: runWindow}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("window after the overlay: %v", err)
 	}
@@ -746,7 +747,7 @@ func TestTrimShippedKeepsTheNewestRunningRowPerSide(t *testing.T) {
 	}
 	ids := seedRunThread(t, s, "t", string(spec))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, 30, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, RunShipPolicy{WindowRows: 30}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -800,7 +801,7 @@ func TestAnchoredPageCentersOnTheRowAChildAnchorRendersInside(t *testing.T) {
 		t.Fatalf("insert child: %v", err)
 	}
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", child.ID, 10, 10, TimelineSelection{})
+	page, err := s.ListThreadSliceAround(context.Background(), "t", child.ID, 10, RunShipPolicy{WindowRows: 10}, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("slice around child: %v", err)
 	}
@@ -811,5 +812,495 @@ func TestAnchoredPageCentersOnTheRowAChildAnchorRendersInside(t *testing.T) {
 	}
 	if len(page.Items) != 10 {
 		t.Fatalf("page ships %d rows, want the 10 centered members and never the child", len(page.Items))
+	}
+}
+
+func TestCollapsedRunsShipOneMemberAndKeepExactStubs(t *testing.T) {
+	s := newTestStore(t)
+	// Two historical runs separated by prose, a lone agent message, and a tail run.
+	ids := seedRunThread(t, s, "t", "pttttp"+strings.Repeat("t", 12)+"pmp"+strings.Repeat("t", 8))
+	// Indices:
+	// 0: p0
+	// 1..4: run1 (4 tools)
+	// 5: p5
+	// 6..17: run2 (12 tools)
+	// 18: p18
+	// 19: m19 (lone agent message)
+	// 20: p20
+	// 21..28: run3 (8 tools, tail)
+
+	t.Run("tail open ships tail run and one newest anchor per historical run", func(t *testing.T) {
+		page, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, RunShipPolicy{
+			WindowRows:   30,
+			CollapseRuns: true,
+			OpenTailRun:  true,
+		}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("collapsed tail slice: %v", err)
+		}
+		assertPageAccounts(t, s, "t", page, ids)
+		// Prose (p0, p5, p18, p20) + 1 anchor each for run1 (t4), run2 (t17) + lone agent message (m19) + tail run (t21..t28) = 15 rows.
+		if got := len(page.Items); got != 15 {
+			t.Fatalf("shipped %d rows (%v), want 15", got, pageItemIDs(page))
+		}
+		if len(page.Runs) != 4 {
+			t.Fatalf("runs = %d, want 4", len(page.Runs))
+		}
+		for _, stub := range page.Runs[:2] {
+			if stub.LoadedFirstItemID != stub.LastItemID || stub.LoadedLastItemID != stub.LastItemID {
+				t.Errorf("historical run %s shipped %s..%s, want single newest member %s",
+					stub.FirstItemID, stub.LoadedFirstItemID, stub.LoadedLastItemID, stub.LastItemID)
+			}
+			if stub.UnshippedBefore != stub.MemberCount-1 || stub.UnshippedAfter != 0 {
+				t.Errorf("historical run %s unshipped = %d/%d, want %d/0",
+					stub.FirstItemID, stub.UnshippedBefore, stub.UnshippedAfter, stub.MemberCount-1)
+			}
+		}
+		// Run 3 (lone agent message) ships its sole member.
+		if page.Runs[2].LoadedFirstItemID != ids[19] || page.Runs[2].LoadedLastItemID != ids[19] {
+			t.Errorf("lone agent message run shipped %s..%s, want %s",
+				page.Runs[2].LoadedFirstItemID, page.Runs[2].LoadedLastItemID, ids[19])
+		}
+		// Tail run ships all 8 members because OpenTailRun is true.
+		if page.Runs[3].LoadedFirstItemID != ids[21] || page.Runs[3].LoadedLastItemID != ids[28] {
+			t.Errorf("tail run shipped %s..%s, want %s..%s",
+				page.Runs[3].LoadedFirstItemID, page.Runs[3].LoadedLastItemID, ids[21], ids[28])
+		}
+	})
+
+	t.Run("tail collapsed ships one newest member for tail run too", func(t *testing.T) {
+		page, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, RunShipPolicy{
+			WindowRows:   30,
+			CollapseRuns: true,
+			OpenTailRun:  false,
+		}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("collapsed tail-closed slice: %v", err)
+		}
+		assertPageAccounts(t, s, "t", page, ids)
+		// Prose (4) + 1 anchor for run1, run2, m19, run3 = 8 rows.
+		if got := len(page.Items); got != 8 {
+			t.Fatalf("shipped %d rows (%v), want 8", got, pageItemIDs(page))
+		}
+		tailStub := page.Runs[3]
+		if tailStub.LoadedFirstItemID != ids[28] || tailStub.LoadedLastItemID != ids[28] || tailStub.UnshippedBefore != 7 {
+			t.Fatalf("tail stub = %+v, want newest anchor %s with unshippedBefore=7", tailStub, ids[28])
+		}
+		// Expanding a 1-shipped run fetches earlier members before its anchor cleanly.
+		expanded, err := s.ListActivityRunMembers(context.Background(), "t", ActivityRunMembersRequest{
+			RunFirstItemID:    tailStub.FirstItemID,
+			Direction:         "before",
+			LoadedFirstItemID: tailStub.LoadedFirstItemID,
+			LoadedLastItemID:  tailStub.LoadedLastItemID,
+			Limit:             5,
+		})
+		if err != nil {
+			t.Fatalf("ListActivityRunMembers before anchor: %v", err)
+		}
+		if got := collectIDs(expanded.Items); !reflect.DeepEqual(got, ids[23:28]) {
+			t.Fatalf("expanded items = %v, want %v", got, ids[23:28])
+		}
+		if expanded.Stub.UnshippedBefore != 2 || expanded.Stub.UnshippedAfter != 0 {
+			t.Errorf("expanded stub unshipped = %d/%d, want 2/0",
+				expanded.Stub.UnshippedBefore, expanded.Stub.UnshippedAfter)
+		}
+	})
+
+	t.Run("anchor inside collapsed run ships centered window", func(t *testing.T) {
+		page, err := s.ListThreadSliceAround(context.Background(), "t", ids[10], 200, RunShipPolicy{
+			WindowRows:   10,
+			CollapseRuns: true,
+			OpenTailRun:  false,
+		}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("anchored collapsed slice: %v", err)
+		}
+		assertPageAccounts(t, s, "t", page, ids)
+		run2 := page.Runs[1]
+		if run2.LoadedFirstItemID == "" || run2.LoadedLastItemID == "" {
+			t.Fatalf("anchored run %s was not shipped", run2.FirstItemID)
+		}
+		if run2.UnshippedBefore+run2.UnshippedAfter != 2 {
+			t.Errorf("anchored run unshipped = %d+%d, want 2", run2.UnshippedBefore, run2.UnshippedAfter)
+		}
+		// Other runs stay 1-member collapsed.
+		if page.Runs[0].LoadedFirstItemID != page.Runs[0].LastItemID || page.Runs[3].LoadedFirstItemID != page.Runs[3].LastItemID {
+			t.Errorf("non-anchor runs should ship only 1 member: r0=%s..%s r3=%s..%s",
+				page.Runs[0].LoadedFirstItemID, page.Runs[0].LoadedLastItemID,
+				page.Runs[3].LoadedFirstItemID, page.Runs[3].LoadedLastItemID)
+		}
+	})
+
+	t.Run("TrimShipped drops runs whose anchor item leaves the slice", func(t *testing.T) {
+		page, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, RunShipPolicy{
+			WindowRows:   30,
+			CollapseRuns: true,
+			OpenTailRun:  false,
+		}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("collapsed slice: %v", err)
+		}
+		// Items are [p0, t4, p5, t17, p18, m19, p20, t28]. Keeping [2:8] drops p0 and run1,
+		// keeps p5, run2 (t17), p18, m19, p20, and run3 (t28).
+		trimmed := page.TrimShipped(2, len(page.Items))
+		assertPageAccounts(t, s, "t", trimmed, ids[5:])
+		if len(trimmed.Runs) != 3 {
+			t.Fatalf("trimmed runs = %d, want 3 (run2, m19, run3)", len(trimmed.Runs))
+		}
+		if trimmed.Runs[0].FirstItemID != ids[6] || trimmed.Runs[2].FirstItemID != ids[21] {
+			t.Errorf("trimmed runs = %s..%s, want %s..%s",
+				trimmed.Runs[0].FirstItemID, trimmed.Runs[2].FirstItemID, ids[6], ids[21])
+		}
+	})
+
+	t.Run("running non-post run still ships bounded members under CollapseRuns", func(t *testing.T) {
+		sRun := newTestStore(t)
+		if err := sRun.CreateThread(makeThread("t-live", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		for i, item := range []Item{
+			{ID: "u0", ThreadID: "t-live", TurnIndex: 0, ItemIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "go"},
+			{ID: "t1", ThreadID: "t-live", TurnIndex: 0, ItemIndex: 1, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "t2", ThreadID: "t-live", TurnIndex: 0, ItemIndex: 2, Kind: "thinking", Role: "assistant", Status: "running"},
+		} {
+			item.CreatedAt = int64(i + 1)
+			if err := insertCarded(sRun, item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := sRun.ListThreadSliceAround(context.Background(), "t-live", "", 80, RunShipPolicy{WindowRows: 30, CollapseRuns: true,
+			OpenTailRun: false}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		if len(page.Runs) != 1 || page.Runs[0].LoadedFirstItemID != "t1" || page.Runs[0].LoadedLastItemID != "t2" {
+			t.Fatalf("running non-post run did not ship all active members: %+v", page.Runs)
+		}
+	})
+
+	t.Run("collapsed run suppresses same-run redundant command bell while preserving physical counts and monitor bells", func(t *testing.T) {
+		sBell := newTestStore(t)
+		if err := sBell.CreateThread(makeThread("t-bell", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		items := []Item{
+			{ID: "u0", ThreadID: "t-bell", TurnIndex: 0, ItemIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "run bg"},
+			// Same-run completed Bash + redundant notification (task-1) + watch_task Monitor bell (task-watch).
+			{ID: "b1", ThreadID: "t-bell", TurnIndex: 0, ItemIndex: 1, Kind: "tool_call", ToolName: "Bash", Role: "assistant", Status: "completed", Meta: `{"task_id":"task-1"}`},
+			{ID: "n1", ThreadID: "t-bell", TurnIndex: 0, ItemIndex: 2, Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed", Meta: `{"task_id":"task-1"}`},
+			{ID: "mw", ThreadID: "t-bell", TurnIndex: 0, ItemIndex: 3, Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed", Meta: `{"task_id":"task-watch","watch_task":true}`},
+			// Prose separating run 1 from run 2.
+			{ID: "a0", ThreadID: "t-bell", TurnIndex: 0, ItemIndex: 4, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "done"},
+			// Run 2 carries an unrelated Read followed by a cross-run hideable bell for task-1.
+			{ID: "r2", ThreadID: "t-bell", TurnIndex: 1, ItemIndex: 0, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "n2", ThreadID: "t-bell", TurnIndex: 1, ItemIndex: 1, Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed", Meta: `{"task_id":"task-1"}`},
+			{ID: "a1", ThreadID: "t-bell", TurnIndex: 1, ItemIndex: 2, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "later"},
+		}
+		for i, it := range items {
+			it.CreatedAt = int64(i + 1)
+			if err := insertCarded(sBell, it); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := sBell.ListThreadSliceAround(context.Background(), "t-bell", "", 80, RunShipPolicy{WindowRows: 30, CollapseRuns: true,
+			OpenTailRun: false}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		if len(page.Runs) != 2 {
+			t.Fatalf("runs = %d, want 2", len(page.Runs))
+		}
+		run1, run2 := page.Runs[0], page.Runs[1]
+		// Run 1 ships its newest non-hideable member (mw); b1 and n1 stay unshipped before it.
+		if run1.MemberCount != 3 || run1.LoadedFirstItemID != "mw" || run1.UnshippedBefore != 2 || run1.UnshippedAfter != 0 {
+			t.Fatalf("run1 = %+v, want loaded=mw unshipped=2/0", run1)
+		}
+		// Unshipped groups count Bash=1 and suppress same-run redundant n1 (0 notification rows unshipped).
+		notifRows := 0
+		for _, g := range run1.UnshippedGroups {
+			if g.Kind == "notification" {
+				notifRows += g.Rows
+			}
+		}
+		if notifRows != 0 {
+			t.Fatalf("run1 unshipped notification display rows = %d (groups=%+v), want 0 (n1 suppressed, mw shipped)", notifRows, run1.UnshippedGroups)
+		}
+		if !reflect.DeepEqual(run1.UnshippedCoveredTasks, map[string]string{"task-1": "b1"}) {
+			t.Fatalf("run1 UnshippedCoveredTasks = %v, want map[task-1:b1]", run1.UnshippedCoveredTasks)
+		}
+		if len(run1.UnshippedHideableBellTaskIDs) != 0 {
+			t.Fatalf("run1 UnshippedHideableBellTaskIDs = %v, want empty", run1.UnshippedHideableBellTaskIDs)
+		}
+		// Run 2 ships non-hideable r2 together with trailing bell n2 (bounded by
+		// WindowRows) so cross-run bell suppression leaves r2 visible with
+		// UnshippedAfter == 0 (no phantom "1 later" button).
+		if run2.LoadedFirstItemID != "r2" || run2.LoadedLastItemID != "n2" || run2.UnshippedAfter != 0 {
+			t.Fatalf("run2 = %+v, want loaded=r2..n2 unshippedAfter=0", run2)
+		}
+		if len(run2.UnshippedHideableBellTaskIDs) != 0 {
+			t.Fatalf("run2 UnshippedHideableBellTaskIDs = %v, want empty (n2 shipped)", run2.UnshippedHideableBellTaskIDs)
+		}
+	})
+
+	t.Run("taskless warning and uncovered task notification stay visible with zero unshippedAfter", func(t *testing.T) {
+		sWarn := newTestStore(t)
+		if err := sWarn.CreateThread(makeThread("t-warn", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		items := []Item{
+			// Run 1: Read followed by a taskless warning (permission_denied).
+			{ID: "r1", ThreadID: "t-warn", TurnIndex: 0, ItemIndex: 0, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "w1", ThreadID: "t-warn", TurnIndex: 0, ItemIndex: 1, Kind: "notification", ToolName: "permission_denied", Role: "system", Status: "completed", Summary: "denied"},
+			{ID: "a0", ThreadID: "t-warn", TurnIndex: 0, ItemIndex: 2, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "ok"},
+			// Run 2: Read followed by an uncovered task_notification.
+			{ID: "r2", ThreadID: "t-warn", TurnIndex: 1, ItemIndex: 0, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "u2", ThreadID: "t-warn", TurnIndex: 1, ItemIndex: 1, Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed", Meta: `{"task_id":"uncovered-task"}`},
+			{ID: "a1", ThreadID: "t-warn", TurnIndex: 1, ItemIndex: 2, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "done"},
+		}
+		for i, it := range items {
+			it.CreatedAt = int64(i + 1)
+			if err := insertCarded(sWarn, it); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := sWarn.ListThreadSliceAround(context.Background(), "t-warn", "", 80, RunShipPolicy{WindowRows: 30, CollapseRuns: true}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		if len(page.Runs) != 2 {
+			t.Fatalf("runs = %d, want 2", len(page.Runs))
+		}
+		// Run 1: taskless warning w1 is NOT a hideable command bell -> shipped as anchor with UnshippedAfter == 0.
+		if page.Runs[0].LoadedFirstItemID != "w1" || page.Runs[0].LoadedLastItemID != "w1" || page.Runs[0].UnshippedAfter != 0 {
+			t.Fatalf("run1 = %+v, want loaded=w1..w1 unshippedAfter=0", page.Runs[0])
+		}
+		// Run 2: uncovered task bell ships alongside r2 with UnshippedAfter == 0.
+		if page.Runs[1].LoadedFirstItemID != "r2" || page.Runs[1].LoadedLastItemID != "u2" || page.Runs[1].UnshippedAfter != 0 {
+			t.Fatalf("run2 = %+v, want loaded=r2..u2 unshippedAfter=0", page.Runs[1])
+		}
+	})
+
+	t.Run("trailing same-run covered bell ships alongside its covering command without phantom unshippedAfter", func(t *testing.T) {
+		sTrail := newTestStore(t)
+		if err := sTrail.CreateThread(makeThread("t-trail", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		items := []Item{
+			{ID: "r0", ThreadID: "t-trail", TurnIndex: 0, ItemIndex: 0, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "b1", ThreadID: "t-trail", TurnIndex: 0, ItemIndex: 1, Kind: "tool_call", ToolName: "Bash", Role: "assistant", Status: "completed", Meta: `{"task_id":"task-trail"}`},
+			{ID: "n1", ThreadID: "t-trail", TurnIndex: 0, ItemIndex: 2, Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed", Meta: `{"task_id":"task-trail"}`},
+			{ID: "a0", ThreadID: "t-trail", TurnIndex: 0, ItemIndex: 3, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "done"},
+		}
+		for i, it := range items {
+			it.CreatedAt = int64(i + 1)
+			if err := insertCarded(sTrail, it); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := sTrail.ListThreadSliceAround(context.Background(), "t-trail", "", 80, RunShipPolicy{WindowRows: 30, CollapseRuns: true}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		stub := onlyRun(t, page)
+		if stub.LoadedFirstItemID != "b1" || stub.LoadedLastItemID != "n1" || stub.UnshippedAfter != 0 || stub.UnshippedBefore != 1 {
+			t.Fatalf("trailing covered bell stub = %+v, want loaded=b1..n1 unshipped=1/0", stub)
+		}
+	})
+
+	t.Run("detached launch failure across prose propagates via compact stub ids while parked stop does not", func(t *testing.T) {
+		sDet := newTestStore(t)
+		if err := sDet.CreateThread(makeThread("t-det", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		items := []Item{
+			// Run 1: two settled detached Agent launches + trailing Read (so both launches are unshipped).
+			{ID: "ag1", ThreadID: "t-det", TurnIndex: 0, ItemIndex: 0, Kind: "tool_call", ToolName: "Agent", Role: "assistant", Status: "running", IsBackground: true, Meta: `{"live_background_active":false}`},
+			{ID: "ag2", ThreadID: "t-det", TurnIndex: 0, ItemIndex: 1, Kind: "tool_call", ToolName: "Agent", Role: "assistant", Status: "running", IsBackground: true, Meta: `{"live_background_active":false}`},
+			{ID: "r1", ThreadID: "t-det", TurnIndex: 0, ItemIndex: 2, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "a0", ThreadID: "t-det", TurnIndex: 0, ItemIndex: 3, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "wait"},
+			// Run 2: errored ending completion for ag1, parked stop for ag2, plus trailing Read (so completions are unshipped).
+			{ID: "c1", ThreadID: "t-det", TurnIndex: 1, ItemIndex: 0, Kind: "tool_completion", ToolName: "Agent", CompletionOf: "ag1", Role: "assistant", Status: "errored"},
+			{ID: "c2", ThreadID: "t-det", TurnIndex: 1, ItemIndex: 1, Kind: "tool_completion", ToolName: "Agent", CompletionOf: "ag2", Role: "assistant", Status: "parked"},
+			{ID: "r2", ThreadID: "t-det", TurnIndex: 1, ItemIndex: 2, Kind: "tool_call", ToolName: "Read", Role: "assistant", Status: "completed"},
+			{ID: "a1", ThreadID: "t-det", TurnIndex: 1, ItemIndex: 3, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "after"},
+		}
+		for i, it := range items {
+			it.CreatedAt = int64(i + 1)
+			if err := insertCarded(sDet, it); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := sDet.ListThreadSliceAround(context.Background(), "t-det", "", 80, RunShipPolicy{WindowRows: 30, CollapseRuns: true}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		if len(page.Runs) != 2 {
+			t.Fatalf("runs = %d, want 2", len(page.Runs))
+		}
+		run1, run2 := page.Runs[0], page.Runs[1]
+		if !reflect.DeepEqual(run1.UnshippedDetachedLaunchIDs, []string{"ag1", "ag2"}) {
+			t.Fatalf("run1 UnshippedDetachedLaunchIDs = %v, want [ag1 ag2]", run1.UnshippedDetachedLaunchIDs)
+		}
+		if !reflect.DeepEqual(run2.UnshippedFailedCompletionOf, []string{"ag1"}) {
+			t.Fatalf("run2 UnshippedFailedCompletionOf = %v, want [ag1] (parked ag2 excluded)", run2.UnshippedFailedCompletionOf)
+		}
+	})
+
+	t.Run("run with many covered bells plus one Monitor notice ships the Monitor notice even above WindowRows", func(t *testing.T) {
+		sLone := newTestStore(t)
+		if err := sLone.CreateThread(makeThread("t-lone-bell", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		items := []Item{
+			{ID: "u0", ThreadID: "t-lone-bell", TurnIndex: 0, ItemIndex: 0, Kind: "user_text", Role: "user", Status: "completed", Summary: "run"},
+			{ID: "b1", ThreadID: "t-lone-bell", TurnIndex: 0, ItemIndex: 1, Kind: "tool_call", ToolName: "Bash", Role: "assistant", Status: "completed", Meta: `{"task_id":"task-lone"}`},
+			{ID: "a0", ThreadID: "t-lone-bell", TurnIndex: 0, ItemIndex: 2, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "prose"},
+			// Monitor notice followed by 12 hideable command bells (> WindowRows=10).
+			{ID: "mw", ThreadID: "t-lone-bell", TurnIndex: 1, ItemIndex: 0, Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed", Summary: "Monitor: build passed", Meta: `{"task_id":"task-mon","watch_task":true}`},
+		}
+		for k := 1; k <= 12; k++ {
+			items = append(items, Item{
+				ID: fmt.Sprintf("n%d", k), ThreadID: "t-lone-bell", TurnIndex: 1, ItemIndex: k,
+				Kind: "notification", ToolName: "task_notification", Role: "system", Status: "completed",
+				Meta: `{"task_id":"task-lone"}`,
+			})
+		}
+		items = append(items, Item{ID: "a1", ThreadID: "t-lone-bell", TurnIndex: 1, ItemIndex: 13, Kind: "assistant_text", Role: "assistant", Status: "completed", Summary: "after"})
+		for i, it := range items {
+			it.CreatedAt = int64(i + 1)
+			if err := insertCarded(sLone, it); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := sLone.ListThreadSliceAround(context.Background(), "t-lone-bell", "", 80, RunShipPolicy{WindowRows: 10, CollapseRuns: true}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		shipped := map[string]bool{}
+		for _, it := range page.Items {
+			shipped[it.ID] = true
+		}
+		if !shipped["mw"] {
+			t.Fatalf("expected Monitor notice mw to ship as the lone non-hideable anchor, got %v", shipped)
+		}
+		if !shipped["b1"] {
+			t.Fatalf("expected 1-member run b1 to ship its sole member, got %v", shipped)
+		}
+	})
+
+	t.Run("walkUnitsOlder bounds scanned rows across many collapsed runs", func(t *testing.T) {
+		sScan := newTestStore(t)
+		if err := sScan.CreateThread(makeThread("t-many", "claude")); err != nil {
+			t.Fatal(err)
+		}
+		// 40 turns x (user + 50 tools + assistant) = 2,080 rows.
+		tx, err := sScan.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq := int64(1)
+		for turn := 0; turn < 40; turn++ {
+			if _, err := tx.Exec(`INSERT INTO items(id, thread_id, turn_index, item_index, kind, role, status, summary, meta, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+				fmt.Sprintf("u-%d", turn), "t-many", turn, 0, "user_text", "user", "completed", "ask", "{}", seq, seq); err != nil {
+				t.Fatal(err)
+			}
+			seq++
+			for k := 1; k <= 50; k++ {
+				if _, err := tx.Exec(`INSERT INTO items(id, thread_id, turn_index, item_index, kind, role, status, tool_name, summary, meta, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+					fmt.Sprintf("t-%d-%d", turn, k), "t-many", turn, k, "tool_call", "assistant", "completed", "Read", "read", "{}", seq, seq); err != nil {
+					t.Fatal(err)
+				}
+				seq++
+			}
+			if _, err := tx.Exec(`INSERT INTO items(id, thread_id, turn_index, item_index, kind, role, status, summary, meta, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+				fmt.Sprintf("a-%d", turn), "t-many", turn, 51, "assistant_text", "assistant", "completed", "ok", "{}", seq, seq); err != nil {
+				t.Fatal(err)
+			}
+			seq++
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		page, err := sScan.ListThreadSliceAround(context.Background(), "t-many", "", 200, RunShipPolicy{WindowRows: 30, CollapseRuns: true,
+			OpenTailRun: false}, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("slice: %v", err)
+		}
+		if !page.HasMoreOlder {
+			t.Fatalf("expected scanned-row ceiling to stop before all 40 turns; got oldestTurn=%d", page.OldestTurnIndex)
+		}
+		// 200 budget -> maxWalkScannedRows=800 -> ~16 turns (~832 rows), well below all 40 turns (2,080 rows).
+		if len(page.Runs) > 20 {
+			t.Fatalf("page admitted %d 50-row runs (too many scanned rows), want <= 20", len(page.Runs))
+		}
+	})
+}
+
+func BenchmarkGiant5kRunSlice(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "bench.db")
+	if err := copyTestStoreTemplate(b, path); err != nil {
+		b.Fatal(err)
+	}
+	s, err := New(path)
+	if err != nil {
+		b.Fatalf("open store: %v", err)
+	}
+	b.Cleanup(func() { _ = s.Close() })
+	if err := s.CreateThread(makeThread("t-5k", "claude")); err != nil {
+		b.Fatalf("create thread: %v", err)
+	}
+	editMeta := `{"toolName":"Edit","input":{"file_path":"src/a.ts","old_string":"` + strings.Repeat("a", 1800) + `","new_string":"` + strings.Repeat("b", 2400) + `"}}`
+	editPayloadMeta := `{"itemType":"file_change","title":"Edited src/a.ts","preview":"` + strings.Repeat("p", 1100) + `","inlineDiff":{"availability":"exact_patch","insertions":18,"deletions":7,"files":[{"path":"src/a.ts","kind":"modified","insertions":18,"deletions":7,"previewPatch":"` + strings.Repeat("d", 900) + `","previewLineCount":30,"previewTruncated":true}]}}`
+	readPayloadMeta := `{"path":"src/a.ts","lines":180,"preview":"` + strings.Repeat("r", 600) + `"}`
+	bashMeta := `{"toolName":"Bash","input":{"command":"go test # ` + strings.Repeat("c", 900) + `"}}`
+	bashPayloadMeta := `{"command":"go test","exitCode":0,"preview":"` + strings.Repeat("o", 1200) + `"}`
+	payloadData := []byte(strings.Repeat("x", 2000))
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < 5100; i++ {
+		turn := i / 50
+		idx := i % 50
+		id := fmt.Sprintf("i-%d", i)
+		pid := ""
+		kind, toolName, meta, pKind, pMeta := "thinking", "", "{}", "", ""
+		switch i % 4 {
+		case 1:
+			kind, toolName, meta, pid, pKind, pMeta = "tool_call", "Read", `{"toolName":"Read","input":{"file_path":"src/a.ts"}}`, "p-"+id, "file", readPayloadMeta
+		case 2:
+			kind, toolName, meta, pid, pKind, pMeta = "tool_call", "Edit", editMeta, "p-"+id, "diff", editPayloadMeta
+		case 3:
+			kind, toolName, meta, pid, pKind, pMeta = "tool_call", "Bash", bashMeta, "p-"+id, "command_output", bashPayloadMeta
+		}
+		if pid != "" {
+			if _, err := tx.Exec(`INSERT INTO payloads(thread_id, id, kind, meta, data, created_at) VALUES (?,?,?,?,?,?)`,
+				"t-5k", pid, pKind, pMeta, payloadData, int64(i+1)); err != nil {
+				b.Fatal(err)
+			}
+		}
+		var pidArg any
+		if pid != "" {
+			pidArg = pid
+		}
+		if _, err := tx.Exec(`INSERT INTO items(id, thread_id, turn_index, item_index, kind, role, status, summary, payload_id, tool_name, meta, created_at, updated_at, rev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, "t-5k", turn, idx, kind, "assistant", "completed", "summary", pidArg, toolName, meta, int64(i+1), int64(i+1), int64(i+1)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO items(id, thread_id, turn_index, item_index, kind, role, status, summary, meta, created_at, updated_at, rev) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		"final", "t-5k", 200, 0, "assistant_text", "assistant", "completed", "done", "{}", 99999, 99999, 99999); err != nil {
+		b.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := s.ListThreadSliceAround(context.Background(), "t-5k", "", 200, RunShipPolicy{WindowRows: 30, CollapseRuns: true}, TimelineSelection{}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

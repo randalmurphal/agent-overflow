@@ -11,6 +11,8 @@ import { makeSettings } from '../../../test/helpers/settings';
 import { registerNestedScroller } from '../../utils/scroll/wheelAttribution';
 import { ACTIVITY_RUN_CAP_CSS } from '../../utils/activityRunClip';
 import { __setSmoothingClockForTest } from '../../stores/thread.svelte';
+import { getToasts } from '../../stores/toast.svelte';
+import { DisconnectedError } from '../../transport/wsClient';
 import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import type { Item, Thread } from '../../types/models';
 import MessageTimeline from './MessageTimeline.svelte';
@@ -1488,6 +1490,364 @@ describe('<ActivityRun>', () => {
       const keys = [...container.querySelectorAll('[data-run-child]')]
         .map((el) => el.getAttribute('data-run-child'));
       expect(new Set(keys).size).toBe(keys.length);
+    });
+  });
+
+  describe('collapsed 1-shipped run expansion and auto-fill', () => {
+    function oneShippedStub(first: string, last: string, count: number): ActivityRunStub {
+      return {
+        firstItemId: first,
+        lastItemId: last,
+        firstTurnIndex: 0,
+        firstItemIndex: 0,
+        lastTurnIndex: 0,
+        lastItemIndex: count - 1,
+        memberCount: count,
+        loadedFirstItemId: last,
+        loadedLastItemId: last,
+        unshippedBefore: count - 1,
+        unshippedAfter: 0,
+        unshippedDigest: windowDigest(Array.from({ length: count - 1 }, (_, i) => ({ id: `t${i}`, rev: 0 }))),
+        unshippedGroups: count > 1 ? [{ kind: 'tool_call', toolName: 'Bash', mcp: '', rows: count - 1 }] : [],
+        unshippedPairedLaunchIds: [],
+        shippedSupersededLaunchIds: [],
+        unshippedFailed: false,
+        runningBefore: null,
+        runningAfter: null,
+      };
+    }
+
+    it('renders the newest shipped member immediately on expand, auto-fills earlier members, and does not prefetch on pointerdown', async () => {
+      await updateSetting('activityRunWindowRows', 10);
+      const t0 = tool('t0', 0);
+      const t1 = tool('t1', 1);
+      const t2 = tool('t2', 2);
+      const memberCall = vi.fn().mockResolvedValueOnce({
+        items: [t0, t1],
+        stub: {
+          ...oneShippedStub('t0', 't2', 3),
+          loadedFirstItemId: 't0',
+          loadedLastItemId: 't2',
+          unshippedBefore: 0,
+          unshippedDigest: windowDigest([]),
+          unshippedGroups: [],
+        },
+      });
+      setBindingMock('ListActivityRunMembers', memberCall);
+
+      const prose = makeItem({ id: 'p0', itemIndex: 5, kind: 'assistant_text', summary: 'after' });
+      const stubBounds = { oldest: { turnIndex: 0, itemIndex: 0 }, newest: { turnIndex: 0, itemIndex: 5 } };
+      const pane = await buildPane(makeThread(), [t2, prose]);
+      pane.activityRuns.syncRunSpans([t2, prose], [oneShippedStub('t0', 't2', 3)], stubBounds, { authoritative: true });
+      const { getByTestId, container, unmount } = render(MessageTimeline, { props: { pane } });
+      await tick();
+
+      const header = getByTestId('activity-run-header');
+      // No prefetch on pointerdown (mouse, touch, or right-click).
+      await fireEvent.pointerDown(header, { pointerType: 'mouse', button: 0 });
+      await fireEvent.pointerDown(header, { pointerType: 'touch', button: 0 });
+      await fireEvent.pointerDown(header, { pointerType: 'mouse', button: 2 });
+      expect(memberCall).not.toHaveBeenCalled();
+
+      // Clicking opens immediately with t2 already mounted and auto-fills t0, t1 once.
+      await fireEvent.click(header);
+      await vi.waitFor(() => expect(memberCall).toHaveBeenCalledTimes(1));
+      expect(memberCall.mock.calls[0][1]).toMatchObject({ direction: 'before', limit: 9 });
+      await vi.waitFor(() => expect(container.querySelectorAll('[data-run-child]')).toHaveLength(3));
+      unmount();
+    });
+
+    it('suppresses passive offline toasts on automatic expand fill, does not re-arm on later projection passes, and keeps explicit earlier boundary retry + toast', async () => {
+      await updateSetting('activityRunWindowRows', 10);
+      const t0 = tool('t0', 0);
+      const t1 = tool('t1', 1);
+      const memberCall = vi.fn()
+        .mockRejectedValueOnce(new DisconnectedError('offline'))
+        .mockRejectedValueOnce(new Error('server failure'))
+        .mockResolvedValueOnce({
+          items: [t0],
+          stub: {
+            ...oneShippedStub('t0', 't1', 2),
+            loadedFirstItemId: 't0',
+            loadedLastItemId: 't1',
+            unshippedBefore: 0,
+            unshippedDigest: windowDigest([]),
+            unshippedGroups: [],
+          },
+        });
+      setBindingMock('ListActivityRunMembers', memberCall);
+
+      const prose = makeItem({ id: 'p0', itemIndex: 5, kind: 'assistant_text', summary: 'after' });
+      const stubBounds = { oldest: { turnIndex: 0, itemIndex: 0 }, newest: { turnIndex: 0, itemIndex: 5 } };
+      const pane = await buildPane(makeThread(), [t1, prose]);
+      pane.activityRuns.syncRunSpans([t1, prose], [oneShippedStub('t0', 't1', 2)], stubBounds, { authoritative: true });
+      const { getByTestId, container, unmount } = render(MessageTimeline, { props: { pane } });
+      await tick();
+
+      const toastsBeforeAuto = getToasts().length;
+      await fireEvent.click(getByTestId('activity-run-header'));
+      await vi.waitFor(() => expect(memberCall).toHaveBeenCalledTimes(1));
+      // Passive offline failure on automatic fill must NOT raise an error toast.
+      expect(getToasts().length).toBe(toastsBeforeAuto);
+      // Even after offline failure, the 1 shipped row + "earlier" boundary stay mounted (never blank).
+      expect(container.querySelectorAll('[data-run-child]')).toHaveLength(1);
+      const boundary = getByTestId('activity-run-earlier') as HTMLButtonElement;
+      await vi.waitFor(() => expect(boundary.disabled).toBe(false));
+
+      // A later structural projection pass while open & unfilled must NOT re-trigger auto-fill.
+      pane.applyProviderItemUpserts([makeItem({ id: 'p1', itemIndex: 6, kind: 'assistant_text', summary: 'more' })]);
+      await tick();
+      expect(memberCall).toHaveBeenCalledTimes(1);
+
+      // Explicit click on "earlier" boundary DOES toast on failure, then recovers cleanly on retry.
+      await fireEvent.click(boundary);
+      await vi.waitFor(() => expect(memberCall).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(getToasts().length).toBeGreaterThan(toastsBeforeAuto));
+      await vi.waitFor(() => expect(boundary.disabled).toBe(false));
+
+      await fireEvent.click(boundary);
+      await vi.waitFor(() => expect(memberCall).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(container.querySelectorAll('[data-run-child]')).toHaveLength(2));
+      unmount();
+
+      // A 1-member historical run expands completely offline with 0 RPCs.
+      const zeroCall = setBindingMock('ListActivityRunMembers', vi.fn());
+      const solo = tool('solo', 0);
+      const paneSolo = await buildPane(makeThread(), [solo, prose]);
+      const viewSolo = render(MessageTimeline, { props: { pane: paneSolo } });
+      await tick();
+      await fireEvent.click(viewSolo.getByTestId('activity-run-header'));
+      await tick();
+      expect(zeroCall).not.toHaveBeenCalled();
+      expect(viewSolo.container.querySelectorAll('[data-run-child]')).toHaveLength(1);
+      viewSolo.unmount();
+    });
+
+    it('shows the lone Monitor notice line when a covered bell is suppressed in the same collapsed run', async () => {
+      const bashItem = makeItem({
+        id: 'b0', turnIndex: 1, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', status: 'completed',
+        meta: JSON.stringify({ task_id: 'task-live-bell' }),
+      });
+      const tailStub: ActivityRunStub = {
+        ...oneShippedStub('b0', 'b0', 1),
+        firstTurnIndex: 1, firstItemIndex: 0, lastTurnIndex: 1, lastItemIndex: 0,
+        unshippedCoveredTasks: { 'task-live-bell': 'b0' },
+      };
+      const u0 = makeItem({ id: 'u0', turnIndex: 0, itemIndex: 0, kind: 'user_text', role: 'user', summary: 'go' });
+      const monitorNotice = makeItem({
+        id: 'mw1', turnIndex: 2, itemIndex: 1, kind: 'notification', toolName: 'task_notification', role: 'system',
+        status: 'completed', summary: 'Monitor: build passed cleanly',
+        meta: JSON.stringify({ task_id: 'task-mon', watch_task: true }),
+      });
+      const coveredBellAfterProse = makeItem({
+        id: 'bell2', turnIndex: 2, itemIndex: 0, kind: 'notification', toolName: 'task_notification', role: 'system',
+        status: 'completed', summary: 'bg done',
+        meta: JSON.stringify({ task_id: 'task-live-bell' }),
+      });
+      const proseBetween = makeItem({ id: 'a1', turnIndex: 1, itemIndex: 5, kind: 'assistant_text', summary: 'middle prose' });
+      const proseAfter = makeItem({ id: 'a2', turnIndex: 2, itemIndex: 5, kind: 'assistant_text', summary: 'after prose' });
+      const pane2 = await buildPane(makeThread(), [u0, bashItem, proseBetween, coveredBellAfterProse, monitorNotice, proseAfter]);
+      pane2.activityRuns.syncRunSpans(
+        [u0, bashItem, proseBetween, coveredBellAfterProse, monitorNotice, proseAfter],
+        [tailStub],
+        { oldest: { turnIndex: 0, itemIndex: 0 }, newest: { turnIndex: 2, itemIndex: 5 } },
+        { authoritative: true },
+      );
+      const view2 = render(MessageTimeline, { props: { pane: pane2 } });
+      await tick();
+      const headers = view2.getAllByTestId('activity-run-header');
+      // Second run header shows the lone Monitor notice line, NOT "1 notification".
+      expect(headers[1].textContent).toContain('Monitor: build passed cleanly');
+      expect(headers[1].textContent).not.toContain('1 notification');
+      view2.unmount();
+    });
+
+    it('preserves r2 expandable run after cross-prose byte-trimmed page prepends older covering bash b1', async () => {
+      const b1 = makeItem({
+        id: 'b1', turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', status: 'completed',
+        summary: 'run bg', meta: JSON.stringify({ task_id: 'task-cross-proj' }),
+      });
+      const a0 = makeItem({ id: 'a0', turnIndex: 0, itemIndex: 1, kind: 'assistant_text', summary: 'middle prose' });
+      const r2 = makeItem({ id: 'r2', turnIndex: 0, itemIndex: 2, kind: 'tool_call', toolName: 'Read', status: 'completed', summary: 'Read file.ts' });
+      const n2 = makeItem({
+        id: 'n2', turnIndex: 0, itemIndex: 3, kind: 'notification', toolName: 'task_notification', role: 'system',
+        status: 'completed', summary: 'done', meta: JSON.stringify({ task_id: 'task-cross-proj' }),
+      });
+      const a1 = makeItem({ id: 'a1', turnIndex: 0, itemIndex: 4, kind: 'assistant_text', summary: 'final' });
+      // Initial tight-byte page dropped [r2, n2] whole so a1 alone shipped with hasMoreOlder=true;
+      // loadOlder strictly before a1 brings in [b1, a0, r2, n2].
+      const pane = await buildPane(makeThread(), [a1]);
+      setBindingMock('ListThreadSliceAround', async () => ({
+        items: [a1],
+        oldestCursor: { turnIndex: 0, itemIndex: 4, itemId: 'a1' },
+        newestCursor: { turnIndex: 0, itemIndex: 4, itemId: 'a1' },
+        oldestTurnIndex: 0, newestTurnIndex: 0,
+        hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+        runs: [],
+      }));
+      setBindingMock('ListItemsBeforeCursor', async () => ({
+        items: [b1, a0, r2, n2],
+        oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'b1' },
+        newestCursor: { turnIndex: 0, itemIndex: 3, itemId: 'n2' },
+        oldestTurnIndex: 0, newestTurnIndex: 0,
+        hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+        runs: [],
+      }));
+      await pane.switchThread(makeThread());
+      const { getAllByTestId, unmount } = render(MessageTimeline, { props: { pane } });
+      await tick();
+      expect((await pane.loadOlder()).status).toBe('loaded');
+      await tick();
+      // b1 suppresses n2, while r2 remains visible in its own expandable activity run header.
+      const headers = getAllByTestId('activity-run-header');
+      expect(headers).toHaveLength(2);
+      expect(headers[1].textContent).toContain('Read');
+      unmount();
+    });
+
+    it('exposes visible retry controls in MessageTimeline after failed split-revert recovery with p0 retained, with synchronous replacement, and with no survivors', async () => {
+      const { applyUserMessageReverted } = await import('../../stores/eventsMessageRevert');
+      const { ActivityRunStub } = await import('../../../../bindings/agent-overflow/internal/store/models');
+      const threadId = 't-ui-split-retry';
+      const p0 = makeItem({ id: 'p0', threadId, turnIndex: 0, itemIndex: 0, kind: 'assistant_text', summary: 'kept prose', rev: 1 });
+      const r0 = makeItem({ id: 'r0', threadId, turnIndex: 0, itemIndex: 1, kind: 'tool_call', toolName: 'Bash', summary: 'surviving cmd', rev: 2 });
+      const r2 = makeItem({ id: 'r2', threadId, turnIndex: 0, itemIndex: 3, kind: 'tool_call', toolName: 'Bash', summary: 'cut cmd', rev: 4 });
+      const repl = makeItem({ id: 'repl', threadId, turnIndex: 0, itemIndex: 4, kind: 'user_text', role: 'user', summary: 'edited prompt', rev: 5 });
+      const splitStub = new ActivityRunStub({
+        ...oneShippedStub('r0', 'r2', 3),
+        firstTurnIndex: 0, firstItemIndex: 1, lastTurnIndex: 0, lastItemIndex: 3,
+      });
+
+      // 1. p0 retained + synchronous replacement -> failed recovery leaves visible "Jump to latest" control.
+      const pane1 = await buildPane(makeThread({ id: threadId }), [p0, r2]);
+      setBindingMock('ListActivityRunMembers', async () => ({ items: [], stub: splitStub }));
+      pane1.activityRuns.syncRunSpans([p0, r2], [splitStub], { oldest: { turnIndex: 0, itemIndex: 0 }, newest: { turnIndex: 0, itemIndex: 3 } }, { authoritative: true });
+      let rejectTail1!: (err: Error) => void;
+      let calls1 = 0;
+      setBindingMock('ListThreadSliceAround', async () => {
+        calls1 += 1;
+        if (calls1 === 1) return new Promise((_res, rej) => { rejectTail1 = rej; });
+        return {
+          items: [p0, r0, repl],
+          oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'p0' },
+          newestCursor: { turnIndex: 0, itemIndex: 4, itemId: 'repl' },
+          oldestTurnIndex: 0, newestTurnIndex: 0,
+          hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+          runs: [],
+        };
+      });
+      const view1 = render(MessageTimeline, { props: { pane: pane1 } });
+      await tick();
+      try {
+        applyUserMessageReverted({
+          threadId,
+          userItemId: 'r2',
+          turnIndex: 0,
+          keptAnchorTurnItemIds: ['p0', 'r0'],
+          replacement: repl,
+          historyRev: 99,
+        } as never);
+        await vi.waitFor(() => expect(rejectTail1).toBeTypeOf('function'));
+        rejectTail1(new Error('offline'));
+        const jumpBtn = await vi.waitFor(() => {
+          const btn = view1.getByTestId('jump-to-latest-messages') as HTMLButtonElement;
+          expect(btn.disabled).toBe(false);
+          return btn;
+        });
+        await fireEvent.click(jumpBtn);
+        await vi.waitFor(() => expect(pane1.items.map((it) => it.id)).toEqual(['p0', 'r0', 'repl']));
+      } finally {
+        view1.unmount();
+      }
+
+      // 2. No shipped survivors + previously complete history -> failed recovery exposes visible "Retry" button.
+      const threadId2 = 't-ui-split-empty';
+      const r0b = makeItem({ id: 'r0b', threadId: threadId2, turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash', summary: 'solo survivor', rev: 1 });
+      const r2b = makeItem({ id: 'r2b', threadId: threadId2, turnIndex: 0, itemIndex: 2, kind: 'tool_call', toolName: 'Bash', summary: 'cut anchor', rev: 3 });
+      const stub2 = new ActivityRunStub({
+        ...oneShippedStub('r0b', 'r2b', 3),
+        firstTurnIndex: 0, firstItemIndex: 0, lastTurnIndex: 0, lastItemIndex: 2,
+      });
+      const pane2 = await buildPane(makeThread({ id: threadId2 }), [r2b]);
+      setBindingMock('ListActivityRunMembers', async () => ({ items: [], stub: stub2 }));
+      pane2.activityRuns.syncRunSpans([r2b], [stub2], { oldest: { turnIndex: 0, itemIndex: 0 }, newest: { turnIndex: 0, itemIndex: 2 } }, { authoritative: true });
+      let rejectTail2!: (err: Error) => void;
+      let calls2 = 0;
+      setBindingMock('ListThreadSliceAround', async () => {
+        calls2 += 1;
+        if (calls2 === 1) return new Promise((_res, rej) => { rejectTail2 = rej; });
+        return {
+          items: [r0b],
+          oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'r0b' },
+          newestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'r0b' },
+          oldestTurnIndex: 0, newestTurnIndex: 0,
+          hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+          runs: [],
+        };
+      });
+      const view2 = render(MessageTimeline, { props: { pane: pane2 } });
+      await tick();
+      try {
+        pane2.removeRevertedItems(0, ['r0b']);
+        await vi.waitFor(() => expect(rejectTail2).toBeTypeOf('function'));
+        rejectTail2(new Error('offline'));
+        await tick();
+        const retryBtn = await vi.waitFor(() => view2.getByRole('button', { name: 'Retry' }));
+        await fireEvent.click(retryBtn);
+        await vi.waitFor(() => expect(pane2.items.map((it) => it.id)).toEqual(['r0b']));
+      } finally {
+        view2.unmount();
+      }
+    });
+
+    it('keeps uncovered notification u2 visible after prepending b1 suppresses covered bell n1 in a cross-prose all-bell run', async () => {
+      const threadId = 't-all-bell-prepend';
+      const b1 = makeItem({
+        id: 'ab-b1', threadId, turnIndex: 0, itemIndex: 0, kind: 'tool_call', toolName: 'Bash',
+        status: 'completed', summary: 'run task1', meta: JSON.stringify({ task_id: 'task1' }), rev: 1,
+      });
+      const a0 = makeItem({ id: 'ab-a0', threadId, turnIndex: 0, itemIndex: 1, kind: 'assistant_text', summary: 'middle prose', rev: 1 });
+      const u2 = makeItem({
+        id: 'ab-u2', threadId, turnIndex: 0, itemIndex: 2, kind: 'notification', toolName: 'task_notification',
+        status: 'completed', summary: 'uncovered task2 notice', meta: JSON.stringify({ task_id: 'task2' }), rev: 1,
+      });
+      const n1 = makeItem({
+        id: 'ab-n1', threadId, turnIndex: 0, itemIndex: 3, kind: 'notification', toolName: 'task_notification',
+        status: 'completed', summary: 'covered task1 bell', meta: JSON.stringify({ task_id: 'task1' }), rev: 1,
+      });
+      const a1 = makeItem({ id: 'ab-a1', threadId, turnIndex: 0, itemIndex: 4, kind: 'assistant_text', summary: 'tail prose', rev: 1 });
+
+      // Anchored byte-trimmed page kept the full all-bell pair [u2, n1] alongside tail a1.
+      const pane = await buildPane(makeThread({ id: threadId }), [u2, n1, a1]);
+      setBindingMock('ListThreadSliceAround', async () => ({
+        items: [u2, n1, a1],
+        oldestCursor: { turnIndex: 0, itemIndex: 2, itemId: 'ab-u2' },
+        newestCursor: { turnIndex: 0, itemIndex: 4, itemId: 'ab-a1' },
+        oldestTurnIndex: 0, newestTurnIndex: 0,
+        hasMore: true, hasMoreOlder: true, hasMoreNewer: false,
+        runs: [],
+      }));
+      setBindingMock('ListItemsBeforeCursor', async () => ({
+        items: [b1, a0],
+        oldestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'ab-b1' },
+        newestCursor: { turnIndex: 0, itemIndex: 1, itemId: 'ab-a0' },
+        oldestTurnIndex: 0, newestTurnIndex: 0,
+        hasMore: false, hasMoreOlder: false, hasMoreNewer: false,
+        runs: [],
+      }));
+      await pane.switchThread(makeThread({ id: threadId }));
+
+      const view = render(MessageTimeline, { props: { pane } });
+      await tick();
+      try {
+        await pane.loadOlder();
+        await tick();
+        // Covered bell n1 is suppressed once b1 arrives, while uncovered u2 stays rendered directly.
+        expect(view.container.textContent).toContain('uncovered task2 notice');
+        expect(view.container.textContent).not.toContain('covered task1 bell');
+      } finally {
+        view.unmount();
+      }
     });
   });
 });

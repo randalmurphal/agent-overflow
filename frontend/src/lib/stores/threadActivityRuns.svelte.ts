@@ -51,6 +51,9 @@ import {
 import { isWindowedTimelineRow } from '../utils/timelineSelection';
 import type { HeldRunFold } from './threadWindowDigest';
 import {
+  coveredTaskIdsOfRecords,
+  coveredTasksOfRecords,
+  failedCompletionLaunchesOfRecords,
   foldedStub,
   foldPageStub,
   heldRunsFold,
@@ -66,6 +69,8 @@ import {
   type ActivityRunRecords,
   type RunRefusal,
 } from './activityRunStubs';
+import { completedCommandTaskIds } from '../utils/notificationFilter';
+import { completionEndsLaunch } from '../utils/parkedStop';
 import {
   createActivityRunMemberFetch,
   type ActivityRunMemberFetch,
@@ -245,6 +250,14 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
   readonly windowRevision: number;
   /** Reactive page and run bounds. Returns the input when every row is loaded. */
   loadedItems(items: readonly Item[]): readonly Item[];
+  /** Completed non-agent command task IDs held by unshipped/shed run records (plus optional items). */
+  coveredTaskIds(extraItems?: readonly Item[]): ReadonlySet<string>;
+  /** Item ID of the unshipped/shed lifecycle row covering `taskId`, or null. */
+  coveredTaskItemId(taskId: string): string | null;
+  /** Launch IDs named by failed ending completions in unshipped/shed stubs (plus optional items). */
+  failedOutOfRunLaunchIds(extraItems?: readonly Item[]): ReadonlySet<string>;
+  /** Mark any held run whose stub still claims a running member dirty (e.g., on missing-row status patch). */
+  markUnshippedRunningDirty(): void;
 
   /**
    * Bumps whenever a value this registry resolves onto a run node could differ. The projection
@@ -337,6 +350,10 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
   windowAnchor(runId: string): string | null;
   /** Whether a retained span is pinned to a reader position inside its run. */
   readerPinnedSpan(firstItemId: string, lastItemId: string): boolean;
+  /** Whether a retained span was explicitly expanded by the reader or opened live. */
+  isExplicitlyExpanded(firstItemId: string, lastItemId: string): boolean;
+  /** Whether a retained span currently reaches its run's physical newest member. */
+  reachesRunEnd(firstItemId: string, lastItemId: string): boolean;
   /**
    * Whether the run holds `itemId` RIGHT NOW.
    *
@@ -386,7 +403,20 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
    * refreshes. The revisions move only when a record, its bounds or the
    * member index changed.
    */
-  syncRunSpans(items: readonly Item[], stubs?: readonly ActivityRunStub[] | null, bounds?: RunWindowBounds): void;
+  syncRunSpans(
+    items: readonly Item[],
+    stubs?: readonly ActivityRunStub[] | null,
+    bounds?: RunWindowBounds,
+    opts?: { authoritative?: boolean },
+  ): void;
+  /**
+   * Account for a conversation revert/cut at `cut`: drop runs wholly at or
+   * after the cut, invalidate split runs, and cancel outstanding member reads.
+   */
+  applyConversationCut(
+    remainingItems: readonly Item[],
+    cut?: { turnIndex: number; keptAnchorTurnItemIds: ReadonlySet<string> },
+  ): boolean;
   /**
    * Account for a window cut: shed the members it dropped from a run that
    * straddles it, and drop the record of a run that left entirely.
@@ -395,7 +425,11 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
    * replacement is committed — a shed row keeps narrow copies of fields
    * that only exist while the `Item` does.
    */
-  applyWindowCut(previousItems: readonly Item[], nextItems: readonly Item[], bounds?: RunWindowBounds): void;
+  applyWindowCut(
+    previousItems: readonly Item[],
+    nextItems: readonly Item[],
+    bounds?: RunWindowBounds,
+  ): void;
   /**
    * What the runs the pane holds contribute to its held-window description
    * (§5): the physical rows it describes without holding, and their folded
@@ -792,8 +826,12 @@ export function createThreadActivityRuns(
   const recordBounds = new Map<string, RunBounds>();
   // Publish the two indexes together when the loaded spans change.
   let spans = $state.raw({ records, members: runKeyByMemberId, revision: 0 });
+  let cachedCovered: { rev: number; items: readonly Item[] | undefined; value: ReadonlySet<string> } | null = null;
+  let cachedFailed: { rev: number; gen: number; items: readonly Item[] | undefined; value: ReadonlySet<string> } | null = null;
 
   function publishSpans() {
+    cachedCovered = null;
+    cachedFailed = null;
     spans = { records, members: runKeyByMemberId, revision: spans.revision + 1 };
     revision += 1;
   }
@@ -888,7 +926,9 @@ export function createThreadActivityRuns(
     items: readonly Item[],
     stubs?: readonly ActivityRunStub[] | null,
     bounds = options.windowBounds(),
+    opts?: { authoritative?: boolean },
   ): ReadonlyMap<string, ActivityRunSpan> {
+    const authoritative = opts?.authoritative === true;
     if (!stubs?.length && records.size === 0) {
       // No record to re-point and no stub to fold; the indexes derived
       // from records only need emptying.
@@ -898,15 +938,39 @@ export function createThreadActivityRuns(
       publishSpans();
       return NO_RUN_SPANS;
     }
-    const { windowed, spansById } = projectRunSpans(items, bounds, stubs ?? undefined);
-    const positionById = new Map<string, number>();
-    for (let index = 0; index < windowed.length; index += 1) positionById.set(windowed[index].id, index);
     let changed = false;
     const dropRecord = (key: string) => {
+      const existing = records.get(key);
+      if (existing) existing.cutVersion += 1;
       records.delete(key);
       recordBounds.delete(key);
       changed = true;
     };
+
+    if (authoritative && records.size > 0) {
+      const incomingKeys = new Set((stubs ?? []).map((stub) => stub.firstItemId));
+      for (const [key, record] of Array.from(records)) {
+        if (!incomingKeys.has(key)) {
+          dropRecord(key);
+        } else {
+          // Fence any pre-replacement member fetch so a stale expansion from
+          // before a rewrite cannot mount onto the replacement page.
+          record.cutVersion += 1;
+        }
+      }
+      if (!stubs?.length) {
+        if (runKeyByMemberId.size > 0) {
+          runKeyByMemberId.clear();
+          changed = true;
+        }
+        if (changed) publishSpans();
+        return NO_RUN_SPANS;
+      }
+    }
+
+    const { windowed, spansById } = projectRunSpans(items, bounds, stubs ?? undefined);
+    const positionById = new Map<string, number>();
+    for (let index = 0; index < windowed.length; index += 1) positionById.set(windowed[index].id, index);
 
     // Claimed so two records cannot describe one span: a run whose first
     // member changed identity, or two runs merged by a removed row between
@@ -1012,6 +1076,65 @@ export function createThreadActivityRuns(
   }
 
   /**
+   * Account for a conversation revert/cut: drop runs wholly at or after the
+   * cut, invalidate split runs that still hold rows, and return true when a
+   * split cut removed every loaded member of a surviving run so the window
+   * owner can issue one recoverable reload.
+   */
+  function applyConversationCut(
+    remainingItems: readonly Item[],
+    cut?: { turnIndex: number; keptAnchorTurnItemIds: ReadonlySet<string> },
+  ): boolean {
+    if (records.size === 0) return false;
+    let changed = false;
+    let needsRefresh = false;
+    let splitEmptied = false;
+    const remainingSpans = projectRunSpans(remainingItems, { oldest: null, newest: null }).spansById;
+    for (const [key, record] of Array.from(records)) {
+      const stub = record.stub;
+      const drop = !cut
+        ? remainingItems.length === 0
+        : stub.firstTurnIndex > cut.turnIndex
+          || (stub.firstTurnIndex === cut.turnIndex && !cut.keptAnchorTurnItemIds.has(stub.firstItemId));
+      if (drop) {
+        record.cutVersion += 1;
+        records.delete(key);
+        recordBounds.delete(key);
+        for (const [memberId, ownerKey] of Array.from(runKeyByMemberId)) {
+          if (ownerKey === key) runKeyByMemberId.delete(memberId);
+        }
+        changed = true;
+        continue;
+      }
+      if (!cut || stub.lastTurnIndex < cut.turnIndex
+        || (stub.lastTurnIndex === cut.turnIndex && cut.keptAnchorTurnItemIds.has(stub.lastItemId))) {
+        continue;
+      }
+      record.cutVersion += 1;
+      const surviving = spanOfRecord(remainingSpans, record);
+      if (!surviving) {
+        records.delete(key);
+        recordBounds.delete(key);
+        for (const [memberId, ownerKey] of Array.from(runKeyByMemberId)) {
+          if (ownerKey === key) runKeyByMemberId.delete(memberId);
+        }
+        splitEmptied = true;
+        changed = true;
+        continue;
+      }
+      record.loadedFirstItemId = surviving.firstItemId;
+      record.loadedLastItemId = surviving.lastItemId;
+      invalidateActivityRun(record);
+      needsRefresh = true;
+      changed = true;
+    }
+    if (!changed) return false;
+    if (!splitEmptied && needsRefresh) memberFetch.scheduleRefresh();
+    publishSpans();
+    return splitEmptied;
+  }
+
+  /**
    * Account for a window cut.
    *
    * The cut moves the window's edges only across rows the pane holds, so
@@ -1035,13 +1158,18 @@ export function createThreadActivityRuns(
   ): void {
     if (records.size === 0) return;
     const previousSpans = projectRunSpans(previousItems, bounds).spansById;
-    const nextSpans = projectRunSpans(nextItems, bounds).spansById;
+    const nextBounds: RunWindowBounds = {
+      oldest: nextItems.length > 0 ? coordinateOf(nextItems[0]) : null,
+      newest: nextItems.length > 0 ? coordinateOf(nextItems[nextItems.length - 1]) : null,
+    };
+    const nextSpans = projectRunSpans(nextItems, nextBounds).spansById;
     let changed = false;
-    for (const [key, record] of records) {
+    for (const [key, record] of Array.from(records)) {
       const before = spanOfRecord(previousSpans, record);
       const after = spanOfRecord(nextSpans, record);
       if (!before) continue;
       if (!after) {
+        record.cutVersion += 1;
         records.delete(key);
         recordBounds.delete(key);
         for (const item of before.items) {
@@ -1371,10 +1499,9 @@ export function createThreadActivityRuns(
     }
     const ids = entry.membersList;
     if (ids.length === 0) return;
-    const keys = [...new Set([
-      archiveKey(entry.threadId, ids[0]),
-      archiveKey(entry.threadId, ids[ids.length - 1]),
-    ])];
+    const firstKey = archiveKey(entry.threadId, ids[0]);
+    const lastKey = archiveKey(entry.threadId, ids[ids.length - 1]);
+    const keys = firstKey === lastKey ? [firstKey] : [firstKey, lastKey];
     const record: ArchivedRun = {
       keys,
       threadId: entry.threadId,
@@ -1665,6 +1792,59 @@ export function createThreadActivityRuns(
     entry.clipOpen = false;
   }
 
+  function coveredTaskIds(extraItems?: readonly Item[]): ReadonlySet<string> {
+    const rev = spans.revision;
+    if (cachedCovered && cachedCovered.rev === rev && cachedCovered.items === extraItems) {
+      return cachedCovered.value;
+    }
+    const out = coveredTaskIdsOfRecords(spans.records);
+    if (extraItems?.length) {
+      for (const id of completedCommandTaskIds(extraItems)) out.add(id);
+    }
+    cachedCovered = { rev, items: extraItems, value: out };
+    return out;
+  }
+
+  function coveredTaskItemId(taskId: string): string | null {
+    if (!taskId) return null;
+    return coveredTasksOfRecords(spans.records).get(taskId) ?? null;
+  }
+
+  function failedOutOfRunLaunchIds(extraItems?: readonly Item[]): ReadonlySet<string> {
+    const rev = spans.revision;
+    const gen = wholesaleGeneration;
+    if (cachedFailed && cachedFailed.rev === rev && cachedFailed.gen === gen && cachedFailed.items === extraItems) {
+      return cachedFailed.value;
+    }
+    const out = failedCompletionLaunchesOfRecords(spans.records);
+    if (extraItems?.length) {
+      for (const item of extraItems) {
+        if (
+          item.kind === 'tool_completion'
+          && item.completionOf
+          && completionEndsLaunch(item)
+          && (item.status === 'errored' || item.status === 'killed')
+        ) {
+          out.add(item.completionOf);
+        }
+      }
+    }
+    cachedFailed = { rev, gen, items: extraItems, value: out };
+    return out;
+  }
+
+  function markUnshippedRunningDirty(): void {
+    let dirtyAny = false;
+    for (const record of records.values()) {
+      if (record.stub.runningBefore || record.stub.runningAfter
+        || record.shed.some((row) => (row.status === 'running' || row.status === 'streaming') && !row.settledBackground)) {
+        invalidateActivityRun(record);
+        dirtyAny = true;
+      }
+    }
+    if (dirtyAny) memberFetch.scheduleRefresh();
+  }
+
   return {
     get windowRevision() { return spans.revision; },
     loadedItems: (items) => {
@@ -1673,6 +1853,10 @@ export function createThreadActivityRuns(
       return activityRunLoadedItems(items, options.windowBounds(), createActivityRunLookup(records, []),
         members, item => isWindowedTimelineRow(item, selection));
     },
+    coveredTaskIds,
+    coveredTaskItemId,
+    failedOutOfRunLaunchIds,
+    markUnshippedRunningDirty,
     get revision() {
       return revision;
     },
@@ -1772,6 +1956,22 @@ export function createThreadActivityRuns(
         ?? archive.get(archiveKey(threadId, lastItemId));
       return Boolean(archived && (archived.windowStartItemId !== null || archived.scroll?.escaped));
     },
+    isExplicitlyExpanded: (firstItemId, lastItemId) => {
+      const runId = runIdByMember.get(firstItemId) ?? runIdByMember.get(lastItemId);
+      const entry = runId ? entries.get(runId) : null;
+      if (entry) return entry.collapsed === false || entry.openedLive;
+      const threadId = options.threadId();
+      if (!threadId) return false;
+      const archived = archive.get(archiveKey(threadId, firstItemId))
+        ?? archive.get(archiveKey(threadId, lastItemId));
+      return Boolean(archived && archived.collapsed === false);
+    },
+    reachesRunEnd: (firstItemId, lastItemId) => {
+      const key = runKeyByMemberId.get(lastItemId) ?? runKeyByMemberId.get(firstItemId);
+      if (!key) return true;
+      const record = records.get(key);
+      return !record || (record.stub.unshippedAfter === 0 && record.loadedLastItemId === lastItemId);
+    },
     containsMember: (runId, itemId) => entries.get(runId)?.members.has(itemId) ?? false,
     fetchMembers: (runId, request) => {
       const key = entries.get(runId)?.runFirstItemId;
@@ -1796,6 +1996,7 @@ export function createThreadActivityRuns(
       return record ? stubFacts(record) : null;
     },
     syncRunSpans,
+    applyConversationCut,
     applyWindowCut,
     heldRunFold: () => heldRunsFold(records),
     runCoveringUnshipped,

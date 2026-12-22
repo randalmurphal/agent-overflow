@@ -17,7 +17,9 @@ import { parseJsonObject } from '../../utils/parseJsonObject';
 import { isWarningNotificationKind, notificationKindOf } from '../../utils/notificationKind';
 import { completionEndsLaunch } from '../../utils/parkedStop';
 import { isSettledBackgroundLaunch } from '../../utils/chatRowState';
-import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
+import { extractClaudeTaskID } from '../../utils/claudeTaskMeta';
+import { isCompletedCommandLifecycle } from '../../utils/notificationFilter';
+import { isOutOfBandLaunchItem, type ActivityRunStubFacts, type ShedRow } from '../../stores/activityRunStubs';
 
 /** Shared empty list: most runs are held whole and shed nothing. */
 const EMPTY_SHED: readonly ShedRow[] = Object.freeze([]);
@@ -293,17 +295,26 @@ export function activityRunSummary(
   items: readonly Item[],
   provider: ProviderID | null | undefined,
   stub: ActivityRunStubFacts | null = null,
+  coveredTaskIds?: ReadonlySet<string>,
+  failedLaunchIds?: ReadonlySet<string>,
 ): ActivityRunSummary {
   const shed = stub?.shed ?? EMPTY_SHED;
   const presentIds = new Set(items.map((item) => item.id));
   for (const row of shed) presentIds.add(row.id);
   // Launches an ending completion supersedes.
   const completedCallIds = new Set<string>();
+  const allCoveredTasks = new Set<string>(coveredTaskIds ?? []);
+  for (const id of Object.keys(stub?.unshippedCoveredTasks ?? {})) allCoveredTasks.add(id);
   for (const item of items) {
     if (item.completionOf && completionEndsLaunch(item)) completedCallIds.add(item.completionOf);
+    if (isCompletedCommandLifecycle(item)) {
+      const tid = extractClaudeTaskID(item);
+      if (tid) allCoveredTasks.add(tid);
+    }
   }
   for (const row of shed) {
     if (completionEndsLaunch(row)) completedCallIds.add(row.completionOf);
+    if (row.coveredTaskId) allCoveredTasks.add(row.coveredTaskId);
   }
   // Members the pane does not hold whose completion it DOES hold (§4).
   // The held completion pairs with them and counts zero, exactly as it
@@ -330,7 +341,8 @@ export function activityRunSummary(
   }
   for (const row of shed) {
     if (!completedCallIds.has(row.id)) {
-      if (isFailedStatus(row.status as Item['status'])) hasFailure = true;
+      if (isFailedStatus(row.status as Item['status'])
+        || (row.detachedLaunch && failedLaunchIds?.has(row.id))) hasFailure = true;
       if (isRunningStatus(row.status as Item['status']) && !row.settledBackground) {
         runningLabel = presentationForGroupKey(row, provider, presentationCache).label;
       }
@@ -339,6 +351,9 @@ export function activityRunSummary(
     // loaded, shed, or named by the stub's pairing list.
     if (row.kind === 'tool_completion' && row.completionOf !== ''
       && presentIds.has(row.completionOf)) continue;
+    // A shed redundant command bell covered by a completed command lifecycle
+    // row in this window or another run is hidden just like loaded bells.
+    if (row.hideableBellTaskId && allCoveredTasks.has(row.hideableBellTaskId)) continue;
     // `fileRows` was resolved when the row was shed, from the payload
     // blob the record deliberately does not retain.
     addRows(buckets, presentationForGroupKey(row, provider, presentationCache), row.fileRows);
@@ -352,7 +367,8 @@ export function activityRunSummary(
     // so ignore settled launches even when their completion landed in a later
     // activity run after prose or a steered user message.
     if (!completedCallIds.has(item.id)) {
-      if (isFailedStatus(item.status)) hasFailure = true;
+      if (isFailedStatus(item.status)
+        || (failedLaunchIds?.has(item.id) && isOutOfBandLaunchItem(item))) hasFailure = true;
       // Last one wins: the newest active row is what the user wants named.
       if (isRunningStatus(item.status) && !isSettledBackgroundLaunch(item)) {
         runningLabel = activityRunPresentation(item, provider, presentationCache).label;
@@ -369,12 +385,32 @@ export function activityRunSummary(
   }
 
   // Finally the members the pane holds neither as rows nor as shed
-  // copies: the server's aggregate of the same rule over the same rows.
-  for (const group of stub?.unshippedGroups ?? []) {
-    total += group.rows;
-    addRows(buckets, presentationForGroupKey(group, provider, presentationCache), group.rows);
+  // copies: the server's aggregate of the same rule over the same rows,
+  // subtracting any unshipped command bells covered by completions elsewhere
+  // in the loaded window or other run stubs.
+  let remainingSuppressedBells = 0;
+  if (stub?.unshippedHideableBellTaskIds?.length && allCoveredTasks.size > 0) {
+    for (const tid of stub.unshippedHideableBellTaskIds) {
+      if (allCoveredTasks.has(tid)) remainingSuppressedBells += 1;
+    }
   }
-  if (stub?.unshippedFailed) hasFailure = true;
+  for (const group of stub?.unshippedGroups ?? []) {
+    let rows = group.rows;
+    if (remainingSuppressedBells > 0
+      && group.kind === 'notification'
+      && !isWarningNotificationKind(group.toolName)) {
+      const drop = Math.min(rows, remainingSuppressedBells);
+      rows -= drop;
+      remainingSuppressedBells -= drop;
+    }
+    if (rows <= 0) continue;
+    total += rows;
+    addRows(buckets, presentationForGroupKey(group, provider, presentationCache), rows);
+  }
+  if (stub?.unshippedFailed
+    || (failedLaunchIds?.size && stub?.unshippedDetachedLaunchIds?.some((id) => failedLaunchIds.has(id)))) {
+    hasFailure = true;
+  }
   if (stub?.runningAfter) {
     runningLabel = presentationForGroupKey(stub.runningAfter, provider, presentationCache).label;
   }

@@ -112,7 +112,7 @@ func BenchmarkOutputReads(b *testing.B) {
 			{"title context", func() error { _, _, err := s.ThreadTitleContextItems(threadID, 200); return err }},
 			{"turn preview", func() error { _, _, err := s.ThreadTurnPreview(threadID, lastAsk); return err }},
 			{"tail page", func() error {
-				_, err := s.ListItemsBeforeCursor(context.Background(), threadID, timelineTailBound(), 60, 30, TimelineSelection{})
+				_, err := s.ListItemsBeforeCursor(context.Background(), threadID, timelineTailBound(), 60, RunShipPolicy{WindowRows: 30}, TimelineSelection{})
 				return err
 			}},
 			{"run scan chunk", func() error {

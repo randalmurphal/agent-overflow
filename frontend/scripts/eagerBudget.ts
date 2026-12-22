@@ -8,9 +8,10 @@
 // it, so a saving is locked in by lowering the number instead of becoming
 // room for the next regression. The failure prints the value to write.
 //
-// Raw bytes, because the server embeds and serves `dist` uncompressed.
-// Lazy chunks are outside the budget; `src/lib/architecture.test.ts`
-// (Rules 4d and 4e) keeps them lazy at the source.
+// Raw bytes (the local loopback webview serves `dist` uncompressed; remote
+// peers receive gzip-compressed assets). Lazy chunks are outside the budget;
+// `src/lib/architecture.test.ts` (Rules 4d and 4e) keeps them lazy at the
+// source.
 
 import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';

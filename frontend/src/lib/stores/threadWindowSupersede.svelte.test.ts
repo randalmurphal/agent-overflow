@@ -18,6 +18,7 @@ import { flushMicrotasks, installThreadPaneTestEnv } from '../../test/helpers/th
 import {
   ACTIVE_TIMELINE_WINDOW_MAX_ITEMS,
   ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS,
+  INITIAL_SYNC_ITEM_BUDGET,
 } from './threadPaneShared';
 
 const THREAD = 't';
@@ -96,7 +97,7 @@ describe('a window replaced during a snapshot read', () => {
     const calls = serve(backend);
     const pane = createThreadPane();
     await pane.switchThread(makeThread({ id: THREAD }));
-    expect(pane.items.map(item => item.id)).toEqual(idRange(1000, 1200));
+    expect(pane.items.map(item => item.id)).toEqual(idRange(COUNT - INITIAL_SYNC_ITEM_BUDGET, COUNT));
 
     const live = holdFirstLiveStateRead();
     let answered = false;

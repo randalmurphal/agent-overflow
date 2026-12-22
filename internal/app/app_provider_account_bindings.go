@@ -158,6 +158,28 @@ func (a *App) GetProviderLoginState(providerName string) provideraccountapp.Logi
 	return a.providerAccounts.ProviderLoginState(providerName)
 }
 
+// ListActiveProviderLogins returns only the non-terminal in-progress login
+// flows among providers in a single round trip so boot/reconnect hydration
+// avoids issuing one RPC per provider when nothing is active.
+//
+//ao:scope access:admin
+//ao:route home
+func (a *App) ListActiveProviderLogins(_ context.Context, providers []string) []provideraccountapp.LoginState {
+	if a.providerAccounts == nil || len(providers) == 0 {
+		return []provideraccountapp.LoginState{}
+	}
+	active := make([]provideraccountapp.LoginState, 0)
+	for _, providerName := range providers {
+		state := a.providerAccounts.ProviderLoginState(providerName)
+		if state.Phase != provideraccountapp.LoginPhaseIdle &&
+			state.Phase != provideraccountapp.LoginPhaseSucceeded &&
+			state.Phase != provideraccountapp.LoginPhaseFailed {
+			active = append(active, state)
+		}
+	}
+	return active
+}
+
 // SubmitProviderLoginCode hands back the code Claude's sign-in page shows
 // after approval. Codex has no counterpart: its device flow finishes on the
 // ChatGPT page.

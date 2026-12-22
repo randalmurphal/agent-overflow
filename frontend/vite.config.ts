@@ -93,14 +93,17 @@ export default defineConfig({
             {
               name: "svelte-vendor",
               test: /node_modules\/(svelte|esm-env)\//,
+              priority: 10,
             },
             {
               name: "terminal-vendor",
               test: /node_modules\/(@xterm)\//,
+              priority: 10,
             },
             {
               name: "ui-vendor",
               test: /node_modules\/@lucide\/svelte\//,
+              priority: 10,
             },
             // The transport and the @wailsio/runtime alias every binding
             // imports. A group takes the modules its members import too,
@@ -110,6 +113,7 @@ export default defineConfig({
             {
               name: "transport-vendor",
               test: /src\/lib\/transport\//,
+              priority: 10,
             },
             // The markdown renderer (Streamdown core, the absorbed marked
             // lexer, element renderers and token utilities). It loads at
@@ -129,6 +133,19 @@ export default defineConfig({
             {
               name: "markdown-vendor",
               test: /(?:node_modules\/idiomorph|src\/lib\/markdown)\//,
+              priority: 10,
+            },
+            // Fold the dozens of tiny common chunks shared between the
+            // eager startup graph and lazy views into one chunk so cold
+            // remote boots do not pay ~80 separate HTTP round trips for
+            // sub-10KB files. `tags: ['$initial']` guarantees no lazy-only
+            // module can enter startup.
+            {
+              name: "app-shared",
+              tags: ["$initial"],
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+              priority: 1,
             },
           ],
         },

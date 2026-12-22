@@ -47,19 +47,23 @@ type activityRunVectorRun struct {
 }
 
 type activityRunVectorStub struct {
-	ShippedIDs                 []string             `json:"shippedIds"`
-	MemberCount                int                  `json:"memberCount"`
-	LoadedFirstItemID          string               `json:"loadedFirstItemId"`
-	LoadedLastItemID           string               `json:"loadedLastItemId"`
-	UnshippedBefore            int                  `json:"unshippedBefore"`
-	UnshippedAfter             int                  `json:"unshippedAfter"`
-	UnshippedGroups            []ActivityRunGroup   `json:"unshippedGroups"`
-	UnshippedPairedLaunchIDs   []string             `json:"unshippedPairedLaunchIds"`
-	ShippedSupersededLaunchIDs []string             `json:"shippedSupersededLaunchIds"`
-	UnshippedFailed            bool                 `json:"unshippedFailed"`
-	RunningBefore              *ActivityRunGroupKey `json:"runningBefore"`
-	RunningAfter               *ActivityRunGroupKey `json:"runningAfter"`
-	UnshippedPosts             bool                 `json:"unshippedPosts"`
+	ShippedIDs                   []string             `json:"shippedIds"`
+	MemberCount                  int                  `json:"memberCount"`
+	LoadedFirstItemID            string               `json:"loadedFirstItemId"`
+	LoadedLastItemID             string               `json:"loadedLastItemId"`
+	UnshippedBefore              int                  `json:"unshippedBefore"`
+	UnshippedAfter               int                  `json:"unshippedAfter"`
+	UnshippedGroups              []ActivityRunGroup   `json:"unshippedGroups"`
+	UnshippedPairedLaunchIDs     []string             `json:"unshippedPairedLaunchIds"`
+	ShippedSupersededLaunchIDs   []string             `json:"shippedSupersededLaunchIds"`
+	UnshippedFailed              bool                 `json:"unshippedFailed"`
+	RunningBefore                *ActivityRunGroupKey `json:"runningBefore"`
+	RunningAfter                 *ActivityRunGroupKey `json:"runningAfter"`
+	UnshippedPosts               bool                 `json:"unshippedPosts"`
+	UnshippedCoveredTasks        map[string]string    `json:"unshippedCoveredTasks,omitempty"`
+	UnshippedHideableBellTaskIDs []string             `json:"unshippedHideableBellTaskIds,omitempty"`
+	UnshippedDetachedLaunchIDs   []string             `json:"unshippedDetachedLaunchIds,omitempty"`
+	UnshippedFailedCompletionOf  []string             `json:"unshippedFailedCompletionOf,omitempty"`
 }
 
 // TestActivityRunVectors is one half of a cross-language contract: the
@@ -348,6 +352,26 @@ func assertVectorStub(
 	}
 	if got.UnshippedPosts != want.UnshippedPosts {
 		t.Errorf("%s = %v, want %v", label("unshippedPosts"), got.UnshippedPosts, want.UnshippedPosts)
+	}
+	if len(got.UnshippedCoveredTasks) != 0 || len(want.UnshippedCoveredTasks) != 0 {
+		if !reflect.DeepEqual(got.UnshippedCoveredTasks, want.UnshippedCoveredTasks) {
+			t.Errorf("%s = %v, want %v", label("unshippedCoveredTasks"), got.UnshippedCoveredTasks, want.UnshippedCoveredTasks)
+		}
+	}
+	if len(got.UnshippedHideableBellTaskIDs) != 0 || len(want.UnshippedHideableBellTaskIDs) != 0 {
+		if !reflect.DeepEqual(got.UnshippedHideableBellTaskIDs, want.UnshippedHideableBellTaskIDs) {
+			t.Errorf("%s = %v, want %v", label("unshippedHideableBellTaskIds"), got.UnshippedHideableBellTaskIDs, want.UnshippedHideableBellTaskIDs)
+		}
+	}
+	if len(got.UnshippedDetachedLaunchIDs) != 0 || len(want.UnshippedDetachedLaunchIDs) != 0 {
+		if !reflect.DeepEqual(got.UnshippedDetachedLaunchIDs, want.UnshippedDetachedLaunchIDs) {
+			t.Errorf("%s = %v, want %v", label("unshippedDetachedLaunchIds"), got.UnshippedDetachedLaunchIDs, want.UnshippedDetachedLaunchIDs)
+		}
+	}
+	if len(got.UnshippedFailedCompletionOf) != 0 || len(want.UnshippedFailedCompletionOf) != 0 {
+		if !reflect.DeepEqual(got.UnshippedFailedCompletionOf, want.UnshippedFailedCompletionOf) {
+			t.Errorf("%s = %v, want %v", label("unshippedFailedCompletionOf"), got.UnshippedFailedCompletionOf, want.UnshippedFailedCompletionOf)
+		}
 	}
 
 	// The digest is not in the fixture — it folds a per-row revision the

@@ -63,7 +63,7 @@ func (a *App) ListThreadSliceAround(ctx context.Context, threadID, anchorItemID 
 	}
 	shape := options.normalize()
 	paged, err := a.store.ListThreadSliceAround(ctx,
-		threadID, anchorItemID, clampSliceItemBudget(targetItemCount), shape.RunWindowRows, options.Selection)
+		threadID, anchorItemID, clampSliceItemBudget(targetItemCount), shape.runShipPolicy(), options.Selection)
 	if err != nil {
 		return store.PagedItems{}, fmt.Errorf("list thread slice around: %w", err)
 	}
@@ -117,7 +117,7 @@ func (a *App) ListItemsBeforeCursor(ctx context.Context, threadID string, before
 	}
 	shape := options.normalize()
 	paged, err := a.store.ListItemsBeforeCursor(ctx,
-		threadID, before, clampPaginationItemBudget(itemBudget), shape.RunWindowRows, options.Selection)
+		threadID, before, clampPaginationItemBudget(itemBudget), shape.runShipPolicy(), options.Selection)
 	if err != nil {
 		return store.PagedItems{}, fmt.Errorf("list items before cursor: %w", err)
 	}
@@ -136,7 +136,7 @@ func (a *App) ListItemsAfterCursor(ctx context.Context, threadID string, after s
 	}
 	shape := options.normalize()
 	paged, err := a.store.ListItemsAfterCursor(ctx,
-		threadID, after, clampPaginationItemBudget(itemBudget), shape.RunWindowRows, options.Selection)
+		threadID, after, clampPaginationItemBudget(itemBudget), shape.runShipPolicy(), options.Selection)
 	if err != nil {
 		return store.PagedItems{}, fmt.Errorf("list items after cursor: %w", err)
 	}
@@ -207,6 +207,22 @@ func (a *App) ListLiveBackgroundTasks(threadID string) ([]store.Item, error) {
 	// projection is here to keep the "no item reaches a client
 	// unprojected" rule total, not for the bytes.
 	return projectItemSlice(items, true), nil
+}
+
+// GetTimelineNavTicks returns run-length-encoded user message coordinates plus
+// edge item ids for the nav rail, avoiding per-tick UUIDs on long threads.
+//
+//ao:scope threads:read
+//ao:callerbound
+func (a *App) GetTimelineNavTicks(callerCtx context.Context, threadID string, selection store.TimelineSelection) (store.CompactNavTicks, error) {
+	if err := a.store.CheckForkReady(threadID); err != nil {
+		return store.CompactNavTicks{}, err
+	}
+	ticks, err := a.store.ListCompactNavTicks(callerCtx, threadID, selection)
+	if err != nil {
+		return store.CompactNavTicks{}, fmt.Errorf("get timeline nav ticks: %w", err)
+	}
+	return ticks, nil
 }
 
 // GetThreadUserMessageTicks returns every reader-authored user message

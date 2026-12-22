@@ -1,4 +1,3 @@
-import { compareTimelinePositions } from '../utils/timelinePosition';
 import { captureRetainedTimelineWindow, refreshRetainedTimelineWindow } from './threadRetainedTimelineRefresh';
 import { awaitBackendReplay } from './transportRecovery';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';
@@ -18,7 +17,6 @@ import type {
   TimelineCursor,
 } from '../../../bindings/agent-overflow/internal/store/models';
 import {
-  AutoResumeThread,
   ListRecentTurns,
   ListItemsBeforeCursor,
   ListThreadSliceAround,
@@ -94,14 +92,14 @@ import type {
 import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ThreadRowUiState } from './threadRowUiState.svelte';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
-import { mergeRunStubs } from './activityRunStubs';
 import type { ThreadPendingInteractiveState } from './threadPendingInteractiveState.svelte';
 import type { LiveTodoState } from './liveTodoState.svelte';
 import {
-  ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS,
+  INITIAL_SYNC_ITEM_BUDGET,
   REPLICA_WRITE_BACK_DELAY_MS,
   SLICE_AROUND_ITEM_BUDGET,
   SPINNER_THRESHOLD_MS,
+  initialTimelinePageShape,
   timelinePageShape,
   type DraftThreadPlaceholder,
   type PaneErrorKind,
@@ -209,6 +207,8 @@ export interface ThreadSwitchLoad extends ItemWindowMutations {
    * row that changed after its read snapshot.
    */
   getLiveTouchedDuringSync(): Set<string> | null;
+  /** Schedule an immediate authoritative refresh (e.g. when live arrivals raced an in-flight tail load). */
+  requestRefresh(): void;
   /**
    * Release everything this module holds for the pane's current thread:
    * the in-flight sync ledger, the window attestation, the replica
@@ -745,8 +745,9 @@ export function createThreadSwitchLoad(
     const finishInstall = (): void => {
       runWindowCommitEffects('incoming thread window installation', [
         // The incoming window is nothing this pane has had attested yet. An
-        // L1 snapshot can re-establish the attestation below, but only when
-        // its stamp was itself sync-attested.
+        // L1 snapshot can re-establish the local window attestation below for
+        // replica evidence, without marking a fresh server validation until
+        // SyncThreadWindow succeeds.
         () => {
           windowAttestation = null;
         },
@@ -865,6 +866,7 @@ export function createThreadSwitchLoad(
         disposeDropped: true,
         afterCommit: () => {
           runWindowCommitEffects('gone thread window reset', [
+            () => options.activityRuns.clear(),
             () => options.timelineWindow.resetAfterLoadError(),
             () => options.setLatestSettledTurn(null),
             () =>
@@ -880,6 +882,8 @@ export function createThreadSwitchLoad(
     const page = response.page;
     if (page) {
       const incoming = itemsForThread((page.items ?? []) as Item[], threadId);
+      const changedDuringSync =
+        (liveTouchedDuringSync?.size ?? 0) > 0 || (liveRemovedDuringSync?.size ?? 0) > 0;
       const { items: next, refusals } = options.activityRuns.admitCarriedRows(
         reconcileSnapshotPage(
           incoming,
@@ -898,6 +902,11 @@ export function createThreadSwitchLoad(
             () => {
               options.timelineWindow.applyWindowMetadataFromPaged(page);
               options.activityRuns.noteRefusals(refusals);
+            },
+            () => {
+              if (changedDuringSync) {
+                options.timelineWindow.refreshCursorsAfterUpserts(next, incoming);
+              }
             },
             () => {
               // A page over an existing attested paint is a reconcile, not a
@@ -1005,16 +1014,17 @@ export function createThreadSwitchLoad(
      * is the case the window exists for
      * (docs/architecture/thread-replica-sync.md §3.4).
      */
+    const shape = initialTimelinePageShape();
     const ask = (
       stamp: ThreadHistoryStamp | null,
       heldWindow: HeldWindow | null,
     ): Promise<SyncThreadWindowResult> =>
       withBackendTarget(backend, () => SyncThreadWindow(threadId, {
         anchorItemId: sliceAnchorId,
-        itemBudget: SLICE_AROUND_ITEM_BUDGET,
+        itemBudget: INITIAL_SYNC_ITEM_BUDGET,
         haveEpoch: stamp ? stamp.epoch : UNKNOWN_STAMP_VALUE,
         haveRev: stamp ? stamp.rev : UNKNOWN_STAMP_VALUE,
-        ...timelinePageShape(),
+        ...shape,
         ...(heldWindow ? { haveWindow: heldWindow } : {}),
       }));
 
@@ -1290,58 +1300,40 @@ export function createThreadSwitchLoad(
 
   /**
    * Focus bookkeeping, not a read: SwitchThread loads the thread
-   * (ChatView marks it read once the person can see it) and
-   * AutoResumeThread is a retained no-op, and both ride
+   * (ChatView marks it read once the person can see it) and rides
    * `threads:operate`. A session without that grant opens threads all
-   * day, so issuing them anyway would put a refusal (and, for the
-   * first, a toast) on every open. The row the pane already holds
-   * from the thread list is what SwitchThread would have returned.
+   * day, so issuing it anyway would put a refusal (and a toast) on
+   * every open. The row the pane already holds from the thread list is
+   * what SwitchThread would have returned.
    */
   async function runOperateLegs(newThread: Thread, gen: number, backend: BackendKey): Promise<void> {
     if (!threadHasScope('threads:operate', newThread.id, newThread.projectId)) return;
-    const switchPromise = (async () => {
-      try {
-        const mark = threadRowFrameMark();
-        const switched = (await withBackendTarget(backend, () => SwitchThread(newThread.id))) as
-          | Thread
-          | undefined;
-        if (gen !== options.getSwitchGeneration()) return;
-        if (switched?.id === newThread.id) {
-          const current = options.getThread();
-          const held = current?.id === switched.id ? current : undefined;
-          // A thread:updated frame that arrived during the call is newer.
-          const row = threadReplyRow(switched, mark, held);
-          const applied = row ?? held ?? switched;
-          const currentContextWindow = options.getContextWindow();
-          if (row) options.setThread(row);
-          options.setContextWindow(
-            currentContextWindow
-              ? normalizeContextWindowForThread(currentContextWindow, applied)
-              : seedContextWindow(applied),
-          );
-        }
-      } catch (err) {
-        // A switch the pane has left reports nothing over the thread now open.
-        if (gen !== options.getSwitchGeneration() || isPassiveConnectionFailure(err)) return;
-        console.error('Failed to notify backend of thread switch:', err);
-        addToast('warning', 'Backend was not notified of thread switch');
+    try {
+      const mark = threadRowFrameMark();
+      const switched = (await withBackendTarget(backend, () => SwitchThread(newThread.id))) as
+        | Thread
+        | undefined;
+      if (gen !== options.getSwitchGeneration()) return;
+      if (switched?.id === newThread.id) {
+        const current = options.getThread();
+        const held = current?.id === switched.id ? current : undefined;
+        // A thread:updated frame that arrived during the call is newer.
+        const row = threadReplyRow(switched, mark, held);
+        const applied = row ?? held ?? switched;
+        const currentContextWindow = options.getContextWindow();
+        if (row) options.setThread(row);
+        options.setContextWindow(
+          currentContextWindow
+            ? normalizeContextWindowForThread(currentContextWindow, applied)
+            : seedContextWindow(applied),
+        );
       }
-    })();
-
-    const autoResumePromise = (async () => {
-      try {
-        await withBackendTarget(backend, () => AutoResumeThread(newThread.id));
-      } catch (err) {
-        // The Go binding only returns an error for the GetThread DB lookup
-        // or a transport failure, both root causes the parallel SwitchThread
-        // call above hits at the same time and surfaces via its own toast.
-        // Session-start failures fire from a backend goroutine through
-        // emitErrorToThread, not this binding's return path. A user-visible
-        // toast here would double-report the same root cause.
-        console.error('Thread auto-resume failed:', err);
-      }
-    })();
-    await Promise.allSettled([switchPromise, autoResumePromise]);
+    } catch (err) {
+      // A switch the pane has left reports nothing over the thread now open.
+      if (gen !== options.getSwitchGeneration() || isPassiveConnectionFailure(err)) return;
+      console.error('Failed to notify backend of thread switch:', err);
+      addToast('warning', 'Backend was not notified of thread switch');
+    }
   }
 
   /**
@@ -1564,37 +1556,33 @@ export function createThreadSwitchLoad(
       );
       let paged: Awaited<ReturnType<typeof ListThreadSliceAround>>;
       try {
-        const anchorItemId = options.timelineWindow.hasMoreNewer
-          ? (options.getItems().at(-1)?.id ?? '')
-          : '';
-        // Recovery must revalidate the history already loaded by the reader.
-        // `retainedBudget` is the TOTAL it walks; each RPC asks at most
-        // `SLICE_AROUND_ITEM_BUDGET` rows, the same row ceiling every other
-        // page uses under the shape's byte ceiling.
-        const retained = captureRetainedTimelineWindow(options.getItems(), options.timelineWindow, options.activityRuns,
-          !anchorItemId && !options.timelineWindow.hasMoreNewer);
-        const retainedBudget = Math.max(ACTIVE_TIMELINE_WINDOW_TARGET_ITEMS, options.getItems().filter(item => !item.parentId).length);
+        const heldItems = options.getItems();
+        const visibleIds = options.getScrollController()?.visibleTimelineItemIds?.() ?? null;
+        const isScrolledUp = Boolean(visibleIds && visibleIds.size > 0);
+        // Distinguish following the tail from reading scrolled-up history even
+        // when `hasMoreNewer` is false so a 1-row tail growth never evicts the
+        // reader's visible viewport or a pinned run above the new tail page.
+        const followingTail = !options.timelineWindow.hasMoreNewer && !isScrolledUp;
+        let anchorItemId = '';
+        if (options.timelineWindow.hasMoreNewer) {
+          anchorItemId = heldItems.at(-1)?.id ?? '';
+        } else if (isScrolledUp && visibleIds) {
+          anchorItemId = heldItems.find((item) => visibleIds.has(item.id))?.id ?? '';
+        }
+        const retained = captureRetainedTimelineWindow(
+          heldItems,
+          options.timelineWindow,
+          options.activityRuns,
+          followingTail,
+        );
         const ceiling = options.timelineWindow.newestLoadedCursor;
         const shape = timelinePageShape();
         paged = options.timelineWindow.hasMoreNewer && ceiling
           ? await withBackendTarget(backend, () => ListItemsBeforeCursor(currentThread.id,
             { turnIndex: ceiling.turnIndex, itemIndex: ceiling.itemIndex + 1, itemId: '' },
-            Math.min(retainedBudget, SLICE_AROUND_ITEM_BUDGET), shape))
+            SLICE_AROUND_ITEM_BUDGET, shape))
           : await withBackendTarget(backend, () => ListThreadSliceAround(currentThread.id, anchorItemId,
-            Math.min(retainedBudget, SLICE_AROUND_ITEM_BUDGET), shape));
-        let remaining = retainedBudget - (paged.items?.filter(item => !item.parentId).length ?? 0);
-        while (remaining > 0 && paged.hasMoreOlder && paged.oldestCursor?.itemId) {
-          if (!readIsCurrent()) return stopped();
-          const older = await withBackendTarget(backend, () => ListItemsBeforeCursor(currentThread.id, paged.oldestCursor!, Math.min(remaining, SLICE_AROUND_ITEM_BUDGET), shape));
-          if (!older.items?.length) break;
-          if (compareTimelinePositions(older.oldestCursor, paged.oldestCursor) >= 0) {
-            throw new Error('Conversation recovery did not advance through loaded history');
-          }
-          paged = { ...paged, items: [...older.items, ...(paged.items ?? [])], oldestCursor: older.oldestCursor,
-            oldestTurnIndex: older.oldestTurnIndex, hasMore: older.hasMoreOlder, hasMoreOlder: older.hasMoreOlder,
-            runs: mergeRunStubs(paged.runs, older.runs) };
-          remaining -= older.items.filter(item => !item.parentId).length;
-        }
+            SLICE_AROUND_ITEM_BUDGET, shape));
         paged = await refreshRetainedTimelineWindow({ threadId: currentThread.id, page: paged, retained, shape, isCurrent: readIsCurrent });
       } catch (err) {
         if (!readIsCurrent()) return stopped();
@@ -1797,6 +1785,7 @@ export function createThreadSwitchLoad(
     dropCachedWindow,
     snapshotPaneForClose,
     getLiveTouchedDuringSync: () => liveTouchedDuringSync,
+    requestRefresh: () => refreshScheduler.request({ immediate: true }),
     noteItemMutation,
     noteItemMutations,
     noteItemWindowReplacement: (

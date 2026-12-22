@@ -1230,7 +1230,10 @@
                 "toolName": "Agent",
                 "mcp": ""
               },
-              "runningAfter": null
+              "runningAfter": null,
+              "unshippedDetachedLaunchIds": [
+                "a1"
+              ]
             },
             {
               "shippedIds": [
@@ -1291,7 +1294,10 @@
                 "toolName": "Agent",
                 "mcp": ""
               },
-              "runningAfter": null
+              "runningAfter": null,
+              "unshippedDetachedLaunchIds": [
+                "a1"
+              ]
             }
           ]
         }
@@ -3368,6 +3374,356 @@
               "unshippedFailed": false,
               "runningBefore": null,
               "runningAfter": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "command bell suppression and watch exemption",
+      "why": "A completed non-agent command covers redundant non-watch bells with the same task_id within the run (counted as 0 display rows while keeping physical counts) and exports unshippedCoveredTasks so cross-run bells in later runs stay suppressed. Monitor watch-task bells and Agent notifications are never suppressed.",
+      "items": [
+        {
+          "id": "b1",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": true,
+          "meta": "{\"task_id\":\"task-1\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "n1",
+          "kind": "notification",
+          "toolName": "task_notification",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"task_id\":\"task-1\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "mw",
+          "kind": "notification",
+          "toolName": "task_notification",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"task_id\":\"task-1\",\"watch_task\":true}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "an",
+          "kind": "notification",
+          "toolName": "Agent",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"task_id\":\"task-1\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "p0",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "r2",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "n2",
+          "kind": "notification",
+          "toolName": "task_notification",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"task_id\":\"task-1\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "n3",
+          "kind": "notification",
+          "toolName": "task_notification",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"task_id\":\"task-2\"}",
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "b1",
+          "lastItemId": "an",
+          "memberIds": [
+            "b1",
+            "n1",
+            "mw",
+            "an"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [],
+              "memberCount": 4,
+              "loadedFirstItemId": "",
+              "loadedLastItemId": "",
+              "unshippedBefore": 4,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "notification",
+                  "toolName": "Agent",
+                  "mcp": "",
+                  "rows": 1
+                },
+                {
+                  "kind": "notification",
+                  "toolName": "task_notification",
+                  "mcp": "",
+                  "rows": 1
+                },
+                {
+                  "kind": "tool_call",
+                  "toolName": "Bash",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedCoveredTasks": {
+                "task-1": "b1"
+              }
+            },
+            {
+              "shippedIds": [
+                "an"
+              ],
+              "memberCount": 4,
+              "loadedFirstItemId": "an",
+              "loadedLastItemId": "an",
+              "unshippedBefore": 3,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "notification",
+                  "toolName": "task_notification",
+                  "mcp": "",
+                  "rows": 1
+                },
+                {
+                  "kind": "tool_call",
+                  "toolName": "Bash",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedCoveredTasks": {
+                "task-1": "b1"
+              }
+            }
+          ]
+        },
+        {
+          "firstItemId": "r2",
+          "lastItemId": "n3",
+          "memberIds": [
+            "r2",
+            "n2",
+            "n3"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [],
+              "memberCount": 3,
+              "loadedFirstItemId": "",
+              "loadedLastItemId": "",
+              "unshippedBefore": 3,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "notification",
+                  "toolName": "task_notification",
+                  "mcp": "",
+                  "rows": 2
+                },
+                {
+                  "kind": "tool_call",
+                  "toolName": "Read",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedHideableBellTaskIds": [
+                "task-1",
+                "task-2"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "separated failed completion marks earlier detached launch run failed while parked stop does not",
+      "why": "A detached Agent launch separated by prose from its errored ending completion exports unshippedDetachedLaunchIds while the later run exports unshippedFailedCompletionOf, preserving the earlier run's failure badge when collapsed. A parked stop is non-ending and non-failed.",
+      "items": [
+        {
+          "id": "ag1",
+          "kind": "tool_call",
+          "toolName": "Agent",
+          "status": "running",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": true,
+          "meta": "{\"live_background_active\":false}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "ag2",
+          "kind": "tool_call",
+          "toolName": "Agent",
+          "status": "running",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": true,
+          "meta": "{\"live_background_active\":false}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "p0",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "c1",
+          "kind": "tool_completion",
+          "toolName": "Agent",
+          "status": "errored",
+          "completionOf": "ag1",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "c2",
+          "kind": "tool_completion",
+          "toolName": "Agent",
+          "status": "parked",
+          "completionOf": "ag2",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "ag1",
+          "lastItemId": "ag2",
+          "memberIds": [
+            "ag1",
+            "ag2"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [],
+              "memberCount": 2,
+              "loadedFirstItemId": "",
+              "loadedLastItemId": "",
+              "unshippedBefore": 2,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "tool_call",
+                  "toolName": "Agent",
+                  "mcp": "",
+                  "rows": 2
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedDetachedLaunchIds": [
+                "ag1",
+                "ag2"
+              ]
+            }
+          ]
+        },
+        {
+          "firstItemId": "c1",
+          "lastItemId": "c2",
+          "memberIds": [
+            "c1",
+            "c2"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [],
+              "memberCount": 2,
+              "loadedFirstItemId": "",
+              "loadedLastItemId": "",
+              "unshippedBefore": 2,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "tool_completion",
+                  "toolName": "Agent",
+                  "mcp": "",
+                  "rows": 2
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": true,
+              "runningBefore": null,
+              "runningAfter": null,
+              "unshippedFailedCompletionOf": [
+                "ag1"
+              ]
             }
           ]
         }

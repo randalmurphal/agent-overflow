@@ -36,19 +36,21 @@ import { backendById } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { putReplicaTree, replicaToken, type CatalogWriteOutcome, type TreeCatalog } from '../replica/session';
 import { observedCatalogStamp, onCatalogStampObserved } from '../replica/catalogStamp';
-import type { CatalogKind, CatalogRowCache, CatalogRows } from '../replica/catalog';
+import type { CatalogKind, CatalogRowCache, CatalogRows, ThreadsCatalogSyncMeta } from '../replica/catalog';
 import { catalogTreeOf, noteCatalogChange, onCatalogTree } from './catalogLoad.svelte';
 import { recordCatalogMutation, type CatalogMutation } from './computerCatalogReads';
 import { createStore } from '../utils/store.svelte';
 
 export const CATALOG_WRITE_SPACING_MS = 2000;
 
-export interface CatalogWriterOptions {
+export interface CatalogWriterOptions<K extends CatalogKind = CatalogKind> {
   /**
    * The store never writes into a row it holds: a change replaces the row.
    * Each write then encodes only the rows replaced since the last one.
    */
   rowsAreValues?: boolean;
+  /** Optional sync validator metadata computed from the exact rows being persisted. */
+  syncMeta?: (backend: BackendKey, rows: readonly CatalogRows[K][]) => ThreadsCatalogSyncMeta | null;
 }
 
 // Where the queue reads each catalog's rows: the store that holds them.
@@ -56,6 +58,7 @@ interface CatalogSource<K extends CatalogKind> {
   rows(): readonly CatalogRows[K][];
   owner(row: CatalogRows[K]): BackendKey | undefined;
   cache: CatalogRowCache | undefined;
+  syncMeta: ((backend: BackendKey, rows: readonly CatalogRows[K][]) => ThreadsCatalogSyncMeta | null) | undefined;
 }
 
 // What one computer has waiting and running.
@@ -124,7 +127,8 @@ function sourceOf<K extends CatalogKind>(kind: K): CatalogSource<K> {
 function catalogOf<K extends CatalogKind>(backend: BackendKey, kind: K): TreeCatalog<K> {
   const source = sourceOf(kind);
   const rows = untrack(source.rows).filter((row) => (source.owner(row) ?? HOME_BACKEND) === backend);
-  return { rows, stamp: observedCatalogStamp(backend, kind), cache: source.cache };
+  const syncMeta = source.syncMeta?.(backend, rows) ?? null;
+  return { rows, stamp: observedCatalogStamp(backend, kind), cache: source.cache, syncMeta };
 }
 
 function drain(backend: BackendKey, writes: ComputerWrites): void {
@@ -209,9 +213,11 @@ export function persistCatalogTree(backend: BackendKey): void {
 export function computerCatalogWriter<K extends CatalogKind>(
   kind: K, rows: () => CatalogRows[K][], commit: (rows: CatalogRows[K][]) => void,
   owner: (row: CatalogRows[K]) => BackendKey | undefined,
-  options: CatalogWriterOptions = {},
+  options: CatalogWriterOptions<K> = {},
 ) {
-  const source: CatalogSource<K> = { rows, owner, cache: options.rowsAreValues ? new WeakMap() : undefined };
+  const source: CatalogSource<K> = {
+    rows, owner, cache: options.rowsAreValues ? new WeakMap() : undefined, syncMeta: options.syncMeta,
+  };
 
   function changed(backend: BackendKey): void {
     noteCatalogChange(kind, backend);
@@ -247,9 +253,10 @@ export function computerCatalogWriter<K extends CatalogKind>(
      */
     installSource(): () => void {
       const replaced = sources.get(kind);
-      sources.set(kind, source as CatalogSource<CatalogKind>);
+      const entry = source as unknown as CatalogSource<CatalogKind>;
+      sources.set(kind, entry);
       return () => {
-        if (sources.get(kind) !== source) return;
+        if (sources.get(kind) !== entry) return;
         if (replaced === undefined) sources.delete(kind);
         else sources.set(kind, replaced);
       };

@@ -17,15 +17,16 @@ function fixture() {
   const records: ActivityRunRecords = new Map();
   const stub = { firstItemId: 'run', loadedFirstItemId: '', loadedLastItemId: '' } as ActivityRunStub;
   const record = foldPageStub(records, stub, null);
+  const mountMembers = vi.fn();
   const reloadWindow = vi.fn(async () => {});
   const onStubApplied = vi.fn(() => [] as string[]);
   const reportFailure = vi.fn();
   const fetcher = createActivityRunMemberFetch({
     threadId: () => 'thread', records: () => records,
     shape: () => ({ inlinePreviews: true, runWindowRows: 30, maxBytes: 10000 }),
-    mountMembers: vi.fn(() => []), reloadWindow, reportFailure, onStubApplied,
+    mountMembers, reloadWindow, reportFailure, onStubApplied,
   });
-  return { records, record, stub, fetcher, reloadWindow, onStubApplied, reportFailure };
+  return { records, record, stub, fetcher, mountMembers, reloadWindow, onStubApplied, reportFailure };
 }
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });

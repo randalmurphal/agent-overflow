@@ -54,6 +54,8 @@ async function holdDraftSaves(page: Page) {
  */
 async function watchThreadLists(page: Page, holding: boolean) {
   const listMethod = methodIdByName('ListThreads');
+  const syncMethod = methodIdByName('SyncThreadsCatalog');
+  const isCatalogRead = (methodId?: number) => methodId === listMethod || methodId === syncMethod;
   const calls = new Set<string>();
   const answered = new Set<string>();
   const held: Array<() => void> = [];
@@ -62,7 +64,7 @@ async function watchThreadLists(page: Page, holding: boolean) {
     const server = socket.connectToServer();
     socket.onMessage((message) => {
       const frame = JSON.parse(String(message)) as Frame;
-      if (frame.type === 'rpc' && frame.methodId === listMethod) calls.add(String(frame.id));
+      if (frame.type === 'rpc' && isCatalogRead(frame.methodId)) calls.add(String(frame.id));
       server.send(message);
     });
     server.onMessage((message) => {

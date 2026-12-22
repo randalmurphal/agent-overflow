@@ -16,7 +16,8 @@ import { threadBackend } from '../transport/entityIndex';
 export function captureRetainedTimelineWindow(
   items: readonly Item[],
   window: Pick<ThreadTimelineWindow, 'oldestLoadedCursor' | 'newestLoadedCursor'>,
-  runs: Pick<ThreadActivityRuns, 'loadedItems' | 'readerPinnedSpan'>,
+  runs: Pick<ThreadActivityRuns, 'loadedItems' | 'readerPinnedSpan'>
+    & Partial<Pick<ThreadActivityRuns, 'isExplicitlyExpanded' | 'reachesRunEnd'>>,
   followingTail: boolean,
   selection: TimelineSelection = {},
 ) {
@@ -29,6 +30,8 @@ export function captureRetainedTimelineWindow(
     runs: groupActivityRunSpans(loaded, includes).map(span => ({
       ...span,
       readerPinned: runs.readerPinnedSpan(span.firstItemId, span.lastItemId),
+      expanded: runs.isExplicitlyExpanded?.(span.firstItemId, span.lastItemId) ?? false,
+      atPhysicalEnd: runs.reachesRunEnd?.(span.firstItemId, span.lastItemId) ?? true,
     })),
     followingTail,
   };

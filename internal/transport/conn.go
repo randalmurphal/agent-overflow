@@ -1541,11 +1541,12 @@ func isClosedError(err error) bool {
 // one.
 //
 // enableCompression negotiates permessage-deflate with context
-// takeover when true. Intended for non-loopback connections where
-// the wire cost justifies the per-connection flate memory (~1.5 MB).
-// Loopback connections skip compression — shared-memory pipe, no
-// benefit. Clients that don't support permessage-deflate (Safari /
-// WKWebView) fall back to uncompressed transparently.
+// takeover when true. Enabled for non-loopback connections and for paired
+// remote device sessions arriving through loopback proxies (Tailscale Serve,
+// Cloudflare Tunnel, SSH forwards), where wire savings justify the per-connection
+// flate memory (~1.5 MB). Direct local host webview connections skip compression.
+// Clients that don't support permessage-deflate (Safari / WKWebView) fall back
+// to uncompressed transparently.
 // sessionProven says the caller already authenticated this request
 // through a spent WS ticket naming a live session — the ticket was
 // minted moments ago by presenting that session's credential, so the

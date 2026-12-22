@@ -120,22 +120,29 @@ it('learns hidden workflow threads only from declared metadata, preserving a new
   expect(forgetBackendEntities('mac').workflowItemIds).toEqual(['run']);
 });
 
-it.each([1090132042, 2451527188, 3644945077, 1098302047])('guards pending metadata %s including an unindexed archived conversation after forgetting its new owner', (method) => {
+it.each([1090132042, 3307904322, 2451527188, 3644945077, 1098302047])('guards pending metadata %s including an unindexed archived conversation after forgetting its new owner', (method) => {
   const old = captureThreadMetadataRead(method, 'mac')!;
   const fresh = captureThreadMetadataRead(method, 'gpu')!;
   const shape = (epoch: number) => {
     const row = { id: 'thread', threadId: 'thread', ownershipEpoch: epoch };
-    return method === 1098302047 ? row : [row];
+    if (method === 1098302047) return row;
+    if (method === 3307904322) return { status: 'delta', threads: [row] };
+    return [row];
   };
   try {
     noteThread('thread', 'gpu', 1);
     forgetBackendEntities('gpu');
     expect(() => old.verify(shape(0))).toThrow('ownership changed');
     expect(() => old.verify(shape(2))).not.toThrow();
-    expect(() => old.verify(method === 1098302047 ? null : [])).not.toThrow();
+    expect(() => old.verify(method === 1098302047 ? null : method === 3307904322 ? { status: 'fresh', threads: [] } : [])).not.toThrow();
     expect(() => fresh.verify(shape(1))).toThrow('removed');
     expect(captureThreadMetadataRead(42, 'mac')).toBeUndefined();
   } finally { old.release(); fresh.release(); }
+});
+
+it('indexes SyncThreadsCatalog responses without waiting for events', () => {
+  noteRowsFromCall(3307904322, { status: 'full', threads: [{ id: 'synced-thread', ownershipEpoch: 2 }] }, 'remote');
+  expect(threadBackend('synced-thread')).toBe('remote');
 });
 
 // Every typed producer must publish ownership before its promise can resolve.

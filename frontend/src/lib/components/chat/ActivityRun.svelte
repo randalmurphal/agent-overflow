@@ -46,6 +46,7 @@
   import ActivityRunBoundary from './ActivityRunBoundary.svelte';
   import ActivityRunHeader from './ActivityRunHeader.svelte';
   import { PENDING_CUT_DIM_CLASS, PENDING_CUT_ROWS_CONTEXT, type PendingCutRows } from './pendingCutRows';
+  import { activityRunWindowRows } from '../../stores/activityRunPrefs.svelte';
 
   let {
     pane,
@@ -166,6 +167,51 @@
   // change during a fetch or prepend measurement would invalidate it.
   type Edge = 'earlier' | 'later';
   let page = $state.raw<{ edge: Edge; fetching: boolean } | null>(null);
+
+  // Expanding a collapsed 1-shipped historical run fills the rest of its
+  // initial window (`activityRunWindowRows`) automatically via the existing
+  // earlier-member fetch path. The newest anchor row is already mounted, and
+  // if the fetch fails the "Show N earlier" boundary remains as the retry UI.
+  let autoExpandedRunId = '';
+  async function autoFillInitialWindow(clip: HTMLDivElement): Promise<void> {
+    const needed = activityRunWindowRows() - run.children.length;
+    if (page || needed <= 0 || run.unshippedBefore <= 0) return;
+    const request = { edge: 'earlier' as const, fetching: true };
+    page = request;
+    try {
+      const id = runId;
+      const live = () => page === request && runId === id && !collapsed;
+      const beforeHeight = clip.scrollHeight;
+      const held = await pane.activityRuns.fetchMembers(id, {
+        direction: 'before',
+        limit: needed,
+        live,
+        automatic: true,
+      });
+      await tick();
+      if (!live() || held.length === 0 || clip !== clipEl) return;
+      const metrics = readScrollMetrics(clip);
+      shiftRows(clip, metrics, Math.max(0, metrics.scrollHeight - beforeHeight));
+    } finally {
+      if (page === request) page = null;
+    }
+  }
+
+  function autoFillOnOpen(clip: HTMLDivElement): () => void {
+    // Untrack all reactive reads so this attachment fires strictly once when
+    // the clip mounts on expand (never re-arming on later projection passes)
+    // and resets only when the clip unmounts on collapse.
+    untrack(() => {
+      const needed = activityRunWindowRows() - run.children.length;
+      if (needed > 0 && run.unshippedBefore > 0 && autoExpandedRunId !== runId && !page) {
+        autoExpandedRunId = runId;
+        void autoFillInitialWindow(clip);
+      }
+    });
+    return () => {
+      autoExpandedRunId = '';
+    };
+  }
 
   async function mountChunk(edge: Edge): Promise<void> {
     const clip = clipEl;
@@ -703,6 +749,7 @@
           {@attach mountClip}
           {@attach observeActivityRunExpansion}
           {@attach attachClip}
+          {@attach autoFillOnOpen}
           {@attach holdHeadRow(mountedHeadKey)}
           {@attach focusRequestedRow(pane.activityRuns.revision)}
           data-testid="activity-run-clip"

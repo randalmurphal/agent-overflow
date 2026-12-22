@@ -62,7 +62,15 @@ export interface ComputerRowsOptions<T> {
   deadlineMs?: number | null;
 }
 
-export function computerCatalog<K extends CatalogKind>(kind: K): ComputerCatalog<CatalogRows[K]> {
+export interface CatalogReadGuard<T> {
+  filter(rows: T[]): T[];
+  release(): void;
+}
+
+export function computerCatalog<K extends CatalogKind>(
+  kind: K,
+  captureGuard?: (backend: BackendKey) => CatalogReadGuard<CatalogRows[K]>,
+): ComputerCatalog<CatalogRows[K]> {
   const stamps = new Map<BackendKey, string | null>();
   return {
     provenance: (backend) => catalogProvenance(backend, kind),
@@ -71,10 +79,23 @@ export function computerCatalog<K extends CatalogKind>(kind: K): ComputerCatalog
       // since the read began keeps this answer out of IndexedDB. The answer
       // itself still commits, with the invalidating mutation replayed.
       stamps.set(backend, replicaCatalogStamp(backend, kind));
+      const guard = captureGuard?.(backend);
+      const endAttempt = beginCatalogAttempt(kind, backend);
       // The read is one attempt of its catalog, whatever started it: the
       // attempt begins first and ends when the read is released, ended or
-      // superseded (./computerCatalogReads.ts).
-      return beginCatalogRead<CatalogRows[K]>(backend, kind, beginCatalogAttempt(kind, backend));
+      // superseded (./computerCatalogReads.ts). Releasing the guard here covers
+      // both normal `end()` and superseding reads with no leak.
+      const read = beginCatalogRead<CatalogRows[K]>(backend, kind, () => {
+        guard?.release();
+        endAttempt();
+      });
+      if (!guard) return read;
+      return {
+        current: read.current,
+        changes: read.changes,
+        replay: (rows) => guard.filter(read.replay(rows)),
+        end: read.end,
+      };
     },
     answered: (backend) => adoptReplicaCatalogStamp(backend, kind, stamps.get(backend) ?? null),
     settle: (backend, error, kept, changed) => settleCatalogRead(kind, backend, { answered: false, error, kept, changed }),

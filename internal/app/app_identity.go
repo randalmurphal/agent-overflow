@@ -197,7 +197,12 @@ func SessionForRequest(a *App, r *http.Request) transport.SessionAuthResult {
 			bindingRejected = true
 			continue
 		}
-		return transport.SessionAuthResult{SessionID: session.ID, Outcome: transport.SessionAuthAdmitted}
+		return transport.SessionAuthResult{
+			SessionID:    session.ID,
+			Outcome:      transport.SessionAuthAdmitted,
+			LocalChannel: session.ProcessBound(),
+			LoopbackOnly: identity.BindingClass(session.BindingClass) == identity.BindingLoopbackOnly,
+		}
 	}
 	if unavailable {
 		return transport.SessionAuthResult{Outcome: transport.SessionAuthUnavailable}

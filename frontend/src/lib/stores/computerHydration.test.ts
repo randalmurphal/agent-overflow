@@ -199,3 +199,54 @@ it('reads the browser state again on every home connection edge, and on no other
   expect(refreshBrowserCompanionStates).toHaveBeenCalledTimes(2);
   __setTransportHelloForTest(null, HOME_BACKEND);
 });
+
+it('skips duplicate sidebar and keybindings refreshes on initial HOME boot once loaded, recovers after starting boot, and refreshes on reconnect', async () => {
+  const { listCatalogTreesForTest } = await import('./sidebarCatalogs');
+  const { loadKeybindings, resetKeybindingsStore } = await import('./keybindings.svelte');
+  const keybindings = setBindingMock('GetKeybindings', async () => ({ bindings: [] }));
+  setBindingMock('GetProviderUpdates', async () => []);
+  setBindingMock('GetProviderStatuses', async () => []);
+  setBindingMock('ListThreadLiveActivity', async () => []);
+  setBindingMock('GetRateLimitsSnapshots', async () => []);
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'disconnected', nextAttemptAt: null });
+  __setTransportHelloForTest(null, HOME_BACKEND);
+  listCatalogTreesForTest([HOME_BACKEND]);
+  await loadKeybindings();
+  expect(keybindings).toHaveBeenCalledTimes(1);
+
+  stop = installComputerHydration();
+  await Promise.resolve();
+
+  // Initial HOME boot connect + hello: boot already loaded the sidebar and keybindings.
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
+  await Promise.resolve();
+  expect(refreshSidebarProjections).not.toHaveBeenCalled();
+  expect(keybindings).toHaveBeenCalledTimes(1);
+
+  // Mid-session outage + reconnect: full refresh must run.
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'reconnecting', nextAttemptAt: null });
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  await Promise.resolve();
+  expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
+  expect(keybindings).toHaveBeenCalledTimes(2);
+  stop();
+  stop = undefined;
+
+  // Boot against a backend reporting "starting": initial loadKeybindings fails
+  // passively; transitioning starting -> connected must load keybindings without
+  // waiting for another reconnect.
+  resetKeybindingsStore();
+  keybindings.mockClear();
+  vi.mocked(refreshSidebarProjections).mockClear();
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'starting', nextAttemptAt: null });
+  __setTransportHelloForTest(null, HOME_BACKEND);
+  stop = installComputerHydration();
+  await Promise.resolve();
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
+  await Promise.resolve();
+  expect(keybindings).toHaveBeenCalledTimes(1);
+  expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
+  __setTransportHelloForTest(null, HOME_BACKEND);
+});

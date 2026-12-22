@@ -164,3 +164,57 @@ it('includes attached launch context in replica accounting and snapshots', () =>
   expect(snapshot.items[0].completionLaunch?.summary).toBe('context');
   expect(structuredClone(snapshot).items[0].completionLaunch?.id).toBe('launch');
 });
+
+it('preserves and accounts for cross-run bell coverage and detached-launch failure stub metadata across replica round-trips', () => {
+  const stub = {
+    firstItemId: 'ag1',
+    lastItemId: 'ag2',
+    firstTurnIndex: 0,
+    firstItemIndex: 0,
+    lastTurnIndex: 0,
+    lastItemIndex: 1,
+    memberCount: 2,
+    loadedFirstItemId: '',
+    loadedLastItemId: '',
+    unshippedBefore: 2,
+    unshippedAfter: 0,
+    unshippedDigest: '0000000000000000',
+    unshippedGroups: [{ kind: 'tool_call', toolName: 'Agent', mcp: '', rows: 2 }],
+    unshippedPairedLaunchIds: [],
+    shippedSupersededLaunchIds: [],
+    unshippedFailed: false,
+    runningBefore: null,
+    runningAfter: null,
+    unshippedCoveredTasks: { 'task-1': 'b1' },
+    unshippedHideableBellTaskIds: ['task-2'],
+    unshippedDetachedLaunchIds: ['ag1'],
+    unshippedFailedCompletionOf: ['ag-prev'],
+  };
+  const plainStub = {
+    ...stub,
+    unshippedCoveredTasks: undefined,
+    unshippedHideableBellTaskIds: undefined,
+    unshippedDetachedLaunchIds: undefined,
+    unshippedFailedCompletionOf: undefined,
+  };
+  const rich = body({ runs: [stub] });
+  const bare = body({ runs: [plainStub] });
+  expect(estimateBodyChars(rich) - estimateBodyChars(bare)).toBe(
+    'task-1'.length + 'b1'.length + 'task-2'.length + 'ag1'.length + 'ag-prev'.length,
+  );
+
+  const normalized = normalizeBody(rich);
+  const read = readEnvelope(wrapEnvelope(structuredClone(normalized)));
+  expect(read?.runs[0].unshippedCoveredTasks).toEqual({ 'task-1': 'b1' });
+  expect(read?.runs[0].unshippedHideableBellTaskIds).toEqual(['task-2']);
+  expect(read?.runs[0].unshippedDetachedLaunchIds).toEqual(['ag1']);
+  expect(read?.runs[0].unshippedFailedCompletionOf).toEqual(['ag-prev']);
+
+  // Malformed optional stub fields fail closed (drop envelope).
+  const badCovered = normalizeBody(rich);
+  (badCovered.runs[0] as unknown as Record<string, unknown>).unshippedCoveredTasks = { 'task-1': 123 };
+  expect(readEnvelope(wrapEnvelope(badCovered))).toBeNull();
+  const badFailed = normalizeBody(rich);
+  (badFailed.runs[0] as unknown as Record<string, unknown>).unshippedFailedCompletionOf = [null];
+  expect(readEnvelope(wrapEnvelope(badFailed))).toBeNull();
+});

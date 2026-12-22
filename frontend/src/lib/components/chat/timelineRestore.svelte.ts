@@ -18,6 +18,8 @@ import {
   setThreadScrollSnapshot,
   type ScrollSnapshot,
 } from '../../utils/threadScrollSnapshots';
+import { extractClaudeTaskID } from '../../utils/claudeTaskMeta';
+import { isHideableCommandBell } from '../../utils/notificationFilter';
 import { revealActivityRunItem } from '../../utils/activityRunWindow';
 import { captureTimelineAnchor, type ResolvedTimelineNode } from './timelineScroll';
 import { isUiRenderTraceEnabled, recordUiTrace } from '../../utils/uiRenderTrace';
@@ -424,6 +426,28 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
     let interrupted = interruption();
     if (interrupted) return finishJump(id, interrupted);
     let target = locateJumpTarget(id);
+    if (!target) {
+      // A shipped command bell hidden by a completed lifecycle row inside an
+      // unshipped run prefix cannot resolve from `pane.items` alone.
+      // Load the covering row's run on demand and land on that cover.
+      const bell = pane.getItemById(id);
+      const taskId = bell && isHideableCommandBell(bell) ? extractClaudeTaskID(bell) : null;
+      const coverId = taskId ? pane.activityRuns.coveredTaskItemId(taskId) : null;
+      if (coverId && coverId !== id) {
+        let coverLoaded: LoadUntilItemResult = 'superseded';
+        for (let attempt = 0; attempt < JUMP_LOOKUP_ATTEMPTS && coverLoaded === 'superseded'; attempt++) {
+          coverLoaded = await pane.loadUntilItem(coverId, live);
+          interrupted = interruption();
+          if (interrupted) return finishJump(id, interrupted);
+        }
+        if (coverLoaded === 'loaded') {
+          await tick();
+          interrupted = interruption();
+          if (interrupted) return finishJump(id, interrupted);
+          target = locateJumpTarget(coverId);
+        }
+      }
+    }
     const node = target && !target.withheld ? options.getRevealedNodes()[target.index] : undefined;
     if (target && node?.kind === 'activity_run') {
       // The row is the RUN, and the target may be collapsed into its chip or
@@ -442,7 +466,7 @@ export function createTimelineRestore(options: TimelineRestoreOptions): Timeline
       if (interrupted) return finishJump(id, interrupted);
       // Expanding a chip re-measures every row after it, so the index is
       // re-resolved rather than reused.
-      target = locateJumpTarget(id);
+      target = locateJumpTarget(target.itemId);
     }
     const listRef = options.getListRef();
     if (!target || !listRef) return finishJump(id, 'unresolved', target ? 'no-list' : 'no-node');

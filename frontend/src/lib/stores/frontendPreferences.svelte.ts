@@ -247,6 +247,9 @@ export async function loadClientPreferences(): Promise<boolean> {
   if (state.inFlightLoad && state.inFlightLoad.target === target) {
     return state.inFlightLoad.promise;
   }
+  if (state.hydratedTarget === target && !state.retryOnReconnect) {
+    return true;
+  }
   const token = Symbol('client-prefs-load');
   const promise = (async (): Promise<boolean> => {
     try {

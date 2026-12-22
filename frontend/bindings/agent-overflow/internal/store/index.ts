@@ -11,6 +11,7 @@ export {
     Attachment,
     AttachmentShell,
     ChatBarFavorite,
+    CompactNavTicks,
     DiffReviewComment,
     DiffReviewCommentInput,
     DiffReviewCommentUpdate,

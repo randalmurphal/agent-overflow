@@ -236,6 +236,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2442730827: 'thread', // GetThreadWorkerSummary
 	49371251: 'thread', // GetThreadWorktreeSetup
 	1106773146: 'home', // GetTicketWork
+	330729921: 'thread', // GetTimelineNavTicks
 	3815301456: 'thread', // GetTimelineUserMessageTicks
 	3380106838: 'home', // GetUIState
 	1305652590: 'home', // GetUpdaterStatus
@@ -275,6 +276,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2789068977: 'home', // IsWSL
 	2951524960: 'home', // KeepTrackerWidget
 	4036611847: 'home', // LinkTrackerIssues
+	4057342452: 'home', // ListActiveProviderLogins
 	1602023272: 'thread', // ListActivityRunMembers
 	2526318276: 'selected', // ListAgentComputers
 	2451527188: 'all', // ListArchivedThreads
@@ -574,6 +576,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2803452393: 'home', // SyncDeviceSettings
 	1289411773: 'home', // SyncOwnDevices
 	3841902986: 'thread', // SyncThreadWindow
+	3307904322: 'all', // SyncThreadsCatalog
 	870653875: 'thread', // TerminateCodexBackgroundTerminal
 	2057272664: 'thread', // TerminateStoppingSession
 	3558393553: 'selected', // ThreadOwnerChanges

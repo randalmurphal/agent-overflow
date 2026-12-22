@@ -109,6 +109,60 @@ function activityRunCapFloorPx(): number {
   return Math.min(window.innerHeight / 2, ACTIVITY_RUN_CAP_REM_PX);
 }
 
+const NON_LITERAL_FENCE = /^(?:mermaid|math|latex|tex|katex)(?:\s|$)/i;
+
+/**
+ * Conservative height lower bound (px) for unmeasured `assistant_text` rows
+ * carrying fenced code blocks or multi-paragraph prose. Uses minimum font-size
+ * line-height constants (11px per literal code line, 24px per fence chrome,
+ * 12px per prose paragraph) so the estimate stays safely at or below the real
+ * rendered height while preventing the virtualizer from over-mounting offscreen
+ * code-heavy turns before their first measurement (which would otherwise fire
+ * offscreen `HighlightCode` RPCs on cold open).
+ */
+function assistantTextHeightFloorPx(summary: string): number | undefined {
+  if (summary.length < 200 || /<details\b/i.test(summary)) return undefined;
+  let fence = '';
+  let literal = false;
+  let inMath = false;
+  let inDef = false;
+  let inProse = false;
+  let codeBlocks = 0;
+  let codeLines = 0;
+  let proseBlocks = 0;
+  for (const line of summary.split('\n')) {
+    const t = line.trimStart();
+    if (!fence) {
+      if (t.startsWith('$$')) {
+        if (t.length === 2 || !t.slice(2).includes('$$')) inMath = !inMath;
+        inProse = inDef = false;
+        continue;
+      }
+      if (inMath) continue;
+      const fm = /^(`{3,}|~{3,})(.*)$/.exec(t);
+      if (fm && (fm[1][0] !== '`' || !fm[2].includes('`'))) {
+        fence = fm[1];
+        literal = !NON_LITERAL_FENCE.test(fm[2].trimStart());
+        if (literal) codeBlocks++;
+        inProse = inDef = false;
+        continue;
+      }
+      if (!t) inProse = inDef = false;
+      else if (inDef) continue;
+      else if (line.length - t.length <= 3 && /^\[[^\]]+\]:/.test(t)) { inProse = false; inDef = true; }
+      else if (t[0] === '<') inProse = false;
+      else if (!inProse) { inProse = true; proseBlocks++; }
+    } else if (t.startsWith(fence) && t.slice(fence.length).replaceAll(fence[0], '').trim() === '') {
+      fence = '';
+      literal = false;
+    } else if (literal) {
+      codeLines++;
+    }
+  }
+  const floor = codeLines * 11 + codeBlocks * 24 + proseBlocks * 12;
+  return floor > ROW_KIND_ESTIMATE_PX.assistant_text ? floor : undefined;
+}
+
 /**
  * Estimate for a node the kind table cannot price, or undefined to fall back
  * to it.
@@ -132,6 +186,7 @@ export function timelineRowStructuralSizeFor(
     if (node.item.kind === 'assistant_text') {
       const item = currentItem?.(node.item.id) ?? node.item;
       if (!/\S/.test(item.summary)) return 0;
+      return assistantTextHeightFloorPx(item.summary);
     }
     return undefined;
   }

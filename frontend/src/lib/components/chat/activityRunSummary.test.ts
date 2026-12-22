@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityRunSummary } from './activityRunSummary';
+import { NOTIFICATION_COUNT_KEY, activityRunSummary } from './activityRunSummary';
 import type { Item } from '../../types/models';
 import type { ActivityRunStubFacts, ShedRow } from '../../stores/activityRunStubs';
 import { makeItem } from '../../../test/helpers/chat';
@@ -575,5 +575,54 @@ describe('a warning among the members', () => {
     expect(activityRunSummary([bash], 'claude', unheld({
       unshippedGroups: [{ kind: 'notification', toolName: 'task_notification', mcp: '', rows: 1 }],
     })).hasWarning).toBe(false);
+  });
+
+  it('subtracts unshipped and shed redundant command bells covered across runs while keeping uncovered bells', () => {
+    const facts = unheld({
+      memberCount: 3,
+      unshippedBefore: 2,
+      unshippedGroups: [
+        { kind: 'tool_call', toolName: 'Bash', mcp: '', rows: 1 },
+        { kind: 'notification', toolName: '', mcp: '', rows: 2 },
+      ],
+      unshippedHideableBellTaskIds: ['task-covered', 'task-uncovered'],
+      shed: [{
+        id: 'shed-bell',
+        rev: 1,
+        kind: 'notification',
+        toolName: '',
+        status: 'completed',
+        completionOf: '',
+        mcp: '',
+        fileRows: 1,
+        hideableBellTaskId: 'task-covered',
+      }],
+    });
+    const withoutCover = activityRunSummary([bash], 'claude', facts);
+    expect(withoutCover.counts.entries.find((e) => e.key === NOTIFICATION_COUNT_KEY)?.count).toBe(3);
+
+    const withCover = activityRunSummary([bash], 'claude', facts, new Set(['task-covered']));
+    expect(withCover.counts.entries.find((e) => e.key === NOTIFICATION_COUNT_KEY)?.count).toBe(1);
+    expect(withCover.counts.total).toBe(3); // 1 loaded Bash + 1 unshipped Bash + 1 uncovered bell
+  });
+
+  it('propagates failure from an out-of-run errored completion to an earlier detached launch run while ignoring parked stops', () => {
+    const collapsedFacts = unheld({
+      memberCount: 2,
+      unshippedBefore: 2,
+      loadedFirstItemId: '',
+      loadedLastItemId: '',
+      unshippedGroups: [{ kind: 'tool_call', toolName: 'Agent', mcp: '', rows: 2 }],
+      unshippedDetachedLaunchIds: ['ag-err', 'ag-parked'],
+    });
+    // Both runs collapsed: ag-err fails, ag-parked (not in failedLaunchIds) does not.
+    expect(activityRunSummary([], 'claude', collapsedFacts, undefined, new Set(['ag-err'])).hasFailure).toBe(true);
+    expect(activityRunSummary([], 'claude', collapsedFacts, undefined, new Set()).hasFailure).toBe(false);
+
+    // Earlier run expanded while later failed completion run is still collapsed.
+    const launchErr = tool('ag-err', 'Agent', { status: 'running', isBackground: true });
+    const launchParked = tool('ag-parked', 'Agent', { status: 'running', isBackground: true });
+    expect(activityRunSummary([launchErr], 'claude', null, undefined, new Set(['ag-err'])).hasFailure).toBe(true);
+    expect(activityRunSummary([launchParked], 'claude', null, undefined, new Set(['ag-err'])).hasFailure).toBe(false);
   });
 });

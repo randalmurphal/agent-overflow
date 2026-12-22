@@ -50,6 +50,9 @@ interface SkippedDeviceCache {
 }
 const mirrors = store.collection(new Map<BackendKey, PreferenceMirror>());
 const skippedByBackend = store.collection(new Map<BackendKey, SkippedDeviceCache>());
+// Coalesces overlapping loadSettings(backend) calls (e.g. boot + first hello
+// hydration) into one GetSettings RPC; cleared on settlement or any write.
+const inFlightLoads = store.collection(new Map<BackendKey, Promise<boolean>>());
 
 function skippedCacheFor(backend: BackendKey, hello: TransportHello | null): SkippedDeviceCache {
   let cache = skippedByBackend.get(backend);
@@ -347,11 +350,20 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
   }
 }
 
-export async function loadSettings(backend: BackendKey = HOME_BACKEND): Promise<boolean> {
-  if (isFrontendOnly() && backend === HOME_BACKEND) return false;
-  let loaded = false;
-  await enqueue(backend, async () => { loaded = await readSettings(backend, true); });
-  return loaded;
+export function loadSettings(backend: BackendKey = HOME_BACKEND): Promise<boolean> {
+  if (isFrontendOnly() && backend === HOME_BACKEND) return Promise.resolve(false);
+  const existing = inFlightLoads.get(backend);
+  if (existing) return existing;
+  const run = (async () => {
+    let loaded = false;
+    await enqueue(backend, async () => { loaded = await readSettings(backend, true); });
+    return loaded;
+  })();
+  inFlightLoads.set(backend, run);
+  void run.finally(() => {
+    if (inFlightLoads.get(backend) === run) inFlightLoads.delete(backend);
+  });
+  return run;
 }
 
 export function updateSetting<K extends keyof Settings>(
@@ -392,6 +404,7 @@ export function updateSettingsPatch(
   // A local preference is fully saved before returning. A sleeping host's
   // optional device-bucket mirror cannot hold a toggle or block host edits.
   if (!Object.keys(host).length) return Promise.resolve({ status: 'local' });
+  inFlightLoads.delete(backend);
   const pending = { patch: host };
   const current = computers.get(backend);
   computers.set(backend, { ...current, pending: [...current.pending, pending] });

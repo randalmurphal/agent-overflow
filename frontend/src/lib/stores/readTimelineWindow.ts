@@ -1,7 +1,12 @@
 import type { Item } from '../types/models';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { SyncThreadWindow } from './bindings';
-import { timelinePageShape, SLICE_AROUND_ITEM_BUDGET } from './threadPaneShared';
+import {
+  INITIAL_SYNC_ITEM_BUDGET,
+  SLICE_AROUND_ITEM_BUDGET,
+  initialTimelinePageShape,
+  timelinePageShape,
+} from './threadPaneShared';
 import { captureRetainedTimelineWindow, refreshRetainedTimelineWindow } from './threadRetainedTimelineRefresh';
 import { heldWindowOf } from './threadWindowDigest';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
@@ -17,13 +22,15 @@ export async function readTimelineWindow(
   current: () => boolean,
 ) {
   const backend = requireEntityBackend(threadBackend(threadId));
-  const shape = timelinePageShape();
+  const initialOpen = items.length === 0 && !anchor;
+  const shape = initialOpen ? initialTimelinePageShape(selection) : timelinePageShape(selection);
+  const itemBudget = initialOpen && shape.collapsedRuns ? INITIAL_SYNC_ITEM_BUDGET : SLICE_AROUND_ITEM_BUDGET;
   const followingTail = !anchor && !window.hasMoreNewer;
   const retained = captureRetainedTimelineWindow(items, window, runs, followingTail, selection);
   const held = heldWindowOf(runs.loadedItems(items), window.hasMoreHistory, window.hasMoreNewer, runs.heldRunFold(), selection);
   const response = await withBackendTarget(backend, () => SyncThreadWindow(threadId, {
     anchorItemId: followingTail ? '' : anchor || window.newestLoadedCursor?.itemId || '',
-    itemBudget: SLICE_AROUND_ITEM_BUDGET, haveEpoch: -1, haveRev: -1,
+    itemBudget, haveEpoch: -1, haveRev: -1,
     ...shape, selection, haveWindow: held ?? undefined,
   }));
   if (!current()) return response;

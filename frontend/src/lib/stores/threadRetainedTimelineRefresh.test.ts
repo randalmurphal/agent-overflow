@@ -7,7 +7,7 @@ import type { PagedItems } from '../../../bindings/agent-overflow/internal/store
 import type { ThreadPane } from './thread.svelte';
 import type { Item } from '../types/models';
 
-const shape = { runWindowRows: 30, inlinePreviews: false, maxBytes: 160 << 10 };
+const shape = { runWindowRows: 30, inlinePreviews: false, maxBytes: 160 << 10, collapsedRuns: true, openTailRun: true };
 const row = (i: number, overrides: Partial<Item> = {}) => makeItem({ id: `r${i}`, threadId: 't',
   turnIndex: 0, itemIndex: i, kind: 'assistant_text', ...overrides });
 const cursor = (i: number) => ({ turnIndex: 0, itemIndex: i, itemId: `r${i}` });
@@ -149,4 +149,59 @@ it('counts only selected direct rows when bounding tail catch-up', async () => {
     isCurrent: () => true, selection: { scopeRootId: 'agent', tools: true } });
   expect(result.items.filter(item => item.parentId === 'agent')).toHaveLength(210);
   expect(read).toHaveBeenCalledTimes(4);
+});
+
+it('re-reads an explicitly expanded historical run returned collapsed to 1 shipped anchor on stale refresh', async () => {
+  const runRows = rows(1, 5).map(item => ({ ...item, kind: 'tool_call' as const, toolName: 'Bash' }));
+  const p0 = row(0);
+  const p6 = row(6);
+  const captured = captureRetainedTimelineWindow(
+    [p0, ...runRows, p6],
+    { oldestLoadedCursor: cursor(0), newestLoadedCursor: cursor(6) },
+    {
+      loadedItems: items => [...items],
+      readerPinnedSpan: () => false,
+      isExplicitlyExpanded: (first, last) => first === 'r1' && last === 'r5',
+    },
+    true,
+  );
+  expect(captured.runs).toMatchObject([{ firstItemId: 'r1', lastItemId: 'r5', expanded: true }]);
+
+  // Stale sync page returns the historical run collapsed to 1 shipped anchor (r5).
+  const collapsedStub = {
+    firstItemId: 'r1',
+    lastItemId: 'r5',
+    firstTurnIndex: 0,
+    firstItemIndex: 1,
+    lastTurnIndex: 0,
+    lastItemIndex: 5,
+    memberCount: 5,
+    loadedFirstItemId: 'r5',
+    loadedLastItemId: 'r5',
+    unshippedBefore: 4,
+    unshippedAfter: 0,
+    unshippedDigest: '0000000000000000',
+    unshippedGroups: [{ kind: 'tool_call', toolName: 'Bash', mcp: '', rows: 4 }],
+    unshippedPairedLaunchIds: [],
+    shippedSupersededLaunchIds: [],
+    unshippedFailed: false,
+    runningBefore: null,
+    runningAfter: null,
+  };
+  const fresh = makeTimelinePage([p0, runRows[4], p6], { hasMoreOlder: false, hasMoreNewer: false, runs: [collapsedStub as never] });
+  const beforeCalls = setBindingMock('ListItemsBeforeCursor', async () =>
+    makeTimelinePage(runRows, {
+      hasMoreOlder: false,
+      hasMoreNewer: false,
+      runs: [{ ...collapsedStub, loadedFirstItemId: 'r1', loadedLastItemId: 'r5', unshippedBefore: 0 } as never],
+    }),
+  );
+  setBindingMock('ListActivityRunMembers', async () => ({
+    items: [],
+    stub: { ...collapsedStub, loadedFirstItemId: 'r1', loadedLastItemId: 'r5', unshippedBefore: 0 },
+  }));
+
+  const result = await refreshRetainedTimelineWindow({ threadId: 't', page: fresh, retained: captured, shape, isCurrent: () => true });
+  expect(beforeCalls).toHaveBeenCalledOnce();
+  expect(result.items.map(it => it.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6']);
 });

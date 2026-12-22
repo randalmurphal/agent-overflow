@@ -841,7 +841,7 @@ describe('threadSwitchLoad', () => {
   // grant: a second backend can hold a different set than home.
   describe('operate legs gate on the thread computer', () => {
     const LAPTOP = 'laptop';
-    const OPERATE_CALLS = ['SwitchThread', 'AutoResumeThread', 'GetThreadLiveState', 'ListPendingInteractiveRequests'];
+    const OPERATE_CALLS = ['SwitchThread', 'GetThreadLiveState', 'ListPendingInteractiveRequests'];
 
     beforeEach(() => {
       setBindingMock('AutoResumeThread', async () => {});
@@ -898,7 +898,7 @@ describe('threadSwitchLoad', () => {
       await pairViewOnly();
       await grantBackendScopes(LAPTOP, [...OBSERVE_SCOPES, 'threads:operate', 'approvals:respond']);
       await createThreadPane().switchThread(makeThread({ id: 't-laptop' }));
-      for (const name of ['SwitchThread', 'AutoResumeThread', 'GetThreadLiveState']) {
+      for (const name of ['SwitchThread', 'GetThreadLiveState']) {
         expect(getBindingMock(name), `${name} is granted on the laptop`).toHaveBeenCalledWith('t-laptop');
       }
     });

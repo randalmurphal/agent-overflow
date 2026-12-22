@@ -75,6 +75,13 @@ const resolved = store.raw<ResolvedKeybinding[]>(() => []);
 const issues = store.raw<KeybindingIssue[]>(() => []);
 const loaded = store.state(() => false);
 const loadError = store.state<string | null>(() => null);
+// Coalesces concurrent GetKeybindings reads (e.g. boot + first connect) into
+// one RPC. Cleared on settlement or any local save/reset.
+// Monotonic invalidation counter bumped on resync/save/reset so an older
+// in-flight GetKeybindings reply can never overwrite newer state or swallow
+// an invalidation event that arrived mid-read.
+const readEpoch = store.value(() => 0);
+const inFlightRead = store.value<{ promise: Promise<void>; announce: boolean; epoch: number } | null>(() => null);
 // Cached subsets of `resolved` filtered by a caller's ReadonlySet of command
 // ids, cleared whenever `resolved` is replaced. Keeps the editable-target
 // keydown fast path O(|subset|) with zero DOM queries or context allocation.
@@ -313,6 +320,16 @@ export async function loadKeybindings(): Promise<void> {
 }
 
 /**
+ * Ensure keybindings are loaded once without issuing a duplicate RPC if boot
+ * already loaded them or has a current read in flight. If an earlier boot
+ * read failed passively (e.g., backend still starting), this retries it.
+ */
+export async function ensureKeybindingsLoaded(): Promise<void> {
+  if (loaded.current) return;
+  await readKeybindings(false, false);
+}
+
+/**
  * Re-read after the user file was rewritten or reset — on this client or any
  * other. `keybindings:updated` carries no bindings, because the read is also
  * where the file-read error the result reports comes from, so there is one
@@ -323,41 +340,62 @@ export async function loadKeybindings(): Promise<void> {
  * here would say the same thing twice for one gesture.
  */
 export async function resyncKeybindings(): Promise<void> {
-  await readKeybindings(false);
+  await readKeybindings(false, true);
 }
 
-async function readKeybindings(announce: boolean): Promise<void> {
-  try {
-    const result = await (localPersistence.current ? localPersistence.current.read() : GetKeybindings());
-    rules.current = Array.isArray(result?.bindings) ? result.bindings : [];
-    // `||`, not `??`: the field is `omitempty` on the wire, so an absent
-    // field and an empty string both mean "nothing to report" — and one
-    // reaching the banner as a falsy-but-set value would toast about a
-    // failure the banner then refuses to render.
-    loadError.current = result?.loadError || null;
-    compileEffectiveRules();
-    loaded.current = true;
-    if (announce && loadError.current !== null) {
-      addToast(
-        'error',
-        `Could not read your keybindings file (${loadError.current}). Showing defaults — saving a shortcut replaces the file.`,
-      );
+async function readKeybindings(announce: boolean, forceFresh = false): Promise<void> {
+  if (forceFresh) {
+    readEpoch.current += 1;
+    inFlightRead.current = null;
+  } else {
+    const existing = inFlightRead.current;
+    if (existing && existing.epoch === readEpoch.current) {
+      if (announce) existing.announce = true;
+      return existing.promise;
     }
-  } catch (err) {
-    if (isPassiveConnectionFailure(err)) return;
-    console.error('Failed to load keybindings:', err);
-    if (announce) addErrorToast('Failed to load keybindings', err);
-    rules.current = [];
-    resolved.current = [];
-    issues.current = [];
-    keyByCommandId.current = new Map();
-    resolvedSubsetCache.current = new WeakMap();
-    loaded.current = true;
-    // The call never reached the file, so any earlier file-read failure is
-    // no longer something we know to be true — leaving it set would keep a
-    // banner up about a file this load never looked at.
-    loadError.current = null;
   }
+  const epoch = readEpoch.current;
+  const slot = { promise: Promise.resolve(), announce, epoch };
+  const run = (async () => {
+    try {
+      const result = await (localPersistence.current ? localPersistence.current.read() : GetKeybindings());
+      if (readEpoch.current !== epoch) return;
+      rules.current = Array.isArray(result?.bindings) ? result.bindings : [];
+      // `||`, not `??`: the field is `omitempty` on the wire, so an absent
+      // field and an empty string both mean "nothing to report" — and one
+      // reaching the banner as a falsy-but-set value would toast about a
+      // failure the banner then refuses to render.
+      loadError.current = result?.loadError || null;
+      compileEffectiveRules();
+      loaded.current = true;
+      if (slot.announce && loadError.current !== null) {
+        addToast(
+          'error',
+          `Could not read your keybindings file (${loadError.current}). Showing defaults — saving a shortcut replaces the file.`,
+        );
+      }
+    } catch (err) {
+      if (readEpoch.current !== epoch) return;
+      if (isPassiveConnectionFailure(err)) return;
+      console.error('Failed to load keybindings:', err);
+      if (slot.announce) addErrorToast('Failed to load keybindings', err);
+      rules.current = [];
+      resolved.current = [];
+      issues.current = [];
+      keyByCommandId.current = new Map();
+      resolvedSubsetCache.current = new WeakMap();
+      loaded.current = true;
+      // The call never reached the file, so any earlier file-read failure is
+      // no longer something we know to be true — leaving it set would keep a
+      // banner up about a file this load never looked at.
+      loadError.current = null;
+    } finally {
+      if (inFlightRead.current === slot) inFlightRead.current = null;
+    }
+  })();
+  slot.promise = run;
+  inFlightRead.current = slot;
+  return run;
 }
 
 /**
@@ -377,9 +415,11 @@ function isNonOverrideRule(rule: KeybindingRule): boolean {
 
 /** Replace the persisted keybinding overrides with the provided effective rules. */
 export async function saveKeybindings(next: KeybindingRule[]): Promise<void> {
+  readEpoch.current += 1;
+  inFlightRead.current = null;
   if (localPersistence.current) {
     await localPersistence.current.write(next);
-    await loadKeybindings();
+    await readKeybindings(true, true);
     return;
   }
   // The Wails-generated Keybinding class treats optional `when` as
@@ -396,13 +436,15 @@ export async function saveKeybindings(next: KeybindingRule[]): Promise<void> {
       }),
   );
   await UpdateKeybindings(payload);
-  await loadKeybindings();
+  await readKeybindings(true, true);
 }
 
 export async function resetKeybindingsToDefaults(): Promise<void> {
+  readEpoch.current += 1;
+  inFlightRead.current = null;
   if (localPersistence.current) await localPersistence.current.reset();
   else await ResetKeybindings();
-  await loadKeybindings();
+  await readKeybindings(true, true);
 }
 
 /** Test / SSR helper — seeds the store without a backend round-trip. */
@@ -415,6 +457,8 @@ export function setKeybindingsForTest(input: KeybindingRule[]): void {
 }
 
 export function resetKeybindingsStore(): void {
+  readEpoch.current += 1;
+  inFlightRead.current = null;
   rules.current = [];
   resolved.current = [];
   issues.current = [];

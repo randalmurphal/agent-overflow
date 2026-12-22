@@ -37,6 +37,7 @@ import {
   createRefreshScheduler,
   type RefreshScheduler,
 } from '../utils/refreshScheduler';
+import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 
 /**
  * The wire code `ListActivityRunMembers` refuses with when the caller's
@@ -99,6 +100,8 @@ export interface FetchMembersRequest {
   aroundItemId?: string;
   /** The asking navigation's lifetime: once false, the answer mounts nothing. */
   live?: () => boolean;
+  /** Automatic fill (not an explicit boundary click): suppress passive offline toasts. */
+  automatic?: boolean;
 }
 
 export interface ActivityRunMemberFetch {
@@ -299,7 +302,9 @@ export function createActivityRunMemberFetch(
     } catch (err) {
       if (!current()) return [];
       if (isStaleActivityRunError(err)) await recover(err, span);
-      else options.reportFailure('Failed to load activity', err, silent);
+      else if (!(request.automatic && isPassiveConnectionFailure(err))) {
+        options.reportFailure('Failed to load activity', err, silent);
+      }
       return [];
     } finally {
       claim.finish();

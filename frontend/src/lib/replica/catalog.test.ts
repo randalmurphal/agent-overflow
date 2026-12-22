@@ -9,11 +9,11 @@ import { catalogKey, makeCatalogRecord, readCatalogRecord } from './catalog';
 import { META_STORE, openReplicaDb, writeRecord } from './idb';
 import { replicaDatabaseName } from './purge';
 import {
-  initReplica, getReplicaTree, putReplicaTree, getReplicaWindow, putReplicaWindow,
+  initReplica, getReplicaTree, putReplicaTree, getReplicaThreadsSync, getReplicaWindow, putReplicaWindow,
   replicaCatalogStamp, invalidateReplicaCatalog,
   replicaToken, __resetReplicaForTest, __replicaSweepForTest, type TreeCatalog,
 } from './session';
-import type { ProjectWithCounts } from '../types/models';
+import type { ProjectWithCounts, Thread } from '../types/models';
 import type { ReplicaBody } from './envelope';
 import type { CatalogKind, CatalogRowCache, CatalogRows } from './catalog';
 import { currentCatalogStamp, observedCatalogStamp, resetCatalogStampsForTest } from './catalogStamp';
@@ -287,5 +287,57 @@ describe('the trees the replica keeps', () => {
       projects: { rows: [project], stamp: stamp('projects') }, threads: { rows: [], stamp: stamp('threads') }, groups: { rows: [], stamp: stamp('groups') },
     }, token)).toBe('gone');
     expect(await getReplicaTree('')).toBeNull();
+  });
+
+  it('persists and reopens thread sync metadata inside the single catalog:threads record and rejects partial coverage', async () => {
+    await initReplica(identity);
+    const t1: Thread = {
+      id: 't1', title: 'One', projectId: 'p1', updatedAt: 10, createdAt: 1,
+      provider: 'claude', workspacePath: '/repo', projectPath: '/repo', model: 'sonnet', archived: false,
+    };
+    const t2: Thread = {
+      id: 't2', title: 'Two', projectId: 'p1', updatedAt: 20, createdAt: 2,
+      provider: 'claude', workspacePath: '/repo', projectPath: '/repo', model: 'sonnet', archived: false,
+    };
+    const stamp = (kind: CatalogKind) => replicaCatalogStamp('', kind);
+    const syncMeta = { digest: 'd-v1', rowDigests: { t1: 'h1', t2: 'h2' } };
+    expect(await putReplicaTree('', {
+      projects: { rows: [project], stamp: stamp('projects') },
+      threads: { rows: [t1, t2], stamp: stamp('threads'), syncMeta },
+      groups: { rows: [], stamp: stamp('groups') },
+    }, replicaToken(''))).toBe('written');
+
+    // Reopen fresh from real IndexedDB.
+    resetCatalogStampsForTest();
+    const reopened = await getReplicaThreadsSync('');
+    expect(reopened).toEqual({
+      generation: identity.generation,
+      rowDigests: { t1: 'h1', t2: 'h2' },
+      rows: [t1, t2],
+    });
+
+    // Partial delta base (verified subset of untouched rowDigests)
+    // is accepted so reload can still take the delta path after a local row mutation.
+    const db = await openReplicaDb(replicaDatabaseName(identity.backendId));
+    const partialBaseRecord = makeCatalogRecord('g1', 'threads', [t1, t2], replicaCatalogStamp('', 'threads')!, undefined, {
+      rowDigests: { t1: 'h1' },
+    });
+    await writeRecord(db, META_STORE, catalogKey('threads'), partialBaseRecord);
+    db.close();
+    expect(await getReplicaThreadsSync('')).toEqual({
+      generation: identity.generation,
+      rowDigests: { t1: 'h1' },
+      rows: [t1, t2],
+    });
+
+    // Corrupted sync metadata (unknown rowDigest key outside stored rows) is dropped rather than trusted.
+    const db2 = await openReplicaDb(replicaDatabaseName(identity.backendId));
+    const corruptedRecord = makeCatalogRecord('g1', 'threads', [t1, t2], replicaCatalogStamp('', 'threads')!, undefined, {
+      rowDigests: { t1: 'h1', ghost: 'h-ghost' },
+    });
+    await writeRecord(db2, META_STORE, catalogKey('threads'), corruptedRecord);
+    db2.close();
+    expect(await getReplicaThreadsSync('')).toBeNull();
+    expect(await keptRows('', 'threads')).toEqual([t1, t2]);
   });
 });

@@ -5,7 +5,7 @@ import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import {
   CancelProviderLogin,
   FinishProviderAccountReset,
-  GetProviderLoginState,
+  ListActiveProviderLogins,
   ListProviderAccounts,
   ProviderLoginMethod,
   ProviderLoginPhase,
@@ -686,21 +686,23 @@ export class ComputerAccounts {
     if (this.backend === HOME_BACKEND) await pageGrantsResolved();
     if (this.disposed) return;
     if (!hasScope('access:admin', this.backend)) return;
-    await Promise.all(
-      this.ACCOUNT_PROVIDERS.map(async (provider) => {
-        try {
-          const state = await this.call(() => GetProviderLoginState(provider));
-          if (!state) return;
+    try {
+      const states = await this.call(() => ListActiveProviderLogins([...this.ACCOUNT_PROVIDERS]));
+      if (Array.isArray(states)) {
+        for (const state of states) {
+          if (!state) continue;
+          const provider = state.provider as ProviderID;
+          if (!this.ACCOUNT_PROVIDERS.includes(provider)) continue;
           const live = state.phase !== ProviderLoginPhase.LoginPhaseIdle
             && state.phase !== ProviderLoginPhase.LoginPhaseSucceeded
             && state.phase !== ProviderLoginPhase.LoginPhaseFailed;
           if (live) this.adoptProviderLogin(provider, state);
-        } catch (error) {
-          if (this.disposed) return;
-          console.warn(`providerAccounts: read ${provider} sign-in state failed`, error);
         }
-      }),
-    );
+      }
+    } catch (error) {
+      if (this.disposed) return;
+      console.warn('providerAccounts: read active sign-in states failed', error);
+    }
   }
 
   /**

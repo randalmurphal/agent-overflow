@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActivityRunResolution } from '../utils/activityRunGrouping';
 import type { ActivityRunNode } from '../utils/subagentGrouping';
+import { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
 import { revealActivityRunItem } from '../utils/activityRunWindow';
 import {
   createThreadActivityRuns,
@@ -1166,5 +1167,104 @@ describe('viewport hold ownership', () => {
 
     expect(holds).toEqual([]);
     expect(pass(runs, [['a']])[0].collapsed).toBe(false);
+  });
+});
+
+describe('1-shipped collapsed activity runs', () => {
+  function collapsedStub(first: number, last: number): ActivityRunStub {
+    return new ActivityRunStub({
+      firstItemId: `m${first}`,
+      lastItemId: `m${last}`,
+      firstTurnIndex: 0,
+      firstItemIndex: first,
+      lastTurnIndex: 0,
+      lastItemIndex: last,
+      memberCount: last - first + 1,
+      loadedFirstItemId: `m${last}`,
+      loadedLastItemId: `m${last}`,
+      unshippedBefore: last - first,
+      unshippedAfter: 0,
+      unshippedDigest: '0000000000000001',
+      unshippedGroups: [{ kind: 'tool_call', toolName: 'Bash', mcp: '', rows: last - first }],
+      unshippedPairedLaunchIds: [],
+      shippedSupersededLaunchIds: [],
+      unshippedFailed: false,
+      runningBefore: null,
+      runningAfter: null,
+    });
+  }
+
+  it('clears reverted runs, reloads split runs emptied of shipped members, replaces omitted runs on authoritative sync, and tracks covered tasks', () => {
+    const t0p = makeItem({ id: 't0p', threadId: 't1', turnIndex: 0, itemIndex: 0, kind: 'assistant_text', rev: 1 });
+    const r0Last = makeItem({ id: 'r0_last', threadId: 't1', turnIndex: 0, itemIndex: 5, kind: 'tool_call', toolName: 'Bash', rev: 2 });
+    const t1p = makeItem({ id: 't1p', threadId: 't1', turnIndex: 1, itemIndex: 0, kind: 'assistant_text', rev: 3 });
+    const r1Last = makeItem({ id: 'r1_last', threadId: 't1', turnIndex: 1, itemIndex: 5, kind: 'tool_call', toolName: 'Bash', rev: 4 });
+    let items = [t0p, r0Last, t1p, r1Last];
+    const reloadWindow = vi.fn(async () => {});
+    const runs = createThreadActivityRuns({
+      openLive: () => true,
+      windowRows: () => 10,
+      windowVerified: () => true,
+      scrollController: () => null,
+      items: () => items,
+      threadId: () => 't1',
+      pageShape: () => ({ inlinePreviews: false, runWindowRows: 10, maxBytes: 160 << 10, collapsedRuns: true, openTailRun: true }),
+      mountRunMembers: () => {},
+      windowBounds: () => ({
+        oldest: { turnIndex: 0, itemIndex: 0, itemId: 't0p' },
+        newest: { turnIndex: 1, itemIndex: 5, itemId: 'r1_last' },
+      }),
+      reloadWindow,
+      reportFetchFailure: () => {},
+    });
+
+    const stubT0 = new ActivityRunStub({
+      ...collapsedStub(1, 5),
+      firstItemId: 'r0_first',
+      lastItemId: 'r0_last',
+      loadedFirstItemId: 'r0_last',
+      loadedLastItemId: 'r0_last',
+      firstTurnIndex: 0,
+      lastTurnIndex: 0,
+      unshippedCoveredTasks: { 'bg-task-1': 'b0' },
+    });
+    const stubT1 = new ActivityRunStub({
+      ...collapsedStub(1, 5),
+      firstItemId: 'r1_first',
+      lastItemId: 'r1_last',
+      loadedFirstItemId: 'r1_last',
+      loadedLastItemId: 'r1_last',
+      firstTurnIndex: 1,
+      lastTurnIndex: 1,
+    });
+
+    runs.syncRunSpans(items, [stubT0, stubT1], undefined, { authoritative: true });
+    expect(runs.coveredTaskIds(items).has('bg-task-1')).toBe(true);
+    expect(runs.coveredTaskItemId('bg-task-1')).toBe('b0');
+    expect(runs.snapshotStubs()?.map((s) => s.firstItemId)).toEqual(['r0_first', 'r1_first']);
+
+    // Reverting turn 1 removes stubT1 while keeping stubT0.
+    items = [t0p, r0Last];
+    expect(runs.applyConversationCut(items, { turnIndex: 1, keptAnchorTurnItemIds: new Set() })).toBe(false);
+    expect(runs.snapshotStubs()?.map((s) => s.firstItemId)).toEqual(['r0_first']);
+    expect(reloadWindow).not.toHaveBeenCalled();
+
+    // Reverting turn 0 with keptAnchorTurnItemIds keeping an unshipped older member splits the run
+    // and removes its only shipped member (r0_last) -> reports splitEmptied so the window owner recovers.
+    items = [t0p];
+    expect(runs.applyConversationCut(items, { turnIndex: 0, keptAnchorTurnItemIds: new Set(['t0p', 'r0_first']) })).toBe(true);
+    expect(reloadWindow).not.toHaveBeenCalled();
+
+    // Authoritative replacement page omitting a prior run drops it cleanly.
+    items = [t0p, r0Last, t1p, r1Last];
+    runs.syncRunSpans(items, [stubT0, stubT1], undefined, { authoritative: true });
+    expect(runs.snapshotStubs()?.map((s) => s.firstItemId)).toEqual(['r0_first', 'r1_first']);
+    items = [t0p, r0Last, t1p];
+    runs.syncRunSpans(items, [stubT0], undefined, { authoritative: true });
+    expect(runs.snapshotStubs()?.map((s) => s.firstItemId)).toEqual(['r0_first']);
+
+    // Clear (gone path) empties all records.
+    runs.clear();
+    expect(runs.snapshotStubs()).toEqual([]);
   });
 });

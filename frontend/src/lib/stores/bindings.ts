@@ -4,8 +4,10 @@ import {
   ListItemsAfterCursor as ListItemsAfterCursorRaw,
 } from '../../../bindings/agent-overflow/app.js';
 import type { TimelineSelection, TimelineScopeContext, TimelineCursor, ThreadFindSince } from '../../../bindings/agent-overflow/internal/store/models';
-import { GetThreadUserMessageTicks as GetThreadUserMessageTicksRaw } from '../../../bindings/agent-overflow/app.js';
-import { GetTimelineUserMessageTicks as GetTimelineUserMessageTicksRaw } from '../../../bindings/agent-overflow/app.js';
+import {
+  GetTimelineNavTicks as GetTimelineNavTicksRaw,
+  GetTimelineUserMessageTicks as GetTimelineUserMessageTicksRaw,
+} from '../../../bindings/agent-overflow/app.js';
 import {
   SearchThreadItems as SearchThreadItemsRaw,
   SearchTimelineItems as SearchTimelineItemsRaw,
@@ -60,6 +62,7 @@ export {
   GetThread,
   ListArchivedThreads,
   ListThreads,
+  SyncThreadsCatalog,
   MarkThreadUnread,
   PinThread,
   SetThreadPinGroup,
@@ -89,7 +92,6 @@ export {
   SetThreadPlacement,
 
   // Session management
-  AutoResumeThread,
   ReconnectSession,
   DismissSessionBanner,
   DismissUnsavedThreadRows,
@@ -196,7 +198,7 @@ export {
   // link goes out and the answer comes back through four fast calls plus
   // the `provider:login` push. See internal/provideraccountapp/loginsession.go.
   StartProviderLogin,
-  GetProviderLoginState,
+  ListActiveProviderLogins,
   SubmitProviderLoginCode,
   CancelProviderLogin,
   SwitchProviderAccount,
@@ -1236,6 +1238,8 @@ interface SyncThreadWindowInput {
   inlinePreviews: boolean;
   runWindowRows: number;
   maxBytes: number;
+  collapsedRuns?: boolean;
+  openTailRun?: boolean;
   /**
    * The rows the caller already holds, or omitted when it holds none
    * (`stores/threadWindowDigest.ts#heldWindowOf`). Optional because most
@@ -1325,10 +1329,12 @@ export function ListItemsAfterCursor(threadId: string, cursor: TimelineCursor, b
   return ListItemsAfterCursorRaw(threadId, cursor, budget, { ...shape, selection });
 }
 
-export function GetThreadUserMessageTicks(threadId: string, selection: TimelineSelection = {}) {
-  return selection.scopeRootId || selection.tools
-    ? GetTimelineUserMessageTicksRaw(threadId, selection)
-    : GetThreadUserMessageTicksRaw(threadId);
+export function GetTimelineNavTicks(threadId: string, selection: TimelineSelection = {}) {
+  return GetTimelineNavTicksRaw(threadId, selection);
+}
+
+export function GetTimelineUserMessageTicks(threadId: string, selection: TimelineSelection = {}) {
+  return GetTimelineUserMessageTicksRaw(threadId, selection);
 }
 
 /** Find candidates in the selected transcript of one thread, in document
