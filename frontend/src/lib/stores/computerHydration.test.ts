@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stageBackend } from '../../test/helpers/backends';
 import { installComputerHydration } from './computerHydration';
 import { refreshSidebarProjections } from './eventsThreadRows';
+import { refreshAgentWakes } from './threadWakes.svelte';
+import { refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import { mirrorFrontendPreferences } from './settings.svelte';
 import { refreshWorkflowRunsSoon } from './workflowRuns.svelte';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
@@ -17,6 +19,8 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { __setBackendStatusForTest, __setTransportHelloForTest } from './transportStatus.svelte';
 
 vi.mock('./eventsThreadRows', () => ({ refreshSidebarProjections: vi.fn() }));
+vi.mock('./threadWakes.svelte', () => ({ refreshAgentWakes: vi.fn() }));
+vi.mock('./threadWorkerSummaries.svelte', () => ({ refreshThreadWorkerSummaries: vi.fn() }));
 vi.mock('./settings.svelte', async (original) => ({ ...await original<object>(), mirrorFrontendPreferences: vi.fn(), loadSettings: vi.fn() }));
 vi.mock('./workflowRuns.svelte', () => ({ refreshWorkflowRunsSoon: vi.fn(), isWorkflowOverlayLoaded: () => false, resyncWorkflowEngineState: vi.fn() }));
 vi.mock('./browserCompanion.svelte', async (original) => ({ ...await original<object>(), refreshBrowserCompanionStates: vi.fn() }));
@@ -217,11 +221,15 @@ it('skips duplicate sidebar and keybindings refreshes on initial HOME boot once 
   stop = installComputerHydration();
   await Promise.resolve();
 
-  // Initial HOME boot connect + hello: boot already loaded the sidebar and keybindings.
+  // Initial HOME boot connect + hello with only HOME attached: boot already
+  // loaded HOME's sidebar and keybindings, so HOME skips a duplicate catalog
+  // fetch while still hydrating sidebar worker summaries and wakes.
   __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
   __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
   await Promise.resolve();
   expect(refreshSidebarProjections).not.toHaveBeenCalled();
+  expect(refreshAgentWakes).toHaveBeenCalledTimes(1);
+  expect(refreshThreadWorkerSummaries).toHaveBeenCalledTimes(1);
   expect(keybindings).toHaveBeenCalledTimes(1);
 
   // Mid-session outage + reconnect: full refresh must run.
@@ -229,7 +237,26 @@ it('skips duplicate sidebar and keybindings refreshes on initial HOME boot once 
   __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
   await Promise.resolve();
   expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
+  expect(refreshSidebarProjections).toHaveBeenCalledWith();
   expect(keybindings).toHaveBeenCalledTimes(2);
+  stop();
+  stop = undefined;
+
+  // Initial HOME boot with an offline attached computer that has no catalog
+  // read yet: runs an atomic full sidebar refresh so both computers commit
+  // together (with offline replica rows) without a late-arriving reveal.
+  vi.mocked(refreshSidebarProjections).mockClear();
+  const offlineRemote = stageBackend({ id: 'gpu-offline' });
+  offlineRemote.setStatus('disconnected');
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'disconnected', nextAttemptAt: null });
+  __setTransportHelloForTest(null, HOME_BACKEND);
+  stop = installComputerHydration();
+  await Promise.resolve();
+  __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
+  __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
+  await Promise.resolve();
+  expect(refreshSidebarProjections).toHaveBeenCalledTimes(1);
+  expect(refreshSidebarProjections).toHaveBeenCalledWith();
   stop();
   stop = undefined;
 

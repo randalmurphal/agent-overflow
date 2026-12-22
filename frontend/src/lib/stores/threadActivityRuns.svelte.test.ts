@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ActivityRunResolution } from '../utils/activityRunGrouping';
+import { groupActivityRuns, type ActivityRunResolution } from '../utils/activityRunGrouping';
 import type { ActivityRunNode } from '../utils/subagentGrouping';
 import { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
 import { revealActivityRunItem } from '../utils/activityRunWindow';
@@ -1266,5 +1266,78 @@ describe('1-shipped collapsed activity runs', () => {
     // Clear (gone path) empties all records.
     runs.clear();
     expect(runs.snapshotStubs()).toEqual([]);
+  });
+
+  it('opens a collapsed posts run when a pending prompt names an unshipped edge member', () => {
+    const t0p = makeItem({ id: 't0p', threadId: 't-prompted', turnIndex: 0, itemIndex: 0, kind: 'assistant_text', rev: 1 });
+    const shipped = makeItem({
+      id: 'r0_last',
+      threadId: 't-prompted',
+      turnIndex: 0,
+      itemIndex: 3,
+      kind: 'thinking',
+      posts: 1,
+      rev: 2,
+    });
+    const post = makeItem({
+      id: 't0_post',
+      threadId: 't-prompted',
+      turnIndex: 0,
+      itemIndex: 4,
+      kind: 'assistant_text',
+      posts: 2,
+      rev: 3,
+    });
+    const items = [t0p, shipped, post];
+    const stub = new ActivityRunStub({
+      ...collapsedStub(1, 3),
+      firstItemId: 'r0_first',
+      lastItemId: 'r0_last',
+      loadedFirstItemId: 'r0_last',
+      loadedLastItemId: 'r0_last',
+      firstTurnIndex: 0,
+      lastTurnIndex: 0,
+    });
+    const runs = createThreadActivityRuns({
+      openLive: () => true,
+      windowRows: () => 30,
+      windowVerified: () => true,
+      scrollController: () => null,
+      items: () => items,
+      threadId: () => 't-prompted',
+      pageShape: () => ({ inlinePreviews: false, runWindowRows: 30, maxBytes: 160 << 10, collapsedRuns: true, openTailRun: true }),
+      mountRunMembers: () => {},
+      windowBounds: () => ({
+        oldest: { turnIndex: 0, itemIndex: 0, itemId: 't0p' },
+        newest: { turnIndex: 0, itemIndex: 4, itemId: 't0_post' },
+      }),
+      reloadWindow: async () => {},
+      reportFetchFailure: () => {},
+    });
+
+    runs.syncRunSpans(items, [stub], undefined, { authoritative: true });
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const runNode = (promptedItemIds: ReadonlySet<string> = new Set()): ActivityRunNode => {
+      const grouped = groupActivityRuns(
+        items.map((item) => ({ kind: 'leaf' as const, item })),
+        {
+          identity: runs,
+          getItem: (id) => byId.get(id),
+          withheld: [],
+          windowReachesTail: true,
+          promptedItemIds,
+        },
+      );
+      const node = grouped.find((n): n is ActivityRunNode => n.kind === 'activity_run');
+      expect(node).toBeDefined();
+      return node!;
+    };
+
+    // Unprompted posts run starts collapsed.
+    expect(runNode().collapsed).toBe(true);
+    // Prompt naming the unshipped firstItemId opens the posts run.
+    expect(runNode(new Set(['r0_first'])).collapsed).toBe(false);
+    // Clearing the prompt returns the posts run to collapsed.
+    expect(runNode(new Set()).collapsed).toBe(true);
   });
 });

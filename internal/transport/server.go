@@ -1224,7 +1224,7 @@ func (s *Server) buildHTTPServer() *http.Server {
 		assetH = http.NotFoundHandler()
 	}
 	if !s.cfg.DevAssetProxy {
-		assetH = WithAssetCompression(assetH)
+		assetH = withAssetCompression(assetH)
 	}
 	assetFinal := withAssetHeaders(assetH, s.csp)
 	if s.cfg.CrossOriginIsolate {

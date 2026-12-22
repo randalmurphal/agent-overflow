@@ -1687,6 +1687,17 @@ export function createThreadActivityRuns(
     return record !== undefined && unheldPosts(record);
   }
 
+  /** Whether a pending prompt names a loaded, shed, or edge-stub member of this run. */
+  function isPromptedRun(entry: RunEntry | undefined, run: ActivityRunCollapseFacts): boolean {
+    if (run.prompted) return true;
+    const ids = run.promptedItemIds;
+    if (!ids || ids.size === 0 || !entry?.runFirstItemId) return false;
+    const record = records.get(entry.runFirstItemId);
+    if (!record) return false;
+    if (ids.has(record.stub.firstItemId) || ids.has(record.stub.lastItemId)) return true;
+    return record.shed.some((row) => ids.has(row.id));
+  }
+
   function resolveCollapsed(
     entry: RunEntry | undefined,
     atTail: boolean,
@@ -1712,7 +1723,7 @@ export function createThreadActivityRuns(
         entry.openedLive = false;
         forgetInnerPosition(entry);
       }
-      return !(posts && run.prompted);
+      return !(posts && isPromptedRun(entry, run));
     }
     // Nobody has answered for it, and this is the timeline's newest revealed
     // run — it shows its work, recorded, because rendering open is a

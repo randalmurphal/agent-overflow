@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"bytes"
 	"compress/gzip"
 	"io"
 	"net/http"
@@ -94,12 +93,20 @@ func weakenETag(etag string) string {
 	return "W/" + etag
 }
 
+func isSmallContentLength(h http.Header) bool {
+	cl := h.Get("Content-Length")
+	if cl == "" {
+		return false
+	}
+	n, err := strconv.Atoi(cl)
+	return err == nil && n >= 0 && n < minGzipBytes
+}
+
 type gzipResponseWriter struct {
 	w             http.ResponseWriter
 	status        int
 	headerWritten bool
 	passThrough   bool
-	buf           bytes.Buffer
 	gz            *gzip.Writer
 }
 
@@ -112,7 +119,7 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 		return
 	}
 	g.status = code
-	if code != http.StatusOK || g.w.Header().Get("Content-Encoding") != "" {
+	if code != http.StatusOK || g.w.Header().Get("Content-Encoding") != "" || isSmallContentLength(g.w.Header()) {
 		g.passThrough = true
 		g.headerWritten = true
 		g.w.WriteHeader(code)
@@ -129,21 +136,15 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 	if g.status == 0 {
 		g.status = http.StatusOK
 	}
-	if g.w.Header().Get("Content-Encoding") != "" {
+	if g.w.Header().Get("Content-Encoding") != "" || isSmallContentLength(g.w.Header()) {
 		g.passThrough = true
 		g.headerWritten = true
 		g.w.WriteHeader(g.status)
 		return g.w.Write(p)
 	}
-	if g.buf.Len()+len(p) < minGzipBytes {
-		return g.buf.Write(p)
-	}
 	h := g.w.Header()
 	if h.Get("Content-Type") == "" {
-		var sample [512]byte
-		n := copy(sample[:], g.buf.Bytes())
-		n += copy(sample[n:], p)
-		h.Set("Content-Type", http.DetectContentType(sample[:n]))
+		h.Set("Content-Type", http.DetectContentType(p))
 	}
 	h.Del("Content-Length")
 	h.Del("Accept-Ranges")
@@ -157,12 +158,6 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 	gz := gzipWriterPool.Get().(*gzip.Writer)
 	gz.Reset(g.w)
 	g.gz = gz
-	if g.buf.Len() > 0 {
-		if _, err := gz.Write(g.buf.Bytes()); err != nil {
-			return 0, err
-		}
-		g.buf.Reset()
-	}
 	return gz.Write(p)
 }
 
@@ -175,28 +170,17 @@ func (g *gzipResponseWriter) finish(completed bool) {
 		}
 		return
 	}
-	if !completed || g.passThrough {
-		return
-	}
-	if g.status != 0 || g.buf.Len() > 0 {
-		if g.status == 0 {
-			g.status = http.StatusOK
-		}
-		if !g.headerWritten {
-			g.headerWritten = true
-			g.w.WriteHeader(g.status)
-		}
-		if g.buf.Len() > 0 {
-			_, _ = g.w.Write(g.buf.Bytes())
-		}
+	if completed && !g.passThrough && !g.headerWritten && g.status != 0 {
+		g.headerWritten = true
+		g.w.WriteHeader(g.status)
 	}
 }
 
-// WithAssetCompression streams gzip-compressed static assets (JS, CSS, HTML,
+// withAssetCompression streams gzip-compressed static assets (JS, CSS, HTML,
 // SVG, JSON, WASM) for remote and proxied peers that advertise gzip support.
 // Direct loopback webview requests skip compression because the shared-memory
 // pipe is faster uncompressed and /assets/* uses no-store locally.
-func WithAssetCompression(next http.Handler) http.Handler {
+func withAssetCompression(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") != "" ||
 			(r.Method != http.MethodGet && r.Method != http.MethodHead) ||

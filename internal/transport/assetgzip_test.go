@@ -37,7 +37,7 @@ func TestWithAssetCompression(t *testing.T) {
 		}
 		fileServer.ServeHTTP(w, r)
 	})
-	handler := WithAssetCompression(inner)
+	handler := withAssetCompression(inner)
 
 	newRemoteReq := func(method, target string) *http.Request {
 		req := httptest.NewRequest(method, target, nil)
@@ -166,7 +166,7 @@ func TestWithAssetCompression(t *testing.T) {
 
 	t.Run("bypasses Upgrade requests preserving http.Hijacker and DevAssetProxy bypasses wrapper", func(t *testing.T) {
 		var sawHijacker bool
-		upgradeTarget := WithAssetCompression(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgradeTarget := withAssetCompression(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, sawHijacker = w.(http.Hijacker)
 			w.WriteHeader(http.StatusSwitchingProtocols)
 		}))
@@ -176,7 +176,7 @@ func TestWithAssetCompression(t *testing.T) {
 		req.Header.Set("Upgrade", "websocket")
 		upgradeTarget.ServeHTTP(&hijackableRecorder{ResponseRecorder: httptest.NewRecorder()}, req)
 		if !sawHijacker {
-			t.Fatalf("Upgrade request lost http.Hijacker through WithAssetCompression")
+			t.Fatalf("Upgrade request lost http.Hijacker through withAssetCompression")
 		}
 
 		var devSawHijacker atomic.Bool

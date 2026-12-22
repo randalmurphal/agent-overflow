@@ -99,6 +99,7 @@ const FILLER = 500;
 test('an open digest loads an out-of-window launch and keeps its rows through settled-child eviction', async ({ harness, page }) => {
   const LATE = FIRST_BATCH;
   let holdRunRefresh = false;
+  let sawRunRefresh = false;
   const heldRefreshes: (() => void)[] = [];
   // The reader's first boundary request is held too, so it is still in
   // flight when the count refresh resolves.
@@ -108,8 +109,10 @@ test('an open digest loads an out-of-window launch and keeps its rows through se
     socket.onMessage(message => {
       const frame = JSON.parse(String(message));
       const members = holdRunRefresh && frame.type === 'rpc' && frame.methodId === 1602023272 ? frame.params[1] : undefined;
-      if (members?.limit === 0) heldRefreshes.push(() => server.send(message));
-      else if (members?.direction === 'before' && heldRefreshes.length > 0 && heldBoundary.length === 0) {
+      if (members?.limit === 0) {
+        sawRunRefresh = true;
+        heldRefreshes.push(() => server.send(message));
+      } else if (members?.direction === 'before' && sawRunRefresh && heldBoundary.length === 0) {
         heldBoundary.push(() => server.send(message));
       } else server.send(message);
     });
@@ -118,11 +121,14 @@ test('an open digest loads an out-of-window launch and keeps its rows through se
   await harness.rpc('HarnessSetScenario', {
     scenario: twoTurnScenario(
       'tray-digest-retention',
-      [{ emit: { lines: [...launchLines(), ...childTools(0, FIRST_BATCH), ...mainProseFiller(0, FILLER), RESULT_LINE], delayBetweenMs: 0 } }],
+      // Keep child 0 running across the reload so settling it in turn two
+      // updates an unshipped prefix member and triggers a real `limit: 0`
+      // count refresh while `SyncThreadWindow` verifies the held window fresh.
+      [{ emit: { lines: [...launchLines(), childUse(0), ...childTools(1, FIRST_BATCH - 1), ...mainProseFiller(0, FILLER), RESULT_LINE], delayBetweenMs: 0 } }],
       [
         { emit: { lines: [childUse(LATE)] } },
         { waitSignal: { name: 'settle-late' } },
-        { emit: { lines: [childResult(LATE), RESULT_LINE] } },
+        { emit: { lines: [childResult(0), childResult(LATE), RESULT_LINE] } },
       ],
     ),
   });
@@ -177,14 +183,15 @@ test('an open digest loads an out-of-window launch and keeps its rows through se
   await expect(digest.getByTestId('subagent-group-loading')).toHaveCount(0);
   await expect.poll(() => heldRefreshes.length).toBeGreaterThan(0);
   await digest.getByTestId('subagent-group-scroll').hover();
-  // The reader's boundary request must survive the in-flight count refresh.
+  // The reader's boundary request must queue behind the in-flight count
+  // refresh and run once that refresh settles.
   await expect(async () => {
     await page.mouse.wheel(0, -100000);
     await expect(digest.getByRole('button', { name: 'Loading…', exact: true })).toBeVisible({ timeout: 500 });
   }).toPass();
-  expect(heldBoundary).toHaveLength(1);
-  holdRunRefresh = false;
   for (const release of heldRefreshes.splice(0)) release();
+  await expect.poll(() => heldBoundary.length).toBe(1);
+  holdRunRefresh = false;
   for (const release of heldBoundary.splice(0)) release();
   await expect(async () => {
     await page.mouse.wheel(0, -100000);

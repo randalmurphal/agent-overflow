@@ -10,6 +10,8 @@ import { refreshBrowserCompanionStates } from './browserCompanion.svelte';
 // read is pinned; one offline or ungranted computer cannot block the others.
 import { refreshSidebarProjections } from './eventsThreadRows';
 import { hasActiveOrLoadedCatalog } from './sidebarCatalogs';
+import { refreshAgentWakes } from './threadWakes.svelte';
+import { refreshThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { isFrontendOnly } from '../transport/runMode';
@@ -65,21 +67,29 @@ export function installComputerHydration(): () => void {
         // On HOME's initial boot handshake (no prior outage), App.svelte's
         // mount already initiated loadSidebarCatalogs, loadSettings,
         // loadKeybindings and initial pane SyncThreadWindow. Avoid
-        // superseding those in-flight reads with duplicate RPCs unless the
-        // initial sidebar read failed (offline boot recovery).
+        // superseding HOME's in-flight catalog read with a duplicate fetch,
+        // while still loading any other attached (including offline) computer
+        // that arrived via the bootstrap manifest after mount, and still
+        // hydrating sidebar worker summaries and wakes.
         const isInitialHomeBoot = backend === HOME_BACKEND
           && !hydratedOnce.has(HOME_BACKEND)
           && !hadOutage.has(HOME_BACKEND);
         hydratedOnce.add(backend);
         hadOutage.delete(backend);
         hydratedAny = true;
-        if (!isInitialHomeBoot || !hasActiveOrLoadedCatalog(HOME_BACKEND)) {
+        if (!isInitialHomeBoot || !attachedBackends().every((entry) => hasActiveOrLoadedCatalog(entry.id))) {
           refreshRows = true;
         }
         hydrate(backend, isInitialHomeBoot);
       }
-      if (refreshRows) { refreshSidebarProjections(); refreshWorkflowRunsSoon(); }
-      else if (hydratedAny) { refreshWorkflowRunsSoon(); }
+      if (refreshRows) {
+        refreshSidebarProjections();
+        refreshWorkflowRunsSoon();
+      } else if (hydratedAny) {
+        void refreshAgentWakes();
+        void refreshThreadWorkerSummaries();
+        refreshWorkflowRunsSoon();
+      }
     });
   }
   function hydrate(backend: BackendKey, isInitialHomeBoot: boolean): void {
