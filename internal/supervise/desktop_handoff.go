@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -116,13 +117,13 @@ func (h DesktopHandoff) HandOff(ctx context.Context, downloaded, version string)
 	}
 	// Staging beside the install path also proves the folder is writable,
 	// which the publish needs.
-	if err := movePath(downloaded, staged, os.Rename); err != nil {
+	if err := movePath(ctx, downloaded, staged, os.Rename); err != nil {
 		return fmt.Errorf("stage the update beside %s: %w", install, err)
 	}
 	restoreOrDiscard := func() error {
 		// Move the staged payload back to downloaded so a retry via
 		// RestartToUpdate still finds the verified artifact on disk.
-		restoreErr := movePath(staged, downloaded, os.Rename)
+		restoreErr := movePath(context.WithoutCancel(ctx), staged, downloaded, os.Rename)
 		if restoreErr == nil {
 			return nil
 		}
@@ -258,12 +259,12 @@ func (h DesktopHandoff) logf(format string, args ...any) {
 
 // movePath renames src to dst with rename, copying across filesystems: the
 // download lands in the temp directory, which is often another one.
-func movePath(src, dst string, rename func(oldpath, newpath string) error) error {
+func movePath(ctx context.Context, src, dst string, rename func(oldpath, newpath string) error) error {
 	err := rename(src, dst)
 	if err == nil || !crossDevice(err) {
 		return err
 	}
-	if err := copyTree(src, dst); err != nil {
+	if err := copyTree(ctx, src, dst); err != nil {
 		if removeErr := os.RemoveAll(dst); removeErr != nil {
 			return fmt.Errorf("%w (and the partial copy could not be removed: %v)", err, removeErr)
 		}
@@ -272,11 +273,14 @@ func movePath(src, dst string, rename func(oldpath, newpath string) error) error
 	return os.RemoveAll(src)
 }
 
-// copyTree copies a file or a directory with its modes and symlinks, and
-// syncs what it wrote.
-func copyTree(src, dst string) error {
+// copyTree copies a file or a directory with its modes and symlinks, respecting
+// ctx cancellation, and syncs what it wrote.
+func copyTree(ctx context.Context, src, dst string) error {
 	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(src, path)
@@ -298,7 +302,7 @@ func copyTree(src, dst string) error {
 			}
 			return os.Symlink(link, target)
 		case info.Mode().IsRegular():
-			return copyRegular(path, target, info.Mode().Perm())
+			return copyRegular(ctx, path, target, info.Mode().Perm())
 		}
 		return fmt.Errorf("%s is neither a file, a directory nor a link", path)
 	})
@@ -307,7 +311,7 @@ func copyTree(src, dst string) error {
 // copyRegular copies src to dst with perm. The staged tree is preflighted
 // right after the move, so an executable is written with forks held off
 // (writeArtifactFileWith).
-func copyRegular(src, dst string, perm fs.FileMode) (err error) {
+func copyRegular(ctx context.Context, src, dst string, perm fs.FileMode) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -318,7 +322,7 @@ func copyRegular(src, dst string, perm fs.FileMode) (err error) {
 		}
 	}()
 	return writeArtifactFileWith(dst, perm, func(out *os.File) error {
-		_, err := out.ReadFrom(in)
+		_, err := io.Copy(out, &artifactReader{ctx: ctx, Reader: in})
 		return err
 	})
 }

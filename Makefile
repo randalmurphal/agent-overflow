@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen constgen forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen constgen forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl update-service test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -8,6 +8,7 @@
 help:
 	@printf '%s\n' \
 		'Build:   make build | make check | make verify | make frontend-build | make frontend-build-prod-deps' \
+		'Service: make update-service [SERVICE_BIN=~/.local/bin/agent-overflow] [SERVICE_VERSION=...]' \
 		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make vitest-test-selection | make vitest-stall-watchdog | make vitest-browser-files | make script-tests' \
 		'Affected: make affected [BASE=origin/main] | make affected-plan' \
 		'Static:  make fmt-check | make go-vet | make go-lint [GO_LINT_FLAGS=--new-from-rev=origin/main] | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
@@ -892,6 +893,69 @@ build: $(FRONTEND_DEPS)
 else
 build: $(FRONTEND_DEPS)
 	VERSION="$(VERSION)" $(WAILS3) build
+endif
+
+# update-service builds the frontend bundle and headless Linux binary from this
+# checkout, verifies it with __service-preflight, atomically installs it into
+# SERVICE_BIN, and runs `service update` so both the supervisor and staged
+# backend update in one command. Default SERVICE_VERSION is
+# <next-patch>-dev.g<short-sha> (a next-patch prerelease, matching the SemVer
+# ordering of frontend/scripts/bundleId.ts; the `g` prefix keeps all-digit
+# leading-zero SHAs valid SemVer) so a dev build sorts above the current
+# release in build/config.yml and below the next published release.
+SERVICE_BIN ?= $(HOME)/.local/bin/agent-overflow
+SERVICE_VERSION ?=
+ifeq ($(shell uname -s),Linux)
+update-service: export SERVICE_BIN := $(SERVICE_BIN)
+update-service: export SERVICE_VERSION := $(SERVICE_VERSION)
+update-service: $(FRONTEND_DEPS)
+	@set -e; \
+	ver="$$SERVICE_VERSION"; \
+	if [ -z "$$ver" ]; then \
+		base="$(VERSION)"; \
+		core=$${base%%[-+]*}; \
+		major=$${core%%.*}; rest=$${core#*.}; minor=$${rest%%.*}; patch=$${rest#*.}; \
+		bad=""; \
+		case "$$major" in ''|*[!0-9]*) bad=1 ;; esac; \
+		case "$$minor" in ''|*[!0-9]*) bad=1 ;; esac; \
+		case "$$patch" in ''|*[!0-9]*) bad=1 ;; esac; \
+		if [ -n "$$bad" ] || [ "$$core" != "$$major.$$minor.$$patch" ]; then \
+			echo "ERROR: could not parse SemVer from build/config.yml VERSION='$$base'" >&2; \
+			exit 1; \
+		fi; \
+		sha=$$(git rev-parse --short HEAD 2>/dev/null || echo local); \
+		ver="$$major.$$minor.$$((patch + 1))-dev.g$$sha"; \
+	else \
+		case "$$ver" in \
+			*[!0-9A-Za-z._+-]*|.*|-*|+*|_*|'') \
+				echo "ERROR: invalid SERVICE_VERSION '$$ver'" >&2; \
+				exit 1 ;; \
+		esac; \
+	fi; \
+	echo "==> Building frontend bundle"; \
+	(cd frontend && pnpm run build); \
+	echo "==> Building headless binary (version $$ver)"; \
+	mkdir -p bin; \
+	CGO_ENABLED=1 go build -tags production,nogui -trimpath -buildvcs=false \
+		-ldflags="-w -s -X main.version=$$ver" \
+		-o bin/agent-overflow-headless .; \
+	echo "==> Verifying binary with __service-preflight"; \
+	./bin/agent-overflow-headless __service-preflight; \
+	dest="$$SERVICE_BIN"; \
+	dest_dir=$$(dirname -- "$$dest"); \
+	mkdir -p "$$dest_dir"; \
+	tmp=$$(mktemp "$$dest_dir/.agent-overflow.tmp.XXXXXX"); \
+	trap 'rm -f "$$tmp"' EXIT; \
+	cp bin/agent-overflow-headless "$$tmp"; \
+	chmod 0755 "$$tmp"; \
+	mv -f "$$tmp" "$$dest"; \
+	trap - EXIT; \
+	echo "==> Updating installed service via $$dest"; \
+	"$$dest" service update
+else
+update-service:
+	@echo "ERROR: make update-service targets a Linux headless serve host (got $$(uname -s))." >&2
+	@exit 1
 endif
 
 # ---- Agent test harness (docs/architecture/agent-harness.md) ----

@@ -1,9 +1,13 @@
 package serviceinstall
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -198,4 +202,130 @@ func (c Config) configHome() string {
 		return c.ConfigHome
 	}
 	return filepath.Join(c.HomeDir, ".config")
+}
+
+// InstalledExecutable reads the unit file written by Install and returns the
+// executable path it starts (argv[0]). Used by `service update --latest|--version`
+// to confirm the invoking binary is the one the installed service actually runs.
+func InstalledExecutable(unitPath, goos string) (string, error) {
+	data, err := os.ReadFile(unitPath)
+	if err != nil {
+		return "", fmt.Errorf("serviceinstall: read unit %s: %w", unitPath, err)
+	}
+	switch goos {
+	case "linux":
+		return parseSystemdExecutable(string(data), unitPath)
+	case "darwin":
+		return parseLaunchdExecutable(data, unitPath)
+	default:
+		return "", fmt.Errorf("%w: cannot parse unit for %s", ErrUnsupported, goos)
+	}
+}
+
+func parseSystemdExecutable(contents, unitPath string) (string, error) {
+	for line := range strings.SplitSeq(contents, "\n") {
+		trimmed := strings.TrimSpace(line)
+		value, ok := strings.CutPrefix(trimmed, "ExecStart=")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			break
+		}
+		execPath, err := firstSystemdArg(value)
+		if err != nil {
+			return "", fmt.Errorf("serviceinstall: parse ExecStart in %s: %w", unitPath, err)
+		}
+		return execPath, nil
+	}
+	return "", fmt.Errorf("serviceinstall: %s has no ExecStart line", unitPath)
+}
+
+// firstSystemdArg parses the first argument of a systemd ExecStart value,
+// reversing systemdQuote's double-quoting, backslash escapes, and %% -> %.
+func firstSystemdArg(s string) (string, error) {
+	if s == "" {
+		return "", errors.New("empty ExecStart")
+	}
+	var out strings.Builder
+	if s[0] == '"' {
+		escaped := false
+		closed := false
+		for i := 1; i < len(s); i++ {
+			ch := s[i]
+			if escaped {
+				out.WriteByte(ch)
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				closed = true
+				break
+			}
+			out.WriteByte(ch)
+		}
+		if !closed {
+			return "", errors.New("unterminated quote")
+		}
+	} else {
+		for i := 0; i < len(s); i++ {
+			if s[i] == ' ' || s[i] == '\t' {
+				break
+			}
+			out.WriteByte(s[i])
+		}
+	}
+	return strings.ReplaceAll(out.String(), "%%", "%"), nil
+}
+
+func parseLaunchdExecutable(data []byte, unitPath string) (string, error) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	inProgramArgs := false
+	inArray := false
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("serviceinstall: parse plist %s: %w", unitPath, err)
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			switch el.Name.Local {
+			case "key":
+				var key string
+				if err := dec.DecodeElement(&key, &el); err != nil {
+					return "", fmt.Errorf("serviceinstall: parse plist %s: %w", unitPath, err)
+				}
+				inProgramArgs = key == "ProgramArguments"
+			case "array":
+				if inProgramArgs {
+					inArray = true
+				}
+			case "string":
+				if inArray {
+					var value string
+					if err := dec.DecodeElement(&value, &el); err != nil {
+						return "", fmt.Errorf("serviceinstall: parse plist %s: %w", unitPath, err)
+					}
+					if strings.TrimSpace(value) == "" {
+						return "", fmt.Errorf("serviceinstall: empty ProgramArguments executable in %s", unitPath)
+					}
+					return value, nil
+				}
+			}
+		case xml.EndElement:
+			if el.Name.Local == "array" && inArray {
+				inArray = false
+				inProgramArgs = false
+			}
+		}
+	}
+	return "", fmt.Errorf("serviceinstall: %s has no ProgramArguments executable", unitPath)
 }

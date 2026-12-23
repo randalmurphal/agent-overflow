@@ -21,7 +21,9 @@ agent-overflow <command>
                                                what makes a serve host updatable
                                                (docs/architecture/serve-mode.md § The supervisor)
   service install [--listen <host:port>] [--binary <path>]
-  service update [--binary <path>]
+  service start
+  service stop
+  service update [--binary <path> | --latest | --version <tag>]
   service uninstall
   service status [--json]                      host commands: manage the machine's service
                                                manager, talk to no app, hold no credential.
@@ -29,10 +31,17 @@ agent-overflow <command>
                                                Windows, where the launcher already supervises its
                                                WSL backend (docs/architecture/serve-mode.md).
                                                install writes ExecStart=<binary> supervise, not
-                                               serve; update stages a binary as a new version and
-                                               restarts the unit, and is the only way to replace
-                                               the supervisor itself. status --json prints one
-                                               {manager, installed, enabled, running} record
+                                               serve; update stages a binary on disk (or, when
+                                               run from the installed unit's executable,
+                                               downloads and verifies --latest / --version from
+                                               the release feed, atomically replacing the
+                                               installed supervisor binary or macOS .app bundle)
+                                               and restarts the unit, and is the only way to
+                                               replace the supervisor itself. --latest is a
+                                               no-op (exit 0) when already current or ahead;
+                                               use --version to force reinstall or downgrade.
+                                               status --json prints one {manager, installed,
+                                               enabled, running} record
   pair [--lan|--network lan|tailnet|--class browser|android|desktop|--json|--wait <dur>]
                                                host command: pairs a device with this computer's
                                                running app or service; the six-digit code is

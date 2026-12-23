@@ -20,7 +20,11 @@ need unprivileged user namespaces and mounts in them
 
 `make install` installs the Wails CLI and frontend dependencies, including
 Chromium for the browser tests. `make dev` builds the dev bundle once and
-launches it; `make dev-wsl` does the same through the Windows launcher.
+launches it; `make dev-wsl` does the same through the Windows launcher;
+`make update-service` builds `frontend/dist` and the headless Linux binary
+(`-tags production,nogui`), verifies it with `__service-preflight`, atomically
+installs it into `SERVICE_BIN` (default `~/.local/bin/agent-overflow`), and
+runs `service update` on a local Linux serve host.
 Nothing watches the tree for changes: rerun the target after editing. Use the root validation
 commands for completion: the Go Make targets apply platform flags and
 `go-build` also compiles the `nogui` variant.
