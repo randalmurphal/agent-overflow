@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -307,5 +308,25 @@ func TestViewerPreviewOpensTabs(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the preview outlived its last tab")
+	}
+}
+
+// A popup adopted as the last tab of its preview closes either holds the preview
+// or finds it gone.
+func TestAPreviewEndsAsAPopupTakesIt(t *testing.T) {
+	m, _ := newDisposeCountingManager(t)
+	tb := &threadBrowser{id: "viewer"}
+	for range 3000 {
+		closed := make(chan struct{})
+		release := m.holdViewerOrigin(tb, &url.URL{Scheme: "http", Host: "127.0.0.1:51234"}, func() { close(closed) })
+		popup := newManagedPage(tb, Caller{})
+		ctx, end := context.WithCancel(t.Context())
+		popup.ctx = ctx
+		var racing sync.WaitGroup
+		racing.Go(release)
+		racing.Go(func() { m.holdPreview(popup, "127.0.0.1:51234") })
+		racing.Wait()
+		end()
+		await(t, closed, "the preview to end")
 	}
 }

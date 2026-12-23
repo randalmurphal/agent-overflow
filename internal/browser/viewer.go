@@ -108,16 +108,18 @@ func (m *Manager) viewerNavigation(ctx context.Context, p *managedPage, raw stri
 // p's engine page ends: its history leads back to a preview it left.
 func (m *Manager) holdPreview(p *managedPage, host string) {
 	m.mu.Lock()
-	if p.previews[host] || p.owner.viewerOrigins[host] == nil {
-		m.mu.Unlock()
+	defer m.mu.Unlock()
+	if p.previews[host] {
+		return
+	}
+	release := m.holdViewerOriginLocked(p.owner, host)
+	if release == nil {
 		return
 	}
 	if p.previews == nil {
 		p.previews = make(map[string]bool)
 	}
 	p.previews[host] = true
-	m.mu.Unlock()
-	release := m.holdViewerOrigin(p.owner, &url.URL{Scheme: "http", Host: host}, nil)
 	context.AfterFunc(p.ctx, release)
 }
 
@@ -150,21 +152,24 @@ func (m *Manager) holdViewerOrigin(tb *threadBrowser, u *url.URL, closePreview f
 	if u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
 		return nil
 	}
-	host := u.Host
 	m.mu.Lock()
-	if closePreview != nil {
-		if tb.viewerOrigins == nil {
-			tb.viewerOrigins = make(map[string]*viewerOrigin)
-		}
-		tb.viewerOrigins[host] = &viewerOrigin{close: closePreview}
+	defer m.mu.Unlock()
+	if tb.viewerOrigins == nil {
+		tb.viewerOrigins = make(map[string]*viewerOrigin)
 	}
+	tb.viewerOrigins[u.Host] = &viewerOrigin{close: closePreview}
+	return m.holdViewerOriginLocked(tb, u.Host)
+}
+
+// holdViewerOriginLocked counts one more holder of the live preview at host and
+// answers its release, nil when there is none. The caller holds m.mu, which the
+// release takes.
+func (m *Manager) holdViewerOriginLocked(tb *threadBrowser, host string) func() {
 	origin := tb.viewerOrigins[host]
 	if origin == nil {
-		m.mu.Unlock()
 		return nil
 	}
 	origin.tabs++
-	m.mu.Unlock()
 	return func() {
 		m.mu.Lock()
 		origin.tabs--
