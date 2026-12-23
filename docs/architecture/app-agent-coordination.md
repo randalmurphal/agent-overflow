@@ -113,7 +113,7 @@ product contract lives in
   (`noteAgentWakeDispatch`); `tapAgentWakeTurns` maintains the marks on the
   emit funnel ahead of the notification tap (`runEmitTaps`), all in
   `app_agent_wake_starts.go`. The turn's end is an ordinary turn's end:
-  only a posts turn ended with `thread_quiet` is quiet (triage
+  only a posts turn ended with `<ao:quiet/>` is quiet (triage
   `turnIsQuiet`). A wake's own user row is not thread activity
   (`usermessage.AllWakes` in triage's `userTextCountsAsThreadActivity`).
 

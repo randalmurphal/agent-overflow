@@ -7,7 +7,7 @@ import {
   textLines,
 } from './agent-visibility-helpers.js';
 import { rowIn, shellIn } from './sidebar-sections-helpers.js';
-import { advanceGate, awaitGate, expectOutputTaken, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
+import { advanceGate, awaitGate, postText, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 /**
  * The pipe under test is: `notifyOS` -> the transport sender -> the
@@ -278,7 +278,7 @@ for (const [where, screen] of Object.entries(away)) {
       provider: 'claude',
       turns: [{
         steps: [
-          { call: { tool: 'thread_post', args: { text: 'Pick a schema\nEither fits the data.', needs: 'decision' } } },
+          { say: postText('Pick a schema\nEither fits the data.', 'decision') },
           { gate: 'flagged' },
         ],
       }],
@@ -294,7 +294,7 @@ for (const [where, screen] of Object.entries(away)) {
 
     await harness.send(threadId, 'Choose for me');
     const { mockId } = await awaitGate(harness, 'flagged', home);
-    await expectOutputTaken(harness, { cwd: home });
+    await expect.poll(async () => (await harness.rpc<{ attention?: { kind: string } | null }>('GetThread', threadId)).attention?.kind).toBe('decision');
     // Barrier: the page has applied every frame sent before this rename,
     // the flag's among them, and has had its chance to read it.
     await harness.rpc('RenameThread', threadId, 'Schema choice, flagged');

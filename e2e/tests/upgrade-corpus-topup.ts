@@ -18,7 +18,7 @@ import { writePeerSpawns, writeReviewDrafts, writeThreadRequests } from './upgra
 import { dbQuery, timed } from './upgrade-corpus-tools.js';
 import { compactBoundaryLine } from './agent-visibility-helpers.js';
 import { BOARD_ID, JIRA_ACCOUNT, JIRA_SITE, JIRA_TOKEN, SPRINT_ID, seedFakeJira, type TrackerConnection } from './tracker-helpers.js';
-import { assistantHome, awaitToolAnswer, awaitTurnCompleted, expectOutputTaken, handOffAssistant, plainScenario, postTurn, threadToolsScenario } from './thread-tools-helpers.js';
+import { assistantHome, awaitToolAnswer, awaitTurnCompleted, expectTurnAnswered, handOffAssistant, plainScenario, postText, postTurn, threadToolsScenario } from './thread-tools-helpers.js';
 import {
   doneResult,
   humanGateWorkflow,
@@ -190,7 +190,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
         }
       }, { timeout: 10_000, intervals: [25, 50, 100] }).toBe(true);
       const id = created!.id;
-      await expectOutputTaken(harness, { cwd: await assistantHome(harness, id), timeoutMs: TURN_TIMEOUT_MS });
+      await expectTurnAnswered(harness, { cwd: await assistantHome(harness, id), timeoutMs: TURN_TIMEOUT_MS });
       await awaitTurnCompleted(harness, id, TURN_TIMEOUT_MS);
       threadIds.push(id);
       return id;
@@ -202,7 +202,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     const note = await uploadAttachment(harness, moved, 'handoff.txt', 'text/plain', Buffer.from(`Handoff v${version}\n`));
     await harness.rpc('SaveDraft', moved, `Top-up handoff draft v${version} [File #1]`, [note], [], null);
     const successor = await handOffAssistant(harness, moved, `Top-up v${version}: carry on`);
-    await expectOutputTaken(harness, { cwd: await assistantHome(harness, successor.id), timeoutMs: TURN_TIMEOUT_MS });
+    await expectTurnAnswered(harness, { cwd: await assistantHome(harness, successor.id), timeoutMs: TURN_TIMEOUT_MS });
     await awaitTurnCompleted(harness, successor.id, TURN_TIMEOUT_MS);
     threadIds.push(successor.id);
     // New Thread, Same Assistant again, not sent in yet: the next thread
@@ -257,8 +257,8 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
             },
             { call: { tool: 'thread_watch', args: { label: 'tail', command: 'sleep 600', cwd: home, long_running: true } } },
             { call: { tool: 'thread_watch', args: { label: 'tail', stop: true } } },
-            { call: { tool: 'thread_post', args: { text: 'Scheduled.' } } },
           ],
+          text: postText('Scheduled.'),
         }, {
           // The turn compacts first, so the corpus holds a compaction row.
           // It then posts with needs review, which flags the thread for
@@ -266,9 +266,8 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
           steps: [
             { emitLines: [compactBoundaryLine('topup-compaction-${TURN}')] },
             { call: { tool: 'thread_cancel', args: { label: 'once' } } },
-            { call: { tool: 'thread_post', args: { text: 'The inbox has a note for you', needs: 'review' } } },
           ],
-          text: 'Stopped the one-off watch.',
+          text: `Stopped the one-off watch.\n${postText('The inbox has a note for you', 'review')}`,
         }],
         afterTurns: 'silent',
       }),
@@ -298,8 +297,8 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     }
     // The assistant's posts in its home after its opening one, in order:
     // the scheduling turn's, then the one with needs review.
-    await expectOutputTaken(harness, { cwd: home, timeoutMs: TURN_TIMEOUT_MS });
-    await expectOutputTaken(harness, { cwd: home, timeoutMs: TURN_TIMEOUT_MS });
+    await expectTurnAnswered(harness, { cwd: home, timeoutMs: TURN_TIMEOUT_MS });
+    await expectTurnAnswered(harness, { cwd: home, timeoutMs: TURN_TIMEOUT_MS });
     await awaitTurnCompleted(harness, agent.id, TURN_TIMEOUT_MS);
     const flag = await harness.rpc<{ attention?: { kind: string } | null }>('GetThread', agent.id);
     if (flag.attention?.kind !== 'review') throw new Error(`top-up post with needs review left the flag ${JSON.stringify(flag.attention)}`);

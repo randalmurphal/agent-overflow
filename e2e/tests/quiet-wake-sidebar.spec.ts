@@ -4,7 +4,7 @@
 // its wake message is not the thread's activity, and at the turn's end the
 // thread's activity moves and its row is marked unread and Completed,
 // above the read rows. An assistant's posts thread whose loop turn ends with
-// thread_quiet leaves its row where it was, read, and with no status. A
+// <ao:quiet/> leaves its row where it was, read, and with no status. A
 // post with needs shows the flag's kind and the post's first line on the
 // row; opening the thread clears it the way it clears a completion. A
 // flagged assistant's row stacks the flag's line above its state and
@@ -19,10 +19,13 @@ import {
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
-  expectOutputTaken,
+  expectTurnAnswered,
+  postText,
+  postTurn,
+  type ProviderName,
+  QUIET_END,
   setScenario,
   threadToolsScenario,
-  type ProviderName,
 } from './thread-tools-helpers.js';
 import type { HarnessApp } from '../src/harness.js';
 import { screenshot } from '../src/screenshot.js';
@@ -166,11 +169,11 @@ for (const provider of ['claude', 'codex'] as const) {
         {
           steps: [
             { call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } },
-            { call: { tool: 'thread_post', args: { text: 'Watching the board.' } } },
           ],
+          text: postText('Watching the board.'),
         },
-        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Nothing new on the board.' },
-        { steps: [{ call: { tool: 'thread_post', args: { text: `${reason}\nThey cover the last two weeks.`, needs: 'review' } } }] },
+        { text: `Nothing new on the board.\n${QUIET_END}` },
+        postTurn(`${reason}\nThey cover the last two weeks.`, [], 'review'),
       ],
       afterTurns: 'silent',
     }));
@@ -178,7 +181,7 @@ for (const provider of ['claude', 'codex'] as const) {
       name: `quiet-wake-neighbor-${provider}`,
       provider,
       echoUserMessage: true,
-      turns: [{ steps: [{ call: { tool: 'thread_post', args: { text: 'Hi.' } } }] }],
+      turns: [postTurn('Hi.')],
       afterTurns: 'silent',
     }));
 
@@ -187,10 +190,10 @@ for (const provider of ['claude', 'codex'] as const) {
     await harness.send(ticker, 'watch the board');
     const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd: tickerHome, timeoutMs: 60_000 });
     expect(loop.isError, loop.text).toBe(false);
-    await expectOutputTaken(harness, { cwd: tickerHome });
+    await expectTurnAnswered(harness, { cwd: tickerHome });
     await awaitTurnCompleted(harness, ticker);
     await harness.send(neighbor, 'hi');
-    await expectOutputTaken(harness, { cwd: neighborHome });
+    await expectTurnAnswered(harness, { cwd: neighborHome });
     await awaitTurnCompleted(harness, neighbor);
     await harness.rpc('MarkThreadsRead', [ticker, neighbor]);
 
@@ -201,7 +204,7 @@ for (const provider of ['claude', 'codex'] as const) {
 
     // ---- A loop turn that ends quiet changes nothing the sidebar shows.
     await wakeLoopNow(harness, ticker, 'tick');
-    await expectOutputTaken(harness, { cwd: tickerHome, tool: 'thread_quiet' });
+    await expectTurnAnswered(harness, { cwd: tickerHome });
     await harness.waitForEvent<{ threadId?: string; quiet?: boolean }>(
       'provider:turn_completed', (data) => data.threadId === ticker && data.quiet === true, 60_000);
     await caughtUp();
@@ -209,7 +212,7 @@ for (const provider of ['claude', 'codex'] as const) {
 
     // ---- A loop turn that posts with needs review lifts the row and marks it.
     await wakeLoopNow(harness, ticker, 'tick');
-    await expectOutputTaken(harness, { cwd: tickerHome });
+    await expectTurnAnswered(harness, { cwd: tickerHome });
     await awaitTurnCompleted(harness, ticker);
     await caughtUp();
     const row = assistantShell(page, ticker);
@@ -256,14 +259,13 @@ test('a flagged assistant row stacks its lines without covering one another', as
     turns: [{
       steps: [
         { call: { tool: 'thread_remind', args: { label: 'board', note: 'look at the board', every_seconds: 3600 } } },
-        { call: { tool: 'thread_post', args: { text: 'The board API keeps timing out', needs: 'problem' } } },
       ],
+      text: postText('The board API keeps timing out', 'problem'),
     }],
     afterTurns: 'silent',
   }));
   await harness.send(agent, 'watch the board');
-  const flagged = await awaitToolAnswer(harness, { tool: 'thread_post', cwd: home, timeoutMs: 60_000 });
-  expect(flagged.isError, flagged.text).toBe(false);
+  await expectTurnAnswered(harness, { cwd: home });
   await awaitTurnCompleted(harness, agent);
 
   await harness.open(page);

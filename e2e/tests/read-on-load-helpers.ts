@@ -5,7 +5,7 @@ import { expect, type SeedResult } from './fixtures.js';
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { rowIn, shellIn } from './sidebar-sections-helpers.js';
-import { awaitTurnCompleted, expectOutputTaken, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
+import { awaitTurnCompleted, expectTurnAnswered, postTurn, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 // Headless Chromium keeps every page visible; the page is told otherwise the
 // way the browser would tell it.
@@ -62,11 +62,11 @@ export async function seedFlaggedThreads(harness: HarnessApp, name: string): Pro
   await setScenario(harness, home, threadToolsScenario({
     name,
     provider: 'claude',
-    turns: [{ steps: [{ call: { tool: 'thread_post', args: { text: 'Ready to merge\n\nFlagged it.', needs: 'review' } } }] }],
+    turns: [postTurn('Ready to merge\n\nFlagged it.', [], 'review')],
     afterTurns: 'silent',
   }));
   await harness.send(flagged, 'Flag it');
-  await expectOutputTaken(harness, { cwd: home });
+  await expectTurnAnswered(harness, { cwd: home });
   await awaitTurnCompleted(harness, flagged);
   const flag = await harness.rpc<{ attention?: { kind: string } | null }>('GetThread', flagged);
   expect(flag.attention?.kind, 'the post raises a review flag').toBe('review');

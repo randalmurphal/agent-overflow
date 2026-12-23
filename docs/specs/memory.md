@@ -403,6 +403,14 @@ so a part that left the plan is still named as gone. A checkpoint is
 found once, since each run reads the history from the last run's
 position on.
 
+**The assistant block.** An assistant's session block
+([standing agents](standing-agents.md#agent-home-contents)) is the first
+part here, under its own heading, "Agent Overflow assistant
+instructions", which says it is not memory and replaces earlier ones.
+A thread that stops being its assistant's current thread is told once
+that those instructions no longer apply, when it still receives memory.
+When the block cannot be delivered, the thread's warning row says so.
+
 **When the history cannot confirm.** The hook runs without confirmation
 when the input names no history position, the history cannot be read,
 or the history held none of two deliveries in a row. The first such run

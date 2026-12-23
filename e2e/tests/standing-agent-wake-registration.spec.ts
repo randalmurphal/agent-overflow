@@ -13,7 +13,7 @@
 // and never delivered; the refusal of a watch on a thread that is not a
 // standing agent; thread_status listing loops and
 // watches; thread_cancel by label; `agent-overflow thread send` from outside
-// the app; an assistant's loop turn that ends with thread_quiet raising no
+// the app; an assistant's loop turn that ends quiet raising no
 // notification while a person's turn does;
 // a graceful restart replaying a missed loop fire once with its count,
 // starting the session headless; a backend killed mid-run recording
@@ -45,18 +45,21 @@ import { headlessPairing } from './headless-pairing-helpers.js';
 import { startTogether } from './launch-helpers.js';
 import { wakeLoopNow } from './wake-rows-helpers.js';
 import {
+  advanceGate,
   AO_MESSAGE_CLOSING,
   aoMessageOpening,
-  advanceGate,
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
-  expectOutputTaken,
+  expectTurnAnswered,
   handOffAssistant,
   plainScenario,
+  postText,
+  postTurn,
+  type ProviderName,
+  QUIET_END,
   setScenario,
   threadToolsScenario,
-  type ProviderName,
 } from './thread-tools-helpers.js';
 import {
   DATA_NOTICE,
@@ -215,8 +218,8 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
                   args: { label: 'board', note: 'check the board for new cards', every_seconds: 4 },
                 },
               },
-              { call: { tool: 'thread_post', args: { text: 'Watching the board.' } } },
             ],
+            text: postText('Watching the board.'),
           },
           {
             // The loop's turn: stretch the loop to an hour so the restart
@@ -230,17 +233,16 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
                 },
               },
               { call: { tool: 'thread_status', args: {} } },
-              { call: { tool: 'thread_quiet' } },
             ],
-            text: 'No new cards.',
+            text: `No new cards.\n${QUIET_END}`,
           },
           {
             // An hourly digest: its first run is an hour out, so only the
             // restart below can make it due.
             steps: [
               { call: { tool: 'thread_watch', args: { label: 'digest', command: run('digest.sh'), every_seconds: 3600 } } },
-              { call: { tool: 'thread_post', args: { text: 'Nothing new since the last check.' } } },
             ],
+            text: postText('Nothing new since the last check.'),
           },
         ],
         afterTurns: 'silent',
@@ -327,7 +329,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     expect(loopAck.value!.every_seconds).toBe(4);
     expect(Date.parse(loopAck.value!.next_fire ?? '')).toBeGreaterThan(Date.now() - 60_000);
     expect(loopAck.value!.note).toBe('End your turn: the loop wakes you. Stop it with thread_cancel label "board".');
-    await expectOutputTaken(harness, { cwd: homes[loopThread] });
+    await expectTurnAnswered(harness, { cwd: homes[loopThread] });
     await awaitTurnCompleted(harness, loopThread);
     await firstRest;
     const restsBefore = harness.countEvents<NotificationSend>('notification:send', turnComplete);
@@ -348,7 +350,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     expect(loopStatus.value!.wakes).toEqual([
       expect.objectContaining({ kind: 'loop', label: 'board', state: 'armed', every_seconds: 3600 }),
     ]);
-    await expectOutputTaken(harness, { cwd: homes[loopThread], tool: 'thread_quiet' });
+    await expectTurnAnswered(harness, { cwd: homes[loopThread] });
     await awaitTurnCompleted(harness, loopThread);
 
     // The barrier: notifications go out in one order, so another thread's
@@ -368,7 +370,7 @@ test(`claude: loops, watches and outside sends wake a standing agent across rest
     // A person's turn on the same thread still notifies.
     const personRest = harness.waitForEvent<NotificationSend>('notification:send', turnComplete, 60_000);
     await harness.send(loopThread, 'anything new?');
-    await expectOutputTaken(harness, { cwd: homes[loopThread] });
+    await expectTurnAnswered(harness, { cwd: homes[loopThread] });
     await awaitTurnCompleted(harness, loopThread);
     await personRest;
     expect(harness.countEvents<NotificationSend>('notification:send', turnComplete)).toBe(restsBefore + 1);
@@ -1018,7 +1020,7 @@ while [ $i -lt 1000 ]; do printf 'line %064d\\n' $i; i=$((i+1)); done
 
 // An assistant's loop turn notifies as any posts turn does, and its start
 // takes back nothing. A loop turn that fails notifies as an error. One that
-// ends with thread_quiet notifies nothing. One whose post has needs says the
+// ends quiet notifies nothing. One whose post has needs says the
 // flag once, when posted, as its kind and never with the post's text. While
 // the flag is pending, no later turn's start, loop or not, takes its
 // notification back and no later clean end says anything; reading the
@@ -1052,20 +1054,20 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
         {
           steps: [
             { call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } },
-            { call: { tool: 'thread_post', args: { text: 'Ticking.' } } },
           ],
+          text: postText('Ticking.'),
         },
         { fail: 'the board API is down' },
-        { steps: [{ call: { tool: 'thread_post', args: { text: 'Ticking again.' } } }] },
-        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Nothing new on the board.' },
+        postTurn('Ticking again.'),
+        { text: `Nothing new on the board.\n${QUIET_END}` },
         {
           steps: [
-            { call: { tool: 'thread_post', args: { text: `${reason}\nIt is blocking Review.`, needs: 'decision' } } },
+            { say: postText(`${reason}\nIt is blocking Review.`, 'decision') },
             { gate: 'flagged' },
           ],
         },
-        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Still nothing new.' },
-        { steps: [{ call: { tool: 'thread_post', args: { text: 'Noted the deploy.' } } }] },
+        { text: `Still nothing new.\n${QUIET_END}` },
+        postTurn('Noted the deploy.'),
       ],
       afterTurns: 'silent',
     }),
@@ -1094,7 +1096,7 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
   // ---- The failed loop turn raises an error and takes back nothing.
   const personRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
   await harness.send(ticker, 'watch the board');
-  await expectOutputTaken(harness, { cwd: home });
+  await expectTurnAnswered(harness, { cwd: home });
   await personRest;
   await settle();
   const retractionsBefore = count(retractions);
@@ -1110,7 +1112,7 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
   // ---- A loop turn that ends quiet raises and takes back nothing.
   const againRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
   await harness.send(ticker, 'and again');
-  await expectOutputTaken(harness, { cwd: home });
+  await expectTurnAnswered(harness, { cwd: home });
   await againRest;
   await settle();
   const restsBefore = count(sends('turn-complete'));
@@ -1118,7 +1120,7 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
   const quietEnd = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet === true;
   await tick();
   await expect.poll(ticks, { timeout: 30_000 }).toBe(2);
-  await expectOutputTaken(harness, { cwd: home, tool: 'thread_quiet' });
+  await expectTurnAnswered(harness, { cwd: home });
   await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
   await settle();
   expect(count(sends('turn-complete'))).toBe(restsBefore);
@@ -1132,11 +1134,11 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
   await tick();
   await expect.poll(ticks, { timeout: 30_000 }).toBe(3);
   const { mockId } = await awaitGate(harness, 'flagged', home);
-  await expectOutputTaken(harness, { cwd: home });
   const flag = await flagged;
   const posted = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet !== true;
   const postedBefore = harness.countEvents('provider:turn_completed', posted);
   await advanceGate(harness, mockId, 'flagged');
+  await expectTurnAnswered(harness, { cwd: home });
   await expect.poll(() => harness.countEvents('provider:turn_completed', posted), { timeout: 60_000 }).toBe(postedBefore + 1);
   await settle();
   expect(flag.id).toBe(`attention:${ticker}`);
@@ -1150,7 +1152,7 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
   // ---- A later quiet loop turn does not say again the flag still pending.
   await tick();
   await expect.poll(ticks, { timeout: 30_000 }).toBe(4);
-  await expectOutputTaken(harness, { cwd: home, tool: 'thread_quiet' });
+  await expectTurnAnswered(harness, { cwd: home });
   await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
   await settle();
   expect(count(sends('thread-attention'))).toBe(1);
@@ -1164,7 +1166,7 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
   const endsBefore = harness.countEvents('provider:turn_completed', outsideEnd);
   const sent = await threadSend(dataDir, [ticker, 'deploy 7 is done']);
   expect(sent.code, sent.stderr).toBe(0);
-  await expectOutputTaken(harness, { cwd: home });
+  await expectTurnAnswered(harness, { cwd: home });
   await expect.poll(() => harness.countEvents('provider:turn_completed', outsideEnd), { timeout: 60_000 }).toBe(endsBefore + 1);
   await settle();
   expect(count(sends('thread-attention'))).toBe(1);
@@ -1213,10 +1215,10 @@ test('codex: a loop turn that opens before its wake is echoed takes back no noti
         {
           steps: [
             { call: { tool: 'thread_remind', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } },
-            { call: { tool: 'thread_post', args: { text: 'Ticking.' } } },
           ],
+          text: postText('Ticking.'),
         },
-        { steps: [{ call: { tool: 'thread_quiet' } }], text: 'Nothing new on the board.' },
+        { text: `Nothing new on the board.\n${QUIET_END}` },
       ],
       afterTurns: 'silent',
     }),
@@ -1240,12 +1242,12 @@ test('codex: a loop turn that opens before its wake is echoed takes back no noti
     60_000,
   );
   await harness.send(ticker, 'watch the board');
-  await expectOutputTaken(harness, { cwd: home });
+  await expectTurnAnswered(harness, { cwd: home });
   await personRest;
   const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions);
   await wakeLoopNow(harness, ticker, 'tick');
   await expect.poll(() => countInputs(harness, home, 'Loop "tick" fired.'), { timeout: 30_000 }).toBe(1);
-  await expectOutputTaken(harness, { cwd: home, tool: 'thread_quiet' });
+  await expectTurnAnswered(harness, { cwd: home });
   await harness.waitForEvent('provider:turn_completed', (data: { threadId?: string; quiet?: boolean }) =>
     data.threadId === ticker && data.quiet === true, 60_000);
   await settle();
@@ -1430,8 +1432,8 @@ echo "arrived mid-turn"
           steps: [
             { call: { tool: 'thread_watch', args: { label: 'mid', command: run('mid.sh'), every_seconds: 1 } } },
             { gate: 'hold' },
-            { call: { tool: 'thread_post', args: { text: 'Finished the work.' } } },
           ],
+          text: postText('Finished the work.'),
         },
       ],
       afterTurns: 'silent',
@@ -1445,7 +1447,7 @@ echo "arrived mid-turn"
   expect(steered.report.turn).toBe(1);
   const notified = harness.waitForEvent<NotificationSend>('notification:send', rest, 60_000);
   await harness.rpc('HarnessMockCommand', mockId, { type: 'advance', name: 'hold' });
-  await expectOutputTaken(harness, { cwd: home });
+  await expectTurnAnswered(harness, { cwd: home });
   await awaitTurnCompleted(harness, thread);
   await notified;
 });
@@ -1474,14 +1476,13 @@ test('claude: a wake flushed mid-turn joins the person turn or runs as its own, 
   const drainHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', drain)).home;
   const loop = (every: number) => ({ call: { tool: 'thread_remind', args: { label: 'tick', note: 'look again', every_seconds: every } } });
   const stop = { call: { tool: 'thread_cancel', args: { label: 'tick' } } };
-  const post = (text: string) => ({ call: { tool: 'thread_post', args: { text } } });
   await setScenario(harness, pickupHome, {
     ...threadToolsScenario({
       name: 'tick-pickup',
       provider: 'claude',
       turns: [
-        { steps: [loop(3), { gate: 'hold' }, post('Finished the work.')] },
-        { steps: [stop, { call: { tool: 'thread_quiet' } }], text: 'Loop handled.' },
+        postTurn('Finished the work.', [loop(3), { gate: 'hold' }]),
+        { steps: [stop], text: `Loop handled.\n${QUIET_END}` },
       ],
       afterTurns: 'silent',
     }),
@@ -1492,8 +1493,8 @@ test('claude: a wake flushed mid-turn joins the person turn or runs as its own, 
       name: 'tick-drain',
       provider: 'claude',
       turns: [
-        { steps: [loop(3), { gate: 'hold' }, { drainQueuedInput: true }, stop, post('Finished, the wake folded in.')] },
-        { steps: [post('Done again.')] },
+        postTurn('Finished, the wake folded in.', [loop(3), { gate: 'hold' }, { drainQueuedInput: true }, stop]),
+        postTurn('Done again.'),
       ],
       afterTurns: 'silent',
     }),
@@ -1527,8 +1528,8 @@ test('claude: a wake flushed mid-turn joins the person turn or runs as its own, 
     await settleNotifications();
     const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(thread));
     await advanceGate(harness, mockId, 'hold');
-    await expectOutputTaken(harness, { cwd });
-    if (turns === 2) await expectOutputTaken(harness, { cwd, tool: 'thread_quiet' });
+    await expectTurnAnswered(harness, { cwd });
+    if (turns === 2) await expectTurnAnswered(harness, { cwd });
     await expect.poll(() => turnsOf(thread), { timeout: 60_000 }).toBe(turns);
     expect(countInputs(harness, cwd, 'Loop "tick" fired.')).toBe(1);
     // thread_cancel stops the loop by its label.
@@ -1547,7 +1548,7 @@ test('claude: a wake flushed mid-turn joins the person turn or runs as its own, 
   // last rest.
   const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(drain));
   await harness.send(drain, 'one more thing');
-  await expectOutputTaken(harness, { cwd: drainHome });
+  await expectTurnAnswered(harness, { cwd: drainHome });
   await expect.poll(() => turnsOf(drain), { timeout: 60_000 }).toBe(2);
   await settleNotifications();
   expect(harness.countEvents<NotificationSend>('notification:send', rests(drain))).toBe(2);

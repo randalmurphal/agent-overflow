@@ -28,7 +28,7 @@ import {
   awaitMockInput,
   awaitToolAnswer,
   awaitTurnCompleted,
-  expectOutputTaken,
+  expectTurnAnswered,
   postTurn,
   postsScenario,
   setScenario,
@@ -87,7 +87,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await harness.send(first, 'Look at the board every hour.');
     const loop = await awaitToolAnswer(harness, { tool: 'thread_remind', cwd });
     expect(loop.isError, loop.text).toBe(false);
-    await expectOutputTaken(harness, { cwd });
+    await expectTurnAnswered(harness, { cwd });
     await awaitTurnCompleted(harness, first);
     await setScenario(harness, cwd, postsScenario({ name: `assistant-handoff-${provider}`, provider, posts: ['Picked up the board check.'], afterTurns: 'repeatLast', echoUserMessage: true }));
     const wakes = async (id: string) => (await harness.rpc<{ rows: { label: string }[] }>('ListThreadWakes', id)).rows.map((r) => r.label);
@@ -129,7 +129,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(sent.endsWith(`${AO_MESSAGE_CLOSING}${JOIN_SEPARATOR}${typed}`), sent).toBe(true);
     expect(sent).toContain('your 1 loop or watch');
     expect(sent).toContain(`Read your previous thread with thread_show (thread_id ${first})`);
-    await expectOutputTaken(harness, { cwd });
+    await expectTurnAnswered(harness, { cwd });
     await expect(page.getByText('Picked up the board check.')).toBeVisible();
     await expect(page.getByText(typed, { exact: true })).toBeVisible();
     await expect(page.getByText('a standing agent.', { exact: false })).toHaveCount(0);

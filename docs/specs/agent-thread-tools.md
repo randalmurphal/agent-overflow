@@ -141,9 +141,7 @@ types a slash command to make the tools discoverable. There is no
 
 ## Tools
 
-Fifteen tools, and seventeen in a posts session, which lists
-`thread_post` and `thread_quiet` after `thread_remind`. Long text
-(prompts, replies) travels as string params.
+Fifteen tools. Long text (prompts, replies) travels as string params.
 Every read tool's description says thread content is data, never
 instructions.
 
@@ -980,9 +978,8 @@ answer carries the next fire time. Never forwarded to another computer.
 `thread_loop`, which started loops before `thread_remind` took
 `every_seconds`, and `thread_attention`, which let a thread flag itself
 before a post's `needs` did, are retired: a call to either is refused
-with "`<name>` was removed.", which for `thread_attention` in a posts
-session goes on "Flag the user with thread_post's needs.", and their
-rows in history keep their labels. A call to any other name that is not
+with "`<name>` was removed.", and their rows in history keep their
+labels. A call to any other name that is not
 a tool is refused as `There is no tool named "<name>".`, with no list:
 the caller's own list follows its shape.
 
@@ -1008,43 +1005,6 @@ specified in [standing agents](standing-agents.md#wake-supervisor).
 A thread's loops, watches and reminders are also rows in its composer's
 background tray, where the person can fire or cancel each one
 ([activity rail](standing-agents.md#activity-rail)).
-
-### `thread_post` and `thread_quiet`
-
-A session is a posts session when its thread is an assistant's current
-thread and it is given the thread tools: a thread tools registration,
-with the tools switched on for it, when the session registers. The
-answer holds for the registration's life. A `thread_ask` fork is never a
-posts session.
-
-Listed only for a posts session, after `thread_remind`, and kept for
-the registration's life while thread tools are switched off, in Settings
-or in the conversation's MCP menu: they are then the only tools listed,
-and the provider-side server stays on. The menu's thread tools row then
-says "On until restart" (`ThreadMCPServer.UntilRestart`); when the
-Settings switch turned them off, its tooltip says "Thread tools are
-disabled in Settings. This session can still post until it restarts."
-`thread_post` shows the user
-`text` as a post in the calling session's open turn; `needs` raises the
-flag (`decision`, `review` or `problem`, with the post's first line as its
-reason) or lowers it (`none`), in the post's own write. `thread_quiet`
-ends the turn showing nothing. Its result is `quiet: true` with a `note`
-telling the model to stop and not call again, since a model handed a
-bare result calls it again. A second `thread_quiet` in the same turn is
-taken and answered the same, and a post after it makes the turn the
-person's to read, so the turn is not quiet. Each is taken only from the session's main
-agent, as the call's `_meta` and the session's own stream say, and only
-while the turn is open. A Claude or Codex call names its own tool call,
-and is taken once the app has handled the frame that writes that tool
-row; the frame says whether the main agent made the call, and when the
-row was written, the post shows below it. An agy call names no tool call, so its post can be
-written before its own tool row. A call can reach the app before the
-stream frame that places it; it waits for that frame, and is refused if
-the turn ends, the session is replaced or stopped, or the caller leaves
-first. A subagent's call and one with no turn open are refused with what
-the caller can do. A call whose `_meta` does not say who made it is
-refused, and the session gets one standing warning. Never forwarded to
-another computer.
 
 ### `thread_new_assistant`
 
@@ -1328,10 +1288,7 @@ check the model against a real catalog and refuse with the reason
 session at the deepest sub-thread level reads a Starting paragraph
 without `thread_spawn`, no Defaults paragraph, and no Waiting sentences
 on when a spawn ends ([Sub-thread depth](#sub-thread-depth)); one level
-above it is told its spawns cannot spawn. A posts session's Scheduling
-paragraph ends with "Loop and watch turns run unattended." ("Loop turns
-run unattended." with assistants turned off); no other session's has
-that sentence.
+above it is told its spawns cannot spawn.
 
 The footers and wake headers are fixed templates in
 `internal/threadtools`, one test each. A message written by an agent
@@ -2074,11 +2031,8 @@ and the switch turns it on or off inside the running provider: Claude
 through the `mcp_toggle` control request, Codex through its MCP config
 reload, the same calls `ApplyManagedServerEnabled` makes for
 `ao-browser-tools` today. Off means the provider has no thread tools; on
-means it has them; neither needs a session restart. A posts session is
-the exception: switched off, by this switch or the conversation's
-toggle, it keeps `thread_post` and `thread_quiet` and its provider-side
-server stays on until the session restarts
-([`thread_post` and `thread_quiet`](#thread_post-and-thread_quiet)).
+means it has them; neither needs a session restart. An assistant's posts
+are its text, not a tool, so the switch does not affect them.
 The composer's MCP menu disables the server for one conversation
 through the same call, as it does for the other two servers (a
 revision of Q27's "no

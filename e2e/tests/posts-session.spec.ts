@@ -1,28 +1,30 @@
-// A posts session end to end on both mock providers: an assistant's current
-// thread with the thread tools on, its turns run live (posts-run.spec.ts
-// seeds a posts turn's rows instead). A post is the turn's message and the
-// turn's other prose folds into its activity run. A turn ended with
-// thread_quiet shows nothing: the thread stays read and no completion is
-// said. A turn that ends with neither is reminded once, through the Stop
-// hook the app registers with the provider: a model that answers the
-// reminder by posting ends the turn with its post and no flag, and one that
-// does not is flagged as a problem. A post's needs raises the flag with the
-// post's first line as its reason, and a later post's needs none lowers it
-// and takes its notification back. Every turn settles once, and the session
-// never warns that the turn-end check did not arrive. On Claude, a message
-// sent while the reminded turn runs its continuation and drained inside it
-// splits that turn mid-turn, after the continuation's post, and the post
-// still shows.
+// An assistant's posts end to end on both mock providers: its current
+// thread's turns run live (posts-run.spec.ts seeds a posts turn's rows
+// instead, posts-streaming.spec.ts reads a post while it is written). Text
+// between post tags is the turn's message and the turn's other prose folds
+// into its activity run. A turn that ends with <ao:quiet/> shows nothing:
+// the thread stays read and no completion is said. A turn that ends with
+// neither is reminded once, through the Stop hook the app registers with
+// the provider: a model that answers the reminder by posting ends the turn
+// with its post and no flag, and one that does not is flagged as a problem.
+// A post's needs raises the flag with the post's first line as its reason,
+// and a later post's needs none lowers it and takes its notification back.
+// Every turn settles once, and the session never warns that the turn-end
+// check did not arrive. On Claude, a message sent while the reminded turn
+// runs its continuation and drained inside it splits that turn mid-turn,
+// after the continuation's post, and the post still shows.
 import { expect, test, type SeedResult } from './fixtures.js';
 import { assistantRow, rowIn, rowStates } from './sidebar-sections-helpers.js';
 import type { NotificationSend } from './standing-agent-wake-helpers.js';
 import {
   POSTS_REMINDER,
+  QUIET_END,
   advanceGate,
   awaitGate,
-  awaitToolAnswer,
-  expectOutputTaken,
+  expectTurnAnswered,
   isStopHookRun,
+  postText,
+  postTurn,
   setScenario,
   threadToolsScenario,
 } from './thread-tools-helpers.js';
@@ -40,8 +42,8 @@ const DRAINED = 'Also check the Doing column.';
 const DRAINED_POST = 'Doing is empty too.';
 
 /**
- * An assistant's current thread on provider, with the thread tools on, and
- * an ordinary thread beside it; home is where the assistant's sessions run.
+ * An assistant's current thread on provider and an ordinary thread beside
+ * it; home is where the assistant's sessions run.
  */
 async function postsAssistant(harness: HarnessApp, provider: 'claude' | 'codex', name: string) {
   // A page is open; the focused-window default would hold every
@@ -70,21 +72,20 @@ for (const provider of ['claude', 'codex'] as const) {
       provider,
       echoUserMessage: true,
       turns: [
-        { steps: [{ call: { tool: 'thread_post', args: { text: POST } } }], text: FOLDED },
-        { steps: [{ call: { tool: 'thread_quiet' } }], text: QUIET_PROSE },
-        { text: BEFORE_REMINDER, continuation: { steps: [{ call: { tool: 'thread_post', args: { text: REMINDED_POST } } }] } },
+        { text: `${FOLDED}\n${postText(POST)}` },
+        { text: `${QUIET_PROSE}\n${QUIET_END}` },
+        { text: BEFORE_REMINDER, continuation: postTurn(REMINDED_POST) },
         { text: UNPOSTED },
-        { steps: [{ call: { tool: 'thread_post', args: { text: `${DECISION}\nIt fits Doing or Review.`, needs: 'decision' } } }] },
-        { steps: [{ call: { tool: 'thread_post', args: { text: LOWERED, needs: 'none' } } }] },
+        postTurn(`${DECISION}\nIt fits Doing or Review.`, [], 'decision'),
+        postTurn(LOWERED, [], 'none'),
         // The barrier the settlements are counted through.
-        { steps: [{ call: { tool: 'thread_quiet' } }] },
+        { text: QUIET_END },
       ],
       afterTurns: 'silent',
     }));
     const sends = (kind: string) => (data: NotificationSend) => !data.retract && data.kind === kind && data.target.threadId === agent;
     const count = (predicate: (data: NotificationSend) => boolean) => harness.countEvents<NotificationSend>('notification:send', predicate);
     const runs = (decision: 'block' | 'allow') => harness.countEvents<HarnessMockEventData>('harness:mock', isStopHookRun(home, decision));
-    const posted = () => expectOutputTaken(harness, { cwd: home });
     // Each turn's settlement, by turn index; a turn settles once.
     type TurnCompleted = { threadId?: string; turnIndex?: number; quiet?: boolean };
     const settlements = harness.watchEvents<TurnCompleted>('provider:turn_completed', (data) => data.threadId === agent);
@@ -109,7 +110,6 @@ for (const provider of ['claude', 'codex'] as const) {
 
     // ---- A post is the turn's message; the rest folds into its run.
     await harness.send(agent, 'how is the board?');
-    await posted();
     await settled();
     await expect(timeline.getByText(POST)).toBeVisible();
     const run = timeline.getByTestId('activity-run').last();
@@ -127,10 +127,6 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect.poll(async () => (await rowStates(page, [agent]))[agent]).toMatchObject({ bold: false, status: null, attention: null });
     const restsBefore = count(sends('turn-complete'));
     await harness.send(agent, 'anything new?');
-    const quiet = await awaitToolAnswer(harness, { tool: 'thread_quiet', cwd: home, timeoutMs: 60_000 });
-    expect(quiet.isError, quiet.text).toBe(false);
-    // The result tells the model to stop: one handed a bare result calls again.
-    expect(JSON.parse(quiet.text)).toEqual({ quiet: true, note: 'Stop now; do not call again.' });
     await settled((data) => data.quiet === true);
     await caughtUp();
     expect((await rowStates(page, [agent]))[agent]).toMatchObject({ bold: false, status: null, attention: null });
@@ -141,7 +137,6 @@ for (const provider of ['claude', 'codex'] as const) {
     const remindedFirst = harness.waitForEvent<HarnessMockEventData>('harness:mock', isStopHookRun(home, 'block'), 60_000);
     await harness.send(agent, 'and the done column?');
     expect((await remindedFirst).report.input).toBe(POSTS_REMINDER);
-    await posted();
     await settled();
     await caughtUp();
     expect(runs('block')).toBe(1);
@@ -173,7 +168,6 @@ for (const provider of ['claude', 'codex'] as const) {
     // ---- A post's needs replaces the flag with its kind and first line.
     const decided = harness.waitForEvent<NotificationSend>('notification:send', sends('thread-attention'), 60_000);
     await harness.send(agent, 'what should I do with the new card?');
-    await posted();
     await settled();
     expect((await decided).body).toBe('Needs your decision');
     await caughtUp();
@@ -183,7 +177,6 @@ for (const provider of ['claude', 'codex'] as const) {
     const withdrawn = harness.waitForEvent<NotificationSend>(
       'notification:send', (data) => Boolean(data.retract) && data.id === `attention:${agent}`, 60_000);
     await harness.send(agent, 'never mind, handle it');
-    await posted();
     await settled();
     await withdrawn;
     await caughtUp();
@@ -196,7 +189,6 @@ for (const provider of ['claude', 'codex'] as const) {
     // would arrive before a later turn's, which is the barrier.
     await settlements.expectExactlyThrough(7, async () => {
       await harness.send(agent, 'anything else?');
-      await expectOutputTaken(harness, { cwd: home, tool: 'thread_quiet' });
       await settled((data) => data.quiet === true);
     }, 'settlements of the seven turns');
     expect(new Set(settledTurns).size).toBe(7);
@@ -235,7 +227,7 @@ test('claude: a message drained inside the reminded continuation splits the turn
     turns: [{
       text: BEFORE_REMINDER,
       continuation: {
-        steps: [{ gate: 'continuing' }, { call: { tool: 'thread_post', args: { text: DRAINED_POST } } }, { drainQueued: true }],
+        steps: [{ gate: 'continuing' }, { say: postText(DRAINED_POST) }, { drainQueued: true }],
       },
     }],
     afterTurns: 'silent',
@@ -256,7 +248,6 @@ test('claude: a message drained inside the reminded continuation splits the turn
     return live.flushedItems?.length ?? 0;
   }, { message: 'the message never reached the running session' }).toBe(1);
   await advanceGate(harness, parked.mockId, 'continuing');
-  await expectOutputTaken(harness, { cwd: home });
 
   // The drained message's row lands in the reminded turn, after its post,
   // and its delivery split that turn rather than opening one of its own.
@@ -266,8 +257,6 @@ test('claude: a message drained inside the reminded continuation splits the turn
     const items = await harness.items<Row>(agent, true);
     const at = (match: (item: Row) => boolean) => items.findIndex(match);
     const asked = at((item) => item.kind === 'user_text' && item.summary === 'how is the board?');
-    // The post's own row (triage's PublishPost), not the tool call whose
-    // arguments carry the same text.
     const post = at((item) => item.kind === 'assistant_text' && item.summary === DRAINED_POST);
     const drained = at((item) => item.kind === 'user_text' && item.summary === DRAINED);
     if (asked < 0 || post < 0 || drained < 0) return 'rows missing';
@@ -282,3 +271,31 @@ test('claude: a message drained inside the reminded continuation splits the turn
   await expect(timeline.getByText(DRAINED)).toBeVisible();
   await expect(timeline.getByText(DRAINED_POST)).toBeVisible();
 });
+
+// Posts are the assistant's text, so an assistant whose thread tools are off
+// still posts, ends quiet and is checked at each turn's end.
+for (const provider of ['claude', 'codex'] as const) {
+  test(`${provider}: an assistant without thread tools still posts`, async ({ harness, page }) => {
+    const { agent, home } = await postsAssistant(harness, provider, `posts-without-tools-${provider}`);
+    await harness.rpc('UpdateSettings', { threadToolsEnabled: false });
+    await setScenario(harness, home, threadToolsScenario({
+      name: `posts-without-tools-${provider}`,
+      provider,
+      echoUserMessage: true,
+      turns: [{ text: `${FOLDED}\n${postText(POST)}` }, { text: QUIET_END }],
+      afterTurns: 'silent',
+    }));
+    await harness.open(page);
+    await assistantRow(page, agent).click();
+    const timeline = page.getByTestId('message-timeline-scroll');
+    await harness.send(agent, 'how is the board?');
+    await expectTurnAnswered(harness, { cwd: home });
+    await expect(timeline.getByText(POST, { exact: true })).toBeVisible();
+    await expect(timeline.getByText(FOLDED)).toHaveCount(0);
+    await harness.send(agent, 'anything new?');
+    await expectTurnAnswered(harness, { cwd: home });
+    await harness.waitForEvent<{ threadId?: string; quiet?: boolean }>(
+      'provider:turn_completed', (data) => data.threadId === agent && data.quiet === true, 60_000);
+    await harness.rpc('UpdateSettings', { threadToolsEnabled: true });
+  });
+}
