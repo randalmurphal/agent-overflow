@@ -257,6 +257,9 @@ type pageHooks struct {
 	// of an in-process engine's page (WebKitGTK, WKWebView, the fake). The
 	// CDP engines ask the profile's policy instead (profileOptions.Allow).
 	Allow func(url string) bool
+	// AnyFile is whether the page may use every file on this computer
+	// (managedPage.anyFile), for an engine told so as it loads one (WKWebView).
+	AnyFile func() bool
 	// DocumentCommitted reports that the page's main frame committed a new
 	// document: a load, a reload, or a history move to another document. A
 	// same-document navigation (a fragment, the History API) is not one.

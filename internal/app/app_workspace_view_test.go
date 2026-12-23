@@ -7,12 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"agent-overflow/internal/identity"
 )
 
 func TestReadWorkspaceText(t *testing.T) {
-	app := newTestAppWithStore(t)
+	app := identityApp(t)
 	root := t.TempDir()
 	ref := testWorkspaceRef(t, app, root)
+	// A device that reads this checkout, and one with the computer's terminal.
+	reader := callFrom(pairSessionWithScopes(t, app, "thumb-reader", []identity.Scope{identity.ScopeFilesRead}).ID, false)
+	owner := callFrom(pairSessionWithScopes(t, app, "thumb-owner", identity.Scopes).ID, false)
 	file := filepath.Join(root, "file.md")
 	outside := filepath.Join(t.TempDir(), "file.md")
 	for _, p := range []string{file, outside} {
@@ -21,7 +26,7 @@ func TestReadWorkspaceText(t *testing.T) {
 		}
 	}
 	for _, p := range []string{file, "file.md"} {
-		if got, err := app.ReadWorkspaceText(t.Context(), ref, p); err != nil || got != "héllo\n" {
+		if got, err := app.ReadWorkspaceText(reader, ref, p); err != nil || got != "héllo\n" {
 			t.Errorf("read %s: %q %v", p, got, err)
 		}
 	}
@@ -31,27 +36,35 @@ func TestReadWorkspaceText(t *testing.T) {
 	}
 	viaAlias := ref
 	viaAlias.WorkspacePath = alias
-	if got, err := app.ReadWorkspaceText(t.Context(), viaAlias, filepath.Join(alias, "file.md")); err != nil || got != "héllo\n" {
+	if got, err := app.ReadWorkspaceText(reader, viaAlias, filepath.Join(alias, "file.md")); err != nil || got != "héllo\n" {
 		t.Errorf("aliased workspace: %q, %v", got, err)
 	}
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{outside, "link", "../file.md", "."} {
-		if _, err := app.ReadWorkspaceText(t.Context(), ref, p); err == nil {
+		if _, err := app.ReadWorkspaceText(reader, ref, p); err == nil {
 			t.Errorf("accepted %s", p)
 		}
+	}
+	for _, p := range []string{file, "file.md", outside, "link"} {
+		if got, err := app.ReadWorkspaceText(owner, ref, p); err != nil || got != "héllo\n" {
+			t.Errorf("read %s with the computer's terminal: %q %v", p, got, err)
+		}
+	}
+	if _, err := app.ReadWorkspaceText(owner, ref, filepath.Dir(outside)); err == nil {
+		t.Error("read a folder")
 	}
 	for _, data := range [][]byte{{0xff}, {0}, bytes.Repeat([]byte("x"), (2<<20)+1)} {
 		if err := os.WriteFile(file, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := app.ReadWorkspaceText(t.Context(), ref, file); err == nil {
+		if _, err := app.ReadWorkspaceText(reader, ref, file); err == nil {
 			t.Errorf("accepted %d bytes", len(data))
 		}
 	}
 	ref.WorkspacePath = filepath.Dir(outside)
-	if _, err := app.ReadWorkspaceText(t.Context(), ref, outside); err == nil {
+	if _, err := app.ReadWorkspaceText(reader, ref, outside); err == nil {
 		t.Error("accepted forged checkout")
 	}
 }

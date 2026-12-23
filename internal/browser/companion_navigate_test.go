@@ -648,3 +648,91 @@ func TestNavigateCompanionRelativeAddressOpensOutsideFileWhenAllowed(t *testing.
 		t.Fatalf("page URL = %q, want the outside file", got)
 	}
 }
+
+// The person opens a file of theirs outside the workspace without the setting,
+// and its page uses any file of theirs, as in any browser. So do a duplicate, a
+// reopened tab, a restored one, and a workspace file the person opens. A tab an
+// agent opened stays in the workspace, and so does an agent's own open.
+func TestThePersonOpensFilesOutsideTheWorkspace(t *testing.T) {
+	config := t.TempDir()
+	m, _ := newRestoreManager(t, config, ManagerOptions{})
+	caller := Caller{ThreadID: "outside", Workspace: canonical(t, t.TempDir())}
+	access := m.Bind(caller)
+	outside, elsewhere := canonical(t, t.TempDir()), canonical(t, t.TempDir())
+	page := writeSmokeFile(t, outside, "page.html", "")
+	linked := writeSmokeFile(t, elsewhere, "linked.html", "")
+	inside := writeSmokeFile(t, caller.Workspace, "inside.html", "")
+
+	if _, err := m.OpenFile(t.Context(), access, page, OpenOptions{}); !errors.Is(err, errFileOutsideWorkspace) {
+		t.Fatalf("an agent's open = %v; want it refused", err)
+	}
+	tab, err := m.NewPage(t.Context(), access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := PageID(tab.ID)
+	if tab, err = m.NavigateCompanion(t.Context(), access, id, page); err != nil || tab.URL != smokeFileURL(page) {
+		t.Fatalf("the person's open = %q, %v", tab.URL, err)
+	}
+	shows := func(m *Manager, id PageID, file string) bool {
+		t.Helper()
+		m.mu.Lock()
+		p, _ := m.livePageLocked(id)
+		m.mu.Unlock()
+		return m.pageHooks(p).Allow(smokeFileURL(file))
+	}
+	if !shows(m, id, linked) {
+		t.Fatal("the page cannot use another folder's file")
+	}
+	agents, err := m.OpenFile(t.Context(), access, inside, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shows(m, PageID(agents.ID), linked) {
+		t.Fatal("an agent's tab uses a file outside the workspace")
+	}
+	if _, err := m.NavigateCompanion(t.Context(), access, PageID(agents.ID), inside); err != nil {
+		t.Fatal(err)
+	}
+	if !shows(m, PageID(agents.ID), linked) {
+		t.Fatal("a workspace page the person opened cannot use a file outside it")
+	}
+	if err := m.CloseCompanionPage(t.Context(), access, PageID(agents.ID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{page, linked} {
+		if _, err := m.OpenFile(t.Context(), access, file, OpenOptions{PageID: id}); !errors.Is(err, errFileOutsideWorkspace) {
+			t.Fatalf("an agent's open of %s in the person's tab = %v; want it refused", file, err)
+		}
+	}
+	if _, err := m.NavigateCompanion(t.Context(), access, id, outside); err == nil {
+		t.Fatal("opened a folder")
+	}
+	if err := m.DuplicateCompanionPage(t.Context(), access, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CloseCompanionPage(t.Context(), access, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReopenClosedTab(t.Context(), access); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, _ := newRestoreManager(t, config, ManagerOptions{})
+	access = again.Bind(caller)
+	tabs := again.CompanionState(caller).Pages
+	if len(tabs) != 2 {
+		t.Fatalf("%d tabs came back; want the duplicate and the reopened one", len(tabs))
+	}
+	for _, tab := range tabs {
+		if _, _, err := again.resolvePage(t.Context(), access, PageID(tab.ID), false); err != nil {
+			t.Fatalf("restore %s: %v", tab.URL, err)
+		}
+		if !shows(again, PageID(tab.ID), linked) {
+			t.Errorf("the restored page cannot use another folder's file")
+		}
+	}
+}

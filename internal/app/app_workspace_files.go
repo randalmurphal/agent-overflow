@@ -3,10 +3,12 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"unicode/utf8"
 
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workspacefiles"
 )
 
@@ -48,7 +50,9 @@ func (a *App) SearchWorkspaceFiles(ws WorkspaceRef, query string, limit int) (Wo
 
 // ReadWorkspaceText reads the current checkout, including unchanged files.
 // ResolveWorkspace authenticates the root independently of the link. The
-// reader keeps the open descriptor inside that root, including symlinks.
+// reader keeps the open descriptor inside that root, including symlinks. A
+// caller that can use this computer's terminal can already read any file on
+// it, so a link that leads out of the checkout opens for it.
 //
 //ao:scope files:read
 func (a *App) ReadWorkspaceText(ctx context.Context, ws WorkspaceRef, path string) (string, error) {
@@ -56,25 +60,15 @@ func (a *App) ReadWorkspaceText(ctx context.Context, ws WorkspaceRef, path strin
 	if err != nil {
 		return "", err
 	}
-	if filepath.IsAbs(path) {
-		// A linked checkout or a system alias such as /tmp on macOS may
-		// use a different spelling from the resolved workspace. Strip only
-		// the verified prefix. Always open relative to the resolved root.
-		base := root
-		if filepath.IsAbs(ws.WorkspacePath) {
-			if rel, relErr := filepath.Rel(ws.WorkspacePath, path); relErr == nil && filepath.IsLocal(rel) {
-				base = ws.WorkspacePath
-			}
+	var data []byte
+	if a.callerHolds(ctx, transport.ScopeTerminalOperate) {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
 		}
-		path, err = filepath.Rel(base, path)
-		if err != nil {
-			return "", err
-		}
+		data, err = workspacefiles.ReadRegular(path, 2<<20)
+	} else {
+		data, err = readInCheckout(root, ws.WorkspacePath, path)
 	}
-	if !filepath.IsLocal(path) {
-		return "", fmt.Errorf("file is outside this workspace")
-	}
-	data, err := workspacefiles.ReadRegularInRoot(root, path, 2<<20)
 	if err != nil {
 		return "", fmt.Errorf("read workspace file: %w", err)
 	}
@@ -82,4 +76,28 @@ func (a *App) ReadWorkspaceText(ctx context.Context, ws WorkspaceRef, path strin
 		return "", fmt.Errorf("this file is not UTF-8 text")
 	}
 	return string(data), nil
+}
+
+// readInCheckout reads the file at path in the checkout at root, which the
+// caller named spelled.
+func readInCheckout(root, spelled, path string) ([]byte, error) {
+	if filepath.IsAbs(path) {
+		// A linked checkout or a system alias such as /tmp on macOS may
+		// use a different spelling from the resolved workspace. Strip only
+		// the verified prefix. Always open relative to the resolved root.
+		base := root
+		if filepath.IsAbs(spelled) {
+			if rel, err := filepath.Rel(spelled, path); err == nil && filepath.IsLocal(rel) {
+				base = spelled
+			}
+		}
+		var err error
+		if path, err = filepath.Rel(base, path); err != nil {
+			return nil, err
+		}
+	}
+	if !filepath.IsLocal(path) {
+		return nil, errors.New("file is outside this workspace")
+	}
+	return workspacefiles.ReadRegularInRoot(root, path, 2<<20)
 }

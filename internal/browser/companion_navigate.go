@@ -55,6 +55,13 @@ type userNavigation struct {
 
 type userNavigationKey struct{}
 
+// personNavigates is whether the person, and not an agent, asked for the
+// navigation ctx runs: by a link, the address bar, or a tab brought back.
+func personNavigates(ctx context.Context) bool {
+	_, person := ctx.Value(userNavigationKey{}).(*userNavigation)
+	return person
+}
+
 func (n *userNavigation) wasStopped() bool { return n.stopped.Load() }
 
 // runUserNavigation records the context's address-bar navigation as the one

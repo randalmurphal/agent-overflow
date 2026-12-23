@@ -160,7 +160,7 @@ func (m *Manager) jarAllows(scope *jarScope, owners []frameID, rawURL string) (a
 	}
 	m.mu.Unlock()
 	if page != nil {
-		return m.navigationAllowed(page.access, rawURL), true
+		return m.pageNavigationAllowed(page, rawURL), true
 	}
 	if scope.jar.owner != nil && scope.jar.owner.id.IsViewer() {
 		return false, false

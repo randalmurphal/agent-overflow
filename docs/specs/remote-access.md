@@ -3247,7 +3247,8 @@ retired URL/commit preference keys are discarded without matching on them.
 
 Workspace links open on the viewing device. `ReadWorkspaceText` checks
 `files:read` on the owner, verifies the checkout and reads a regular UTF-8
-file up to 2 MiB inside it. Markdown up to 128 KiB of text renders by
+file up to 2 MiB inside it. A session with `terminal:operate`, which can read
+any file there, reads one outside the checkout too. Markdown up to 128 KiB of text renders by
 default unless a line was requested. HTML retains the separate preview
 grant and origin. Images use the existing ticketed routes.
 

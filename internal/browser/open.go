@@ -82,6 +82,13 @@ func (m *Manager) openFile(ctx context.Context, access Access, path string, expe
 		}
 	}
 	resolved, granted, err := m.authorizeFileGrant(access.Caller(), path)
+	if personNavigates(ctx) && !access.ThreadID().IsViewer() {
+		// The workspace bounds an agent. The person opens any file of theirs.
+		opts.anyFile = true
+		if errors.Is(err, errFileOutsideWorkspace) {
+			resolved, err = regularFile(path)
+		}
+	}
 	if err != nil {
 		return PageInfo{}, err
 	}
@@ -136,6 +143,9 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 		if err != nil {
 			return PageInfo{}, err
 		}
+	}
+	if opts.anyFile {
+		p.anyFile.Store(true)
 	}
 	targetURL, site := m.served.file(targetURL, p.access.Workspace)
 	if opts.tab != nil && opts.tab.claim != nil {
@@ -378,7 +388,8 @@ func (m *Manager) pageHooks(p *managedPage) pageHooks {
 	return pageHooks{
 		Console:           p.appendLog,
 		PageURL:           func() string { return p.cachedInfo().URL },
-		Allow:             func(rawURL string) bool { return m.navigationAllowed(p.access, rawURL) },
+		Allow:             func(rawURL string) bool { return m.pageNavigationAllowed(p, rawURL) },
+		AnyFile:           p.anyFile.Load,
 		DocumentCommitted: func() func() { return m.documentCommitted(p) },
 		Loading:           func(loading bool, order uint64) { m.pageLoading(p, loading, order) },
 		Info:              func(url, title string, order uint64) { m.pageInfoReport(p, url, title, order) },

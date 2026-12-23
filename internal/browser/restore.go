@@ -135,13 +135,14 @@ func (m *Manager) restorePage(ctx context.Context, access Access, rec *suspended
 		if skipLoad || target == "" || target == "about:blank" {
 			target, title = "", ""
 		}
-		if target != "" && !m.navigationAllowed(access.Caller(), target) {
+		if target != "" && !m.navigationAllowed(access.Caller(), target) && (!rec.anyFile || !m.isFile(target)) {
 			return fmt.Errorf("browser: page %s cannot be restored: %s is not allowed; navigate the page elsewhere or close it", rec.id, target)
 		}
 
 		p := newManagedPage(access.tb, access.Caller())
 		p.id, p.createdAt = rec.id, createdAt
 		p.lastUse.Store(lastUse)
+		p.anyFile.Store(rec.anyFile)
 		p.info = PageInfo{ID: string(rec.id), URL: "about:blank", Label: label}
 		scope, err := m.openAndLoad(ctx, access.Caller(), p, target, title, rec.site, func() error { return m.restoreAdmissionLocked(access, rec) })
 		if errors.Is(err, errJarTeardown) {
