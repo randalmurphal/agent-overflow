@@ -79,3 +79,30 @@ func matchReleaseAsset(req updater.CheckRequest, assets []github.ReleaseAsset) i
 // TestReleaseAssetMatcherAgreesWithTheReleaseScript turns that refusal into a
 // build failure at the commit that adds it.
 var releaseAssetExtensions = []string{"", ".zip", ".exe"}
+
+// ServiceArtifactPlatform returns the release-asset platform token for this
+// binary on goos, or "" when no supervised serve artifact is published for it.
+func ServiceArtifactPlatform(goos string) string {
+	return ServiceArtifactPlatformFor(goos, HeadlessBuild)
+}
+
+// ServiceArtifactPlatformFor returns the release-asset platform token for a
+// headless (nogui) or GUI binary on goos, or "" when no supervised serve
+// artifact is published for that combination.
+//
+// A Linux nogui binary targets "headless-linux" so it never selects the GTK /
+// WebKit desktop binary. No standalone nogui release is published for macOS or
+// Windows; macOS serve hosts run the ordinary signed .app bundle, and Windows
+// uses the WSL launcher.
+func ServiceArtifactPlatformFor(goos string, headless bool) string {
+	if headless {
+		if goos != "linux" {
+			return ""
+		}
+		return "headless-" + goos
+	}
+	if goos != "linux" && goos != "darwin" {
+		return ""
+	}
+	return goos
+}

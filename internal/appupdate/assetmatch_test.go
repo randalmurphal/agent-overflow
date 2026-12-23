@@ -202,3 +202,28 @@ func TestReleaseAssetMatcherAgreesWithTheReleaseScript(t *testing.T) {
 		claimedBy[got] = target.platform + "/" + target.arch
 	}
 }
+
+func TestServiceArtifactPlatformFor(t *testing.T) {
+	cases := []struct {
+		goos     string
+		headless bool
+		want     string
+	}{
+		{"linux", true, "headless-linux"},
+		{"linux", false, "linux"},
+		{"darwin", false, "darwin"},
+		{"darwin", true, ""},
+		{"windows", false, ""},
+		{"windows", true, ""},
+		{"freebsd", false, ""},
+		{"freebsd", true, ""},
+	}
+	for _, tc := range cases {
+		if got := ServiceArtifactPlatformFor(tc.goos, tc.headless); got != tc.want {
+			t.Errorf("ServiceArtifactPlatformFor(%q, %t) = %q, want %q", tc.goos, tc.headless, got, tc.want)
+		}
+	}
+	if got, want := ServiceArtifactPlatform("linux"), ServiceArtifactPlatformFor("linux", HeadlessBuild); got != want {
+		t.Errorf("ServiceArtifactPlatform(linux) = %q, want %q", got, want)
+	}
+}

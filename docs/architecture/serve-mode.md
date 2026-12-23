@@ -161,7 +161,7 @@ node's sign-in link. `--json` prints one record without the launch credential.
 agent-overflow service install [--listen <host:port>] [--binary <path>]
 agent-overflow service start
 agent-overflow service stop
-agent-overflow service update [--binary <path>]
+agent-overflow service update [--binary <path> | --latest | --version <tag>]
 agent-overflow service uninstall
 agent-overflow service status [--json]
 ```
@@ -405,20 +405,35 @@ would return to — after each commit.
 ```
 agent-overflow service start
 agent-overflow service stop
-agent-overflow service update [--binary <path>]
+agent-overflow service update [--binary <path> | --latest | --version <tag>]
 ```
 
 This is the operator-present path, and it has no trial and no rollback for the
-same reason: you are standing there. It asks the binary what version it is,
-stops the unit, stages that binary under that version, selects it, and starts
-the unit again. `--binary` names the file to install; it defaults to the running
-one, so `agent-overflow service update` after replacing your binary on `PATH` is
-the whole upgrade.
+same reason: you are standing there.
 
-It is also how the **supervisor itself** is replaced, which nothing else can do:
-replace the file the unit starts, then run this once. A staged version that
-speaks a newer update protocol than the installed supervisor is refused with
-that sentence, for exactly this reason.
+- `--latest` downloads the newest published stable release matching this build
+  (`agent-overflow-headless-linux-<arch>` for a `nogui` Linux binary,
+  `agent-overflow-linux-<arch>` for a desktop Linux binary, or
+  `agent-overflow-darwin-<arch>.zip` on macOS), verifies its SHA-256 against
+  `SHASUMS256`, runs `__service-preflight` before stopping the service, stops
+  the unit, stages the version directory, atomically replaces the installed
+  supervisor executable (or swaps the macOS `.app` bundle without mutating a
+  running bundle in place), updates `service-state.json`, and starts the unit
+  again.
+- `--version <tag>` installs a specific published release tag (accepting
+  `v0.1.0` or `0.1.0`) through the same verified flow.
+- Without `--latest` or `--version`, `service update` asks the local binary
+  (or `--binary <path>`) what version it is, stops the unit, stages that binary
+  under that version, selects it, and starts the unit again. `--binary`,
+  `--latest`, and `--version` are mutually exclusive.
+
+This is also how the **supervisor itself** is replaced, which nothing over the
+wire can do: run `agent-overflow service update --latest` (or replace the file
+the unit starts and run `agent-overflow service update` once). A staged version
+that speaks a newer update protocol than the installed supervisor is refused
+over the wire with that sentence, for exactly this reason. On Linux, updating a
+local headless serve host directly from a git checkout is wrapped by
+`make update-service`.
 
 ### Updating over the wire
 

@@ -18,6 +18,8 @@ func TestNoremoteRefusesRemoteCommands(t *testing.T) {
 	for _, args := range [][]string{
 		{"pair", "--lan"},
 		{"service", "install"},
+		{"service", "update", "--latest"},
+		{"service", "update", "--version", "v0.1.0"},
 		{"network", "status"},
 		{"network", "tailnet", "enable"},
 	} {

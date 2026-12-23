@@ -68,7 +68,7 @@ Commands:
   install    Run the backend at login, and keep it running
   start      Start an installed backend without opening a window
   stop       Stop the backend and keep its service installed
-  update     Point the installed service at a new binary
+  update     Update the installed service from disk or a published release
   uninstall  Stop it and remove the service
   status     Report what the service manager says about it
 
@@ -105,22 +105,36 @@ be fixed outside the app.
 const serviceUpdateUsage = `Usage: agent-overflow service update [options]
 
 Options:
-  --binary <path>  the binary to install as the new version
-                   (defaults to this one)
+  --binary <path>    the binary on disk to install as the new version
+                     (defaults to this one when no other mode is set)
+  --latest           download and install the newest published release
+  --version <tag>    download and install a specific release tag
+                     (e.g. v0.1.0 or 0.1.0)
+
+--binary, --latest, and --version are mutually exclusive.
 
 Installs a new backend version into the service, with the service stopped.
 
-This is the local update path, for the operator standing at the machine. It
-stops the service, copies the binary into its own immutable version directory
-under the config root, selects it, and starts the service again. There is no
-trial and no automatic rollback, because you are here: those exist for an
-update triggered from somewhere you cannot reach the machine from.
+This is the local update path, for the operator standing at the machine. With
+--latest or --version it downloads the release artifact matching this build
+(headless Linux, desktop Linux, or macOS .app bundle), verifies its SHA-256
+against SHASUMS256, runs preflight on the downloaded binary before stopping the
+service, atomically replaces the installed supervisor binary or macOS .app
+bundle, stages the version directory, updates service state, and starts the
+service again.
+
+Without --latest or --version it preflights the local binary (or --binary),
+stops the service, copies it into its own immutable version directory under the
+config root, selects it, and starts the service again. There is no trial and no
+automatic rollback, because you are here: those exist for an update triggered
+from somewhere you cannot reach the machine from.
 
 It is also how you replace the SUPERVISOR — the stable process the service
 manager starts, which is what runs and updates the backend. Replacing the file
 on disk and restarting the service does not do that on its own: the supervisor
 selects whichever version its durable state names, which is what keeps a
-committed update committed across a restart. Replace the file, then run this.
+committed update committed across a restart. Run --latest, --version, or
+replace the file and run this.
 `
 
 const serviceUninstallUsage = `Usage: agent-overflow service uninstall

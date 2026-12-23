@@ -37,3 +37,130 @@ test('linter install passes the complete worktree path as GOBIN', () => {
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+function setupUpdateServiceWorktree(temp, version, fakeUname, preflightExit = 0) {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const worktree = join(temp, 'checkout');
+  mkdirSync(join(worktree, 'build'), { recursive: true });
+  mkdirSync(join(worktree, 'frontend', 'node_modules', '.pnpm'), { recursive: true });
+  copyFileSync(join(root, 'Makefile'), join(worktree, 'Makefile'));
+  for (const file of ['go-build-tool.mk', 'test-inputs.mk']) {
+    copyFileSync(join(root, 'build', file), join(worktree, 'build', file));
+  }
+  writeFileSync(join(worktree, 'build', 'config.yml'), `info:\n  version: "${version}"\n`);
+  writeFileSync(join(worktree, 'frontend', 'pnpm-lock.yaml'), 'lock\n');
+  writeFileSync(join(worktree, 'frontend', 'node_modules', '.pnpm', 'lock.yaml'), 'lock\n');
+
+  const binDir = join(temp, 'fakebin');
+  mkdirSync(binDir, { recursive: true });
+  const logFile = join(temp, 'events.log');
+  writeFileSync(join(binDir, 'uname'), `#!/bin/sh\necho "${fakeUname}"\n`, { mode: 0o755 });
+  writeFileSync(join(binDir, 'git'), '#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "abc1234"; exit 0; fi\nexit 1\n', { mode: 0o755 });
+  writeFileSync(join(binDir, 'pnpm'), `#!/bin/sh\necho "pnpm $*" >> "${logFile}"\n`, { mode: 0o755 });
+  writeFileSync(
+    join(binDir, 'go'),
+    `#!/bin/sh
+if [ "$1" = env ]; then
+  if [ "$2" = GOFLAGS ]; then exit 0; fi
+  if [ "$2" = GOHOSTOS ]; then echo linux; exit 0; fi
+  if [ "$2" = GOHOSTARCH ]; then echo amd64; exit 0; fi
+fi
+echo "go $*" >> "${logFile}"
+out=""
+ver=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$arg"; prev=""; continue; fi
+  case "$arg" in
+    -o) prev="-o" ;;
+    -ldflags=*) ver=$(printf '%s' "$arg" | sed -n 's/.*-X main.version=\\([^ ]*\\).*/\\1/p') ;;
+  esac
+done
+if [ -n "$out" ]; then
+  cat > "$out" <<EOF
+#!/bin/sh
+echo "bin:\\$0:\\$*:$ver" >> "${logFile}"
+if [ "\\$1" = "__service-preflight" ]; then
+  if [ "${preflightExit}" -ne 0 ]; then
+    echo "preflight failed" >&2
+    exit ${preflightExit}
+  fi
+  echo '{"protocolVersion":1,"version":"$ver"}'
+fi
+EOF
+  chmod 0755 "$out"
+fi
+`,
+    { mode: 0o755 },
+  );
+  return { worktree, binDir, logFile };
+}
+
+test('make update-service fails fast on non-Linux hosts', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'ao-update-service-darwin-'));
+  try {
+    const { worktree, binDir } = setupUpdateServiceWorktree(temp, '0.0.22', 'Darwin');
+    assert.throws(
+      () => execFileSync('make', ['update-service'], {
+        cwd: worktree,
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+        stdio: 'pipe',
+      }),
+      (err) => {
+        assert.match(String(err.stderr), /Linux headless serve host/);
+        return true;
+      },
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('make update-service builds, preflights, installs atomically, and updates service', () => {
+  for (const [configVersion, wantVersion] of [
+    ['0.0.22', '0.0.23-dev.abc1234'],
+    ['0.1.0', '0.1.1-dev.abc1234'],
+  ]) {
+    const temp = mkdtempSync(join(tmpdir(), 'ao-update-service-linux-'));
+    try {
+      const { worktree, binDir, logFile } = setupUpdateServiceWorktree(temp, configVersion, 'Linux');
+      const serviceBin = join(temp, 'localbin', 'agent-overflow');
+      execFileSync('make', ['update-service', `SERVICE_BIN=${serviceBin}`], {
+        cwd: worktree,
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+        stdio: 'pipe',
+      });
+      const events = readFileSync(logFile, 'utf8').trim().split('\n');
+      assert.ok(events.some((line) => line === 'pnpm run build'), `missing frontend build: ${events}`);
+      assert.ok(
+        events.some((line) => line.includes('-tags production,nogui') && line.includes(`-X main.version=${wantVersion}`)),
+        `missing nogui build with ${wantVersion}: ${events}`,
+      );
+      const preflightIdx = events.findIndex((line) => line.startsWith('bin:./bin/agent-overflow-headless:__service-preflight:'));
+      const updateIdx = events.findIndex((line) => line === `bin:${serviceBin}:service update:${wantVersion}`);
+      assert.ok(preflightIdx >= 0 && updateIdx > preflightIdx, `want preflight before service update: ${events}`);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  }
+});
+
+test('make update-service aborts before touching SERVICE_BIN when preflight fails', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'ao-update-service-fail-'));
+  try {
+    const { worktree, binDir } = setupUpdateServiceWorktree(temp, '0.1.0', 'Linux', 1);
+    const serviceBin = join(temp, 'localbin', 'agent-overflow');
+    mkdirSync(join(temp, 'localbin'), { recursive: true });
+    writeFileSync(serviceBin, 'original-binary', { mode: 0o755 });
+    assert.throws(
+      () => execFileSync('make', ['update-service', `SERVICE_BIN=${serviceBin}`], {
+        cwd: worktree,
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+        stdio: 'pipe',
+      }),
+    );
+    assert.equal(readFileSync(serviceBin, 'utf8'), 'original-binary');
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
