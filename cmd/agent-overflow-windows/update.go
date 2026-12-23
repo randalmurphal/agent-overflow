@@ -105,10 +105,9 @@ func (a *launcherApp) installStagedUpdate(ctx context.Context, directive selfupd
 	if !ok {
 		return errors.New(`resolve %APPDATA%\agent-overflow`)
 	}
-	// InstallDirective.Validate already guarantees bare filename and optional
-	// scope components; ResolveStagedPath keeps the path structurally inside
-	// our staging root (supporting both per-backend scoped dirs and legacy flat
-	// directives from older backends).
+	// InstallDirective.Validate guarantees bare filename and required scope
+	// components; ResolveStagedPath keeps the path structurally inside the
+	// per-backend staging directory.
 	staged, err := selfupdate.ResolveStagedPath(dir, directive)
 	if err != nil {
 		return err

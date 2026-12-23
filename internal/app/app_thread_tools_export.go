@@ -153,9 +153,8 @@ func (a *App) fetchThreadExport(ctx context.Context, computer threadtools.Comput
 // Every chunk is read under the stamp the render recorded, because the
 // peer method takes an offset and nothing else, so a file that changed
 // since its render is refused at any offset. The first chunk carries the
-// recorded digest rather than a second read of the whole file: a receiver
-// from v0.0.19 verifies against it, a later one against the digest the
-// render announced, which is the same.
+// recorded digest rather than a second read of the whole file, matching the
+// digest the render announced.
 func (a *App) readThreadExportChunk(ctx context.Context, exportID string, offset int64) (RemoteArtifactChunk, error) {
 	threadID, ok := threadPeerExportThread(exportID)
 	if !ok {

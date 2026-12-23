@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 
@@ -11,9 +10,9 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// Read state follows one rule: MarkThreadRead and MarkThreadsRead refuse
-// the same threads (store.MarkThreadsReadNow's predicate), and a provider
-// session's native transfer, which governs execution, is not one of them.
+// Read state follows one rule: MarkThreadsRead refuses the same threads
+// (store.MarkThreadsReadNow's predicate), and a provider session's native
+// transfer, which governs execution, is not one of them.
 
 func outgoingTransfer(t *testing.T, app *App, threadID string, sessionRefs ...string) {
 	t.Helper()
@@ -58,14 +57,14 @@ func TestMarkThreadReadIgnoresAnotherThreadsNativeSessionTransfer(t *testing.T) 
 		t.Fatal("CheckMutable passed; the native transfer does not hold the reader's session")
 	}
 
-	if err := app.MarkThreadRead(reader.ID); err != nil {
-		t.Fatalf("MarkThreadRead = %v; read state does not touch the provider session", err)
+	if _, err := app.MarkThreadsRead([]string{reader.ID}); err != nil {
+		t.Fatalf("MarkThreadsRead = %v; read state does not touch the provider session", err)
 	}
 	if got, err := app.store.GetThread(reader.ID); err != nil || threadUnread(got) {
-		t.Fatalf("reader after MarkThreadRead = %+v, %v; want it read", got, err)
+		t.Fatalf("reader after MarkThreadsRead = %+v, %v; want it read", got, err)
 	}
-	// A thread mid-move is refused, by the batch's rule, as a typed refusal.
-	if err := app.MarkThreadRead(mover.ID); !errors.Is(err, store.ErrThreadReadRefused) {
-		t.Fatalf("MarkThreadRead(moving) = %v, want store.ErrThreadReadRefused", err)
+	// A thread mid-move is refused, by the batch's rule.
+	if _, err := app.MarkThreadsRead([]string{mover.ID}); err == nil || !strings.Contains(err.Error(), mover.ID) {
+		t.Fatalf("MarkThreadsRead(moving) = %v, want refusal naming %s", err, mover.ID)
 	}
 }

@@ -299,21 +299,22 @@ func (t *routeTransport) probe(ctx context.Context) error {
 			// A TLS-pinned current route whose /healthz answers with a version
 			// and empty backendId is this computer booting/migrating before its
 			// store opens; clear failed so Manifest can return startup progress
-			// without adopting an unverified alternative route.
-			if errors.Is(t.verify(ctx, current, backendID), errPeerStarting) {
+			// without adopting an unverified alternative route, while reporting
+			// ErrPeerStarting so callers do not mistake it for verified health.
+			if errors.Is(t.verify(ctx, current, backendID), ErrPeerStarting) {
 				t.mu.Lock()
 				if t.current == current {
 					t.failed = false
 				}
 				t.mu.Unlock()
-				return nil
+				return ErrPeerStarting
 			}
 		}
 		return err
 	}
 	if err := t.verify(ctx, current, backendID); err != nil {
-		if errors.Is(err, errPeerStarting) {
-			return nil
+		if errors.Is(err, ErrPeerStarting) {
+			return ErrPeerStarting
 		}
 		return wrapUnreachable(err)
 	}
@@ -500,7 +501,11 @@ func healthProbe(ctx context.Context, step string, client *http.Client, endpoint
 }
 
 var (
-	errPeerStarting      = errors.New("computer is starting")
+	// ErrPeerStarting reports that GET /healthz answered with a version and
+	// empty backendId because the peer is still booting or migrating before
+	// opening its store. The peer is reachable for startup progress, but its
+	// identity and wire protocol are not yet verified.
+	ErrPeerStarting      = errors.New("computer is starting")
 	errDifferentComputer = errors.New("route belongs to a different computer")
 )
 
@@ -523,7 +528,7 @@ func healthIdentity(body []byte, backendID string) (HealthInfo, error) {
 		return HealthInfo{}, err
 	}
 	if health.BackendID == "" && health.Version != "" {
-		return HealthInfo{}, errPeerStarting
+		return HealthInfo{}, ErrPeerStarting
 	}
 	if health.BackendID != backendID {
 		return HealthInfo{}, errDifferentComputer

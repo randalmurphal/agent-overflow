@@ -103,7 +103,7 @@ describe('reads its admin scope only after the bootstrap manifest resolves', () 
 
   it('hydrateProviderLogins waits for the manifest, then reads state once granted', async () => {
     __resetScopesForTest();
-    const state = setBindingMock('GetProviderLoginState', async () => null);
+    const state = setBindingMock('ListActiveProviderLogins', async () => []);
     let pending: Promise<void>;
     expect(() => {
       pending = hydrateProviderLogins();
@@ -709,16 +709,13 @@ describe('submitProviderLoginCode', () => {
 describe('hydrateProviderLogins', () => {
   it('rejoins a sign-in that is still running', async () => {
     setPageGrantsFromBootstrap(false);
-    setBindingMock('GetProviderLoginState', async (provider: never) =>
+    setBindingMock('ListActiveProviderLogins', async () => [
       new ProviderLoginState({
-        provider: provider as unknown as string,
-        phase:
-          provider === ('codex' as never)
-            ? ProviderLoginPhase.LoginPhaseAwaitingCode
-            : ProviderLoginPhase.LoginPhaseIdle,
+        provider: 'codex',
+        phase: ProviderLoginPhase.LoginPhaseAwaitingCode,
         userCode: 'ABCD-EFGH',
       }),
-    );
+    ]);
 
     await hydrateProviderLogins();
 
@@ -731,13 +728,13 @@ describe('hydrateProviderLogins', () => {
   // sign-in nobody is watching.
   it('does not adopt a sign-in that already ended', async () => {
     setPageGrantsFromBootstrap(false);
-    setBindingMock('GetProviderLoginState', async (provider: never) =>
+    setBindingMock('ListActiveProviderLogins', async () => [
       new ProviderLoginState({
-        provider: provider as unknown as string,
+        provider: 'claude',
         phase: ProviderLoginPhase.LoginPhaseFailed,
         error: 'an hour ago',
       }),
-    );
+    ]);
 
     await hydrateProviderLogins();
 

@@ -12,7 +12,7 @@ import type { TransportHello } from '../transport/wsClient';
 const homeHello: TransportHello = {
   backendId: '11111111-1111-4111-8111-111111111111',
   backendName: 'home',
-  capabilities: ['commands.remote.v1'],
+  capabilities: [],
   protocolVersion: PROTOCOL_VERSION,
   serverTimeMs: 0,
   clockSkewMs: 0,

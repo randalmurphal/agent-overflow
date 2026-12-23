@@ -20,13 +20,19 @@
   const entry = $derived(attachedBackendEntry(key));
   const name = $derived(entry ? backendDisplayName(entry) : '');
   const m = $derived(machineUpdate(key));
-  const version = $derived(m.status?.currentVersion || getTransportHelloFor(key)?.bundleVersion || '');
+  const version = $derived(
+    reason === 'self-outdated'
+      ? (getTransportHelloFor(key)?.bundleVersion || '')
+      : (m.status?.currentVersion || getTransportHelloFor(key)?.bundleVersion || ''),
+  );
   const why = $derived.by(() => {
     switch (reason) {
       case 'refused':
         return 'Not connected';
       case 'offline':
         return backendOfflineLabel(key);
+      case 'self-outdated':
+        return 'App update required';
       case 'admin':
         return 'Admin access required to manage updates';
       case 'connecting':

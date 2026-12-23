@@ -290,8 +290,8 @@ func TestThreadMutationsBroadcastTheChangedRow(t *testing.T) {
 		broadcasts.expectSilence("marking an already-unread thread unread")
 
 		broadcasts.reset()
-		if err := app.MarkThreadRead(thread.ID); err != nil {
-			t.Fatalf("MarkThreadRead: %v", err)
+		if _, err := app.MarkThreadsRead([]string{thread.ID}); err != nil {
+			t.Fatalf("MarkThreadsRead: %v", err)
 		}
 		row = broadcasts.expectRow(triage.ThreadActionFull, thread.ID)
 		if row.LastReadAt == nil || *row.LastReadAt == 0 {
@@ -299,8 +299,8 @@ func TestThreadMutationsBroadcastTheChangedRow(t *testing.T) {
 		}
 
 		broadcasts.reset()
-		if err := app.MarkThreadRead(thread.ID); err != nil {
-			t.Fatalf("MarkThreadRead(repeat): %v", err)
+		if _, err := app.MarkThreadsRead([]string{thread.ID}); err != nil {
+			t.Fatalf("MarkThreadsRead(repeat): %v", err)
 		}
 		broadcasts.expectSilence("re-reading a thread whose marker is already current")
 	})
@@ -318,8 +318,8 @@ func TestThreadMutationsBroadcastTheChangedRow(t *testing.T) {
 				t.Fatalf("MarkThreadUnread: %v", err)
 			}
 		}
-		if err := app.MarkThreadRead(already.ID); err != nil {
-			t.Fatalf("MarkThreadRead: %v", err)
+		if _, err := app.MarkThreadsRead([]string{already.ID}); err != nil {
+			t.Fatalf("MarkThreadsRead: %v", err)
 		}
 		broadcasts := captureThreadBroadcasts(t, app)
 

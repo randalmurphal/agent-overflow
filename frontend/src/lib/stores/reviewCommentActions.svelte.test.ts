@@ -89,7 +89,7 @@ function frame(seq: number, overrides: { headSHA?: string; threads?: ReviewThrea
   flushSync();
 }
 
-function hello(capabilities: string[] = ['pr-review-drafts.v1', 'pr-comment-actions.v1']): void {
+function hello(capabilities: string[] = []): void {
   __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities, backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
 }
 
@@ -457,7 +457,7 @@ describe('edit and delete of a sent comment', () => {
     const first = THREAD.comments[0];
     await state.sentComments.deleteComment(THREAD, first);
     expect(state.commentWritePending(commentWriteKey.delete(THREAD.id, first.id))).toBe(true);
-    __setTransportHelloForTest({ launchId: 'l2', protocolVersion: PROTOCOL_VERSION, capabilities: ['pr-review-drafts.v1', 'pr-comment-actions.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId: 'l2', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     flushSync();
     expect(state.commentWritePending(commentWriteKey.delete(THREAD.id, first.id))).toBe(false);
   });

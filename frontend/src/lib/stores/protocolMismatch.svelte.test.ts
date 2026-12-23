@@ -1,14 +1,28 @@
+import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { __resetBackendsForTest, attachBackend, detachBackend } from '../transport/backends';
-import { createWSClient, type ProtocolMismatch } from '../transport/wsClient';
+import { storeBackendEndpoint, forgetBackendEndpoint } from '../transport/homeEndpoint';
+import { createWSClient, type ProtocolMismatch, type TransportHello } from '../transport/wsClient';
 import { FakeCtor, flushMicrotasks, MockWebSocket } from '../../test/helpers/mockWebSocket';
+import { REMOTE_BACKEND_UUID, stageBackend, resetStagedBackends } from '../../test/helpers/backends';
+import { resetToLocalPage } from '../../test/helpers/scopes';
+import { setBindingMock } from '../../test/mocks/bindings-app';
+import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
+import {
+  clearBundleNotice,
+  noteBundleDownloading,
+  noteBundleReady,
+} from './bundleNotice.svelte';
+import { initServiceUpdates, stopServiceUpdates } from './serviceUpdate.svelte';
+import { loadSystems } from './systems.svelte';
 import {
   PROTOCOL_MISMATCH_RELOAD_KEY,
   initProtocolMismatchAutoReload,
 } from './protocolMismatch.svelte';
 import {
+  getProtocolMismatchBannerFor,
   resolveProtocolMismatchBanner,
   type ProtocolMismatchBannerInput,
 } from './protocolMismatchBanner';
@@ -50,6 +64,7 @@ describe('resolveProtocolMismatchBanner', () => {
     expect(clean.kind).toBe('reload');
     expect(clean.unsavedDrafts).toBe(false);
     expect(clean.action).toEqual({ kind: 'reload', label: 'Reload now' });
+    expect(clean.message).toContain('Agent Overflow updated (v0.1.0)');
     expect(clean.message).toContain('Reload this page');
 
     const dirty = resolveProtocolMismatchBanner(baseInput({
@@ -61,8 +76,21 @@ describe('resolveProtocolMismatchBanner', () => {
     }));
     expect(dirty.kind).toBe('reload');
     expect(dirty.unsavedDrafts).toBe(true);
+    expect(dirty.message).not.toContain('updated');
+    expect(dirty.message).toContain('running an older version (v0.0.22)');
     expect(dirty.message).toContain('unsaved composer text');
     expect(dirty.action).toEqual({ kind: 'reload', label: 'Reload now' });
+
+    const cleanRollback = resolveProtocolMismatchBanner(baseInput({
+      backend: HOME_BACKEND,
+      source: 'served',
+      page: 'page',
+      hasUnsavedDrafts: false,
+      mismatch: { compatibility: 'peer-outdated', localProtocol: 2, peerProtocol: 1, peerVersion: 'v0.0.22', launchId: 'l3' },
+    }));
+    expect(cleanRollback.message).not.toContain('updated');
+    expect(cleanRollback.message).toContain('running an older version (v0.0.22)');
+    expect(cleanRollback.message).toContain('Reload this page to load the matching version.');
   });
 
   it('selects the right peer-outdated remedy from updateability and step-up capability', () => {
@@ -125,6 +153,129 @@ describe('resolveProtocolMismatchBanner', () => {
     }));
     expect(localDesktop.message).toContain('Update Agent Overflow on this computer');
     expect(localDesktop.action).toEqual({ kind: 'check-local-update', label: 'Open Updates' });
+  });
+});
+
+describe('getProtocolMismatchBannerFor live sources', () => {
+  function makeHello(overrides: Partial<TransportHello> = {}): TransportHello {
+    return {
+      protocolVersion: PROTOCOL_VERSION - 1,
+      capabilities: [],
+      backendId: REMOTE_BACKEND_UUID,
+      backendName: 'Laptop',
+      launchId: 'launch-old',
+      serverTimeMs: 0,
+      clockSkewMs: 0,
+      bundleId: '',
+      bundleVersion: 'v0.0.22',
+      minShellBuild: 0,
+      shellBuild: 0,
+      ...overrides,
+    };
+  }
+
+  afterEach(() => {
+    stopServiceUpdates();
+    clearBundleNotice();
+    forgetBackendEndpoint('laptop');
+    resetStagedBackends();
+    vi.unstubAllGlobals();
+  });
+
+  it('resolves peer-outdated browserUrl from systemStatus, hello.routes, and storedBackendEndpoint', async () => {
+    resetToLocalPage();
+    initServiceUpdates();
+    const laptop = stageBackend({
+      id: 'laptop',
+      backendId: REMOTE_BACKEND_UUID,
+      name: 'Laptop',
+      hello: makeHello({ routes: [{ endpoint: 'https://hello-route.tail.ts.net' }] }),
+    });
+    emitWailsEvent(
+      'service:update-status',
+      { supervised: true, remoteUpdatable: true, available: true, currentVersion: '0.0.22', phase: 'idle' },
+      REMOTE_BACKEND_UUID,
+    );
+
+    // 1. At boot before loadSystems() has run, hello.routes provides the HTTPS URL.
+    expect(getProtocolMismatchBannerFor('laptop')?.action).toEqual({
+      kind: 'open-browser',
+      label: 'Open in browser',
+      url: 'https://hello-route.tail.ts.net',
+    });
+
+    // 2. When systemStatus has routes, it takes precedence over hello.routes.
+    setBindingMock('ListBackends', async () => [{
+      id: 'laptop',
+      backendId: REMOTE_BACKEND_UUID,
+      name: 'Laptop',
+      nickname: '',
+      endpoint: 'https://system-route.tail.ts.net',
+      routes: [{ endpoint: 'https://system-route.tail.ts.net', kind: 'tailnet', inUse: true }],
+    }]);
+    await loadSystems();
+    expect(getProtocolMismatchBannerFor('laptop')?.action).toEqual({
+      kind: 'open-browser',
+      label: 'Open in browser',
+      url: 'https://system-route.tail.ts.net',
+    });
+
+    // 3. When neither systemStatus nor hello.routes has an HTTPS URL, storedBackendEndpoint supplies it.
+    setBindingMock('ListBackends', async () => [{
+      id: 'laptop',
+      backendId: REMOTE_BACKEND_UUID,
+      name: 'Laptop',
+      nickname: '',
+      endpoint: 'http://192.168.1.5:3000',
+      routes: [{ endpoint: 'http://192.168.1.5:3000', kind: 'lan', inUse: true }],
+    }]);
+    await loadSystems();
+    laptop.setHello(makeHello({ routes: [] }));
+    storeBackendEndpoint('laptop', 'https://stored-route.tail.ts.net');
+    expect(getProtocolMismatchBannerFor('laptop')?.action).toEqual({
+      kind: 'open-browser',
+      label: 'Open in browser',
+      url: 'https://stored-route.tail.ts.net',
+    });
+
+    // 4. Plain HTTP stored endpoint is not offered as an HTTPS browser URL.
+    storeBackendEndpoint('laptop', 'http://192.168.1.5:3000');
+    expect(getProtocolMismatchBannerFor('laptop')?.action).toBeNull();
+  });
+
+  it('reactively updates the self-outdated device banner across bundleNotice none -> downloading -> ready', () => {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+    stageBackend({
+      id: 'laptop',
+      backendId: REMOTE_BACKEND_UUID,
+      name: 'Laptop',
+      hello: makeHello({ protocolVersion: PROTOCOL_VERSION + 1, bundleVersion: 'v0.2.0' }),
+    });
+
+    const seen: string[] = [];
+    const stop = $effect.root(() => {
+      $effect(() => {
+        seen.push(getProtocolMismatchBannerFor('laptop')?.message ?? '');
+      });
+    });
+    try {
+      flushSync();
+      expect(seen.at(-1)).toContain('Install a newer version of the Agent Overflow app');
+
+      noteBundleDownloading('v0.2.0');
+      flushSync();
+      expect(seen.at(-1)).toContain('Downloading update v0.2.0…');
+
+      noteBundleReady('v0.2.0');
+      flushSync();
+      expect(seen.at(-1)).toContain('Close and reopen the app to load v0.2.0');
+
+      clearBundleNotice();
+      flushSync();
+      expect(seen.at(-1)).toContain('Install a newer version of the Agent Overflow app');
+    } finally {
+      stop();
+    }
   });
 });
 

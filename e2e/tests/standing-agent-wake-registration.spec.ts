@@ -1180,7 +1180,7 @@ test(`claude: a failed loop turn notifies, a quiet one does not, and a post's ne
 
   // ---- Reading the thread takes the flag's notification back.
   const withdrawn = harness.waitForEvent<NotificationSend>('notification:send', flagRetractions, 60_000);
-  await harness.rpc('MarkThreadRead', ticker);
+  await harness.rpc('MarkThreadsRead', [ticker]);
   await withdrawn;
 });
 

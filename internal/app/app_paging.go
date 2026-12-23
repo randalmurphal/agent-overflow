@@ -225,17 +225,6 @@ func (a *App) GetTimelineNavTicks(callerCtx context.Context, threadID string, se
 	return ticks, nil
 }
 
-// GetThreadUserMessageTicks returns every reader-authored user message
-// in the thread (id + position), oldest first — the message-nav rail's
-// baseline, covering the WHOLE thread rather than the loaded window.
-// Wire-only context injections are excluded. A few bytes per row, read
-// once per thread switch.
-//
-//ao:scope threads:read
-func (a *App) GetThreadUserMessageTicks(threadID string) ([]store.UserMessageTick, error) {
-	return a.GetTimelineUserMessageTicks(threadID, store.TimelineSelection{})
-}
-
 // GetTimelineUserMessageTicks lists navigation ticks in the selected transcript.
 //
 //ao:scope threads:read

@@ -26,6 +26,7 @@ import (
 func validInstallDirective() selfupdate.InstallDirective {
 	return selfupdate.InstallDirective{
 		Filename: "agent-overflow-wsl-amd64.exe",
+		Scope:    "0123456789abcdef",
 		SHA256:   strings.Repeat("ab", 32),
 		Version:  "0.0.11",
 	}
@@ -175,6 +176,11 @@ func TestNotificationClientDropsUnusableInstallDirective(t *testing.T) {
 		{
 			name:    "parent directory filename",
 			payload: `{"filename":"../evil.exe","sha256":"` + strings.Repeat("ab", 32) + `","version":"0.0.11"}`,
+			wantLog: "ignore invalid install directive",
+		},
+		{
+			name:    "missing scope",
+			payload: `{"filename":"agent-overflow-wsl-amd64.exe","sha256":"` + strings.Repeat("ab", 32) + `","version":"0.0.11"}`,
 			wantLog: "ignore invalid install directive",
 		},
 		{

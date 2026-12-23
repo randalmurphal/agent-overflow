@@ -4,9 +4,10 @@
 // remains staged; reconnects must not show the same notice again.
 //
 // The bundle updater (native/bundleSync.ts) is the only writer, and what it
-// has confirmed is published here as `bundleUpdate`: a release downloading,
-// one staged for the next start, or neither. A refusal's remedy on the
-// phone reads it (stores/versionMismatch.ts).
+// has confirmed is published here as reactive `bundleUpdate`: a release
+// downloading, one staged for the next start, or neither. Refusal wording
+// (stores/versionMismatch.ts) and the mismatch banner
+// (stores/protocolMismatchBanner.ts) read it.
 
 import { clampString } from '../transport/frames';
 import { createStore } from '../utils/store.svelte';
@@ -30,8 +31,9 @@ export type BundleUpdate =
 const NO_UPDATE: BundleUpdate = { kind: 'none' };
 
 // A release staged for the next start keeps dismissal stable until the
-// pending update is cancelled.
-const update = store.value<BundleUpdate>(() => NO_UPDATE);
+// pending update is cancelled. Reactive so protocolMismatchBanner updates
+// live as bundleSync progresses none -> downloading -> ready.
+const update = store.raw<BundleUpdate>(() => NO_UPDATE);
 
 /**
  * The native pending selection was cancelled, or is being: no restart
@@ -47,7 +49,7 @@ function setNotice(sentence: string, isTooOld: boolean): void {
   tooOld.current = isTooOld;
 }
 
-/** Not reactive: read when wording a refusal (stores/versionMismatch.ts). */
+/** What the bundle updater has confirmed about the next release. Reactive. */
 export function bundleUpdate(): BundleUpdate {
   return update.current;
 }

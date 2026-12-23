@@ -269,7 +269,7 @@ func TestClassifyRouteCheck(t *testing.T) {
 		{context.DeadlineExceeded, RouteTimedOut, true},
 		{fmt.Errorf("tls: %w", ErrCertificateMismatch), RoutePinMismatch, true},
 		{errDifferentComputer, RouteDifferentComputer, true},
-		{errPeerStarting, RouteStarting, true},
+		{ErrPeerStarting, RouteStarting, true},
 		{routeHTTPStatus(503), RouteHTTPStatus, true},
 		{errors.New("connection refused"), RouteUnreachable, true},
 	} {

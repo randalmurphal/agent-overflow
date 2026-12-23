@@ -186,15 +186,21 @@ test.describe.serial('provider sign-in from a paired device', () => {
     // The other screen finishes. There is no client-driven step for this on
     // the real wire either — the app-server announces it — so the harness
     // drives the mock's completion through the control channel.
+    const codexSucceeded = harness.waitForEvent<ProviderLoginState>(
+      'provider:login',
+      (ev) => ev.provider === 'codex' && ev.phase === 'succeeded',
+      SIGNIN_STEP_MS,
+    );
     const mockId = await liveCodexMock(harness);
     await harness.rpc('HarnessMockCommand', mockId, { type: 'login_complete' });
 
     // The panel clears because the sign-in SUCCEEDED, which the backend's
-    // own retained state is the honest witness for: a panel can also clear
-    // by being cancelled.
+    // provider:login event proves (a panel can also clear by being cancelled),
+    // and no active login remains.
+    await codexSucceeded;
     await expect(flow).toHaveCount(0, { timeout: SIGNIN_STEP_MS });
-    const settled = await harness.rpc<ProviderLoginState>('GetProviderLoginState', 'codex');
-    expect(settled.phase, 'the backend must record the sign-in as succeeded').toBe('succeeded');
+    const activeCodex = await harness.rpc<ProviderLoginState[]>('ListActiveProviderLogins', ['codex']);
+    expect(activeCodex, 'the backend must have no active Codex login after success').toEqual([]);
 
     // And the account is real enough to be listed.
     await expect(section.locator('[data-testid^="provider-account-"]')).not.toHaveCount(0);
@@ -247,12 +253,18 @@ test.describe.serial('provider sign-in from a paired device', () => {
       (await phone.getByTestId('provider-login-url').inputValue()).trim(),
     );
     expect(secondState, 'the replacement must not reuse the burned exchange').not.toBe(firstState);
+    const claudeSucceeded = harness.waitForEvent<ProviderLoginState>(
+      'provider:login',
+      (ev) => ev.provider === 'claude' && ev.phase === 'succeeded',
+      SIGNIN_STEP_MS,
+    );
     await codeInput.fill(`${MOCK_CLAUDE_CODE}#${secondState}`);
     await phone.getByRole('button', { name: 'Submit code' }).click();
 
+    await claudeSucceeded;
     await expect(flow).toHaveCount(0, { timeout: SIGNIN_STEP_MS });
-    const settled = await harness.rpc<ProviderLoginState>('GetProviderLoginState', 'claude');
-    expect(settled.phase, 'the backend must record the sign-in as succeeded').toBe('succeeded');
+    const activeClaude = await harness.rpc<ProviderLoginState[]>('ListActiveProviderLogins', ['claude']);
+    expect(activeClaude, 'the backend must have no active Claude login after success').toEqual([]);
 
     // The credential the second exchange wrote was adopted. Without this a
     // flow that reported success over an epilogue that dropped the login

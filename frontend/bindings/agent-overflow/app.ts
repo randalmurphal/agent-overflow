@@ -338,18 +338,6 @@ export function AttachThreadWorktree(threadID: string, branch: string): $Cancell
 }
 
 /**
- * AutoResumeThread is a no-op retained for wire compatibility. Provider
- * sessions are now started lazily on first send (app_send.go) rather than
- * eagerly on thread focus. Eager resume was spawning ~240 MB Claude CLI
- * processes (plus MCP servers) for every thread the user clicked on,
- * accumulating gigabytes of resident memory across a handful of navigations
- * before the 30-minute idle reaper could reclaim them.
- */
-export function AutoResumeThread(threadID: string): $CancellablePromise<void> {
-    return $Call.ByID(4095667805, threadID);
-}
-
-/**
  * BackgroundClaudeTask moves an in-flight FOREGROUND Claude task (a
  * running subagent or a foreground Bash) to the background, identified
  * by the `toolUseID` of the block that started it — the control-request
@@ -2438,17 +2426,6 @@ export function GetProjectWorktreeSetup(projectID: string): $CancellablePromise<
 }
 
 /**
- * GetProviderLoginState is how a client that just mounted, or just
- * reconnected, rejoins a sign-in that is already running. It never fails: a
- * provider with nothing in flight is idle.
- */
-export function GetProviderLoginState(providerName: string): $CancellablePromise<provideraccountapp$0.LoginState> {
-    return $Call.ByID(84914540, providerName).then(($result: any) => {
-        return $$createType19($result);
-    });
-}
-
-/**
  * GetProviderStatuses reports provider binary availability using the configured paths.
  * Also pushes a `provider:status` event per non-ready provider so thread-level
  * banners (ProviderStatusBanner) stay in sync with the settings page without
@@ -2895,25 +2872,12 @@ export function GetThreadUserMessageHistory(threadID: string, limit: number): $C
 }
 
 /**
- * GetThreadUserMessageTicks returns every reader-authored user message
- * in the thread (id + position), oldest first — the message-nav rail's
- * baseline, covering the WHOLE thread rather than the loaded window.
- * Wire-only context injections are excluded. A few bytes per row, read
- * once per thread switch.
- */
-export function GetThreadUserMessageTicks(threadID: string): $CancellablePromise<store$0.UserMessageTick[]> {
-    return $Call.ByID(556088547, threadID).then(($result: any) => {
-        return $$createType137($result);
-    });
-}
-
-/**
  * GetThreadWakeDetail reads what an expanded watch row shows: its command,
  * where it runs, and the tail of its last stderr.
  */
 export function GetThreadWakeDetail(threadID: string, wakeID: string): $CancellablePromise<app$0.ThreadWakeDetail> {
     return $Call.ByID(3375683118, threadID, wakeID).then(($result: any) => {
-        return $$createType138($result);
+        return $$createType136($result);
     });
 }
 
@@ -2923,7 +2887,7 @@ export function GetThreadWakeDetail(threadID: string, wakeID: string): $Cancella
  */
 export function GetThreadWorkerSummary(threadID: string): $CancellablePromise<app$0.ThreadWorkerSummary> {
     return $Call.ByID(2442730827, threadID).then(($result: any) => {
-        return $$createType139($result);
+        return $$createType137($result);
     });
 }
 
@@ -2939,7 +2903,7 @@ export function GetThreadWorkerSummary(threadID: string): $CancellablePromise<ap
  */
 export function GetThreadWorktreeSetup(threadID: string): $CancellablePromise<app$0.WorktreeSetupRunState> {
     return $Call.ByID(49371251, threadID).then(($result: any) => {
-        return $$createType140($result);
+        return $$createType138($result);
     });
 }
 
@@ -2957,7 +2921,7 @@ export function GetThreadWorktreeSetup(threadID: string): $CancellablePromise<ap
  */
 export function GetTicketWork(connectionID: string, issueID: string): $CancellablePromise<app$0.TicketWork> {
     return $Call.ByID(1106773146, connectionID, issueID).then(($result: any) => {
-        return $$createType141($result);
+        return $$createType139($result);
     });
 }
 
@@ -2967,7 +2931,7 @@ export function GetTicketWork(connectionID: string, issueID: string): $Cancellab
  */
 export function GetTimelineNavTicks(threadID: string, selection: store$0.TimelineSelection): $CancellablePromise<store$0.CompactNavTicks> {
     return $Call.ByID(330729921, threadID, selection).then(($result: any) => {
-        return $$createType142($result);
+        return $$createType140($result);
     });
 }
 
@@ -2976,7 +2940,7 @@ export function GetTimelineNavTicks(threadID: string, selection: store$0.Timelin
  */
 export function GetTimelineUserMessageTicks(threadID: string, selection: store$0.TimelineSelection): $CancellablePromise<store$0.UserMessageTick[]> {
     return $Call.ByID(3815301456, threadID, selection).then(($result: any) => {
-        return $$createType137($result);
+        return $$createType142($result);
     });
 }
 
@@ -4155,42 +4119,10 @@ export function ListWorkspaceMcpServers(providerName: string, workspacePath: str
     });
 }
 
-export function MarkDiffReviewCommentsSent(threadID: string, scope: string, sourceKey: string, commentIDs: string[], sentTurnID: string): $CancellablePromise<void> {
-    return $Call.ByID(1673567995, threadID, scope, sourceKey, commentIDs, sentTurnID);
-}
-
-/**
- * MarkPRDiffReviewCommentsSent settles drafts a SubmitPRReview posted to
- * the forge; no turn carried them.
- */
-export function MarkPRDiffReviewCommentsSent(pr: git$0.PRReference, scope: string, sourceKey: string, commentIDs: string[]): $CancellablePromise<void> {
-    return $Call.ByID(3609806653, pr, scope, sourceKey, commentIDs);
-}
-
 export function MarkPRReady(pr: git$0.PRReference): $CancellablePromise<app$0.PRActionResult> {
     return $Call.ByID(404041677, pr).then(($result: any) => {
         return $$createType5($result);
     });
-}
-
-/**
- * MarkThreadRead stamps the thread's last_read_at to at least its latest
- * completed turn so the sidebar stops showing a Completed pill. The timestamp
- * is owned by the store so the App layer stays free of nowMillis() calls,
- * matching ArchiveThread / UpdateTitle etc.
- * 
- * The deadline is the App's to supply. Five seconds matches the store's
- * busy_timeout: a wait past that is a wedged writer, and the frontend has
- * already patched its own read state optimistically, so returning the error
- * beats holding the RPC open.
- * 
- * Broadcasts the stamped row so the other devices' sidebars stop showing the
- * pill too. A read whose marker already covers the thread's newest turn
- * changes nothing and says nothing, which keeps a settled thread's repeat
- * reads off the wire.
- */
-export function MarkThreadRead(id: string): $CancellablePromise<void> {
-    return $Call.ByID(1480646012, id);
 }
 
 /**
@@ -4199,8 +4131,7 @@ export function MarkThreadRead(id: string): $CancellablePromise<void> {
  * time the pane held, all times this computer produced, and the stamp
  * never passes it (store.MarkThreadReadShown). When the write runs, news
  * timed after shownAt stays unread and a flag raised after it keeps its
- * notification. A computer without this method takes
- * MarkThreadRead instead (frontend/src/lib/stores/bindings.ts).
+ * notification.
  */
 export function MarkThreadReadShown(threadID: string, shownAt: number): $CancellablePromise<void> {
     return $Call.ByID(2146852481, threadID, shownAt);
@@ -4216,14 +4147,13 @@ export function MarkThreadUnread(id: string): $CancellablePromise<void> {
 }
 
 /**
- * MarkThreadsRead is MarkThreadRead for every thread named, in one call: an
+ * MarkThreadsRead stamps last_read_at for every thread named, in one call: an
  * agent row's or a group's Mark All Read (docs/specs/standing-agents.md
  * ruling 31). Repeated ids count once, and a call names at most
  * store.MarkThreadsReadLimit threads. The stamps are one store transaction
  * that takes no thread lock: each is a single conditional row write whose
- * statement itself skips a thread this computer may not change, which is
- * what MarkThreadRead's lock and CheckMutable guard. Each changed row is
- * announced, and the call returns them; a thread that is gone or not
+ * statement itself skips a thread this computer may not change. Each changed
+ * row is announced, and the call returns them; a thread that is gone or not
  * changeable here is an error naming it, after the rest are marked.
  */
 export function MarkThreadsRead(ids: string[]): $CancellablePromise<store$0.Thread[]> {
@@ -6251,20 +6181,6 @@ export function SearchPRCandidates(pr: git$0.PRReference, kind: string, query: s
 }
 
 /**
- * SearchThreadItems answers the find bar of one thread's main transcript:
- * the visible top-level rows that may hold a match, in document order, as
- * timeline pages serve them; the find bar decides which hold one. A blank
- * query answers no rows without an error. limit caps the rows. since, an
- * earlier answer's state, answers only what changed after it when the
- * store can. The store owns the query.
- */
-export function SearchThreadItems(threadID: string, query: string, limit: number, since: store$0.ThreadFindSince | null): $CancellablePromise<store$0.ThreadFindAnswer> {
-    return $Call.ByID(1414650511, threadID, query, limit, since).then(($result: any) => {
-        return $$createType278($result);
-    });
-}
-
-/**
  * SearchThreadMessages runs a global substring search across thread titles
  * and item summaries. Intended to back the message-search overlay in the
  * frontend — kept thin so the store owns the query shape.
@@ -6276,7 +6192,7 @@ export function SearchThreadItems(threadID: string, query: string, limit: number
  */
 export function SearchThreadMessages(query: string, limit: number): $CancellablePromise<store$0.ThreadMessageHit[]> {
     return $Call.ByID(3644945077, query, limit).then(($result: any) => {
-        return $$createType280($result);
+        return $$createType279($result);
     });
 }
 
@@ -6296,19 +6212,22 @@ export function SearchThreadMessages(query: string, limit: number): $Cancellable
  */
 export function SearchTicketWork(connectionID: string, issueID: string): $CancellablePromise<app$0.TicketWork> {
     return $Call.ByID(859975236, connectionID, issueID).then(($result: any) => {
-        return $$createType141($result);
+        return $$createType139($result);
     });
 }
 
 /**
- * SearchTimelineItems is SearchThreadItems over the selected transcript of
- * one thread: the rows the timeline shows for that selection (an agent
- * scope answers its direct children). A cancelled call (the connection
+ * SearchTimelineItems answers the find bar over the selected transcript of
+ * one thread: the visible rows that may hold a match, in document order, as
+ * timeline pages serve them (an agent scope answers its direct children); the
+ * find bar decides which hold one. A blank query answers no rows without an
+ * error. limit caps the rows. since, an earlier answer's state, answers only
+ * what changed after it when the store can. A cancelled call (the connection
  * closed) stops the read.
  */
 export function SearchTimelineItems(threadID: string, query: string, selection: store$0.TimelineSelection, limit: number, since: store$0.ThreadFindSince | null): $CancellablePromise<store$0.ThreadFindAnswer> {
     return $Call.ByID(1822896830, threadID, query, selection, limit, since).then(($result: any) => {
-        return $$createType278($result);
+        return $$createType280($result);
     });
 }
 
@@ -8867,13 +8786,13 @@ const $$createType132 = store$0.TurnPreview.createFrom;
 const $$createType133 = app$0.UnsavedThreadRowsEvent.createFrom;
 const $$createType134 = store$0.UserMessageHistoryEntry.createFrom;
 const $$createType135 = $Create.Array($$createType134);
-const $$createType136 = store$0.UserMessageTick.createFrom;
-const $$createType137 = $Create.Array($$createType136);
-const $$createType138 = app$0.ThreadWakeDetail.createFrom;
-const $$createType139 = app$0.ThreadWorkerSummary.createFrom;
-const $$createType140 = app$0.WorktreeSetupRunState.createFrom;
-const $$createType141 = app$0.TicketWork.createFrom;
-const $$createType142 = store$0.CompactNavTicks.createFrom;
+const $$createType136 = app$0.ThreadWakeDetail.createFrom;
+const $$createType137 = app$0.ThreadWorkerSummary.createFrom;
+const $$createType138 = app$0.WorktreeSetupRunState.createFrom;
+const $$createType139 = app$0.TicketWork.createFrom;
+const $$createType140 = store$0.CompactNavTicks.createFrom;
+const $$createType141 = store$0.UserMessageTick.createFrom;
+const $$createType142 = $Create.Array($$createType141);
 const $$createType143 = $Create.Map($Create.Any, $Create.Any);
 const $$createType144 = appupdate$0.UpdaterStatus.createFrom;
 const $$createType145 = store$0.UsageBucket.createFrom;
@@ -9009,9 +8928,9 @@ const $$createType274 = $Create.Array($$createType273);
 const $$createType275 = app$0.CIArtifactsSaved.createFrom;
 const $$createType276 = cilog$0.Search.createFrom;
 const $$createType277 = git$0.PRCandidates.createFrom;
-const $$createType278 = store$0.ThreadFindAnswer.createFrom;
-const $$createType279 = store$0.ThreadMessageHit.createFrom;
-const $$createType280 = $Create.Array($$createType279);
+const $$createType278 = store$0.ThreadMessageHit.createFrom;
+const $$createType279 = $Create.Array($$createType278);
+const $$createType280 = store$0.ThreadFindAnswer.createFrom;
 const $$createType281 = app$0.WorkspaceFileSearchResult.createFrom;
 const $$createType282 = forgeapp$0.PRCILogFollowResult.createFrom;
 const $$createType283 = trackerapp$0.SetupSave.createFrom;

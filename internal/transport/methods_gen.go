@@ -87,7 +87,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ArchiveProject", ID: 1352159878, Scope: "threads:operate", Route: "project"},                                                     // main.App.ArchiveProject
 	{Name: "ArchiveThread", ID: 3655608409, Scope: "threads:operate", Route: "thread"},                                                       // main.App.ArchiveThread
 	{Name: "AttachThreadWorktree", ID: 2367642633, Scope: "git:operate", Route: "thread", Budget: 12 * time.Minute},                          // main.App.AttachThreadWorktree
-	{Name: "AutoResumeThread", ID: 4095667805, Scope: "threads:operate", Route: "thread"},                                                    // main.App.AutoResumeThread
 	{Name: "BackgroundClaudeTask", ID: 2098425262, Scope: "threads:operate", Route: "thread"},                                                // main.App.BackgroundClaudeTask
 	{Name: "BeginDeviceStepUp", ID: 1636383463, Scope: "session", Route: "home", Remote: true, Bridge: true},                                 // main.App.BeginDeviceStepUp
 	{Name: "BeginDeviceStepUpEnrollment", ID: 1906694983, Scope: "access:admin", Route: "home", Remote: true},                                // main.App.BeginDeviceStepUpEnrollment
@@ -255,7 +254,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetPayloadPreview", ID: 4070214921, Scope: "threads:read", Route: "thread"},                                                      // main.App.GetPayloadPreview
 	{Name: "GetProjectNewThreadDefaults", ID: 2990267520, Scope: "threads:operate", Route: "selected"},                                       // main.App.GetProjectNewThreadDefaults
 	{Name: "GetProjectWorktreeSetup", ID: 471350242, Scope: "terminal:operate", Route: "project"},                                            // main.App.GetProjectWorktreeSetup
-	{Name: "GetProviderLoginState", ID: 84914540, Scope: "access:admin", Route: "home"},                                                      // main.App.GetProviderLoginState
 	{Name: "GetProviderStatuses", ID: 3829328996, Scope: "access:admin", Route: "home"},                                                      // main.App.GetProviderStatuses
 	{Name: "GetProviderUpdateNotes", ID: 2744542956, Scope: "access:admin", Route: "selected", Budget: 2 * time.Minute},                      // main.App.GetProviderUpdateNotes
 	{Name: "GetProviderUpdates", ID: 563257916, Scope: "access:admin", Route: "selected"},                                                    // main.App.GetProviderUpdates
@@ -288,7 +286,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetThreadTurnPreview", ID: 1512475224, Scope: "threads:read", Route: "thread"},                                                   // main.App.GetThreadTurnPreview
 	{Name: "GetThreadUnsavedRows", ID: 2312582214, Scope: "threads:read", Route: "thread"},                                                   // main.App.GetThreadUnsavedRows
 	{Name: "GetThreadUserMessageHistory", ID: 3340938325, Scope: "threads:read", Route: "thread"},                                            // main.App.GetThreadUserMessageHistory
-	{Name: "GetThreadUserMessageTicks", ID: 556088547, Scope: "threads:read", Route: "thread"},                                               // main.App.GetThreadUserMessageTicks
 	{Name: "GetThreadWakeDetail", ID: 3375683118, Scope: "threads:read", Route: "thread"},                                                    // main.App.GetThreadWakeDetail
 	{Name: "GetThreadWorkerSummary", ID: 2442730827, Scope: "threads:read", Route: "thread"},                                                 // main.App.GetThreadWorkerSummary
 	{Name: "GetThreadWorktreeSetup", ID: 49371251, Scope: "terminal:operate", Route: "thread"},                                               // main.App.GetThreadWorktreeSetup
@@ -386,10 +383,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ListUnsettledFlushes", ID: 3507874115, Scope: "threads:operate", Route: "all"},                                                   // main.App.ListUnsettledFlushes
 	{Name: "ListWSLDistros", ID: 2332614075, Scope: "host", Route: "home"},                                                                   // main.App.ListWSLDistros
 	{Name: "ListWorkspaceMcpServers", ID: 2808137798, Scope: "settings:write", Route: "selected"},                                            // main.App.ListWorkspaceMcpServers
-	{Name: "MarkDiffReviewCommentsSent", ID: 1673567995, Scope: "threads:operate", Route: "thread"},                                          // main.App.MarkDiffReviewCommentsSent
-	{Name: "MarkPRDiffReviewCommentsSent", ID: 3609806653, Scope: "git:operate", Route: "selected"},                                          // main.App.MarkPRDiffReviewCommentsSent
 	{Name: "MarkPRReady", ID: 404041677, Scope: "git:operate", Route: "selected"},                                                            // main.App.MarkPRReady
-	{Name: "MarkThreadRead", ID: 1480646012, Scope: "threads:operate", Route: "thread"},                                                      // main.App.MarkThreadRead
 	{Name: "MarkThreadReadShown", ID: 2146852481, Scope: "threads:operate", Route: "thread"},                                                 // main.App.MarkThreadReadShown
 	{Name: "MarkThreadUnread", ID: 236597375, Scope: "threads:operate", Route: "thread"},                                                     // main.App.MarkThreadUnread
 	{Name: "MarkThreadsRead", ID: 1726279585, Scope: "threads:operate", Route: "home"},                                                       // main.App.MarkThreadsRead
@@ -550,7 +544,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SaveTrackerAttachment", ID: 1443136041, Scope: "tracker:operate", Route: "home", Budget: 30 * time.Minute},                       // main.App.SaveTrackerAttachment
 	{Name: "SearchPRCILog", ID: 349857499, Scope: "git:operate", Route: "selected", CallerBound: true},                                       // main.App.SearchPRCILog
 	{Name: "SearchPRCandidates", ID: 173160885, Scope: "git:operate", Route: "selected"},                                                     // main.App.SearchPRCandidates
-	{Name: "SearchThreadItems", ID: 1414650511, Scope: "threads:read", Route: "thread", CallerBound: true},                                   // main.App.SearchThreadItems
 	{Name: "SearchThreadMessages", ID: 3644945077, Scope: "threads:read", Route: "all"},                                                      // main.App.SearchThreadMessages
 	{Name: "SearchTicketWork", ID: 859975236, Scope: "git:operate", Route: "home", Budget: 135 * time.Second},                                // main.App.SearchTicketWork
 	{Name: "SearchTimelineItems", ID: 1822896830, Scope: "threads:read", Route: "thread", CallerBound: true},                                 // main.App.SearchTimelineItems

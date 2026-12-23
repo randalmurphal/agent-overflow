@@ -1,6 +1,6 @@
 // Wire protocol mismatch banner wording and remedy resolution.
-// Loaded lazily by ComputerTransportStatus.svelte only when a connected backend
-// actually advertises a mismatched wire protocol version.
+// Statically bundled with the app shell (never lazy-imported) so a served tab
+// holding unsaved drafts after a backend upgrade never hits a 404 chunk load.
 
 import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
@@ -8,6 +8,7 @@ import {
   biometricStepUpUsable,
   getBiometricStepUpSigner,
 } from '../transport/biometricStepUpState';
+import { storedBackendEndpoint } from '../transport/homeEndpoint';
 import { isWebviewHosted } from '../transport/pageHost';
 import { passkeysUsable } from '../transport/passkey';
 import { hasScope } from '../transport/scopes';
@@ -19,6 +20,7 @@ import { machineUpdate } from './serviceUpdate.svelte';
 import { systemStatus } from './systems.svelte';
 import {
   getProtocolMismatchFor,
+  getTransportHelloFor,
   type ProtocolMismatch,
 } from './transportStatus.svelte';
 import { getUpdateState } from './updates.svelte';
@@ -62,9 +64,12 @@ export function resolveProtocolMismatchBanner(
 
   if (source === 'served' && backend === HOME_BACKEND) {
     const noun = page === 'window' ? 'this window' : 'this page';
+    const lead = mismatch.compatibility === 'peer-outdated'
+      ? `Agent Overflow is running an older version${ver}`
+      : `Agent Overflow updated${ver}`;
     const message = input.hasUnsavedDrafts
-      ? `Agent Overflow updated${ver}. Reload ${noun} to continue — unsaved composer text will be lost unless copied first.`
-      : `Agent Overflow updated${ver}. Reload ${noun} to load the matching version.`;
+      ? `${lead}. Reload ${noun} to continue — unsaved composer text will be lost unless copied first.`
+      : `${lead}. Reload ${noun} to load the matching version.`;
     return {
       kind: 'reload',
       message,
@@ -154,10 +159,15 @@ function canStepUpFor(backend: BackendKey): boolean {
 }
 
 function browserUrlFor(backend: BackendKey): string | null {
-  const routes = systemStatus(backend)?.routes;
-  if (!routes) return null;
-  const httpsRoute = routes.find((r) => r.endpoint.startsWith('https://'));
-  return httpsRoute ? httpsRoute.endpoint : null;
+  const systemRoutes = systemStatus(backend)?.routes;
+  const fromSystem = systemRoutes?.find((r) => r.endpoint.startsWith('https://'));
+  if (fromSystem) return fromSystem.endpoint;
+  const helloRoutes = getTransportHelloFor(backend)?.routes;
+  const fromHello = helloRoutes?.find((r) => r.endpoint.startsWith('https://'));
+  if (fromHello) return fromHello.endpoint;
+  const stored = storedBackendEndpoint(backend);
+  if (stored.startsWith('https://')) return stored;
+  return null;
 }
 
 /** Reactive protocol-mismatch banner descriptor for `backend`, or null when compatible. */

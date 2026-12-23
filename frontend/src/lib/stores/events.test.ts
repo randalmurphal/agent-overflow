@@ -100,7 +100,6 @@ describe('setupEventListeners', () => {
   let cleanup: () => void;
 
   beforeEach(() => {
-    setBindingMock('AutoResumeThread', async () => {});
     setBindingMock('GetRateLimitsSnapshots', async () => []);
     setBindingMock('ListProviderAccounts', async () => []);
     setBindingMock('ListThreads', async () => []);
@@ -1188,7 +1187,7 @@ describe('setupEventListeners', () => {
 
   it('projects provider:sends_pending onto a thread this client has no pane for', () => {
     __setTransportHelloForTest({
-      protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '',
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     try {
@@ -1203,7 +1202,7 @@ describe('setupEventListeners', () => {
 
   it("keeps this client's queued message running across the frames batched before its reply", async () => {
     __setTransportHelloForTest({
-      protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '',
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const frame = (pending: boolean, sequence: number) => emitWailsEvent(

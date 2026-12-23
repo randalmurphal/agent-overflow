@@ -61,7 +61,7 @@ async function settle(): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   __setTransportHelloForTest({
-    protocolVersion: PROTOCOL_VERSION, capabilities: ['timeline.scopes.v1', 'thread-find.v1'], backendId: '', backendName: '',
+    protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '',
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 });
@@ -89,7 +89,7 @@ describe('currentHitIndex', () => {
 
 describe('thread find', () => {
   it('debounces the read, scopes it to the pane, and reports pending until it answers', async () => {
-    const search = setBindingMock('SearchThreadItems', async () => full([wireHit(hit('a', 1))]));
+    const search = setBindingMock('SearchTimelineItems', async () => full([wireHit(hit('a', 1))]));
     const h = host();
     const find = createThreadFind(h.value);
     find.search('nee');
@@ -97,7 +97,7 @@ describe('thread find', () => {
     expect(find.result.pending).toBe(true);
     await settle();
     expect(search).toHaveBeenCalledTimes(1);
-    expect(search.mock.calls[0]).toEqual(['t1', 'needle', THREAD_FIND_LIMIT, null]);
+    expect(search.mock.calls[0]).toEqual(['t1', 'needle', {}, THREAD_FIND_LIMIT, null]);
     expect(find.result).toMatchObject({ count: 1, current: 0, pending: false });
     find.clear();
   });
@@ -115,7 +115,7 @@ describe('thread find', () => {
 
   it('drops a late answer for an older query', async () => {
     const answers: Array<(answer: unknown) => void> = [];
-    setBindingMock('SearchThreadItems', () => new Promise((resolve) => answers.push(resolve)));
+    setBindingMock('SearchTimelineItems', () => new Promise((resolve) => answers.push(resolve)));
     const h = host();
     const find = createThreadFind(h.value);
     find.search('first');
@@ -133,7 +133,7 @@ describe('thread find', () => {
 
   it('keeps one read in flight and only the newest waiting', async () => {
     const answers: Array<(answer: unknown) => void> = [];
-    const search = setBindingMock('SearchThreadItems', () => new Promise((resolve) => answers.push(resolve)));
+    const search = setBindingMock('SearchTimelineItems', () => new Promise((resolve) => answers.push(resolve)));
     const find = createThreadFind(host().value);
     for (const query of ['a', 'ab', 'abc', 'abcd', 'abcde']) {
       find.search(query);
@@ -155,7 +155,7 @@ describe('thread find', () => {
 
   it('a remounted find on the same pane queues behind the read the old one left out', async () => {
     const answers: Array<(answer: unknown) => void> = [];
-    const search = setBindingMock('SearchThreadItems', () => new Promise((resolve) => answers.push(resolve)));
+    const search = setBindingMock('SearchTimelineItems', () => new Promise((resolve) => answers.push(resolve)));
     const before = createThreadFind(host().value);
     before.search('needle');
     await settle();
@@ -176,7 +176,7 @@ describe('thread find', () => {
 
   it('a close drops the waiting read', async () => {
     const answers: Array<(answer: unknown) => void> = [];
-    const search = setBindingMock('SearchThreadItems', () => new Promise((resolve) => answers.push(resolve)));
+    const search = setBindingMock('SearchTimelineItems', () => new Promise((resolve) => answers.push(resolve)));
     const find = createThreadFind(host().value);
     find.search('first');
     await settle();
@@ -207,7 +207,7 @@ describe('thread find', () => {
 
   it('an invalidation during a pending query re-reads after it', async () => {
     const answers: Array<(answer: unknown) => void> = [];
-    const search = setBindingMock('SearchThreadItems', () => new Promise((resolve) => answers.push(resolve)));
+    const search = setBindingMock('SearchTimelineItems', () => new Promise((resolve) => answers.push(resolve)));
     const find = createThreadFind(host().value);
     find.search('needle');
     await settle();
@@ -225,7 +225,7 @@ describe('thread find', () => {
 
   it('a refresh never moves the view, even from no hits to some', async () => {
     let answer: WireItem[] = [];
-    setBindingMock('SearchThreadItems', async () => full(answer));
+    setBindingMock('SearchTimelineItems', async () => full(answer));
     const h = host({ readingPosition: () => ({ turnIndex: 4, itemIndex: 0 }) });
     const find = createThreadFind(h.value);
     find.search('needle');
@@ -242,7 +242,7 @@ describe('thread find', () => {
 
   it('drops answers from an old owner or generation and searches the new one', async () => {
     const answers: Array<{ resolve: (answer: unknown) => void; reject: (err: unknown) => void }> = [];
-    const search = setBindingMock('SearchThreadItems', () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    const search = setBindingMock('SearchTimelineItems', () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
     let scope = { threadId: 't1', backend: 'home', generation: 0 };
     const find = createThreadFind(host({ scope: () => scope }).value);
     find.search('needle');
@@ -281,7 +281,7 @@ describe('thread find', () => {
   });
 
   it('withdraws its reveal when the query changes or the find closes', async () => {
-    setBindingMock('SearchThreadItems', async () => full([wireHit(hit('a', 1))]));
+    setBindingMock('SearchTimelineItems', async () => full([wireHit(hit('a', 1))]));
     const h = host();
     const find = createThreadFind(h.value);
     find.search('needle');
@@ -296,7 +296,7 @@ describe('thread find', () => {
   });
 
   it('starts at the hit nearest the reading position and jumps only when it is off screen', async () => {
-    setBindingMock('SearchThreadItems', async () => full([wireHit(hit('a', 1)), wireHit(hit('b', 5)), wireHit(hit('c', 9))]));
+    setBindingMock('SearchTimelineItems', async () => full([wireHit(hit('a', 1)), wireHit(hit('b', 5)), wireHit(hit('c', 9))]));
     let onScreen = false;
     const h = host({ readingPosition: () => ({ turnIndex: 4, itemIndex: 0 }), isOnScreen: () => onScreen });
     const find = createThreadFind(h.value);
@@ -315,7 +315,7 @@ describe('thread find', () => {
   });
 
   it('steps with wrap in both directions and always reveals the step', async () => {
-    setBindingMock('SearchThreadItems', async () => full([wireHit(hit('a', 1)), wireHit(hit('b', 2))]));
+    setBindingMock('SearchTimelineItems', async () => full([wireHit(hit('a', 1)), wireHit(hit('b', 2))]));
     const h = host({ isOnScreen: () => true });
     const find = createThreadFind(h.value);
     find.search('needle');
@@ -333,7 +333,7 @@ describe('thread find', () => {
 
   it('a refresh keeps the current hit and does not move the view', async () => {
     let answer = [wireHit(hit('a', 1)), wireHit(hit('b', 2))];
-    setBindingMock('SearchThreadItems', async () => full(answer));
+    setBindingMock('SearchTimelineItems', async () => full(answer));
     const h = host({ isOnScreen: () => true });
     const find = createThreadFind(h.value);
     find.search('needle');
@@ -349,7 +349,7 @@ describe('thread find', () => {
   });
 
   it('an empty query and clear drop hits and paint nothing', async () => {
-    const search = setBindingMock('SearchThreadItems', async () => full([wireHit(hit('a', 1))]));
+    const search = setBindingMock('SearchTimelineItems', async () => full([wireHit(hit('a', 1))]));
     const h = host();
     const find = createThreadFind(h.value);
     find.search('needle');
@@ -367,7 +367,7 @@ describe('thread find', () => {
   });
 
   it('a failed read ends pending with no hits', async () => {
-    setBindingMock('SearchThreadItems', async () => { throw new Error('offline'); });
+    setBindingMock('SearchTimelineItems', async () => { throw new Error('offline'); });
     const find = createThreadFind(host().value);
     find.search('needle');
     await settle();
@@ -379,7 +379,7 @@ describe('thread find', () => {
     // A query of punctuation alone narrows nothing in the store: every row
     // is a candidate up to the limit, and fewer of them show a match.
     const items = Array.from({ length: THREAD_FIND_LIMIT }, (_, i) => wireHit(hit(`i${i}`, i), i % 2 ? 'a % b' : 'no sign'));
-    setBindingMock('SearchThreadItems', async () => full(items, true));
+    setBindingMock('SearchTimelineItems', async () => full(items, true));
     const find = createThreadFind(host().value);
     find.search('%');
     await settle();
@@ -391,7 +391,7 @@ describe('thread find', () => {
     // The store's candidates over-match: a link's target holds "example"
     // and a summary's markup joins "foo" and "bar", but only what the row
     // shows counts.
-    setBindingMock('SearchThreadItems', async () => full([
+    setBindingMock('SearchTimelineItems', async () => full([
       wireHit(hit('link', 1), 'Read [docs](https://example.com/x)'),
       wireHit(hit('bold', 2), '**foo**bar'),
     ]));
@@ -415,30 +415,30 @@ describe('thread find', () => {
       { since: { ...SINCE, rev: 5 }, incremental: true, items: [wireHit(hit('c', 3))], changed: ['b', 'c'], capped: false },
       { since: { ...SINCE, rev: 6 }, incremental: true, items: [], changed: [], capped: false },
     ];
-    const search = setBindingMock('SearchThreadItems', async () => answers.shift());
+    const search = setBindingMock('SearchTimelineItems', async () => answers.shift());
     const find = createThreadFind(host().value);
     find.search('needle');
     await settle();
     expect(find.result.count).toBe(2);
     find.refresh();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(search.mock.calls[1][3]).toEqual({ ...SINCE, capped: false });
+    expect(search.mock.calls[1][4]).toEqual({ ...SINCE, capped: false });
     expect(find.result.count).toBe(2);
     find.refresh();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(search.mock.calls[2][3]).toEqual({ ...SINCE, rev: 5 });
+    expect(search.mock.calls[2][4]).toEqual({ ...SINCE, rev: 5 });
     expect(find.result).toMatchObject({ count: 2, pending: false });
     // A new query reads in full.
     answers.push(full([wireHit(hit('d', 4))]));
     find.search('other');
     await settle();
-    expect(search.mock.calls[3][3]).toBeNull();
+    expect(search.mock.calls[3][4]).toBeNull();
     expect(find.result.count).toBe(1);
     find.clear();
   });
 
   it('re-decides the hits when live find text changes with no read', async () => {
-    setBindingMock('SearchThreadItems', async () => full([wireHit(hit('think', 1), 'tail only')]));
+    setBindingMock('SearchTimelineItems', async () => full([wireHit(hit('think', 1), 'tail only')]));
     let expanded = false;
     const h = host({
       findRuns: () => (expanded ? ['the opening needle, then the tail only'] : []),

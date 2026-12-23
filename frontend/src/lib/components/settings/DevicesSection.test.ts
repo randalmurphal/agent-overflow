@@ -126,7 +126,7 @@ describe('<DevicesSection>', () => {
     // Read ahead of the modal, so it opens showing ordinary Full access
     // rather than a "My device" that swaps out a round trip later.
     __setTransportHelloForTest({
-      backendId: 'mac', backendName: 'Mac', capabilities: ['own-devices.v1', 'pairing.networks.v1'], protocolVersion: PROTOCOL_VERSION,
+      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     setBindingMock('GetAccessOverview', async () => overview({ devices: [LOCAL_DEVICE] }));

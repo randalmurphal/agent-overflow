@@ -15,7 +15,11 @@ import {
 } from './serviceUpdate.svelte';
 import { getUpdateState, isDownloadInFlight, runUpdateCheck } from './updates.svelte';
 import { openSettingsOverlay } from './settingsOverlay.svelte';
-import { backendUnreachableSettled, getTransportStatusFor } from './transportStatus.svelte';
+import {
+  backendUnreachableSettled,
+  getProtocolMismatchFor,
+  getTransportStatusFor,
+} from './transportStatus.svelte';
 import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { isTerminalConnectionStatus } from '../transport/connectionRefusal';
@@ -26,13 +30,15 @@ import { createStore } from '../utils/store.svelte';
  * Why an attached computer has no card, as its row says it:
  * - `refused`: it refuses this device (a credential or pairing to redo).
  * - `offline`: unreachable for the settle time.
+ * - `self-outdated`: the computer runs a newer wire protocol than this app,
+ *   so this app must be updated before managing it.
  * - `unavailable`: its build cannot be updated from here, or its status
  *   could not be read.
  * - `admin`: this session's grant there lacks `access:admin`.
  * - `connecting` / `checking`: not answered yet, the connection or the
  *   status read. Neither is a verdict, so neither flashes one.
  */
-export type MutedReason = 'refused' | 'offline' | 'unavailable' | 'admin' | 'connecting' | 'checking';
+export type MutedReason = 'refused' | 'offline' | 'self-outdated' | 'unavailable' | 'admin' | 'connecting' | 'checking';
 
 export interface MutedComputer {
   readonly key: BackendKey;
@@ -61,6 +67,7 @@ export function mutedComputers(): MutedComputer[] {
 function mutedReason(key: BackendKey): MutedReason {
   if (isTerminalConnectionStatus(getTransportStatusFor(key).status)) return 'refused';
   if (backendUnreachableSettled(key)) return 'offline';
+  if (getProtocolMismatchFor(key)?.compatibility === 'self-outdated') return 'self-outdated';
   const m = machineUpdate(key);
   if (m.status !== null) return 'unavailable';
   if (scopeGrant('access:admin', key) === 'refused') return 'admin';

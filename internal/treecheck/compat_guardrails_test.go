@@ -20,10 +20,14 @@ var retiredGoCompatImports = map[string]bool{
 var retiredGoCompatIdents = map[string]bool{
 	"AO_HARNESS_OLDER_COMPUTER":        true,
 	"AO_HARNESS_PAGE_PROTOCOL_VERSION": true,
+	"CapabilityDraftProjectTransferV2": true,
 	"OlderComputer":                    true,
 	"OlderComputerTarget":              true,
 	"ReleasedMethods":                  true,
 	"ReconcileBySendID":                true,
+	"StripRetiredWireKeys":             true,
+	"retiredWireKeys":                  true,
+	"serverCapabilities":               true,
 	"settingsAfterV0019":               true,
 	"SettingsOlderComputer":            true,
 }
@@ -39,17 +43,14 @@ var retiredGoCompatStrings = map[string]bool{
 // ProtocolVersion and the inert protocol gate, never new capability flags
 // (docs/specs/remote-access.md §9).
 var liveDeploymentCapabilities = map[string]string{
-	"CapabilityBrowser":                "browser",
-	"CapabilityConversationTransfer":   "conversation.transfer.v1",
-	"CapabilityDraftProjectTransferV2": "draft.project-transfer.v2",
-	"CapabilityFilePreview":            "preview.files.v1",
+	"CapabilityBrowser":              "browser",
+	"CapabilityConversationTransfer": "conversation.transfer.v1",
+	"CapabilityFilePreview":          "preview.files.v1",
 }
 
-// frozenPre010ServerCapabilities is the exact 18-flag literal retained in
-// internal/transport/frame.go for stale v0.0.19..v0.0.22 browser tabs until
-// its //ao:compat-expire deadline removes it. No new flags may be added to it,
-// and no other Go file may reference these strings.
-var frozenPre010ServerCapabilities = map[string]bool{
+// retiredPre010ServerCapabilities is the complete set of retired pre-0.1.0
+// version-skew capability flags. None of these strings may appear in Go code.
+var retiredPre010ServerCapabilities = map[string]bool{
 	"commands.remote.v1":                true,
 	"pairing.networks.v1":               true,
 	"pairing.nearby.v1":                 true,
@@ -68,6 +69,7 @@ var frozenPre010ServerCapabilities = map[string]bool{
 	"git-tags.v1":                       true,
 	"activity-runs.members-on-sight.v1": true,
 	"gap-omits-data.v1":                 true,
+	"draft.project-transfer.v2":         true,
 }
 
 func retiredCompatCheck() goFileCheck {
@@ -104,10 +106,8 @@ func retiredCompatCheck() goFileCheck {
 					if retiredGoCompatStrings[val] {
 						findings = append(findings, fmt.Sprintf("%s:%d contains retired pre-0.1.0 literal %q", path, fset.Position(node.Pos()).Line, val))
 					}
-					if frozenPre010ServerCapabilities[val] &&
-						path != "internal/transport/frame.go" &&
-						path != "internal/transport/hello_test.go" {
-						findings = append(findings, fmt.Sprintf("%s:%d references retired pre-0.1.0 capability %q (only internal/transport/frame.go's expiring literal may hold it)", path, fset.Position(node.Pos()).Line, val))
+					if retiredPre010ServerCapabilities[val] {
+						findings = append(findings, fmt.Sprintf("%s:%d references retired pre-0.1.0 capability %q", path, fset.Position(node.Pos()).Line, val))
 					}
 				}
 				return true
@@ -160,9 +160,6 @@ func wireCapabilityFlagsCheck() goFileCheck {
 								}
 							}
 						}
-						if path == "internal/transport/frame.go" && name.Name == "serverCapabilities" && i < len(vs.Values) {
-							findings = append(findings, checkFrozenServerCapabilities(fset, path, gd, vs.Values[i])...)
-						}
 					}
 				}
 			}
@@ -173,40 +170,4 @@ func wireCapabilityFlagsCheck() goFileCheck {
 			}
 		},
 	}
-}
-
-func checkFrozenServerCapabilities(fset *token.FileSet, path string, gd *ast.GenDecl, expr ast.Expr) []string {
-	var problems []string
-	hasExpire := false
-	if gd.Doc != nil {
-		for _, c := range gd.Doc.List {
-			if len(compatExpireArgs(c.Text)) > 0 {
-				hasExpire = true
-				break
-			}
-		}
-	}
-	if !hasExpire {
-		problems = append(problems, fmt.Sprintf("%s:%d: serverCapabilities must carry an //ao:compat-expire directive until deleted", path, fset.Position(gd.Pos()).Line))
-	}
-	cl, ok := expr.(*ast.CompositeLit)
-	if !ok {
-		problems = append(problems, fmt.Sprintf("%s:%d: serverCapabilities must be initialized as a frozen string-slice literal", path, fset.Position(expr.Pos()).Line))
-		return problems
-	}
-	for _, elt := range cl.Elts {
-		lit, ok := elt.(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			problems = append(problems, fmt.Sprintf("%s:%d: serverCapabilities must contain only frozen string literals", path, fset.Position(elt.Pos()).Line))
-			continue
-		}
-		val, err := strconv.Unquote(lit.Value)
-		if err != nil {
-			continue
-		}
-		if !frozenPre010ServerCapabilities[val] {
-			problems = append(problems, fmt.Sprintf("%s:%d: unexpected capability %q in frozen serverCapabilities; never add new capability flags here", path, fset.Position(elt.Pos()).Line, val))
-		}
-	}
-	return problems
 }

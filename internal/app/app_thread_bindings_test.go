@@ -742,7 +742,7 @@ func TestUpdateThreadWorkspaceSwitchesRegisteredWorktree(t *testing.T) {
 	}
 }
 
-// TestMarkThreadReadUnreadLifecycle walks MarkThreadRead then MarkThreadUnread
+// TestMarkThreadReadUnreadLifecycle walks MarkThreadsRead then MarkThreadUnread
 // through the App binding surface, verifying each flips last_read_at as the
 // sidebar expects.
 func TestMarkThreadReadUnreadLifecycle(t *testing.T) {
@@ -754,15 +754,15 @@ func TestMarkThreadReadUnreadLifecycle(t *testing.T) {
 	}
 
 	before := time.Now().UnixMilli()
-	if err := app.MarkThreadRead(thread.ID); err != nil {
-		t.Fatalf("MarkThreadRead: %v", err)
+	if _, err := app.MarkThreadsRead([]string{thread.ID}); err != nil {
+		t.Fatalf("MarkThreadsRead: %v", err)
 	}
 	got, err := app.store.GetThread(thread.ID)
 	if err != nil {
-		t.Fatalf("GetThread after MarkThreadRead: %v", err)
+		t.Fatalf("GetThread after MarkThreadsRead: %v", err)
 	}
 	if got.LastReadAt == nil {
-		t.Fatalf("LastReadAt = nil after MarkThreadRead")
+		t.Fatalf("LastReadAt = nil after MarkThreadsRead")
 	}
 	if *got.LastReadAt < before {
 		t.Fatalf("LastReadAt = %d, want >= %d", *got.LastReadAt, before)
@@ -782,11 +782,10 @@ func TestMarkThreadReadUnreadLifecycle(t *testing.T) {
 		t.Fatalf("LastReadAt = %d after MarkThreadUnread, want 0", *got.LastReadAt)
 	}
 
-	// Missing thread should surface store.ErrNotFound; the store wraps
-	// but unwraps cleanly through errors.Is so callers can branch on
-	// the sentinel without string-matching.
-	if err := app.MarkThreadRead("missing"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("MarkThreadRead(missing) error = %v, want store.ErrNotFound", err)
+	// Missing thread should be refused; MarkThreadUnread unwraps cleanly through
+	// errors.Is(store.ErrNotFound).
+	if _, err := app.MarkThreadsRead([]string{"missing"}); err == nil {
+		t.Fatalf("MarkThreadsRead(missing) error = nil, want refusal")
 	}
 	if err := app.MarkThreadUnread("missing"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("MarkThreadUnread(missing) error = %v, want store.ErrNotFound", err)

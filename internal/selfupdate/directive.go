@@ -23,7 +23,6 @@ const (
 	// side of the WSL boundary, that holds per-backend staging subdirectories:
 	// `%APPDATA%\agent-overflow\update\<scope>` for the launcher, seen through
 	// /mnt/c as `<wsldistro.WSLConfigDir()>/update/<scope>` for the backend.
-	// Legacy backends without Scope stage directly under `update/`.
 	StagingDirName = "update"
 
 	// MarkerFileName is the Marker file inside the backend's data dir.
@@ -57,15 +56,15 @@ var releaseVersionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.\-_+]*$`)
 
 // InstallDirective is the wire payload the backend emits on ChannelInstall once
 // it has staged a verified release, and the launcher consumes to drive its own
-// swap. Filename is a BARE file name (never a path) and Scope is an optional
+// swap. Filename is a BARE file name (never a path) and Scope is a required
 // bare subdirectory name under StagingDirName scoping each WSL backend's own
 // staged files. Both are validated as single path components so a directive can
 // never escape the launcher's staging root.
 type InstallDirective struct {
-	Filename string `json:"filename"`        // e.g. "agent-overflow-wsl-amd64.exe"
-	Scope    string `json:"scope,omitempty"` // optional per-backend subdir under update/
-	SHA256   string `json:"sha256"`          // 64 hex chars: the release digest from SHASUMS256
-	Version  string `json:"version"`         // release version, no "v" prefix
+	Filename string `json:"filename"` // e.g. "agent-overflow-wsl-amd64.exe"
+	Scope    string `json:"scope"`    // required per-backend subdir under update/
+	SHA256   string `json:"sha256"`   // 64 hex chars: the release digest from SHASUMS256
+	Version  string `json:"version"`  // release version, no "v" prefix
 }
 
 // Validate reports the first thing wrong with d, or nil when every field is
@@ -99,8 +98,7 @@ func StagingScopeDir(distro, markerDir string) string {
 }
 
 // ResolveStagedPath validates d and returns the path to its staged executable
-// under <configDir>/update[/<scope>]/<filename>. An empty Scope resolves the
-// legacy flat <configDir>/update/<filename> layout for older backends.
+// under <configDir>/update/<scope>/<filename>.
 func ResolveStagedPath(configDir string, d InstallDirective) (string, error) {
 	if configDir == "" {
 		return "", fmt.Errorf("selfupdate: config dir is empty")
@@ -108,15 +106,12 @@ func ResolveStagedPath(configDir string, d InstallDirective) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
 	}
-	if d.Scope != "" {
-		return filepath.Join(configDir, StagingDirName, d.Scope, d.Filename), nil
-	}
-	return filepath.Join(configDir, StagingDirName, d.Filename), nil
+	return filepath.Join(configDir, StagingDirName, d.Scope, d.Filename), nil
 }
 
 func validateStagingScope(scope string) error {
 	if scope == "" {
-		return nil
+		return fmt.Errorf("selfupdate: scope is empty")
 	}
 	if err := validatePathComponent("scope", "directory", scope); err != nil {
 		return err

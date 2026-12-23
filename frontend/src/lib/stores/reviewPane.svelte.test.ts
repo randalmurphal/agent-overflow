@@ -685,7 +685,6 @@ function installPRMocks(): {
   setBindingMock('ListPRReviewThreads', async () => []);
   setBindingMock('SetPRCILogFollows', async () => ({ logs: {} }));
   setBindingMock('SubmitPRReview', async () => ({ postedReview: true, postedFileComments: 0 }));
-  setBindingMock('MarkDiffReviewCommentsSent', async () => undefined);
   return { subscribe, unsubscribe };
 }
 
@@ -2337,10 +2336,7 @@ describe('reviewPane store — PR scope', () => {
   function threadDraftsBackend(rows: DiffReviewComment[]) {
     const list = setBindingMock('ListDiffReviewComments', async (_thread: string, scope: string, sourceKey: string) =>
       rows.filter((row) => row.scope === scope && row.sourceKey === sourceKey).map((row) => ({ ...row })));
-    const mark = setBindingMock('MarkDiffReviewCommentsSent', async (_thread: string, _scope: string, _source: string, ids: string[]) => {
-      for (const row of rows) if (ids.includes(row.id)) row.status = 'sent';
-    });
-    return { list, mark };
+    return { list };
   }
 
   function draftSubmitHello(capabilities: string[], launchId = 'l'): void {
@@ -2383,7 +2379,7 @@ describe('reviewPane store — PR scope', () => {
       const submit = setBindingMock('SubmitPRReview', async (_wire: unknown, review: { body: string; drafts?: { ids: string[] }; attemptId?: string }) => {
         const losing = lose;
         lose = undefined;
-        if (opts.restart) draftSubmitHello(['pr-review-drafts.v1'], 'launch-2');
+        if (opts.restart) draftSubmitHello([], 'launch-2');
         if (losing === 'never') throw new DisconnectedError('socket closed');
         const ids = review.drafts?.ids ?? [];
         let outcome: PRReviewSubmitOutcome;
@@ -2409,7 +2405,7 @@ describe('reviewPane store — PR scope', () => {
     it('names the drafts and a fresh attempt in one call, and marks nothing itself', async () => {
       installPRMocks();
       const rows = [row()];
-      const { mark } = threadDraftsBackend(rows);
+      threadDraftsBackend(rows);
       const { submit } = draftBackend(rows);
       const state = await prScopeWith(rows);
       state.setSummaryBody('overall note');
@@ -2421,7 +2417,6 @@ describe('reviewPane store — PR scope', () => {
         drafts: { threadId: 'thread-1', ids: ['d-1'] },
         attemptId: expect.any(String),
       });
-      expect(mark).not.toHaveBeenCalled();
       expect(state.summaryBody).toBe('');
       expect(state.submitError).toBeNull();
       expect(state.drafts).toEqual([]);
@@ -5969,8 +5964,7 @@ describe('reviewPane store — open new-comment editors of the PR on screen', ()
         { ...draft({ id: 'added', scope: 'pr', sourceKey: PR_SOURCE_KEY, filePath: 'src/app.ts', side: 'new', selectedText: 'added', body: 'Added.' }), oldLine: undefined, newLine: 3 },
       ];
       setBindingMock('ListDiffReviewComments', async (_thread: string, scope: string) => (scope === 'pr' ? stored.map((row) => ({ ...row })) : []));
-      setBindingMock('MarkDiffReviewCommentsSent', async () => undefined);
-      const submit = getBindingMock('SubmitPRReview')!;
+          const submit = getBindingMock('SubmitPRReview')!;
       const state = reviewStateForPane('pane-1', prSubject());
       await waitLoaded(state);
       await state.setScope('pr');
@@ -6216,7 +6210,7 @@ describe('reviewPane store — the PR under the pane changing', () => {
   afterEach(() => __setTransportHelloForTest(null));
 
   it('shows another PR nothing typed, picked or refused for the first, and gives the first its own back', async () => {
-    hello(['pr-review-drafts.v1']);
+    hello([]);
     const state = await prPane();
     const submit = setBindingMock('SubmitPRReview', async () => {
       throw new TransportError('forge_refused', 'The forge refused the review.');
@@ -6267,7 +6261,7 @@ describe('reviewPane store — the PR under the pane changing', () => {
 
   for (const outcome of ['posted', 'refused'] as const) {
     it(`a review in flight when the PR changes holds nothing of the next PR's and settles its own (${outcome})`, async () => {
-      hello(['pr-review-drafts.v1']);
+      hello([]);
       const state = await prPane();
       const first = deferred<typeof POSTED>();
       const submit = setBindingMock('SubmitPRReview', (pr: { Number: number }) => (pr.Number === 5 ? first.promise : Promise.resolve(POSTED)));
@@ -6302,7 +6296,7 @@ describe('reviewPane store — the PR under the pane changing', () => {
   }
 
   it('asks about a review whose answer was lost only on its own PR', async () => {
-    hello(['pr-review-drafts.v1']);
+    hello([]);
     const state = await prPane();
     const submit = setBindingMock('SubmitPRReview', async (pr: { Number: number }) => {
       if (pr.Number === 5) throw new DisconnectedError('socket closed');
@@ -6350,7 +6344,7 @@ describe('reviewPane store — the PR under the pane changing', () => {
   });
 
   describe('the PR comment field', () => {
-    beforeEach(() => hello(['pr-comment-actions.v1']));
+    beforeEach(() => hello([]));
 
     it('belongs to its PR, and a comment waiting for its frame is released by the switch', async () => {
       const state = await prPane();

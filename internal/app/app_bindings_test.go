@@ -431,32 +431,6 @@ func TestCreateThreadDetectsGitProjectPath(t *testing.T) {
 	}
 }
 
-func TestAutoResumeThreadIsNoOp(t *testing.T) {
-	t.Parallel()
-	app := newTestAppWithStore(t)
-	thread := testThread("thread-auto")
-	thread.SessionRef = "provider-session-1"
-	if err := app.store.CreateThread(thread); err != nil {
-		t.Fatalf("CreateThread() error = %v", err)
-	}
-
-	started := make(chan string, 1)
-	app.setStartSessionFn(func(threadID string) error {
-		started <- threadID
-		return nil
-	})
-
-	if err := app.AutoResumeThread(thread.ID); err != nil {
-		t.Fatalf("AutoResumeThread() error = %v", err)
-	}
-
-	select {
-	case threadID := <-started:
-		t.Fatalf("unexpected session start for %s — AutoResumeThread should be a no-op", threadID)
-	case <-time.After(200 * time.Millisecond):
-	}
-}
-
 // Loading a thread into a pane acknowledges nothing: a restored or
 // unfocused pane loads its thread too, so an unread completion and a
 // pending attention flag stay unread, and no row frame goes out. The row

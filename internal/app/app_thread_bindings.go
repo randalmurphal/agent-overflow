@@ -487,38 +487,12 @@ func (a *App) RenameThread(id string, title string) error {
 	return nil
 }
 
-// MarkThreadRead stamps the thread's last_read_at to at least its latest
-// completed turn so the sidebar stops showing a Completed pill. The timestamp
-// is owned by the store so the App layer stays free of nowMillis() calls,
-// matching ArchiveThread / UpdateTitle etc.
-//
-// The deadline is the App's to supply. Five seconds matches the store's
-// busy_timeout: a wait past that is a wedged writer, and the frontend has
-// already patched its own read state optimistically, so returning the error
-// beats holding the RPC open.
-//
-// Broadcasts the stamped row so the other devices' sidebars stop showing the
-// pill too. A read whose marker already covers the thread's newest turn
-// changes nothing and says nothing, which keeps a settled thread's repeat
-// reads off the wire.
-//
-//ao:scope threads:operate
-//ao:route thread
-func (a *App) MarkThreadRead(id string) error {
-	_, refused, err := a.markThreadsRead([]string{id})
-	if err == nil && len(refused) > 0 {
-		err = fmt.Errorf("mark thread read %s: %w", id, store.ErrThreadReadRefused)
-	}
-	return err
-}
-
 // MarkThreadReadShown is the read a pane makes while the person can see
 // the thread. shownAt is the newest completion, attention flag or error
 // time the pane held, all times this computer produced, and the stamp
 // never passes it (store.MarkThreadReadShown). When the write runs, news
 // timed after shownAt stays unread and a flag raised after it keeps its
-// notification. A computer without this method takes
-// MarkThreadRead instead (frontend/src/lib/stores/bindings.ts).
+// notification.
 //
 //ao:scope threads:operate
 func (a *App) MarkThreadReadShown(ctx context.Context, threadID string, shownAt int64) error {
@@ -537,14 +511,13 @@ func (a *App) MarkThreadReadShown(ctx context.Context, threadID string, shownAt 
 	return nil
 }
 
-// MarkThreadsRead is MarkThreadRead for every thread named, in one call: an
+// MarkThreadsRead stamps last_read_at for every thread named, in one call: an
 // agent row's or a group's Mark All Read (docs/specs/standing-agents.md
 // ruling 31). Repeated ids count once, and a call names at most
 // store.MarkThreadsReadLimit threads. The stamps are one store transaction
 // that takes no thread lock: each is a single conditional row write whose
-// statement itself skips a thread this computer may not change, which is
-// what MarkThreadRead's lock and CheckMutable guard. Each changed row is
-// announced, and the call returns them; a thread that is gone or not
+// statement itself skips a thread this computer may not change. Each changed
+// row is announced, and the call returns them; a thread that is gone or not
 // changeable here is an error naming it, after the rest are marked.
 //
 //ao:scope threads:operate

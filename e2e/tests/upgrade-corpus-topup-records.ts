@@ -48,7 +48,9 @@ export async function writeReviewDrafts(harness: HarnessApp, threadId: string, v
     scope: 'workspace', filePath: 'src/app.txt', side: 'context', startOldLine: 4, startNewLine: 5, oldLine: 5, newLine: 6,
     body: body('a range of context lines'),
   });
-  await harness.rpc('MarkDiffReviewCommentsSent', threadId, 'workspace', source, [resolved.id], `topup-turn-${nonce}`);
+  const resolvedTurn = harness.waitForEvent<{ threadId?: string }>('provider:turn_completed', (ev) => ev.threadId === threadId, TURN_TIMEOUT_MS);
+  await harness.rpc('SendDiffReviewComments', threadId, 'workspace', source, [resolved.id], {});
+  await resolvedTurn;
   await harness.rpc('DeleteDiffReviewComment', threadId, resolved.id);
   await create({ scope: 'branch', filePath: 'README.md', side: 'file', body: body('a file comment') });
   // The Edits view shows an edit's new side only.
@@ -61,7 +63,9 @@ export async function writeReviewDrafts(harness: HarnessApp, threadId: string, v
     harness.rpc<{ id: string }>('CreatePRDiffReviewComment', pr, { scope: 'pr', sourceKey: source, selectedText: '', ...input });
   await createForPR({ filePath: 'README.md', side: 'new', newLine: 1, body: body("a PR's own draft") });
   const posted = await createForPR({ filePath: '', side: 'reply', replyThreadId: `PRRT_topup_pr_${nonce}`, replyRootId: 99, body: body("a PR's reply, posted") });
-  await harness.rpc('MarkPRDiffReviewCommentsSent', pr, 'pr', source, [posted.id]);
+  const postedTurn = harness.waitForEvent<{ threadId?: string }>('provider:turn_completed', (ev) => ev.threadId === threadId, TURN_TIMEOUT_MS);
+  await harness.rpc('SendPRDiffReviewComments', pr, threadId, 'pr', source, [posted.id], {});
+  await postedTurn;
 }
 
 /**

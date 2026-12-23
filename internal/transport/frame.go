@@ -5,7 +5,6 @@ import (
 	"agent-overflow/internal/dispatchrefusal"
 	"encoding/json"
 	"errors"
-	"slices"
 )
 
 // FrameType discriminates the wire frames. Encoded as the "type" field
@@ -45,83 +44,35 @@ const (
 const ProtocolVersion = 2
 
 // Deployment capabilities (CapabilityBrowser, CapabilityConversationTransfer,
-// CapabilityDraftProjectTransferV2, CapabilityFilePreview) report what this
-// runtime deployment is configured to host; authorization is always re-checked
-// per RPC. Capability slice order is fixed so hello frames stay diffable.
-
-// Frozen 18-flag compatibility list retained for stale v0.0.19..v0.0.22 browser
-// tabs until they reload onto v0.1.0 (v0.0.19 predated activity-runs.members-on-sight.v1
-// and gets mismatched run grouping until it reloads). No v0.1.0 client or Go peer
-// reads any of these flags; only the four deployment capabilities below remain live.
-//
-//ao:compat-expire v0.1.2
-var serverCapabilities = []string{
-	"commands.remote.v1",
-	"pairing.networks.v1",
-	"pairing.nearby.v1",
-	"own-devices.v1",
-	"device-name.v1",
-	"computer-routes.v1",
-	"transport.heartbeat.v1",
-	"timeline.scopes.v1",
-	"timeline.digests.v1",
-	"sends-pending.v1",
-	"flush-settlement.v1",
-	"thread-find.v1",
-	"pr-review-drafts.v1",
-	"pr-comment-actions.v1",
-	"pr-suggestions-reactions.v1",
-	"git-tags.v1",
-	"activity-runs.members-on-sight.v1",
-	"gap-omits-data.v1",
-}
-
-// serverCapabilitiesWithBrowser is that list plus the one flag whose
-// answer is not the same on every deployment. Built once, at init, so an
-// accept PICKS a slice instead of allocating one, and appended at the end
-// so the frozen prefix's bytes are byte-identical either way.
-var serverCapabilitiesWithBrowser = append(slices.Clone(serverCapabilities), CapabilityBrowser)
-
-var serverCapabilitiesWithTransfers = append(slices.Clone(serverCapabilities), CapabilityConversationTransfer, CapabilityDraftProjectTransferV2)
-var serverCapabilitiesWithBrowserAndTransfers = append(slices.Clone(serverCapabilitiesWithBrowser), CapabilityConversationTransfer, CapabilityDraftProjectTransferV2)
+// CapabilityFilePreview) report what this runtime deployment is configured to
+// host; authorization is always re-checked per RPC. Capability slice order is
+// fixed so hello frames stay diffable.
 
 // CapabilityConversationTransfer names the complete v1 offer/upload/ownership
-// wire contract. Only listeners with an app handoff adapter advertise it.
+// wire contract (including draft project transfers). Only listeners with an
+// app handoff adapter advertise it.
 const CapabilityConversationTransfer = "conversation.transfer.v1"
-
-// CapabilityDraftProjectTransferV2 names draft project transfer with exact operation status and per-thread MCP choices.
-const CapabilityDraftProjectTransferV2 = "draft.project-transfer.v2"
 
 // CapabilityFilePreview names confined HTML-directory previews through the
 // preview ticket/grant boundary. Only execution hosts with Config.FilePreviews
 // advertise it. Older clients continue using editor links.
 const CapabilityFilePreview = "preview.files.v1"
 
-// advertisedCapabilities answers the set one connection is told about.
+// advertisedCapabilities answers the deployment capabilities one connection is
+// told about, in fixed order, always non-nil so JSON serializes `[]` not `null`.
 //
-// The list above is still the rule — a capability names a behavior every
-// connection to THIS backend shares, never who is asking. CapabilityBrowser
-// is the first entry whose answer is a property of the deployment rather
-// than of the build (a serve host with no Chromium installed does not have
-// the behavior at all), so it is resolved from the backend once per accept
-// and never from the caller.
-//
-// A nil hook means the same thing false does: no browser tools here.
+// A capability names a property of THIS deployment, never who is asking.
+// A nil browserAvailable hook means the same thing false does: no browser tools here.
 func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool) []string {
-	var capabilities []string
+	capabilities := make([]string, 0, 3)
 	if browserAvailable != nil && browserAvailable() {
-		if transfers {
-			capabilities = serverCapabilitiesWithBrowserAndTransfers
-		} else {
-			capabilities = serverCapabilitiesWithBrowser
-		}
-	} else if transfers {
-		capabilities = serverCapabilitiesWithTransfers
-	} else {
-		capabilities = serverCapabilities
+		capabilities = append(capabilities, CapabilityBrowser)
+	}
+	if transfers {
+		capabilities = append(capabilities, CapabilityConversationTransfer)
 	}
 	if filePreviews {
-		capabilities = append(slices.Clone(capabilities), CapabilityFilePreview)
+		capabilities = append(capabilities, CapabilityFilePreview)
 	}
 	return capabilities
 }

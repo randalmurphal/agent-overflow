@@ -1162,7 +1162,7 @@ export interface UpdaterErrorInfo {
 
 export interface UpdaterInstallDirective {
   filename: string;
-  scope?: string;
+  scope: string;
   sha256: string;
   version: string;
 }

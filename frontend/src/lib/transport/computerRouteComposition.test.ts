@@ -230,7 +230,7 @@ it('uses the surviving native socket to learn routes when the old HTTP listener 
   const { resetBindingMocks, setBindingMock } = await import('../../test/mocks/bindings-app');
   resetBindingMocks();
   const snapshot = setBindingMock('GetComputerRoutes', async () => [{ endpoint: TAIL }]);
-  const backend = stageBackend({ ...descriptor, hello: { backendId: ID, backendName: 'Mac', capabilities: ['computer-routes.v1'],
+  const backend = stageBackend({ ...descriptor, hello: { backendId: ID, backendName: 'Mac', capabilities: [],
     protocolVersion: PROTOCOL_VERSION, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
   lanUp = false; routes = [{ endpoint: TAIL }];
   const { installComputerRouteUpdates } = await import('../stores/computerRouteUpdates');

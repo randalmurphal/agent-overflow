@@ -57,9 +57,6 @@ func TestServer_HeartbeatProbeRepliesBeforePeriodicKeepalive(t *testing.T) {
 	if err := json.Unmarshal(readFirstFrame(t, conn), &hello); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(hello.Capabilities, "transport.heartbeat.v1") {
-		t.Fatal("server did not advertise frozen heartbeat compatibility flag")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// Repeated probes share the ordinary bounded writer and have no RPC state.
@@ -182,36 +179,15 @@ func TestServer_HelloLaunchIDMatchesBootstrapAndChangesOnlyAcrossBoots(t *testin
 // and this list is where that decision has to be written down.
 //
 // Both spellings are pinned. The browser flag is conditional, so the
-// unconditional list must keep NOT carrying it — a deployment fact that
-// leaked into the always-advertised set would tell every windowless
-// backend it can drive a browser.
-func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
-	want := []string{
-		"commands.remote.v1",
-		"pairing.networks.v1",
-		"pairing.nearby.v1",
-		"own-devices.v1",
-		"device-name.v1",
-		"computer-routes.v1",
-		"transport.heartbeat.v1",
-		"timeline.scopes.v1",
-		"timeline.digests.v1",
-		"sends-pending.v1",
-		"flush-settlement.v1",
-		"thread-find.v1",
-		"pr-review-drafts.v1",
-		"pr-comment-actions.v1",
-		"pr-suggestions-reactions.v1",
-		"git-tags.v1",
-		"activity-runs.members-on-sight.v1",
-		"gap-omits-data.v1",
-	}
-	assertCapabilities(t, serverCapabilities, want)
-	assertCapabilities(t, serverCapabilitiesWithBrowser, append(append([]string{}, want...), "browser"))
+// Only live deployment capabilities are advertised; pre-0.1.0 version-skew
+// flags are absent and an unconfigured deployment advertises [].
+func TestServer_AdvertisedCapabilitiesAreDeploymentOnly(t *testing.T) {
+	assertCapabilities(t, advertisedCapabilities(nil, false, false), []string{})
+	assertCapabilities(t, advertisedCapabilities(func() bool { return true }, false, false), []string{CapabilityBrowser})
 	for _, browser := range []bool{false, true} {
 		base := advertisedCapabilities(func() bool { return browser }, false, false)
 		withTransfers := advertisedCapabilities(func() bool { return browser }, true, false)
-		assertCapabilities(t, withTransfers, append(slices.Clone(base), "conversation.transfer.v1", "draft.project-transfer.v2"))
+		assertCapabilities(t, withTransfers, append(slices.Clone(base), CapabilityConversationTransfer))
 	}
 }
 
@@ -267,12 +243,13 @@ func TestServer_HelloAdvertisesBrowserOnlyWhenTheEngineExists(t *testing.T) {
 			if got := slices.Contains(hello.Capabilities, CapabilityBrowser); got != tc.want {
 				t.Fatalf("capabilities = %v, browser advertised = %v, want %v", hello.Capabilities, got, tc.want)
 			}
-			// The frozen compatibility prefix must be unaffected either way:
-			// deployment flags are additive, not replacements.
-			for _, always := range serverCapabilities {
-				if !slices.Contains(hello.Capabilities, always) {
-					t.Fatalf("capabilities = %v, missing %q", hello.Capabilities, always)
-				}
+			// No retired pre-0.1.0 compatibility flags are advertised.
+			wantLen := 0
+			if tc.want {
+				wantLen = 1
+			}
+			if len(hello.Capabilities) != wantLen {
+				t.Fatalf("capabilities = %v, want len %d (only deployment flags)", hello.Capabilities, wantLen)
 			}
 		})
 	}

@@ -56,10 +56,10 @@ afterEach(() => {
 });
 
 it('re-reads the open find when a row text changes without a structural change', async () => {
-  hello(['timeline.scopes.v1', 'thread-find.v1']);
+  hello([]);
   const row = makeItem({ id: 'a', threadId: 'thread-1', turnIndex: 1, kind: 'assistant_text', role: 'assistant', summary: 'plain' });
   const pane = await buildPane(makeThread({ id: 'thread-1' }), [row]);
-  const search = setBindingMock('SearchThreadItems', async () => answer());
+  const search = setBindingMock('SearchTimelineItems', async () => answer());
   mount(pane);
   openPaneFind('main');
   setPaneFindQuery('main', 'needle');
@@ -75,10 +75,10 @@ it('re-reads the open find when a row text changes without a structural change',
 });
 
 it('re-reads the open find for a row the window refuses, and counts nothing once closed', async () => {
-  hello(['timeline.scopes.v1', 'thread-find.v1']);
+  hello([]);
   const loaded = makeItem({ id: 'loaded', threadId: 'thread-1', turnIndex: 5 });
   const pane = await buildPane(makeThread({ id: 'thread-1' }), [loaded]);
-  const search = setBindingMock('SearchThreadItems', async () => answer());
+  const search = setBindingMock('SearchTimelineItems', async () => answer());
   mount(pane);
   openPaneFind('main');
   setPaneFindQuery('main', 'needle');
@@ -99,10 +99,10 @@ it('re-reads the open find for a row the window refuses, and counts nothing once
 });
 
 it('a same-thread reload drops the hits and searches again', async () => {
-  hello(['timeline.scopes.v1', 'thread-find.v1']);
+  hello([]);
   const thread = makeThread({ id: 'thread-1' });
   const pane = await buildPane(thread);
-  const search = setBindingMock('SearchThreadItems', async () => answer(makeItem({ id: 'a', threadId: 'thread-1', turnIndex: 1, kind: 'assistant_text', role: 'assistant', summary: 'a needle' })));
+  const search = setBindingMock('SearchTimelineItems', async () => answer(makeItem({ id: 'a', threadId: 'thread-1', turnIndex: 1, kind: 'assistant_text', role: 'assistant', summary: 'a needle' })));
   mount(pane);
   openPaneFind('main');
   setPaneFindQuery('main', 'needle');

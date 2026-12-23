@@ -334,7 +334,7 @@ func (a *Service) stageWSLUpdate(ctx context.Context, attemptGen uint64, rel *up
 		return nil
 	}
 	mode := a.updater.wsl
-	filename, version, digest, err := releaseIdentity(rel)
+	filename, version, digest, err := releaseIdentity(rel, mode.stagingScope)
 	if err != nil {
 		return a.failWSLStaging(attemptGen, err)
 	}
@@ -425,7 +425,7 @@ func (a *Service) restartToUpdateWSL(onAbandoned func()) error {
 		a.updater.mu.Unlock()
 		return err
 	}
-	filename, version, digest, err := releaseIdentity(staged)
+	filename, version, digest, err := releaseIdentity(staged, mode.stagingScope)
 	if err != nil {
 		a.updater.mu.Unlock()
 		return fmt.Errorf("restart to update: %w", err)
@@ -512,7 +512,7 @@ func (a *Service) wslRestartTargetLocked() (*updater.Release, error) {
 	// update takes fits, and the refusal comes back as the install's failure
 	// report: only the target knows whether it takes one, and how much it
 	// copies.
-	if _, _, _, err := releaseIdentity(staged); err != nil {
+	if _, _, _, err := releaseIdentity(staged, a.updater.wsl.stagingScope); err != nil {
 		return nil, fmt.Errorf("restart to update: %w", err)
 	}
 	return staged, nil
@@ -744,7 +744,7 @@ func launcherFailureMessage(message string) string {
 // against must never reach the staging directory. (verifiedProvider already
 // rejects such releases at the provider boundary; this is the same rule
 // enforced where the bytes actually cross.)
-func releaseIdentity(rel *updater.Release) (filename, version string, digest []byte, err error) {
+func releaseIdentity(rel *updater.Release, scope string) (filename, version string, digest []byte, err error) {
 	if rel == nil {
 		return "", "", nil, errors.New("updater: no resolved release identity to stage against")
 	}
@@ -753,6 +753,7 @@ func releaseIdentity(rel *updater.Release) (filename, version string, digest []b
 	}
 	directive := selfupdate.InstallDirective{
 		Filename: rel.Artifact.Filename,
+		Scope:    scope,
 		SHA256:   hex.EncodeToString(rel.Verification.Digest),
 		Version:  rel.Version,
 	}

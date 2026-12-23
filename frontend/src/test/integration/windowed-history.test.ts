@@ -291,7 +291,7 @@ describe('App integration — windowed thread history', () => {
     let scopedSearch!: ReturnType<typeof setBindingMock>;
     const { __setTransportHelloForTest } = await import('../../lib/stores/transportStatus.svelte');
     __setTransportHelloForTest({
-      protocolVersion: PROTOCOL_VERSION, capabilities: ['timeline.scopes.v1', 'thread-find.v1'], backendId: '', backendName: '',
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '',
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const { findByTestId, queryByTestId } = await mountAndActivateThread(
@@ -311,7 +311,7 @@ describe('App integration — windowed thread history', () => {
           newestTurnIndex: 5,
           hasMore: false,
         }));
-        scopedSearch = setBindingMock('SearchThreadItems', async () => ({
+        scopedSearch = setBindingMock('SearchTimelineItems', async () => ({
           since: null,
           incremental: false,
           items: [
@@ -345,7 +345,7 @@ describe('App integration — windowed thread history', () => {
     const input = (await findByTestId('pane-find-input')) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: 'seconds' } });
     await waitFor(() => expect(scopedSearch).toHaveBeenCalled());
-    expect(scopedSearch.mock.calls[0]).toEqual(['thread-1', 'seconds', 1000, null]);
+    expect(scopedSearch.mock.calls[0]).toEqual(['thread-1', 'seconds', {}, 1000, null]);
     await waitFor(() => expect((queryByTestId('pane-find-count')?.textContent ?? '').trim()).toBe('1/1'));
     expect(scrollSpy).toHaveBeenCalledWith('thr-msg', { mark: true, owner: expect.any(Object) });
     // The modal never opens for find.

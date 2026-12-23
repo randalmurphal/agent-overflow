@@ -42,6 +42,7 @@
   import { backendById, attachedBackendCount } from '../../transport/backends';
   import { isNativeShell } from '../../native/platform';
   import { openComputerConnectionDetails, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
+  import { openComputerUpdates } from '../../stores/fleetUpdates';
   import { handleExternalURL } from '../../stores/externalLinks';
   import { computerConnectionDetailsAvailable } from '../../stores/computerConnectionDetails';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
@@ -58,7 +59,6 @@
   import { formatTimeWithDate, relativeTime } from '../../utils/format';
   import {
     backendUnreachableSettled,
-    getProtocolMismatchFor,
     getTransportStatus,
     getTransportStatusFor,
     redialAfterSignIn,
@@ -80,7 +80,7 @@
   // the previous instance's residue, says so in every hello. It outranks
   // the bundle notice: it is about the data this backend serves now.
   import { dismissBootFailureNotice, getBootFailureNotice } from '../../stores/bootFailureNotice.svelte';
-  import type { ProtocolMismatchBanner } from '../../stores/protocolMismatchBanner';
+  import { getProtocolMismatchBannerFor } from '../../stores/protocolMismatchBanner';
   import { isBackendResyncing, onBackendRecovery } from '../../stores/transportRecovery';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { installTapHold } from '../../utils/tapHold';
@@ -128,28 +128,7 @@
 
   let bundleNotice = $derived(getBundleNotice());
   let bootFailure = $derived(getBootFailureNotice(backend));
-  let rawProtocolMismatch = $derived(getProtocolMismatchFor(backend));
-  let bannerResolver = $state.raw<((b: BackendKey) => ProtocolMismatchBanner | null) | null>(null);
-  $effect(() => {
-    if (rawProtocolMismatch === null || bannerResolver !== null) return;
-    let cancelled = false;
-    void import('../../stores/protocolMismatchBanner').then((mod) => {
-      if (!cancelled) bannerResolver = mod.getProtocolMismatchBannerFor;
-    });
-    return () => { cancelled = true; };
-  });
-  let protocolMismatch = $derived.by((): ProtocolMismatchBanner | null => {
-    if (rawProtocolMismatch === null) return null;
-    if (bannerResolver !== null) return bannerResolver(backend);
-    return {
-      kind: rawProtocolMismatch.compatibility === 'peer-outdated' ? 'peer-outdated' : 'self-outdated',
-      message: rawProtocolMismatch.compatibility === 'peer-outdated'
-        ? 'This computer runs an older incompatible version of Agent Overflow.'
-        : 'This computer runs a newer incompatible version of Agent Overflow.',
-      unsavedDrafts: false,
-      action: null,
-    };
-  });
+  let protocolMismatch = $derived(getProtocolMismatchBannerFor(backend));
   let connectedNotice = $derived(bootFailure || bundleNotice);
   // Only a connection that replaced one this page used has anything to
   // resync. A first connection's recovery is its boot, which the startup
@@ -207,7 +186,7 @@
         location.reload();
         return;
       case 'update-peer':
-        openSettingsOverlay('updates', backend);
+        openComputerUpdates(backend);
         return;
       case 'open-browser':
         void handleExternalURL(action.url);

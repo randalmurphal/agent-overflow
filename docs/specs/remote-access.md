@@ -2044,8 +2044,8 @@ Prerequisite sweep, valuable standalone:
 ## 9. Wire evolution, phone, notifications
 
 - **Hello frame and `/healthz` protocol advertisement**: server states
-  `protocolVersion`, deployment capability flags (`browser`, transfers,
-  `preview.files.v1`), and **server time** (phones behind captive portals
+  `protocolVersion`, deployment capability flags (`browser`,
+  `conversation.transfer.v1`, `preview.files.v1`), and **server time** (phones behind captive portals
   drift, and silent DPoP skew failures are undebuggable). `hello` is written
   synchronously before the pump goroutines exist, so first-frame ordering is a
   contract; `serverTimeMs` samples at accept, the client derives `clockSkewMs`
@@ -2062,8 +2062,11 @@ Prerequisite sweep, valuable standalone:
     ticket, dialing a peer RPC, carrying transfers, or running durable outgoing
     thread transfers. Incompatible peers fail with typed `protocol_mismatch`
     without deleting pairings and re-probe on backoff (5s–30s, invalidated on
-    `CarryUpgrade` and network wake). `CarryUpgrade` stays open so the SPA can
-    read `hello` and drive the upgrade bridge.
+    `CarryUpgrade`, `RepairAddress`, and network wake; `markUnreachable` clears
+    cached `LastHealth` and any compatible verdict, and `ErrPeerStarting` while
+    a peer boots clears `LastHealth` without producing a stale verdict or
+    letting a dial slip past a cached mismatch). `CarryUpgrade` stays open so
+    the SPA can read `hello` and drive the upgrade bridge.
   - **Frontend `WSClient`** holds `watch`/`lease`/`presence`/`replay` and all
     queued RPCs until each socket's opening `hello` is classified. On
     `peer-outdated`, it narrows `watch` to `[]`, allows only the generated
@@ -2082,13 +2085,13 @@ Prerequisite sweep, valuable standalone:
     levels: `wsClient.test.ts` and `e2e/tests/transport-forward-tolerance.spec.ts`.
     A breaking change (removing or retyping a method/field, or changing the
     meaning of an existing request/frame) increments `ProtocolVersion`.
-  - **Stale `v0.0.x` browser tabs**: until `v0.1.2` (`//ao:compat-expire v0.1.2`),
-    `hello` keeps a frozen 18-flag compatibility list read by stale
-    `v0.0.19..v0.0.22` tabs and `UpdateSettings` strips retired UI-preference
-    keys so tabs left open during the `v0.0.22 -> v0.1.0` upgrade continue
-    functioning until reloaded (a stale `v0.0.19` tab predated
-    `activity-runs.members-on-sight.v1` and sees mismatched activity-run
-    grouping until reloaded).
+  - **No pre-0.1.0 wire shims**: `hello` advertises only the three live
+    deployment capabilities (`browser`, `conversation.transfer.v1`,
+    `preview.files.v1`), `UpdateSettings` fails closed with `unknown_setting`
+    on retired keys (while `SyncDeviceSettings` skips unknown/invalid keys per
+    computer), and mismatch-handling UI (`protocolMismatchBanner.ts`) is
+    statically bundled into startup so a held served tab never hits a 404 chunk
+    after an upgrade.
 - **The phone app is the same app.** Capacitor shell around the
   existing SPA: same Svelte code, same TS transport client and
   generated bindings, same IndexedDB replica. No Swift/Kotlin

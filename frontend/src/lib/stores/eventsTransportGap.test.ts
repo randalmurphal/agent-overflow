@@ -201,7 +201,7 @@ describe('transport gap', () => {
   it('re-reads which flushed messages are settled on a sends-pending gap', async () => {
     const settlement = setBindingMock('ListUnsettledFlushes', async () => ({ flushedThrough: 0, unsettledThreadIds: [] }));
     const hello: TransportHello = {
-      protocolVersion: PROTOCOL_VERSION, capabilities: ['flush-settlement.v1'], backendId: 'home', backendName: 'home', serverTimeMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'home', backendName: 'home', serverTimeMs: 0,
       clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     };
     __setTransportHelloForTest(hello);

@@ -674,24 +674,24 @@ func TestUnknownSettingsKeyIsRefusedWithUnknownSetting(t *testing.T) {
 	}
 }
 
-func TestUpdateSettingsStripsRetiredWireKeysWithoutStepUp(t *testing.T) {
+func TestUpdateSettingsFailsClosedOnRetiredWireKeys(t *testing.T) {
 	t.Parallel()
 	app, _, limited := settingsTierApp(t)
 
-	// A stale tab sending only a retired key gets a clean no-op, no step-up.
-	if _, err := app.UpdateSettings(callFrom(limited, false), map[string]any{"activityRunDefault": "collapsed"}); err != nil {
-		t.Fatalf("retired-only UpdateSettings refused: %v", err)
-	}
-	// Combined with a valid device key, the valid key still applies.
-	got, err := app.UpdateSettings(callFrom(limited, false), map[string]any{
-		"activityRunDefault":   "collapsed",
-		"notificationsEnabled": false,
-	})
-	if err != nil {
-		t.Fatalf("retired + device UpdateSettings refused: %v", err)
-	}
-	if got.NotificationsEnabled {
-		t.Fatal("notificationsEnabled did not persist beside retired key")
+	for _, patch := range []map[string]any{
+		{"activityRunDefault": "collapsed"},
+		{"activityRunDefault": "collapsed", "notificationsEnabled": false},
+	} {
+		_, err := app.UpdateSettings(callFrom(limited, false), patch)
+		if err == nil {
+			t.Fatalf("UpdateSettings(%v) = nil, want unknown_setting refusal", patch)
+		}
+		if _, isAuthz := transport.AuthzFrame(err); isAuthz {
+			t.Fatalf("retired key produced authz/step-up refusal: %v", err)
+		}
+		if answer := transport.CallerError(err); answer.Code != transport.ErrCodeUnknownSetting {
+			t.Fatalf("UpdateSettings(%v) code = %q (err=%v), want %q", patch, answer.Code, err, transport.ErrCodeUnknownSetting)
+		}
 	}
 }
 

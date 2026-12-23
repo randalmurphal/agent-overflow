@@ -94,7 +94,6 @@ function mockThreadSwitch(): void {
   setBindingMock('ListRecentTurns', async () => []);
   setBindingMock('GetThreadLiveState', async () => null);
   setBindingMock('ListPendingInteractiveRequests', async () => null);
-  setBindingMock('AutoResumeThread', async () => {});
 }
 
 /** A layout of thread panes, each registered, focus on `focus`. */

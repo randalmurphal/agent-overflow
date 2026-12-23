@@ -30,7 +30,7 @@ describe('computer pairing window', () => {
     ['personal pairing where the modal established this caller may enroll', true, 'own', 'ordinary', ['lan']],
     ['ordinary full-access pairing where the backend refuses this caller a personal join', false, 'ordinary', 'own', ['lan', 'full']],
   ] as const)('opens %s', async (_name, ownEnroll, opened, untouched, args) => {
-    __setTransportHelloForTest({ backendId: '', backendName: 'My computers', capabilities: ['own-devices.v1'], protocolVersion: PROTOCOL_VERSION,
+    __setTransportHelloForTest({ backendId: '', backendName: 'My computers', capabilities: [], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     const opens = {
       own: setBindingMock('OpenOwnComputerPairing', async () => WINDOW),

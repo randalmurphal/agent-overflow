@@ -106,6 +106,7 @@ import { createLifetime, type Lifetime, type WebSocketEventTarget } from '../uti
 import { ignoreRejection, ignoreThrow } from '../utils/ignoreFailure';
 import { ReplayBuffer } from './replayBuffer';
 import { parseBootFailures, sameBootFailures, type BootFailure } from './bootFailures';
+import { mergeComputerRoutes, type ComputerRoute } from './computerRoute';
 import {
   BackendStartingError,
   sameTransportStartup,
@@ -1046,6 +1047,8 @@ export interface TransportHello {
   /** Each boot phase of this backend process that failed without
    *  stopping the boot, in order. Absent or empty when none did. */
   bootFailures?: readonly BootFailure[];
+  /** Validated HTTPS/pinned routes advertised on the opening hello frame. */
+  routes?: readonly ComputerRoute[];
 }
 
 export interface TransportStatusSnapshot {
@@ -3536,10 +3539,6 @@ export class WSClient {
     if (!socket.handshakeDone || !this.eventAllowedUnderMismatch(event.channel)) {
       return;
     }
-    // Older Go envelopes omitted zero-valued seq even on a ring-absent gap.
-    // Normalize only that legacy reset marker before buffering/sorting; a
-    // missing sequence on an ordinary event remains malformed remote input.
-    if (event.seq === undefined && event.gap === true) event.seq = 0;
     if (!Number.isSafeInteger(event.seq) || event.seq < 0) {
       this.noteUnknownInput('event-shape');
       return;
@@ -3622,6 +3621,7 @@ export class WSClient {
       minShellBuild: Number.isSafeInteger(frame.minShellBuild) ? Number(frame.minShellBuild) : 0,
       shellBuild: Number.isSafeInteger(frame.shellBuild) ? Number(frame.shellBuild) : 0,
       bootFailures: parseBootFailures(frame.bootFailures),
+      routes: mergeComputerRoutes([], frame.routes),
     };
     const nextMismatch = protocolMismatchFromHello(next);
     this.protocolMismatch = nextMismatch;
@@ -3998,8 +3998,16 @@ function sameHello(a: TransportHello, b: TransportHello): boolean {
     // A restart whose sweeps fail differently, or no longer fail, is news
     // the transport strip shows.
     && sameBootFailures(a.bootFailures ?? [], b.bootFailures ?? [])
+    && sameHelloRoutes(a.routes ?? [], b.routes ?? [])
     && a.capabilities.length === b.capabilities.length
     && a.capabilities.every((cap, i) => cap === b.capabilities[i]);
+}
+
+function sameHelloRoutes(a: readonly ComputerRoute[], b: readonly ComputerRoute[]): boolean {
+  return a.length === b.length
+    && a.every((route, i) =>
+      route.endpoint === b[i]?.endpoint
+      && (route.certFingerprint ?? '') === (b[i]?.certFingerprint ?? ''));
 }
 
 function loadNotificationActivationSeq(scope: string): number {

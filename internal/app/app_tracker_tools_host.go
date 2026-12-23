@@ -280,8 +280,7 @@ func (a *App) respondToTrackerWrite(threadID string, claim triage.PromptClaim, r
 		return fmt.Errorf("approval %s: a tracker write is approved or denied, not %q", response.RequestID, response.Decision)
 	}
 	if decision == "approved" && !response.Shown {
-		// A screen that did not draw the changes (v0.0.19, a build from
-		// before the tracker write's panel, a panel that failed to draw
+		// A screen that did not draw the changes (a panel that failed to draw
 		// them) showed the person nothing to approve.
 		a.releasePrompt(claim)
 		return fmt.Errorf("approval %s: this screen runs an older Agent Overflow that cannot show what this change sends; approve or deny it on a screen with the current version, or update this one", response.RequestID)

@@ -111,7 +111,6 @@ function mockThreadSwitch(thread: Thread): void {
   setBindingMock('ListRecentTurns', async () => []);
   setBindingMock('GetThreadLiveState', async () => null);
   setBindingMock('ListPendingInteractiveRequests', async () => null);
-  setBindingMock('AutoResumeThread', async () => {});
 }
 
 function makeProject(id: string, path: string): Project {

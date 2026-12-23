@@ -355,7 +355,7 @@ func TestSubmitPRReviewWithoutDraftsPostsTheCallersComments(t *testing.T) {
 	if got := c.comment(t, false, draft.ID); got.Status != "draft" {
 		t.Fatalf("a submit without drafts marked %+v", got)
 	}
-	if err := c.app.MarkPRDiffReviewCommentsSent(c.pr, draft.Scope, draft.SourceKey, []string{draft.ID}); err != nil {
+	if err := c.app.store.MarkDiffReviewCommentsSent(store.PRReviewOwner(c.pr.Key()), draft.Scope, draft.SourceKey, []string{draft.ID}, time.Now().UnixMilli(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.comment(t, false, draft.ID); got.Status != "sent" {

@@ -66,7 +66,7 @@ var bookkeepingMutations = []string{
 	"ArchiveProject", "UnarchiveProject", "DeleteProject", "RenameProject",
 	"UpdateProjectSortPositions", "ArchiveThread", "UnarchiveThread",
 	"DeleteThread", "RenameThread", "PinThread", "UnpinThread",
-	"SetThreadPinGroup", "MarkThreadRead", "MarkThreadUnread", "SwitchThread",
+	"SetThreadPinGroup", "MarkThreadReadShown", "MarkThreadsRead", "MarkThreadUnread", "SwitchThread",
 	"CreateProposedPlanComment", "UpdateProposedPlanComment",
 	"DeleteProposedPlanComment",
 }

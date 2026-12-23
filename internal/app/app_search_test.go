@@ -85,7 +85,7 @@ func TestSearchThreadMessagesBindingSurfacesResults(t *testing.T) {
 func TestSearchThreadItemsBindingReturnsEmptyOnBlankQuery(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	answer, err := app.SearchThreadItems(context.Background(), "t1", "  ", 10, nil)
+	answer, err := app.SearchTimelineItems(context.Background(), "t1", "  ", store.TimelineSelection{}, 10, nil)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestSearchThreadItemsBindingIsThreadScoped(t *testing.T) {
 		t.Fatalf("insert item: %v", err)
 	}
 
-	answer, err := app.SearchThreadItems(context.Background(), "t1", "seconds", 10, nil)
+	answer, err := app.SearchTimelineItems(context.Background(), "t1", "seconds", store.TimelineSelection{}, 10, nil)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}

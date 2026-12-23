@@ -73,7 +73,7 @@ describe('a sent comment\'s header actions', () => {
       refreshThreads: async () => {},
       showPostedComment: () => {},
     });
-    __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: ['pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     const extras = createReviewCommentExtras({
       backend: HOME_BACKEND,
       ref: () => ({ forge: 'github', host: 'github.com', namespace: 'o', repo: 'r', number: 1 }),

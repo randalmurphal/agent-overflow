@@ -800,7 +800,7 @@ describe('threadStatuses store', () => {
 
 describe('the store between tests', () => {
   const sendsPendingHello: TransportHello = {
-    protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+    protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
     clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
   };
   let hydrationToken = 0;

@@ -9,7 +9,6 @@ import {
   GetTimelineUserMessageTicks as GetTimelineUserMessageTicksRaw,
 } from '../../../bindings/agent-overflow/app.js';
 import {
-  SearchThreadItems as SearchThreadItemsRaw,
   SearchTimelineItems as SearchTimelineItemsRaw,
 } from '../../../bindings/agent-overflow/app.js';
 // Re-export Wails v3 generated bindings used by components.
@@ -1347,9 +1346,7 @@ export function SearchThreadItems(
   selection: TimelineSelection = {},
   since: ThreadFindSince | null = null,
 ) {
-  return selection.scopeRootId || selection.tools || selection.digestItemId
-    ? SearchTimelineItemsRaw(threadId, query, selection, limit, since)
-    : SearchThreadItemsRaw(threadId, query, limit, since);
+  return SearchTimelineItemsRaw(threadId, query, selection, limit, since);
 }
 
 export { ListAsyncQuestions, SubmitAsyncAnswers, SetAsyncQuestionDismissed } from '../../../bindings/agent-overflow/app.js';

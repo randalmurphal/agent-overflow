@@ -4,6 +4,7 @@
 // unpack them via Create.* factories on the caller's side, not here.
 
 import type { BootFailure } from './bootFailures';
+import type { ComputerRoute } from './computerRoute';
 import { truncateEnd } from '../utils/truncate';
 import { PAGE_MESSAGE_LIMIT } from '../generated/transportConstants';
 
@@ -99,6 +100,8 @@ export interface ServerPingFrame {
 // and `BRIDGE_EVENT_CHANNELS`; self-outdated blocks all RPCs and events.
 export interface ServerHelloFrame {
   type: 'hello';
+  /** Current public route snapshot advertised by the backend. */
+  routes?: ComputerRoute[];
   /** Channel heads when this socket subscribed, including never-emitted channels. */
   replayBaseline?: Record<string, number>;
   protocolVersion: number;
