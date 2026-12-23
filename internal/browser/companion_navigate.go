@@ -82,6 +82,15 @@ func (p *managedPage) runUserNavigation(ctx context.Context) func() {
 	}
 }
 
+// userNavigationStopped is whether the user stopped the navigation running on p.
+// The WebKit engines end a stopped load without an error. A stop in flight is
+// waited for (runUserNavigation). Call it holding p.mu.
+func (p *managedPage) userNavigationStopped() bool {
+	p.navMu.Lock()
+	defer p.navMu.Unlock()
+	return p.userNav != nil && p.userNav.wasStopped()
+}
+
 func (m *Manager) navigateCompanion(ctx context.Context, access Access, opts OpenOptions, address string) (PageInfo, error) {
 	target, isFile, err := fileAddress(address)
 	if err != nil {
@@ -127,7 +136,8 @@ func typedFile(access Access, address string) (string, bool) {
 	if access.Workspace() == "" || access.ThreadID().IsViewer() {
 		return "", false
 	}
-	path := filepath.Join(access.Workspace(), filepath.FromSlash(address))
+	// Keep ".." until the lookup has followed any preceding link.
+	path := access.Workspace() + string(filepath.Separator) + filepath.FromSlash(address)
 	info, err := os.Stat(path)
 	return path, err == nil && info.Mode().IsRegular()
 }

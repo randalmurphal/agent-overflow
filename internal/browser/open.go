@@ -152,11 +152,12 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 	if opts.tab != nil && opts.tab.claim != nil {
 		site = opts.tab.claim.site
 	}
-	if err := p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, targetURL, site)); err != nil {
-		if p.docEpoch.Load() == epoch {
-			// The page it was leaving stayed, with what it could reach before.
-			p.anyFile.Store(hadAnyFile)
-		}
+	err = p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, targetURL, site))
+	if (err != nil || p.userNavigationStopped()) && p.docEpoch.Load() == epoch {
+		// The page it was leaving stayed, with what it could reach before.
+		p.anyFile.Store(hadAnyFile)
+	}
+	if err != nil {
 		if p.access.ThreadID.IsViewer() && strings.Contains(err.Error(), "ao_preview") {
 			err = errors.New("browser: could not load the preview. Reopen it from the conversation")
 		}

@@ -600,6 +600,15 @@ func TestNavigateCompanionRelativeAddressOpensTheFileItNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		files["linked.html"] = shared
+		// ".." after a link leaves the folder the link leads to.
+		built := filepath.Join(canonical(t, root), "out", "current")
+		if err := os.MkdirAll(built, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(built, filepath.Join(root, "repo", "build")); err != nil {
+			t.Fatal(err)
+		}
+		files["build/../report.html"] = writeSmokeFile(t, filepath.Dir(built), "report.html", "built")
 	}
 	for address, file := range files {
 		if _, err := m.NavigateCompanion(t.Context(), access, PageID(pageID), address); err != nil {
@@ -622,47 +631,50 @@ func TestNavigateCompanionRelativeAddressOpensTheFileItNames(t *testing.T) {
 // A file the person opens and stops before it shows leaves the tab's page with
 // what it could reach before. In a tab they opened a file in, that is any file.
 func TestAStoppedFileOpenLeavesThePageAsItWas(t *testing.T) {
-	m, access, pageID, root := newNavigateFixture(t, false)
-	page := PageID(pageID)
-	outside := writeSmokeFile(t, canonical(t, root), "outside.html", "")
-	p, _, err := m.lookupOwnedPage(access, page)
-	if err != nil {
-		t.Fatal(err)
-	}
-	allowed := func() bool { return m.pageHooks(p).Allow(smokeFileURL(outside)) }
-	fake := p.driver.(*fakePage)
-	stopped := func() {
-		t.Helper()
-		during := false
-		fake.mu.Lock()
-		fake.navigateHook = func(context.Context, string) error {
-			during = allowed()
-			if err := m.StopCompanionLoad(context.Background(), access, page); err != nil {
-				t.Errorf("stop: %v", err)
+	for engine, stopErr := range map[string]error{"chromium": errNavigationAborted, "webkit": errFakeStopped} {
+		t.Run(engine, func(t *testing.T) {
+			m, access, pageID, root := newNavigateFixture(t, false)
+			page := PageID(pageID)
+			outside := writeSmokeFile(t, canonical(t, root), "outside.html", "")
+			p, _, err := m.lookupOwnedPage(access, page)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return errNavigationAborted
-		}
-		fake.mu.Unlock()
-		if _, err := m.NavigateCompanion(t.Context(), access, page, outside); err != nil {
-			t.Fatalf("the stopped open = %v", err)
-		}
-		if !during {
-			t.Error("the file being opened was not allowed")
-		}
-		fake.mu.Lock()
-		fake.navigateHook = nil
-		fake.mu.Unlock()
-	}
-	stopped()
-	if allowed() {
-		t.Error("the page that stayed reaches files outside the workspace")
-	}
-	if _, err := m.NavigateCompanion(t.Context(), access, page, outside); err != nil {
-		t.Fatal(err)
-	}
-	stopped()
-	if !allowed() {
-		t.Error("the person's own page lost its files")
+			allowed := func() bool { return m.pageHooks(p).Allow(smokeFileURL(outside)) }
+			fake := p.driver.(*fakePage)
+			stopped := func() {
+				t.Helper()
+				hook := func(hook func(context.Context, string) error) {
+					fake.mu.Lock()
+					defer fake.mu.Unlock()
+					fake.navigateHook = hook
+				}
+				hook(func(context.Context, string) error {
+					if !allowed() {
+						t.Error("the file being opened was not allowed")
+					}
+					if err := m.StopCompanionLoad(context.Background(), access, page); err != nil {
+						t.Errorf("stop: %v", err)
+					}
+					return stopErr
+				})
+				if _, err := m.NavigateCompanion(t.Context(), access, page, outside); err != nil {
+					t.Fatalf("the stopped open = %v", err)
+				}
+				hook(nil)
+			}
+			stopped()
+			if allowed() {
+				t.Error("the page that stayed reaches files outside the workspace")
+			}
+			if _, err := m.NavigateCompanion(t.Context(), access, page, outside); err != nil {
+				t.Fatal(err)
+			}
+			stopped()
+			if !allowed() {
+				t.Error("the person's own page lost its files")
+			}
+		})
 	}
 }
 
