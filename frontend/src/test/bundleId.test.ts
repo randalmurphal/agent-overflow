@@ -20,7 +20,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { vi, afterEach, describe, expect, it } from 'vitest';
 import { BUNDLE_ID_FILE, BUNDLE_RELEASE_FILE, RELEASE_BUILD_ENV, buildReleaseVersion, bundleFiles, bundleId, bundleIdPlugin, bundleReleaseVersion, computeBundleId, included, nextPatchVersion, stampBundle } from '../../scripts/bundleId';
 import { compareBundleVersions } from '../lib/native/bundleVersion';
 
@@ -159,6 +159,18 @@ describe('release identity in built bundles', () => {
       await stampBundle(output, '1.2.4');
       expect(await computeBundleId(output)).not.toBe(first);
     });
+  });
+
+  it('lets an earlier local build replace the main APK fallback', async () => {
+    delete process.env[RELEASE_BUILD_ENV];
+    vi.stubEnv('AO_ANDROID_MAIN_BUILD', '348');
+    try {
+      await buildFixture(async (root) => {
+        expect(buildReleaseVersion(resolve(root, 'package.json'))).toBe('1.2.4-dev.0');
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('stamps a development prerelease of the next patch in any other build', async () => {

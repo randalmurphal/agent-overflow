@@ -2811,17 +2811,17 @@ the review fixes that follow them):
   own preflights, `http.ServeContent` so Range resumes a lost transfer,
   no rate limit. The hello frame carries `bundleId`, `bundleVersion`,
   `minShellBuild` and `shellBuild` (the embedded `mobile/shell-build.txt`,
-  which the phone compares with its `versionCode` to offer that release's
-  APK, mobile/AGENTS.md § APK updates); all four are omitted on a
+  which identifies the stable APK or enables main APK checks for a
+  development bundle, mobile/AGENTS.md § APK updates); all four are omitted on a
   dev-server boot, which a shell reads as "keep running what I have". The owner-tier gate has
   its place reserved in `bundleSessionAdmits` for when tiers exist.
 - *The shell* (`BundleStore`, `BundlePlugin`, `MainActivity`): one
   state file `{apkBuild, current, next, pendingHealth, lastKnownGood,
   rolledBack}` beside one directory per id; the swap is decided before
   `super.onCreate` because the Bridge loads from its builder's path
-  once. A changed APK build resets this selection to packaged assets,
-  including legacy state without the build stamp, preserving pairing and
-  frontend data; downloaded updates then resume within that APK. A 30 s
+  once. An APK upgrade retries a healthy, newer downloaded bundle
+  against the new packaged fallback. All other selections reset to
+  packaged assets. Pairing and frontend data survive. A 30 s
   watchdog rolls back in place when the health flag is
   still set; staging verifies every entry against the manifest by
   canonical path, digest and size. `BundleStore` takes a directory and

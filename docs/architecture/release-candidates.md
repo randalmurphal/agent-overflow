@@ -37,9 +37,7 @@ Promotion fails rather than guessing when:
 - Metadata, hashes, archive contents or run provenance disagree: investigate the
   failed check; do not regenerate checksums to make the saved candidate pass.
 
-A newer source commit needs its own candidate and testing. An APK icon/native
-change also increments `mobile/shell-build.txt` before building that candidate;
-frontend-only bundle compatibility does not change just for a cosmetic APK edit.
+A newer source commit needs its own candidate and testing.
 
 Linux artifacts must start on glibc 2.34 (`GLIBC_FLOOR` in
 `scripts/release-common.sh`); the build fails on one that requires newer. The
@@ -52,3 +50,21 @@ The promotion script requires Node, `gh`, and `unzip` on the Linux workflow runn
 promotion and failure paths with a fake GitHub API and local archives; it neither
 contacts GitHub nor publishes. The package job runs it before uploading a
 candidate. Go workflow contract tests keep tags out of the build/package jobs.
+
+## Android build numbers
+
+`scripts/sync-release-version.sh` advances `mobile/shell-build.txt` by 10,000
+when the version changes. This reserves space for main APKs before the next
+stable release, even if the release branch starts at an earlier commit.
+Promotion checks the increment against the latest stable tag. Keep the
+release bump when merging back to main. Use plugin capability
+checks for new native features. A minimum shell build inside this range
+cannot be advertised by a backend that still embeds the prior release code.
+
+After successful push CI on main, `android-main.yml` compares the native
+inputs with the label of the highest published APK. Changes, including a
+release bump, produce a build numbered one above the release code plus
+the first-parent distance from that bump. A separate job signs it with
+the release key and keeps the three newest APKs on the `android-main`
+prerelease. Desktop releases and stable Android APKs still use tested
+candidates.

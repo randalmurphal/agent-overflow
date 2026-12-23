@@ -6,8 +6,11 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
+
+import java.io.IOException;
 
 import dev.agentoverflow.app.MainActivity;
 import dev.agentoverflow.app.R;
@@ -30,6 +33,11 @@ public class PackageReplacedReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (!Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
             return;
+        }
+        try {
+            new ApkCache(context.getCacheDir()).clear();
+        } catch (IOException failure) {
+            Log.w("ApkUpdate", "could not clear the installed APK", failure);
         }
         ApkUpdateMarker marker = new ApkUpdateMarker(context.getNoBackupFilesDir());
         if (!marker.consume(System.currentTimeMillis(), ApkUpdatePlugin.versionName(context))) {

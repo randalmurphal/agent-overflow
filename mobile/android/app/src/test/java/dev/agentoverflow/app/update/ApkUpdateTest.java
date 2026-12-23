@@ -8,7 +8,13 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -114,6 +120,79 @@ public class ApkUpdateTest {
     }
 
     // ---- ApkRelease --------------------------------------------------
+
+    @Test
+    public void mainUsesOnlyUploadedApksAndBuildsItsOwnUrl() throws Exception {
+        String json = """
+                {"prerelease":true,"draft":false,"tag_name":"android-main","assets":[
+                  {"name":"agent-overflow-android-55.apk","state":"uploaded","url":"http://evil.example/"},
+                  {"name":"agent-overflow-android-99.apk","state":"starter"},
+                  {"name":"agent-overflow-android-999.apk.extra","state":"uploaded"},
+                  {"name":"agent-overflow-android-42.apk","state":"uploaded"}]}
+                """;
+        assertEquals(55, ApkRelease.latestMain(metadata(json)));
+        assertEquals("https://github.com/randalmurphal/agent-overflow/releases/download/android-main/agent-overflow-android-55.apk",
+                ApkRelease.downloadUrl("main.55", 55).toString());
+        assertThrows(IllegalArgumentException.class, () -> ApkRelease.downloadUrl("main.55", 54));
+        assertFalse(ApkRelease.allowedHop("https", "api.github.com"));
+        assertThrows(IOException.class, () -> ApkRelease.latestMain(metadata(" ".repeat(131073))));
+    }
+
+    private static OkHttpClient metadata(String body) {
+        return ApkDownload.client(new OkHttpClient()).newBuilder().addInterceptor(chain -> {
+            assertEquals("https://api.github.com/repos/randalmurphal/agent-overflow/releases/tags/android-main",
+                    chain.request().url().toString());
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(okhttp3.ResponseBody.create(body, null)).build();
+        }).build();
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void cachedArchiveMustMatchThisAppAndTheExactNewerBuild() throws Exception {
+        Context context = mock(Context.class);
+        PackageManager manager = mock(PackageManager.class);
+        PackageInfo info = mock(PackageInfo.class);
+        File apk = temp.newFile("update.apk");
+        when(context.getPackageManager()).thenReturn(manager);
+        when(context.getPackageName()).thenReturn("dev.agentoverflow.app");
+        when(manager.getPackageArchiveInfo(apk.getPath(), 0)).thenReturn(info);
+        info.packageName = "other.package";
+        info.versionName = "main.348";
+        info.versionCode = 348;
+        when(info.getLongVersionCode()).thenReturn(348L);
+        assertFalse(ApkUpdatePlugin.matches(context, apk, "main.348", 348, 18));
+        info.packageName = "dev.agentoverflow.app";
+        assertTrue(ApkUpdatePlugin.matches(context, apk, "main.348", 348, 18));
+        assertFalse(ApkUpdatePlugin.matches(context, apk, "main.348", 349, 18));
+        assertFalse(ApkUpdatePlugin.matches(context, apk, "main.349", 348, 18));
+        assertFalse(ApkUpdatePlugin.matches(context, apk, "main.348", 348, 348));
+    }
+
+    @Test
+    public void preparationRechecksTheCacheAndNeverKeepsAnInvalidOrCancelledDownload() throws Exception {
+        ApkCache cache = new ApkCache(temp.getRoot());
+        try (MockWebServer server = server()) {
+            HttpUrl url = local(server, "/apk");
+            for (String text : List.of("apk", "wrong", "apk", "apk")) {
+                server.enqueue(new MockResponse.Builder().body(text).build());
+            }
+            File ready = cache.prepare(download(100), url, "main.55", file -> file.length() == 3, new Capture());
+            assertEquals(ready, cache.prepare(download(100), url, "main.55", file -> true, new Capture()));
+            assertEquals(1, server.getRequestCount());
+            assertThrows(IOException.class, () ->
+                    cache.prepare(download(100), url, "main.56", file -> false, new Capture()));
+            assertFalse(ready.exists());
+            assertEquals(0, temp.getRoot().list().length);
+            ApkDownload cancelled = download(100);
+            assertThrows(ApkDownload.Cancelled.class, () ->
+                    cache.prepare(cancelled, url, "main.56", file -> true, (written, total) -> cancelled.cancel()));
+            assertEquals(0, temp.getRoot().list().length);
+            assertTrue(cache.prepare(download(100), url, "main.56", file -> true, new Capture()).isFile());
+            cache.clear();
+            assertFalse(ready.exists());
+        }
+    }
 
     @Test
     public void buildsTheReleaseUrlFromAPublishedVersionOnly() {

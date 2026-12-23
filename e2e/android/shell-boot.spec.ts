@@ -476,6 +476,8 @@ const test = base.extend<ShellFixtures>({
     if (HUMAN_LOCK) await awaitOwnerUnlock(device);
     else await prepareEmulatorScreen(device);
     await device.shell(`pm clear ${SHELL_PACKAGE}`);
+    // The emulator retains this app-op across pm clear and APK replacements.
+    if (!HUMAN_LOCK) await device.shell(`appops set ${SHELL_PACKAGE} REQUEST_INSTALL_PACKAGES default`);
     await device.shell(`pm grant ${SHELL_PACKAGE} android.permission.POST_NOTIFICATIONS`);
     await device.shell(`am start -n ${SHELL_ACTIVITY}`);
     const shell = await shellPage(device);
@@ -1189,7 +1191,7 @@ test('ApkUpdate plugin registers, opens install settings, and renders unified ph
       Capacitor?: {
         Plugins?: {
           ApkUpdate?: {
-            state: () => Promise<{ phase: string; versionCode: number; versionName: string; canRequestInstalls: boolean }>;
+            state: () => Promise<{ phase: string; versionCode: number; versionName: string; canRequestInstalls: boolean; canPrepare: boolean }>;
           };
         };
       };
@@ -1201,6 +1203,19 @@ test('ApkUpdate plugin registers, opens install settings, and renders unified ph
   expect(before!.versionCode).toBeGreaterThan(0);
   expect(before!.versionName).not.toBe('');
   expect(before!.canRequestInstalls).toBe(false);
+  expect(before!.canPrepare).toBe(true);
+  // Both checks fail before any network access or installer interaction.
+  const refusals = await page.evaluate(async (versionCode) => {
+    const plugin = (window as Window & {
+      Capacitor?: { Plugins: { ApkUpdate: {
+        prepare(options: { version: string; versionCode: number }): Promise<void>;
+      } } };
+    }).Capacitor!.Plugins.ApkUpdate;
+    const version = `main.${versionCode}`;
+    return Promise.all([versionCode, versionCode + 1].map(async (code) =>
+      plugin.prepare({ version, versionCode: code }).then(() => 'accepted', (err: { code: string }) => err.code)));
+  }, before!.versionCode);
+  expect(refusals).toEqual(['invalid-version', 'invalid-version']);
 
   // 2. openInstallSettings launches Android's "Install unknown apps" screen
   //    and resolves cleanly when the user returns.

@@ -23,7 +23,7 @@ git switch -c release-<version> <commit>
 scripts/sync-release-version.sh <version>
 ```
 
-Increment `mobile/shell-build.txt` by one: it is the APK version code, and Android installs a new APK over an old one only when the code is higher. Commit as `Prepare the <version> release candidate`.
+Verify that the script advanced `mobile/shell-build.txt` by 10,000 once for the new version. The intervening codes are reserved for main APKs. Commit as `Prepare the <version> release candidate`.
 
 Done when `git show --stat HEAD` lists exactly the synced version files plus `mobile/shell-build.txt`.
 

@@ -22,21 +22,25 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONException;
+
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import dev.agentoverflow.app.BundlePlugin;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 
 /**
  * In-app APK updates for the sideloaded shell
  * ({@code frontend/src/lib/native/apkUpdate.ts}).
  *
- * <p><b>Trust boundary.</b> The page decides WHEN (a paired computer
- * advertised a newer {@code shellBuild} with a release {@code bundleVersion},
- * and the person tapped Update) and names only the release version. This
+ * <p><b>Trust boundary.</b> The page names a version and build.
+ * Preparation can run automatically. Installation requires a tap. This
  * plugin decides everything else: the URL ({@link ApkRelease}), the
  * transport, the size bound and the install. {@code install} and
  * {@code confirmInstall} run only while this Activity is resumed, so page
@@ -52,7 +56,7 @@ import okhttp3.OkHttpClient;
  * and otherwise reports {@code STATUS_PENDING_USER_ACTION}, which the card
  * turns into "Confirm update" ({@link ApkInstallReceiver}).
  *
- * <p>The APK streams from GitHub straight into the session; its bytes never
+ * <p>The APK is cached privately and copied to a session only on install; its bytes never
  * cross the Capacitor bridge. All state is the process-scoped {@link #FLOW}:
  * one update at a time, published to the page as {@code state} events
  * (phase, version, progress, and how a flow ended), so a reloaded page or a
@@ -112,6 +116,7 @@ public class ApkUpdatePlugin extends Plugin {
     public void state(PluginCall call) {
         reconcile();
         JSObject answer = snapshot(FLOW.snapshot());
+        answer.put("canPrepare", true);
         answer.put("versionCode", BundlePlugin.versionCode(getContext()));
         answer.put("versionName", versionName(getContext()));
         answer.put("canRequestInstalls", canRequestInstalls());
@@ -143,19 +148,51 @@ public class ApkUpdatePlugin extends Plugin {
         call.resolve(answer);
     }
 
-    /** Download release {@code version}'s APK and commit it. */
+    @PluginMethod
+    public void mainBuild(PluginCall call) {
+        IO.execute(() -> {
+            try {
+                JSObject answer = new JSObject();
+                answer.put("versionCode", ApkRelease.latestMain(client()));
+                call.resolve(answer);
+            } catch (IOException | JSONException | RuntimeException failure) {
+                call.reject("Could not check Android builds: " + failure.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void prepare(PluginCall call) {
+        begin(call, true);
+    }
+
     @PluginMethod
     public void install(PluginCall call) {
+        begin(call, false);
+    }
+
+    private void begin(PluginCall call, boolean prepareOnly) {
         String version = call.getString("version", "");
-        if (!ApkRelease.isRelease(version)) {
-            call.reject("\"" + version + "\" is not a published Agent Overflow release.", "invalid-version");
+        int code = call.getInt("versionCode", 0);
+        HttpUrl url;
+        try {
+            url = ApkRelease.downloadUrl(version, code);
+        } catch (IllegalArgumentException invalid) {
+            call.reject(invalid.getMessage(), "invalid-version");
             return;
         }
-        if (resumed != this) {
+        long installed = BundlePlugin.versionCode(getContext());
+        // Earlier web bundles pass only the stable version on a tap.
+        boolean legacy = !prepareOnly && !call.getData().has("versionCode") && ApkRelease.isRelease(version);
+        if (installed <= 0 || (!legacy && code <= installed)) {
+            call.reject("The requested phone build is not newer.", "invalid-version");
+            return;
+        }
+        if (!prepareOnly && resumed != this) {
             call.reject("Open Agent Overflow to update it.", "not-foreground");
             return;
         }
-        if (!canRequestInstalls()) {
+        if (!prepareOnly && !canRequestInstalls()) {
             call.reject("Allow Agent Overflow to install apps first.", "permission-needed");
             return;
         }
@@ -166,10 +203,10 @@ public class ApkUpdatePlugin extends Plugin {
         }
         Context context = getContext().getApplicationContext();
         try {
-            IO.execute(() -> run(context, call, version, download));
+            IO.execute(() -> run(context, call, version, code, installed, url, download, prepareOnly));
         } catch (RuntimeException rejected) {
             String message = "The update could not start: " + rejected.getMessage();
-            FLOW.ended(download, ApkUpdateFlow.Outcome.FAILED, message);
+            FLOW.ended(download, prepareOnly ? ApkUpdateFlow.Outcome.NONE : ApkUpdateFlow.Outcome.FAILED, message);
             call.reject(message);
         }
     }
@@ -253,25 +290,43 @@ public class ApkUpdatePlugin extends Plugin {
         }
     }
 
-    private void run(Context context, PluginCall call, String version, ApkDownload download) {
+    @SuppressWarnings("deprecation")
+    static boolean matches(Context context, File apk, String version, int code, long installed) {
+        PackageInfo info = context.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+        if (info == null || !context.getPackageName().equals(info.packageName)
+                || !version.equals(info.versionName)) return false;
+        long actual = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+        return actual > installed && (code == 0 || actual == code);
+    }
+
+    private void run(Context context, PluginCall call, String version, int code, long installed,
+            HttpUrl url, ApkDownload download, boolean prepareOnly) {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
-        PackageInstaller.Session[] session = new PackageInstaller.Session[1];
-        int[] sessionId = {ApkUpdateFlow.NO_SESSION};
+        int sessionId = ApkUpdateFlow.NO_SESSION;
         boolean committed = false;
         try {
-            download.fetch(ApkRelease.downloadUrl(version), version, total -> {
-                sessionId[0] = installer.createSession(params(context, total));
-                session[0] = installer.openSession(sessionId[0]);
-                return sessionStream(session[0]);
-            }, (written, total) -> FLOW.progress(download, written, total));
-            if (!FLOW.committing(download, sessionId[0])) {
-                throw new ApkDownload.Cancelled();
+            File apk = new ApkCache(context.getCacheDir()).prepare(download, url, version,
+                    file -> matches(context, file, version, code, installed),
+                    (written, total) -> FLOW.progress(download, written, total));
+            if (download.isCancelled()) throw new ApkDownload.Cancelled();
+            if (prepareOnly) {
+                FLOW.ended(download, ApkUpdateFlow.Outcome.NONE, "");
+                call.resolve();
+                return;
             }
-            // From here the session belongs to Android: cancel no longer
-            // applies until it asks for confirmation, and status events end it.
-            new ApkUpdateMarker(context.getNoBackupFilesDir()).arm(sessionId[0], version, System.currentTimeMillis());
-            session[0].commit(ApkInstallReceiver.statusIntent(context, sessionId[0]).getIntentSender());
-            committed = true;
+            sessionId = installer.createSession(params(context, apk.length()));
+            try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                try (OutputStream out = session.openWrite("base.apk", 0, -1)) {
+                    Files.copy(apk.toPath(), out);
+                    session.fsync(out);
+                }
+                if (download.isCancelled() || !FLOW.committing(download, sessionId)) {
+                    throw new ApkDownload.Cancelled();
+                }
+                new ApkUpdateMarker(context.getNoBackupFilesDir()).arm(sessionId, version, System.currentTimeMillis());
+                session.commit(ApkInstallReceiver.statusIntent(context, sessionId).getIntentSender());
+                committed = true;
+            }
             call.resolve();
         } catch (ApkDownload.Cancelled cancelled) {
             FLOW.ended(download, ApkUpdateFlow.Outcome.CANCELED, "");
@@ -279,23 +334,17 @@ public class ApkUpdatePlugin extends Plugin {
         } catch (IOException | RuntimeException failure) {
             String message = failure.getMessage() == null ? "The update failed." : failure.getMessage();
             // Whichever applies: the download, or a session that never committed.
-            FLOW.ended(download, ApkUpdateFlow.Outcome.FAILED, message);
-            if (FLOW.endSession(sessionId[0], ApkUpdateFlow.Outcome.FAILED, message)) {
-                disarm(context, sessionId[0]);
+            FLOW.ended(download, prepareOnly ? ApkUpdateFlow.Outcome.NONE : ApkUpdateFlow.Outcome.FAILED, message);
+            if (FLOW.endSession(sessionId, ApkUpdateFlow.Outcome.FAILED, message)) {
+                disarm(context, sessionId);
             }
             call.reject(message);
         } finally {
-            if (session[0] != null) {
-                if (!committed) {
-                    session[0].abandon();
-                }
-                session[0].close();
-            } else if (sessionId[0] != ApkUpdateFlow.NO_SESSION) {
-                // Created but never opened: abandon it by id.
+            if (!committed && sessionId != ApkUpdateFlow.NO_SESSION) {
                 try {
-                    installer.abandonSession(sessionId[0]);
+                    installer.abandonSession(sessionId);
                 } catch (RuntimeException gone) {
-                    Log.w("ApkUpdate", "could not abandon update session " + sessionId[0], gone);
+                    Log.w("ApkUpdate", "could not abandon update session " + sessionId, gone);
                 }
             }
         }
@@ -361,36 +410,6 @@ public class ApkUpdatePlugin extends Plugin {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         }
         return params;
-    }
-
-    /** The session's write stream, synced to disk before it closes. */
-    private static OutputStream sessionStream(PackageInstaller.Session session) throws IOException {
-        OutputStream inner = session.openWrite("base.apk", 0, -1);
-        return new OutputStream() {
-            @Override
-            public void write(int b) throws IOException {
-                inner.write(b);
-            }
-
-            @Override
-            public void write(byte[] buffer, int offset, int length) throws IOException {
-                inner.write(buffer, offset, length);
-            }
-
-            @Override
-            public void flush() throws IOException {
-                inner.flush();
-            }
-
-            @Override
-            public void close() throws IOException {
-                try {
-                    session.fsync(inner);
-                } finally {
-                    inner.close();
-                }
-            }
-        };
     }
 
     private boolean canRequestInstalls() {

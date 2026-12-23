@@ -15,7 +15,7 @@ import okhttp3.ResponseBody;
 
 /**
  * One APK download, streamed into a sink the caller opens once the
- * response is known to be good (a {@code PackageInstaller} session in the
+ * response is known to be good (a private cache file in the
  * app, a byte buffer in tests). The bytes never cross the Capacitor bridge
  * and are never held whole in memory.
  *

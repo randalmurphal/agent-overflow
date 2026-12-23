@@ -5,7 +5,7 @@
 // actions it installs, so nothing outside the shell's lazily loaded native
 // code imports the plugin.
 //
-// Every action is a tap: nothing downloads or installs on its own.
+// New shells can cache an update automatically. Only a tap starts installation.
 
 import { createStore } from '../utils/store.svelte';
 
@@ -27,6 +27,7 @@ export interface InstalledApk {
 export interface ApkOffer {
   readonly version: string;
   readonly shellBuild: number;
+  readonly ready?: boolean;
   readonly backendName: string;
 }
 
@@ -38,8 +39,8 @@ export interface ApkProgress {
 
 /** What the native driver does on a tap. None of these reject. */
 export interface ApkUpdateActions {
-  /** Download and install release `version`, the one the person was shown. */
-  install(version: string): Promise<void>;
+  install(offer: ApkOffer): Promise<void>;
+  checkMain?(): Promise<void>;
   cancel(): Promise<void>;
   allowInstalls(): Promise<void>;
   confirm(): Promise<void>;
@@ -50,6 +51,9 @@ const NO_PROGRESS: ApkProgress = { written: 0, total: 0 };
 const store = createStore();
 const installed = store.raw<InstalledApk | null>(() => null);
 const offer = store.raw<ApkOffer | null>(() => null);
+type MainCheck = 'off' | 'manual' | 'checking' | 'checked' | 'unavailable';
+const mainCheck = store.state<MainCheck>(() => 'off');
+
 // Whether a connected computer advertised an APK build at all: only then
 // can the card say this phone is up to date.
 const advertised = store.state(() => false);
@@ -57,6 +61,18 @@ const phase = store.state<ApkUpdatePhase>(() => 'idle');
 const progress = store.raw<ApkProgress>(() => NO_PROGRESS);
 const error = store.state(() => '');
 const actions = store.value<ApkUpdateActions | null>(() => null);
+
+export function mainApkCheck(): MainCheck {
+  return mainCheck.current;
+}
+
+export function setMainApkCheck(next: MainCheck): void {
+  mainCheck.current = next;
+}
+
+export async function checkMainApk(): Promise<void> {
+  await actions.current?.checkMain?.();
+}
 
 /** The installed APK, or null when this app cannot update itself (a
  *  browser, or an APK built before in-app updates). Reactive. */
@@ -67,6 +83,12 @@ export function installedApk(): InstalledApk | null {
 /** The APK to offer, or null. Reactive. */
 export function apkOffer(): ApkOffer | null {
   return offer.current;
+}
+
+export function apkOfferLabel(): string {
+  const next = offer.current;
+  if (!next) return '';
+  return next.version.startsWith('main.') ? `Android build ${next.shellBuild}` : next.version;
 }
 
 /** Whether a connected computer advertised the APK its release published. */
@@ -90,8 +112,7 @@ export function apkUpdateError(): string {
 
 /** Install the offered release; a no-op without one. */
 export function installApkUpdate(): void {
-  const version = offer.current?.version;
-  if (version) void actions.current?.install(version);
+  if (offer.current) void actions.current?.install(offer.current);
 }
 
 export function cancelApkUpdate(): void {
@@ -115,6 +136,7 @@ export function setApkUpdateDriver(next: ApkUpdateActions | null, apk: Installed
   if (next === null) {
     offer.current = null;
     advertised.current = false;
+    mainCheck.current = 'off';
     setApkUpdatePhase('idle');
   }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 VERSION=${1:-}
 
 if [ -z "$VERSION" ]; then
@@ -25,7 +25,6 @@ replace() {
 	perl -0pi -e "s{$pattern}{$replacement}g" "$file"
 }
 
-replace "$ROOT_DIR/build/config.yml" 'version: "[^"]+"' "version: \"$VERSION\""
 replace "$ROOT_DIR/build/darwin/Info.plist" '<key>CFBundleShortVersionString</key>\s*<string>[^<]+</string>' "<key>CFBundleShortVersionString</key>\n\t\t<string>$VERSION</string>"
 replace "$ROOT_DIR/build/darwin/Info.plist" '<key>CFBundleVersion</key>\s*<string>[^<]+</string>' "<key>CFBundleVersion</key>\n\t\t<string>$VERSION</string>"
 replace "$ROOT_DIR/build/darwin/Info.dev.plist" '<key>CFBundleShortVersionString</key>\s*<string>[^<]+</string>' "<key>CFBundleShortVersionString</key>\n\t\t<string>$VERSION</string>"
@@ -35,3 +34,14 @@ replace "$ROOT_DIR/build/windows/info.json" '"file_version": "[^"]+"' "\"file_ve
 replace "$ROOT_DIR/build/windows/info.json" '"ProductVersion": "[^"]+"' "\"ProductVersion\": \"$VERSION\""
 replace "$ROOT_DIR/build/windows/wails.exe.manifest" '(<assemblyIdentity type="win32" name="com\.agentoverflow\.app" version=")[^"]+(")' "\${1}$VERSION\${2}"
 replace "$ROOT_DIR/frontend/package.json" '"version": "[^"]+"' "\"version\": \"$VERSION\""
+
+# Reserve a range for native builds between releases, even when the
+# release branch was cut before the latest merge on main.
+if [ "$(sed -n 's/^  version: "\([^"]*\)"/\1/p' "$ROOT_DIR/build/config.yml")" != "$VERSION" ]; then
+	shell_build="$ROOT_DIR/mobile/shell-build.txt"
+	build=$(cat "$shell_build")
+	[ "$((build % 10000))" -eq 18 ] || { echo "Invalid Android release build $build" >&2; exit 1; }
+	printf '%s\n' "$((build + 10000))" > "$shell_build"
+fi
+
+replace "$ROOT_DIR/build/config.yml" 'version: "[^"]+"' "version: \"$VERSION\""

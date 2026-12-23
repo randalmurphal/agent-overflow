@@ -19,7 +19,7 @@ import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { backendOfflineLabel } from '../../stores/attachedBackends.svelte';
 import { hasPendingUpdate, getUpdateState } from '../../stores/updates.svelte';
 import { machineUpdateOffer } from '../../stores/serviceUpdate.svelte';
-import { setApkOffer, setApkUpdateDriver, type ApkUpdateActions } from '../../stores/apkUpdate.svelte';
+import { setApkOffer, setApkUpdateDriver, setMainApkCheck, type ApkUpdateActions } from '../../stores/apkUpdate.svelte';
 import { openComputerUpdates } from '../../stores/fleetUpdates';
 import {
   closeSettingsOverlay,
@@ -377,6 +377,24 @@ describe('Check all', () => {
       expect(checkAllButton(view)).toBeNull();
       emitWailsEvent('service:update-status', status(), REMOTE_BACKEND_UUID);
       await waitFor(() => expect(checkAllButton(view)).not.toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('includes main when checking a development phone and its computer', async () => {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+    try {
+      getUpdateState().supported = false;
+      const checkMain = vi.fn(async () => {});
+      setApkUpdateDriver({ ...noApkActions(), checkMain }, { versionCode: 348, versionName: 'main.348' });
+      setMainApkCheck('checked');
+      setBindingMock('CheckServiceUpdate', async () => status());
+      const view = renderUpdates();
+      emitWailsEvent('service:update-status', status({ supervised: true }));
+      await view.findByTestId('machine-update');
+      await fireEvent.click(checkAllButton(view)!);
+      expect(checkMain).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
     }

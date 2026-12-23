@@ -38,7 +38,7 @@ import { hasHomeEndpoint } from '../transport/homeEndpoint';
 import { isWebviewHosted } from '../transport/pageHost';
 import { isClientMode } from '../transport/runMode';
 import { attachedBackendNameNow } from './attachedBackends.svelte';
-import { apkOffer } from './apkUpdate.svelte';
+import { apkOfferLabel } from './apkUpdate.svelte';
 import { bundleUpdate, type BundleUpdate } from './bundleNotice.svelte';
 import { getTransportHelloFor } from './transportStatus.svelte';
 
@@ -159,7 +159,7 @@ export function versionMismatchMessage(kind: DispatchRefusalKind, computer: Refu
       version: getTransportHelloFor(HOME_BACKEND)?.bundleVersion ?? '',
     }),
     update: source === 'device' ? bundleUpdate() : { kind: 'none' },
-    apkUpdate: source === 'device' ? (apkOffer()?.version ?? '') : '',
+    apkUpdate: source === 'device' ? apkOfferLabel() : '',
   });
 }
 

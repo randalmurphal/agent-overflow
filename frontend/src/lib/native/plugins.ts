@@ -434,6 +434,8 @@ export interface ApkFlowState {
 
 /** What `ApkUpdatePlugin.state()` answers. */
 export interface ApkUpdateState extends ApkFlowState {
+  /** Earlier shells only support stable installs on tap. */
+  canPrepare?: boolean;
   /** The installed APK's `versionCode`; 0 when Android could not say. */
   versionCode: number;
   versionName: string;
@@ -443,7 +445,7 @@ export interface ApkUpdateState extends ApkFlowState {
 
 /**
  * In-app APK updates (`ApkUpdatePlugin.java`). The page names a release
- * version only; the plugin builds the GitHub URL, streams the APK into a
+ * version and build. The plugin builds the GitHub URL, caches the APK, opens a
  * `PackageInstaller` session and commits it, and publishes every change as
  * a `state` event. `install` and `confirmInstall` run only while the app is
  * in the foreground. `install` rejects with code `permission-needed`,
@@ -453,7 +455,9 @@ export interface ApkUpdateState extends ApkFlowState {
 export interface ApkUpdatePlugin {
   state(): Promise<ApkUpdateState>;
   openInstallSettings(): Promise<{ canRequestInstalls: boolean }>;
-  install(options: { version: string }): Promise<void>;
+  mainBuild(): Promise<{ versionCode: number }>;
+  prepare(options: { version: string; versionCode: number }): Promise<void>;
+  install(options: { version: string; versionCode?: number }): Promise<void>;
   /** Show Android's confirmation again while the phase is `confirm`. */
   confirmInstall(): Promise<void>;
   /** Cancel a download, or abandon a session waiting on confirmation. */

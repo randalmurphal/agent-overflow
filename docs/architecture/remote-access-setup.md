@@ -80,9 +80,19 @@ must keep the same signing key and application id across releases. Android's
 [versioning](https://developer.android.com/studio/publish/versioning) rules
 apply even to private sideloaded apps.
 
-Installing a new APK starts with its packaged UI, replacing any previously
-downloaded web bundle while preserving pairing and frontend data. Later web
-updates still apply normally. Reopening the same APK retains those web updates.
+In **Settings → Updates → This phone**, a paired release computer offers
+its release APK. A computer built with `make build` also enables signed
+[main builds](https://github.com/randalmurphal/agent-overflow/releases/tag/android-main).
+If your APK predates development updates, install the highest numbered main
+APK once. A branch's native changes need to merge into main before they ship.
+
+The phone checks main on connection and resume, once per hour after
+success or after five minutes on failure. **Check for updates** checks
+again immediately. The newest eligible APK downloads
+automatically. Tap **Update and restart** to install it. Android may ask
+for permission or confirmation. After installation, reopen the app from
+the notification or launcher. A healthy downloaded bundle newer than the
+new APK's UI gets a fresh startup check. Failure restores the packaged UI.
 
 Pairing survives backend restarts. The phone renews its short-lived access
 credential automatically; each successful renewal starts a fresh 30-day
@@ -226,10 +236,9 @@ Keep these outside the checkout and load them into the build environment;
 never commit signing keys or passwords. Back up the keystore and its passwords
 securely: losing them prevents updates to existing installations. The build
 refuses missing signing configuration and verifies the resulting signature.
-`mobile/shell-build.txt` is the APK version code: increase it for each APK
-release, including native compatibility changes. Backends advertise it, and a
-paired phone whose build is lower offers to install that release's APK. The displayed version comes
-from `frontend/package.json`; web-bundle-only updates do not require a new APK.
+The release sync script advances `mobile/shell-build.txt` for each release.
+The [main workflow](release-candidates.md) uses the same signing secrets
+and assigns intermediate build numbers.
 
 The manual GitHub workflow builds Android alongside the desktop artifacts,
 then includes it in the checksum manifest. Configure these repository secrets
@@ -237,8 +246,9 @@ before running it:
 
 - `AO_ANDROID_KEYSTORE_BASE64`: base64 bytes of the same keystore used locally.
 - `AO_ANDROID_STORE_PASSWORD`, `AO_ANDROID_KEY_ALIAS`, `AO_ANDROID_KEY_PASSWORD`.
-- Optional `AO_ANDROID_GOOGLE_SERVICES_BASE64`: base64 bytes of the Firebase
-  Android app's `google-services.json` for `dev.agentoverflow.app`.
+- `AO_ANDROID_GOOGLE_SERVICES_BASE64` holds the base64 bytes of the Firebase
+  Android app's `google-services.json` for `dev.agentoverflow.app`. Main
+  builds require it to preserve push. Stable releases keep it optional.
 
 A missing signing key fails the release instead of distributing an APK signed
 with an ephemeral runner's debug key. A manual workflow build uploads artifacts

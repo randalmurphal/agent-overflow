@@ -97,24 +97,22 @@ the app.
 Native code ships only in an APK. `ApkUpdatePlugin`, `native/apkUpdate.ts` and
 `stores/apkUpdate.svelte.ts` update the sideloaded APK from its GitHub release:
 
-- The trigger is a paired computer's hello: `shellBuild` (the embedded
-  `mobile/shell-build.txt`) above the installed `versionCode`, with a published
-  `X.Y.Z` `bundleVersion`. Prerelease and development builds publish no APK
-  and are never offered, and a build fed by a GitLab release project
-  advertises none. Candidates are ordered as `pickBundleSource` orders bundle
-  sources. The phone polls nothing.
-- Trust boundary: the page names a release version only, and only while the
-  app is in the foreground (`install` and `confirmInstall` refuse otherwise).
-  `ApkRelease` builds the URL from `internal/appupdate.ReleaseRepository` and
-  the release asset name (a root Go test pins both). `ApkDownload` follows
-  redirects itself and checks every hop (HTTPS to GitHub's release hosts)
-  before resolving it, and bounds the size. The APK streams into a
-  `PackageInstaller` session restricted to this package; its bytes never
-  cross the bridge. Integrity is Android's: signature verification, the
-  installed signing key and no downgrade.
-- Every step is a tap: download, cancel, the "Install unknown apps" grant
-  (`canRequestPackageInstalls`, after which the release the person chose
-  continues), and Android's confirmation.
+- A paired computer's hello with a positive `shellBuild` advertises either a
+  release APK (`X.Y.Z`) or eligibility for the signed main APK
+  (`X.Y.Z-dev.N`). GitLab builds advertise neither. Choose the highest
+  native build above the installed code. See
+  [release candidates](../docs/architecture/release-candidates.md) for numbering.
+- A main APK packages `X.Y.Z-dev.0` so local bundles for that patch win.
+  On APK upgrade only a healthy, newer downloaded bundle can carry forward.
+  Recheck its health with the new packaged assets as rollback.
+- The plugin checks the fixed GitHub API endpoint for main. The page names
+  only a version and build. `ApkRelease` constructs download URLs and
+  `ApkDownload` bounds bytes and checks every HTTPS redirect before resolution.
+  Preparation uses one private cache file. Verify the package, version and
+  build again on use. Only a foreground tap can start an install or permission
+  prompt. Preserve the chosen build across that prompt.
+- Restrict the `PackageInstaller` session to this app. Android verifies
+  the signature, installed key and version. APK bytes never cross the bridge.
 - On Android 12+ `UPDATE_PACKAGES_WITHOUT_USER_ACTION` lets Android install
   silently when its conditions hold (this app is the installer of record);
   otherwise it reports `STATUS_PENDING_USER_ACTION`. The confirmation intent

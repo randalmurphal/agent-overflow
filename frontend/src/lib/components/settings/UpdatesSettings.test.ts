@@ -7,6 +7,7 @@ import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import {
   setApkOffer,
+  setMainApkCheck,
   setApkUpdateDriver,
   setApkUpdatePhase,
   setApkUpdateProgress,
@@ -300,6 +301,7 @@ describe('<UpdatesSettings>', () => {
       getUpdateState().supported = false;
       actions = {
         install: vi.fn(async () => {}),
+        checkMain: vi.fn(async () => {}),
         cancel: vi.fn(async () => {}),
         allowInstalls: vi.fn(async () => {}),
         confirm: vi.fn(async () => {}),
@@ -313,6 +315,28 @@ describe('<UpdatesSettings>', () => {
       vi.unstubAllGlobals();
       const { queryByTestId } = render(UpdatesSettings);
       expect(queryByTestId('phone-update-card')).toBeNull();
+    });
+
+    it('links an older development phone to the main APK page', async () => {
+      const open = setBindingMock('OpenExternalURL', async () => undefined);
+      setMainApkCheck('manual');
+      const { getByRole } = render(UpdatesSettings);
+      await fireEvent.click(getByRole('button', { name: 'Open main builds' }));
+      expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/randalmurphal/agent-overflow/releases/tag/android-main');
+    });
+
+    it('can retry a main check and install a prepared build from the phone card', async () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setMainApkCheck('unavailable');
+      const { getByRole, findByRole, getByTestId } = render(UpdatesSettings);
+      await fireEvent.click(getByRole('button', { name: 'Check for updates' }));
+      expect(actions.checkMain).toHaveBeenCalledOnce();
+      const offer = { version: 'main.348', shellBuild: 348, backendName: 'main', ready: true };
+      setMainApkCheck('checked');
+      setApkOffer(offer, true);
+      await fireEvent.click(await findByRole('button', { name: 'Update and restart' }));
+      expect(getByTestId('phone-update-card').textContent).toContain('Android build 348 from main is ready to install.');
+      expect(actions.install).toHaveBeenCalledExactlyOnceWith(offer);
     });
 
     it('replaces the unsupported sentence with the installed build and web bundle', () => {
@@ -351,7 +375,7 @@ describe('<UpdatesSettings>', () => {
       const button = getByTestId('phone-update-install');
       expect(button.textContent?.trim()).toBe('Update to v1.5.0');
       await fireEvent.click(button);
-      expect(actions.install).toHaveBeenCalledExactlyOnceWith('1.5.0');
+      expect(actions.install).toHaveBeenCalledExactlyOnceWith({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' });
     });
 
     it('shows progress and Cancel while downloading', async () => {
@@ -363,8 +387,7 @@ describe('<UpdatesSettings>', () => {
       expect(queryByTestId('phone-update-install')).toBeNull();
       expect(getByTestId('phone-update-progress').getAttribute('style')).toContain('width: 50%');
       expect(container.textContent).toContain('5.0 / 10.0 MB');
-      // Silent installs pass through `installing` too fast to read; warn now.
-      expect(container.textContent).toContain('The app closes during installation. Tap its notification to reopen.');
+      expect(container.textContent).toContain('Installation requires your approval.');
       await fireEvent.click(getByTestId('phone-update-cancel'));
       expect(actions.cancel).toHaveBeenCalledOnce();
     });

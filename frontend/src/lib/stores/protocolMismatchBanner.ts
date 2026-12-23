@@ -11,7 +11,7 @@ import {
 import { isWebviewHosted } from '../transport/pageHost';
 import { passkeysUsable } from '../transport/passkey';
 import { hasScope } from '../transport/scopes';
-import { apkOffer } from './apkUpdate.svelte';
+import { apkOfferLabel } from './apkUpdate.svelte';
 import { attachedBackendNameNow } from './attachedBackends.svelte';
 import { bundleUpdate, type BundleUpdate } from './bundleNotice.svelte';
 import { hasUnsavedComposerDrafts } from './composerDraftRegistry.svelte';
@@ -179,7 +179,7 @@ export function getProtocolMismatchBannerFor(
     canStepUpHere: canStepUpFor(backend),
     browserUrl: browserUrlFor(backend),
     bundleUpdate: bundleUpdate(),
-    apkOfferVersion: apkOffer()?.version ?? '',
+    apkOfferVersion: apkOfferLabel(),
     localUpdaterSupported: getUpdateState().supported,
   });
 }

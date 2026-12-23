@@ -164,7 +164,10 @@ export const PAGE_VERSION_GLOBAL = '__AO_PAGE_VERSION__';
  */
 export function buildReleaseVersion(packagePath: string, nowMs = Date.now()): string {
   const pkg: { version?: unknown } = JSON.parse(readFileSync(packagePath, 'utf8'));
-  return bundleReleaseVersion(pkg.version, process.env[RELEASE_BUILD_ENV] === '1', nowMs);
+  // A main APK carries a fallback. Rebuilding it in CI must not outrank a
+  // branch bundle built earlier for the same patch.
+  return bundleReleaseVersion(pkg.version, process.env[RELEASE_BUILD_ENV] === '1',
+    process.env.AO_ANDROID_MAIN_BUILD ? 0 : nowMs);
 }
 
 /**
