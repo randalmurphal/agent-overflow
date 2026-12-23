@@ -21,8 +21,10 @@ and transport host-presence proof. No paths are mounted on the SPA mux.
   scripts and workers remain usable. Browser coverage runs real scripts/assets,
   reloads and a refused `navigator.serviceWorker.register`.
 - `manager.go` caps open directories at sixteen, retiring the least recently
-  opened. A new directory receives a fresh gateway/grant book even if its port
-  was used before. Shutdown closes gateways and root descriptors. A sharing
+  opened. `Tabs`, for the app's own browser tabs, retires none before Close. A
+  new directory receives a fresh gateway/grant book even if its port was used
+  before. Each request opens its directory anew, so a rebuilt one is served.
+  Shutdown closes gateways. A sharing
   policy change closes remote entries while preserving on-host pages.
 - Remote previews always use TLS sources. Only authenticated host presence
   may select literal-loopback HTTP; local paired sessions still retain their

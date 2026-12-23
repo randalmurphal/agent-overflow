@@ -415,7 +415,15 @@ func (m *Manager) navigationAllowed(access Caller, rawURL string) bool {
 		return false
 	}
 	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https", "about", "data", "blob":
+	case "http":
+		// A jar shared by two workspaces holds both their served files'
+		// cookies; a page still opens only its own workspace's.
+		if origin, ok := m.served.origin(parsed.Host); ok {
+			workspace, err := canonicalRoot(access.Workspace)
+			return err == nil && access.Workspace != "" && workspace == origin.workspace
+		}
+		return true
+	case "https", "about", "data", "blob":
 		return true
 	case "chrome-extension":
 		// Chrome's built-in PDF viewer. Keep arbitrary installed-extension

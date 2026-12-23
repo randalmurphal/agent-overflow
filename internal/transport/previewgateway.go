@@ -128,6 +128,7 @@ type PreviewGateway struct {
 	scheme      string
 	sources     []PreviewListenerSource
 	sessionLive func(sessionID string) bool
+	untilClosed bool
 	now         func() time.Time
 	tickets     *ticketBook
 
@@ -244,6 +245,11 @@ type PreviewGatewayConfig struct {
 	// admitting one.
 	SessionLive func(sessionID string) bool
 
+	// UntilClosed keeps each grant until the gateway closes, behind a cookie
+	// that ends with the browser. It is for the app's own browser tabs,
+	// which reload whenever the person returns to them.
+	UntilClosed bool
+
 	// Now is injectable so tests move time instead of sleeping.
 	Now func() time.Time
 }
@@ -265,6 +271,7 @@ func newPreviewGateway(cfg PreviewGatewayConfig, content http.Handler, scheme st
 		scheme:      scheme,
 		sources:     cfg.Sources,
 		sessionLive: cfg.SessionLive,
+		untilClosed: cfg.UntilClosed,
 		now:         now,
 		tickets:     tickets,
 		stop:        make(chan struct{}),

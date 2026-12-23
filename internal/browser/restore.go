@@ -290,7 +290,7 @@ func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage
 	// registration push carries what they committed.
 	p.commitInfo(pageUpdate{Location: &pageLocation{URL: target, Title: title}})
 	opCtx, cancel := operationContext(ctx, p.ctx, operationTimeout)
-	err = p.driver.Navigate(opCtx, target)
+	err = p.driver.Navigate(opCtx, m.loadAddress(opCtx, p, target))
 	if err == nil {
 		_, _, err = m.readInfo(opCtx, p, pageListing{})
 	}

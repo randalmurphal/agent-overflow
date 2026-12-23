@@ -253,8 +253,11 @@ func (m *Manager) waitForPage(ctx context.Context, p *managedPage, urlPattern, l
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if status, statusErr := p.driver.PageStatus(ctx); statusErr == nil && matchStatus(status, matcher, state) {
-			return nil
+		if status, statusErr := p.driver.PageStatus(ctx); statusErr == nil {
+			status.URL = p.shownLocation(pageLocation{URL: status.URL}, p.cachedInfo().URL).URL
+			if matchStatus(status, matcher, state) {
+				return nil
+			}
 		}
 		select {
 		case <-ctx.Done():

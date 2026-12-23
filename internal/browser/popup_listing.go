@@ -79,7 +79,8 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 	}
 	p := newManagedPage(opener.owner, opener.access)
 	p.jarGen, p.authority = opener.jarGen, opener.authority
-	p.info = PageInfo{ID: string(p.id), URL: truncateUTF8(popup.URL, maxBrowserURLBytes), Title: truncateUTF8(popup.Title, maxBrowserTitleBytes)}
+	location := p.shownLocation(pageLocation{URL: popup.URL, Title: popup.Title}, "")
+	p.info = PageInfo{ID: string(p.id), URL: truncateUTF8(location.URL, maxBrowserURLBytes), Title: truncateUTF8(location.Title, maxBrowserTitleBytes)}
 	scope.creating[p] = struct{}{}
 	m.adopting[popup.Handle] = p
 	return popupReservation{popup: popup, scope: scope, opener: opener, page: p}, true

@@ -84,8 +84,9 @@ func (p *managedPage) commitInfo(u pageUpdate) (PageInfo, bool) {
 	info := p.info
 	located := false
 	if u.Location != nil && stamp > p.locationStamp {
-		info.URL = truncateUTF8(displayAddress(u.Location.URL), maxBrowserURLBytes)
-		info.Title = truncateUTF8(displayAddress(u.Location.Title), maxBrowserTitleBytes)
+		location := p.shownLocation(*u.Location, p.info.URL)
+		info.URL = truncateUTF8(location.URL, maxBrowserURLBytes)
+		info.Title = truncateUTF8(location.Title, maxBrowserTitleBytes)
 		if u.Report != 0 && p.docTitle.URL == info.URL {
 			info.Title = p.docTitle.Title
 		}
@@ -94,9 +95,10 @@ func (p *managedPage) commitInfo(u pageUpdate) (PageInfo, bool) {
 		located = true
 	}
 	if doc := u.DocumentTitle; doc != nil {
+		location := p.shownLocation(*doc, info.URL)
 		p.docTitle = pageLocation{
-			URL:   truncateUTF8(displayAddress(doc.URL), maxBrowserURLBytes),
-			Title: truncateUTF8(displayAddress(doc.Title), maxBrowserTitleBytes),
+			URL:   truncateUTF8(location.URL, maxBrowserURLBytes),
+			Title: truncateUTF8(location.Title, maxBrowserTitleBytes),
 		}
 		// A title write like any other: a read begun before it carries an
 		// older title and is not committed over it.

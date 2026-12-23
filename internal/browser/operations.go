@@ -35,6 +35,7 @@ func (m *Manager) Snapshot(ctx context.Context, access Access, pageID PageID) (S
 	// The snapshot script reads the address and title, not the session
 	// history: the tab keeps its back/forward state, and the agent is told it.
 	info, _ := m.commitRead(p, pageUpdate{Location: &pageLocation{URL: snapshot.URL, Title: snapshot.Title}}, stamp)
+	snapshot.URL = p.shownLocation(pageLocation{URL: snapshot.URL}, info.URL).URL
 	snapshot.CanGoBack, snapshot.CanGoForward = info.CanGoBack, info.CanGoForward
 	m.pageUsed(p)
 	return snapshot, nil

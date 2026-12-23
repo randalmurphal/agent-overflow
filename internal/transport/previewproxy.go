@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -118,24 +119,36 @@ func (g *PreviewGateway) exchange(
 		return false
 	}
 
-	token, err := NewToken()
-	if err != nil {
-		log.Printf("transport: mint preview cookie: %v", err)
-		return false
+	// A browser that already holds a lasting grant keeps it: its other tabs
+	// use the same cookie.
+	held := false
+	if g.untilClosed {
+		_, grant, ok := g.admits(r, port, cookieName)
+		held = ok && grant.mode == mode && grant.sessionID == sessionID
 	}
-	expires := g.now().Add(previewGrantTTL)
-	g.storeGrant(token, previewGrant{mode: mode, sessionID: sessionID, port: port, expiresAtNanos: expires.UnixNano()})
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     cookieName,
-		Value:    token,
-		Path:     "/",
-		Expires:  expires,
-		MaxAge:   int(previewGrantTTL / time.Second),
-		HttpOnly: true,
-		Secure:   g.scheme == "https",
-		SameSite: http.SameSiteStrictMode,
-	})
+	if !held {
+		token, err := NewToken()
+		if err != nil {
+			log.Printf("transport: mint preview cookie: %v", err)
+			return false
+		}
+		cookie := &http.Cookie{
+			Name:     cookieName,
+			Value:    token,
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   g.scheme == "https",
+			SameSite: http.SameSiteStrictMode,
+		}
+		grant := previewGrant{mode: mode, sessionID: sessionID, port: port, expiresAtNanos: math.MaxInt64}
+		if !g.untilClosed {
+			cookie.Expires = g.now().Add(previewGrantTTL)
+			cookie.MaxAge = int(previewGrantTTL / time.Second)
+			grant.expiresAtNanos = cookie.Expires.UnixNano()
+		}
+		g.storeGrant(token, grant)
+		http.SetCookie(w, cookie)
+	}
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")

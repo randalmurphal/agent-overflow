@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	appbrowser "agent-overflow/internal/browser"
+	"agent-overflow/internal/filepreview"
 	"agent-overflow/internal/mcpapp"
 	"agent-overflow/internal/mcpstatus"
 	"agent-overflow/internal/provider"
@@ -51,6 +52,7 @@ func (a *App) headlessChromiumOptions(current settings.Settings) *appbrowser.Hea
 func (a *App) newBrowserManager(dbDir string, current settings.Settings) *appbrowser.Manager {
 	return appbrowser.NewManager(dbDir, browserConfigFromSettings(current), appbrowser.ManagerOptions{
 		OpenViewerPreview: a.openViewerPreview,
+		Files:             filepreview.NewTabs(),
 		FakeEngine:        a.browser.mockEngine,
 		PaneHost:          a.paneHostOptions(),
 		HeadlessChromium:  a.headlessChromiumOptions(current),

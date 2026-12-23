@@ -21,6 +21,26 @@ pages can load same-origin frames and workers. Their network policy blocks
 external dependencies. The grant most recently redeemed on a preview origin
 sets the policy for subsequent requests to that origin.
 
+## The computer's own browser tabs
+
+A tab in this computer's browser pane loads an HTML file of its workspace from
+the same directory roots, over loopback (`internal/browser/served_files.go`,
+`filepreview.Tabs`). From a `file://` address an engine blocks module scripts
+and fetches, and resolves `/app.js` at the filesystem root. The tab still shows
+and saves the file's own address, so it reopens after a restart, and Show in
+folder, reopening a closed tab and offers to other devices work on the file.
+
+These files load from their own address: one outside the workspace, whose
+folder may hold files the thread cannot open, a hidden one, and a page that
+names `file://` addresses, which a page served over HTTP cannot load. The
+browser's file authorization runs first in every case.
+
+A tab's grant lasts until the backend stops, behind a session cookie, and its
+directory is not retired. Workspaces can share a cookie jar, so a page may
+navigate only to its own workspace's origin, and
+`Cross-Origin-Resource-Policy` and `frame-ancestors` keep others from embedding
+the files.
+
 ## Serving and authorization
 
 `MintFilePreviewURL` requires `preview:open`, and the frontend pins the call to
@@ -68,8 +88,8 @@ across directory/port reuse. This is a page preview, not a persistent PWA host.
 
 ## Lifetime
 
-At most sixteen directory gateways remain open per backend; opening another
-retires the least recently opened. Reopen an old link to create a fresh preview.
+At most sixteen directory gateways remain open per backend for previews outside
+its own tabs; opening another retires the least recently opened. Reopen an old link to create a fresh preview.
 Each new gateway has a fresh grant book, so a cookie for a retired directory
 cannot authorize a new one even when the same port is allocated again.
 

@@ -140,6 +140,7 @@ type Manager struct {
 	eventSink         func(CompanionEvent)
 	previewSink       func(PreviewOffer)
 	openViewerPreview ViewerPreviewOpener
+	served            servedFiles
 	panes             map[MountID]paneMount
 	// paneSeq numbers pane mounts in attach order (paneMount.seq).
 	paneSeq uint64
@@ -294,6 +295,10 @@ type Manager struct {
 type ManagerOptions struct {
 	OpenViewerPreview ViewerPreviewOpener
 
+	// Files serves a workspace's HTML pages to this browser's tabs. The
+	// Manager closes it. Nil loads every file from its own address.
+	Files FileServer
+
 	// Accelerators answers the effective bound-chord set, refreshed by the
 	// App whenever the keybindings change. A chord in it pressed while a
 	// page's native view has keyboard focus is taken from the page and
@@ -385,6 +390,7 @@ func NewManager(configDir string, config Config, opts ManagerOptions) *Manager {
 	}
 	m.selectionGapTimer = turnorder.NewGapTimer
 	m.openViewerPreview = opts.OpenViewerPreview
+	m.served = servedFiles{server: opts.Files, origins: make(map[string]servedOrigin)}
 	m.accelerators = opts.Accelerators
 	m.engine = selectEngine(ctx, configDir, opts, engineEvents{
 		PopupOpened:       m.popupOpened,
