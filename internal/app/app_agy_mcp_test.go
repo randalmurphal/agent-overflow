@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 
@@ -607,40 +609,55 @@ func TestAgySessionThatCannotBeBoundDoesNotStart(t *testing.T) {
 // no call of its earlier run can arrive.
 func TestAgyResumesOnAnotherProcessWhenTheCloseWasNotConfirmed(t *testing.T) {
 	t.Parallel()
-	f := newAgyMCPFixture(t)
-	binary := f.app.providerBinaryPath(string(provider.Agy))
-	script, err := os.ReadFile(binary + ".payload")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const closed = `"method":"session/close"'; then
+	for name, tc := range map[string]struct {
+		refusal string
+		// confirmed is a refusal that says agy has no such session, which
+		// ends it as a close does.
+		confirmed bool
+	}{
+		"busy":       {refusal: `{"code":-32000,"message":"busy"}`},
+		"unreadable": {refusal: `{"code":-32603,"message":"failed to read session"}`},
+		"missing":    {refusal: `{"code":-32002,"message":"session not found"}`, confirmed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAgyMCPFixture(t)
+			binary := f.app.providerBinaryPath(string(provider.Agy))
+			script, err := os.ReadFile(binary + ".payload")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const closed = `"method":"session/close"'; then
     printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"`
-	refusing := strings.Replace(string(script), closed, strings.Replace(closed, `"result":{}`, `"error":{"code":-32000,"message":"busy"}`, 1), 1)
-	if refusing == string(script) {
-		t.Fatal("the fake agy no longer answers session/close as expected")
-	}
-	mockexec.Write(t, binary, refusing)
-	thread, sibling := f.thread(t, provider.RuntimeFullAccess), f.thread(t, provider.RuntimeFullAccess)
-	first, conversation := f.start(t, thread)
-	f.start(t, sibling)
-	token := f.liveToken(sibling)
-	if err := f.app.StopSession(thread); err == nil {
-		t.Error("the refused close was not reported")
-	}
-	second, resumed := f.start(t, thread)
-	if resumed != conversation || second.method != "session/resume" {
-		t.Fatalf("the restart opened %s with %s", resumed, second.method)
-	}
-	if second.pid == first.pid {
-		t.Fatal("the conversation was resumed beside its unconfirmed close")
-	}
-	if f.liveToken(sibling) != token {
-		t.Error("the other session on the process was stopped")
-	}
-	for _, threadID := range []string{thread, sibling} {
-		if err := f.app.StopSession(threadID); err == nil {
-			t.Errorf("the refused close of %s was not reported", threadID)
-		}
+			refusing := strings.Replace(string(script), closed, strings.Replace(closed, `"result":{}`, `"error":`+tc.refusal, 1), 1)
+			if refusing == string(script) {
+				t.Fatal("the fake agy no longer answers session/close as expected")
+			}
+			mockexec.Write(t, binary, refusing)
+			thread, sibling := f.thread(t, provider.RuntimeFullAccess), f.thread(t, provider.RuntimeFullAccess)
+			stop := func(threadID string) {
+				t.Helper()
+				if err := f.app.StopSession(threadID); (err == nil) != tc.confirmed {
+					t.Errorf("stopping %s reported %v", threadID, err)
+				}
+			}
+			first, conversation := f.start(t, thread)
+			f.start(t, sibling)
+			token := f.liveToken(sibling)
+			stop(thread)
+			second, resumed := f.start(t, thread)
+			if resumed != conversation || second.method != "session/resume" {
+				t.Fatalf("the restart opened %s with %s", resumed, second.method)
+			}
+			if (second.pid == first.pid) != tc.confirmed {
+				t.Fatalf("resumed on the same process: %v, want %v", second.pid == first.pid, tc.confirmed)
+			}
+			if f.liveToken(sibling) != token {
+				t.Error("the other session on the process was stopped")
+			}
+			stop(thread)
+			stop(sibling)
+		})
 	}
 }
 
@@ -966,9 +983,46 @@ func TestAForeignRequestReachesAgyWithTheReplyTools(t *testing.T) {
 		if !f.holds(t, threadID, request) || len(f.promptPIDs(t, "check the build")) != 0 || f.liveToken(threadID) != token {
 			t.Fatal("the request did not wait for the background work")
 		}
+		waitfor.Until(t, "the request to be held", func() bool { return f.app.triageRouter().HasHeldFlushItems(threadID) })
 		// It ends without a turn, which would have flushed the queue.
 		end()
 		f.requirePromptAfterReopen(t, "check the build")
+		if f.app.triageRouter().HasHeldFlushItems(threadID) {
+			t.Error("the sent request left its hold")
+		}
+	})
+	t.Run("another message that failed", func(t *testing.T) {
+		t.Parallel()
+		f := newAgyMCPFixture(t)
+		var attempts atomic.Int32
+		f.app.flushGroupCommitForTest = func(_ string, committed bool) {
+			if committed {
+				attempts.Add(1)
+			}
+		}
+		threadID := f.thread(t, provider.RuntimeFullAccess)
+		f.start(t, threadID)
+		token := f.liveToken(threadID)
+		item := triage.QueuedFlushItem{ID: "queue:unreadable", Message: "see the picture", Payload: flushQueuePayloadJSON(t, flushQueuePayload{
+			SendID: uuid.NewString(), AttachmentIDs: []string{"att-gone"},
+		})}
+		mustDo(t, f.app.store.InsertFlushQueueItem(store.FlushQueueItem{ID: item.ID, ThreadID: threadID, Message: item.Message, Payload: item.Payload, EnqueuedAt: 1}))
+		f.app.triageRouter().DispatchQueueItem(threadID, item)
+		returned := func() bool {
+			return f.app.triageRouter().HasQueuedFlushItems(threadID) && f.app.flushDispatchItemCount(threadID) == 0
+		}
+		waitfor.Until(t, "the message to fail", returned)
+		// The queued message keeps the thread too busy for the reopen, so
+		// the watcher ticks on with it.
+		f.set(t, map[string]any{"browserEnabled": false})
+		waitfor.Until(t, "the reopen to be asked for", func() bool { return f.reopenPending(threadID) })
+		for range 3 {
+			f.app.flushHeldForReplyTools(threadID)
+			waitfor.Until(t, "the queue to rest", returned)
+		}
+		if n := attempts.Load(); n != 1 || f.liveToken(threadID) != token {
+			t.Errorf("the failed message was sent %d times by the wait for the thread tools, want its one attempt", n)
+		}
 	})
 	t.Run("the thread's own switch off", func(t *testing.T) {
 		t.Parallel()

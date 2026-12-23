@@ -776,7 +776,7 @@ func (c *Conn) closeRemoteSession(sessionID string, timeout time.Duration) error
 	ctx, cancel := context.WithTimeout(c.opCtx, timeout)
 	defer cancel()
 	_, err := c.sendRequest(ctx, "session/close", SessionCloseParams{SessionID: sessionID})
-	c.setLingering(sessionID, err != nil && !IsSessionNotFound(err))
+	c.setLingering(sessionID, !sessionCloseConfirmed(err))
 	return err
 }
 
@@ -807,7 +807,7 @@ func (c *Conn) SessionLingers(sessionID string) bool {
 // until the subprocess exits, which is logged.
 func (c *Conn) discardRemoteSession(sessionID string) {
 	err := c.closeRemoteSession(sessionID, defaultCloseTimeout)
-	if err == nil || IsMethodNotFound(err) || IsSessionNotFound(err) || c.opCtx.Err() != nil {
+	if sessionCloseConfirmed(err) || IsMethodNotFound(err) || c.opCtx.Err() != nil {
 		return
 	}
 	slog.Warn("acp: close discarded session", "provider", c.providerName, "session_id", sessionID, "error", err)

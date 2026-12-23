@@ -888,6 +888,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			// Clear the write before checking the rows again so a
 			// withdrawal can win before the refused group returns.
 			back := slices.Clone(requeue)
+			for i := range back {
+				back[i].Held = errors.Is(err, errFlushAwaitsReplyTools)
+			}
 			for _, unattempted := range groups[i+1:] {
 				back = append(back, unattempted...)
 			}

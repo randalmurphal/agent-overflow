@@ -79,13 +79,13 @@ func (a *App) threadFreeForReplyTools(threadID string) (bool, error) {
 	return !running, err
 }
 
-// flushHeldForReplyTools sends the messages waiting in an agy thread's queue
-// for its session's thread tools, once the thread is free. A turn's end
-// sends them too; this covers background work that ends without a turn, and
-// the thread losing the tools again while they wait.
+// flushHeldForReplyTools sends the messages held for the thread tools
+// (errFlushAwaitsReplyTools), once the thread is free. A turn's end sends
+// them too; this covers background work that ends without a turn, and the
+// thread losing the tools again while they wait. Each hold is woken once, and
+// a message queued for any other reason is left to its own retry.
 func (a *App) flushHeldForReplyTools(threadID string) {
-	live, ok := a.sessionManager().get(threadID)
-	if !ok || !provider.CapabilitiesForProvider(live.Provider).SharesMCPConnections || a.triageRouter() == nil || !a.triageRouter().HasQueuedFlushItems(threadID) {
+	if a.triageRouter() == nil || !a.triageRouter().HasHeldFlushItems(threadID) {
 		return
 	}
 	free, err := a.threadFreeForReplyTools(threadID)
@@ -94,6 +94,6 @@ func (a *App) flushHeldForReplyTools(threadID string) {
 		return
 	}
 	if free {
-		a.triageRouter().FlushQueuedItems(threadID)
+		a.triageRouter().TakeHeldFlushWake(threadID)
 	}
 }

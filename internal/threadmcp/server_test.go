@@ -328,7 +328,10 @@ func postRequest(t *testing.T, url, body string) map[string]json.RawMessage {
 // recomputed on every initialize, so a change reaches a running session's
 // next handshake without re-registering the thread.
 func TestInstructionsFuncReplacesTheFixedTextPerHandshake(t *testing.T) {
-	server := New("test-tools", "fixed text", func(string) []map[string]any { return nil }, nil)
+	server := New("test-tools", "fixed text", func(string) []map[string]any { return nil },
+		func(w http.ResponseWriter, _ context.Context, req Request, _ string) {
+			WriteResult(w, req.ID, map[string]any{})
+		})
 	t.Cleanup(func() { _ = server.Close() })
 	config, err := server.RegisterThread("thread", "session", "access-1")
 	if err != nil {
@@ -365,6 +368,19 @@ func TestInstructionsFuncReplacesTheFixedTextPerHandshake(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("instructions were computed %d times, want one per handshake", calls)
+	}
+	requests := []string{
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"x","arguments":{}}}`,
+	}
+	for _, enabled := range []bool{true, false} {
+		server.SetThreadEnabled("thread", enabled)
+		for _, request := range requests {
+			postRequest(t, url, request)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("requests after the handshake computed the instructions %d times", calls-2)
 	}
 }
 

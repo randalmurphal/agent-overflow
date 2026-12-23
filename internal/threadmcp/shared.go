@@ -130,7 +130,7 @@ func (s *Server[T]) serveShared(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.answerSetup(w, req, "") {
+	if s.answerSetup(w, req, nil) {
 		return
 	}
 	switch req.Method {

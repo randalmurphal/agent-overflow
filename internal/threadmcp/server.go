@@ -338,7 +338,7 @@ func (s *Server[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.answerSetup(w, req, s.instructionsFor(access)) {
+	if s.answerSetup(w, req, func() string { return s.instructionsFor(access) }) {
 		return
 	}
 	switch req.Method {
@@ -378,13 +378,16 @@ func readRequest(w http.ResponseWriter, r *http.Request) (Request, bool) {
 }
 
 // answerSetup answers the handshake methods and reports whether req was one.
-// Empty instructions are left out.
-func (s *Server[T]) answerSetup(w http.ResponseWriter, req Request, instructions string) bool {
+// instructions is called for a handshake alone, since it can be costly; empty
+// ones are left out, and nil has none.
+func (s *Server[T]) answerSetup(w http.ResponseWriter, req Request, instructions func() string) bool {
 	switch req.Method {
 	case "initialize":
 		result := map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": s.name, "version": "1.0.0"}}
-		if instructions != "" {
-			result["instructions"] = instructions
+		if instructions != nil {
+			if text := instructions(); text != "" {
+				result["instructions"] = text
+			}
 		}
 		WriteResult(w, req.ID, result)
 	case "notifications/initialized":

@@ -23,6 +23,10 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"no"}}\n' "$id" ;;
     *'"method":"session/close"'*'"gone"'*)
       printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"unknown session"}}\n' "$id" ;;
+    *'"method":"session/close"'*'"missing"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Session not found: missing"}}\n' "$id" ;;
+    *'"method":"session/close"'*'"unreadable"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"failed to read session"}}\n' "$id" ;;
     *'"method":"session/close"'*'"unsupported"'*)
       printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id" ;;
     *'"method":"session/close"'*'"failed"'*)
@@ -40,7 +44,10 @@ done
 	resume := func(ctx context.Context, id string) (*Session, error) {
 		return conn.OpenPooled(ctx, "thread", SessionConfig{WorkDir: t.TempDir(), ResumeSessionID: id}, func(provider.ProviderEvent) {}, nil)
 	}
-	for id, lingers := range map[string]bool{"closed": false, "gone": false, "unsupported": true, "failed": true} {
+	for id, want := range map[string]struct{ lingers, reported bool }{
+		"closed": {}, "gone": {}, "missing": {}, "unsupported": {lingers: true},
+		"unreadable": {lingers: true, reported: true}, "failed": {lingers: true, reported: true},
+	} {
 		sess, err := resume(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
@@ -48,9 +55,11 @@ done
 		if conn.SessionLingers(id) {
 			t.Errorf("%s lingers while it is open", id)
 		}
-		_ = sess.Close()
-		if got := conn.SessionLingers(id); got != lingers {
-			t.Errorf("%s lingers = %v after its close, want %v", id, got, lingers)
+		if err := sess.Close(); (err != nil) != want.reported {
+			t.Errorf("%s: close reported %v, want an error %v", id, err, want.reported)
+		}
+		if got := conn.SessionLingers(id); got != want.lingers {
+			t.Errorf("%s lingers = %v after its close, want %v", id, got, want.lingers)
 		}
 	}
 	if _, err := resume(context.Background(), "refused"); err == nil || conn.SessionLingers("refused") {
