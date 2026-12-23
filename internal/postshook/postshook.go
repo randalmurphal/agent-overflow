@@ -120,8 +120,9 @@ func Command(exe, grantPath string) (string, error) {
 // events that came before the check, so a backlog of them is normal slow
 // operation the limit must not cut off: the event queue is sized for
 // bursts that take several seconds to handle, and 60 s covers that range
-// many times over. A queue that stops making progress is ended by the
-// app's drain stall bound, not by this limit. Claude, Codex and agy each
+// many times over. One slow event is waited for too: the app's wait ends
+// with the hook's request (RequestTimeout), not at the stall bound a session
+// stop's drain has. Claude, Codex and agy each
 // already run the app's memory hook with a 60 s limit, and all let the
 // turn end when a Stop hook runs past its limit.
 const TimeoutSeconds = 60
@@ -131,10 +132,11 @@ const TimeoutSeconds = 60
 // input and the grant, and printing the answer.
 const hookRunMargin = time.Second
 
-// requestTimeout bounds the hook's one request by the provider's limit
+// RequestTimeout bounds the hook's one request by the provider's limit
 // less hookRunMargin, so the hook ends itself rather than leave the
-// provider to kill it. A refused connection returns at once.
-const requestTimeout = TimeoutSeconds*time.Second - hookRunMargin
+// provider to kill it. The app gives its answer the same bound. A refused
+// connection returns at once.
+const RequestTimeout = TimeoutSeconds*time.Second - hookRunMargin
 
 // Run is the hook: args is the grant file's path. It always exits 0.
 func Run(args []string, stdin io.Reader, stdout io.Writer) int {
@@ -146,7 +148,7 @@ func Run(args []string, stdin io.Reader, stdout io.Writer) int {
 	if err != nil {
 		return 0
 	}
-	answer, err := ask(grant, input, &http.Client{Timeout: requestTimeout})
+	answer, err := ask(grant, input, &http.Client{Timeout: RequestTimeout})
 	if err != nil {
 		return 0
 	}

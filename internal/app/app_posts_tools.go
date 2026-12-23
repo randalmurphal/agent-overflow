@@ -23,7 +23,9 @@ import (
 // (sessionruntime.Entry.ToolCaller), once every provider event queued
 // before the call is handled. A call the stream has not placed yet waits
 // for it in the router. A call whose _meta does not say who made it is
-// refused, and the session is warned once (Router.WarnPostCaller).
+// refused, and the session is warned once (Router.WarnPostCaller). Both
+// waits last as long as the call: until its provider abandons it, its
+// ceiling (threadMCPCallCeiling), or shutdown (liveCallContext).
 
 // postRefusedCode is the public code of a refused post or quiet end.
 const postRefusedCode = "post_refused"
@@ -63,6 +65,8 @@ func noTurnRefusal(nothing string) error {
 
 // Post writes call into the caller's open posts turn, with its flag change.
 func (t threadToolsApp) Post(ctx context.Context, caller threadtools.Caller, call threadtools.PostCall) error {
+	ctx, cancel := t.app.liveCallContext(ctx, threadMCPCallCeiling)
+	defer cancel()
 	who, err := t.postsCaller(ctx, caller, postNothing)
 	if err != nil {
 		return err
@@ -98,6 +102,8 @@ func (a *App) sayPostFlag(threadID string, result triage.PostResult) {
 
 // EndTurnQuiet ends the caller's open posts turn showing nothing.
 func (t threadToolsApp) EndTurnQuiet(ctx context.Context, caller threadtools.Caller) error {
+	ctx, cancel := t.app.liveCallContext(ctx, threadMCPCallCeiling)
+	defer cancel()
 	who, err := t.postsCaller(ctx, caller, quietNothing)
 	if err != nil {
 		return err
@@ -117,12 +123,8 @@ func (t threadToolsApp) postsCaller(ctx context.Context, caller threadtools.Call
 	if !ok || live.Token != caller.Session || live.ToolCaller == nil {
 		return provider.ToolCaller{}, noTurnRefusal(nothing)
 	}
-	if err := t.app.providerEvents.drainUnless(ctx.Done(), caller.ThreadID); err != nil {
-		return provider.ToolCaller{}, fmt.Errorf("posts: handle %s's queued events: %w", caller.ThreadID, err)
-	}
-	// A call its provider abandoned while it waited is not admitted.
-	if err := ctx.Err(); err != nil {
-		return provider.ToolCaller{}, fmt.Errorf("posts: %s's call was abandoned: %w", caller.ThreadID, err)
+	if err := t.app.providerEvents.drainContext(ctx, caller.ThreadID); err != nil {
+		return provider.ToolCaller{}, fmt.Errorf("posts: %s's call ended before its queued events were handled: %w", caller.ThreadID, err)
 	}
 	who, err := live.ToolCaller(caller.Meta)
 	if errors.Is(err, provider.ErrNoToolCaller) {

@@ -742,6 +742,26 @@ func (a *App) cancelLifeCtx() {
 	}
 }
 
+// liveCallContext is the context of a live call that may wait: ctx, ended
+// after limit at the latest, and with the cause ErrShuttingDown when the
+// app shuts down. A call that arrives after the shutdown began gets a
+// context that has already ended.
+func (a *App) liveCallContext(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	life := a.lifeCtx()
+	ctx, end := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(life, func() { end(ErrShuttingDown) })
+	// AfterFunc runs its function on another goroutine, even at once.
+	if life.Err() != nil {
+		end(ErrShuttingDown)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	return ctx, func() {
+		stop()
+		cancel()
+		end(nil)
+	}
+}
+
 // lifeCtx returns the App-lifetime ctx fire-and-forget goroutines should
 // derive from. Returns context.Background when appCtx is unset, which
 // happens for tests that build *App as a struct literal without calling

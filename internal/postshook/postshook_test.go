@@ -87,7 +87,7 @@ func TestRunFailsOpen(t *testing.T) {
 		if code := Run(args, strings.NewReader(`{}`), &out); code != 0 || out.Len() != 0 {
 			t.Errorf("%s: exit %d, printed %q", name, code, out.String())
 		}
-		if elapsed := time.Since(start); elapsed > requestTimeout/2 {
+		if elapsed := time.Since(start); elapsed > RequestTimeout/2 {
 			t.Errorf("%s: took %v", name, elapsed)
 		}
 	}
