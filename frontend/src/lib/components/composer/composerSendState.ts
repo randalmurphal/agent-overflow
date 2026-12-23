@@ -28,6 +28,8 @@ export interface ComposerSendStateInput {
   hasDiffReviewSource: boolean;
   hasDraftDiffReviewComments: boolean;
   isTurnActive: boolean;
+  /** A stopped turn its provider has not settled: a send now is queued. */
+  isTurnStopping: boolean;
   /**
    * A thread-level operation owns sending right now — the edit-and-resend
    * saga, which reverts and re-sends under one backend lock. Distinct
@@ -78,7 +80,7 @@ export function deriveComposerSendState(input: ComposerSendStateInput): Composer
 
   return {
     // Drafts and comment sends are queueable mid-round. Implement-only
-    // still requires an idle turn because it runs the plan implementation
+    // still requires that no turn is open because it runs the plan implementation
     // helper, not just a SendMessageWithOptions RPC.
     canSend: !input.isDisabled
       && sendGranted(input)
@@ -91,7 +93,7 @@ export function deriveComposerSendState(input: ComposerSendStateInput): Composer
         input.hasDraftContent
         || hasPlanCommentAction
         || hasDiffReviewCommentAction
-        || (!input.isTurnActive && hasPlanImplementAction)
+        || (!input.isTurnActive && !input.isTurnStopping && hasPlanImplementAction)
       ),
     action,
     label: sendLabel(action),

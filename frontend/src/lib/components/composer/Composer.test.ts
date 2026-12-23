@@ -2097,7 +2097,7 @@ describe('<Composer>', () => {
     const send = setBindingMock('SendMessageWithOptions', async () => makeTestThread());
     const create = setBindingMock('CreateThread', async () => makeTestThread({ id: 'thread-2' }));
 
-    const { getByTestId, findByText, queryByText, queryByTestId } = render(Composer, { props: { pane, draft } });
+    const { getByTestId, findByText } = render(Composer, { props: { pane, draft } });
     await findByText('Implement');
     // The menu stays open across the Stop, so its action has to refuse too.
     await fireEvent.click(getByTestId('composer-send-menu'));
@@ -2109,16 +2109,15 @@ describe('<Composer>', () => {
     await fireEvent.click(inNewThread);
     await tick();
     expect(getActiveTurn('thread-1')).toBeNull();
-    expect(queryByText('Implement')).toBeNull();
-    expect(queryByTestId('composer-send-menu')).toBeNull();
     expect(getByTestId('composer-send')).toBeDisabled();
+    expect(getByTestId('composer-send-menu')).toBeDisabled();
     await fireEvent.click(getByTestId('composer-send'));
     expect(send).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
     expect(hasPendingSend('thread-1')).toBe(false);
 
     projectTurnCompleted('thread-1', 'refine', { aborted: true });
-    await findByText('Implement');
+    await waitFor(() => expect(getByTestId('composer-send')).toBeEnabled());
     await fireEvent.click(getByTestId('composer-send'));
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
   });

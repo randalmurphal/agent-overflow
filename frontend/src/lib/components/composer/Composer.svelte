@@ -348,7 +348,8 @@
     hasDraftPlanComments,
     hasDiffReviewSource: Boolean(activeDiffReviewSource),
     hasDraftDiffReviewComments,
-    isTurnActive: isTurnOpen,
+    isTurnActive,
+    isTurnStopping: stoppingTurn !== null,
   }));
   let canSend = $derived(sendState.canSend && !sending);
   let sendLabel = $derived(sendState.label);
