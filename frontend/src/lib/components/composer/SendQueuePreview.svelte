@@ -43,17 +43,6 @@
     }
   }
 
-  // Terse trailing hint. Only the two states the user can act on say
-  // anything: cancelled/discarded (it is never arriving) and a mid-turn
-  // delivery (the running turn just changed course). Everything else stays
-  // silent — the row itself already means "pending".
-  function lifecycleHint(lifecycle: FlushedLifecycle | undefined): string {
-    if (!lifecycle) return '';
-    if (isUndelivered(lifecycle)) return 'not delivered';
-    if (lifecycle.state === 'started' && lifecycle.delivery === 'mid_turn') return 'steering';
-    return '';
-  }
-
   // The preview sits over the timeline and its height is the composer
   // clearance, so it shows the newest few messages and counts the rest.
   const MAX_VISIBLE = 4;
@@ -76,7 +65,6 @@
       queueId: null as string | null,
       lifecycle: item.lifecycle,
       title: lifecycleTitle(item.lifecycle),
-      hint: lifecycleHint(item.lifecycle),
     })),
     ...queued.map((item) => ({
       key: item.id,
@@ -86,7 +74,6 @@
       queueId: item.id,
       lifecycle: undefined as FlushedLifecycle | undefined,
       title: 'Queued — not sent to the agent yet',
-      hint: '',
     })),
   ]);
   let visible = $derived(pending.length > MAX_VISIBLE ? pending.slice(-MAX_VISIBLE) : pending);
@@ -106,6 +93,7 @@
     {/if}
     <ul class="flex flex-col gap-0.5">
       {#each visible as item (item.key)}
+        {@const undelivered = isUndelivered(item.lifecycle)}
         <li
           class="flex items-start gap-1.5"
           data-testid="send-queue-preview-row"
@@ -118,18 +106,18 @@
         >
           <span
             class="select-none pt-px font-mono text-fg-hint/60"
-            class:animate-pulse={item.state === 'flushed' && !isUndelivered(item.lifecycle)}
+            class:animate-pulse={item.state === 'flushed' && !undelivered}
             aria-hidden="true"
           >→</span>
           <span
             class="line-clamp-3 flex-1 italic text-fg-muted/85"
-            class:line-through={isUndelivered(item.lifecycle)}
-            class:opacity-60={isUndelivered(item.lifecycle)}
+            class:line-through={undelivered}
+            class:opacity-60={undelivered}
           >
             {item.message}
           </span>
-          {#if item.hint}
-            <span class="shrink-0 pt-px text-fg-hint/70">{item.hint}</span>
+          {#if undelivered}
+            <span class="shrink-0 pt-px text-fg-hint/70">not delivered</span>
           {/if}
         </li>
       {/each}

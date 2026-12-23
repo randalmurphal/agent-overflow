@@ -148,20 +148,16 @@ describe('<SendQueuePreview>', () => {
       );
     });
 
-    it('names a mid-turn delivery as steering', async () => {
-      const { getByTestId } = await renderFlushed({ state: 'started', delivery: 'mid_turn' });
+    it.each([
+      ['mid_turn', 'Delivered into the running turn'],
+      ['new_turn', 'Started as its own turn'],
+    ] as const)('keeps %s delivery detail in the tooltip', async (delivery, title) => {
+      const { getByTestId } = await renderFlushed({ state: 'started', delivery });
       const row = getByTestId('send-queue-preview-row');
       expect(row.getAttribute('data-lifecycle')).toBe('started');
-      expect(row.getAttribute('data-delivery')).toBe('mid_turn');
-      expect(row.textContent).toContain('steering');
-      expect(row.getAttribute('title')).toBe('Delivered into the running turn');
-    });
-
-    it('does not call a new-turn delivery steering', async () => {
-      const { getByTestId } = await renderFlushed({ state: 'started', delivery: 'new_turn' });
-      const row = getByTestId('send-queue-preview-row');
-      expect(row.textContent).not.toContain('steering');
-      expect(row.getAttribute('title')).toBe('Started as its own turn');
+      expect(row.getAttribute('data-delivery')).toBe(delivery);
+      expect(row.textContent?.trim().replace(/^→\s*/, '')).toBe('steer me');
+      expect(row.getAttribute('title')).toBe(title);
     });
 
     // A cancelled message never arrives. Without this the row would sit
