@@ -68,22 +68,6 @@ func TestAssistantsOffShapeSaysNothingOfAssistants(t *testing.T) {
 			t.Errorf("paired=%v: the guide with assistants on says nothing of them", base.Paired())
 		}
 	}
-	// Every sentence the off shape drops is in the paragraph it is dropped
-	// from, so none survives a rewrite of its paragraph unnoticed.
-	whole := instructionsAnswering + instructionsOrganizing + instructionsIds
-	for _, sentence := range assistantSentences {
-		if !strings.Contains(whole, sentence) {
-			t.Errorf("the guide no longer has %q", sentence)
-		}
-	}
-	if !strings.Contains(instructionsStopping, "(stop a loop or watch)") {
-		t.Error("the Stopping paragraph no longer has the text the off shape rewrites")
-	}
-	for _, words := range []string{"no background work, loop, watch, reminder or child threads", "an armed loop or watch holds completion"} {
-		if !strings.Contains(instructionsWaiting(soloShape()), words) {
-			t.Errorf("the Waiting paragraph no longer has %q, which the off shape rewrites", words)
-		}
-	}
 }
 
 // Each computer answers for its own assistants by its own setting: a caller

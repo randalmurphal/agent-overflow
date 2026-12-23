@@ -1,6 +1,7 @@
 package threadtools
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"unicode/utf16"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 // backticked pulls every `code span` out of the instructions. The leading
@@ -18,16 +20,15 @@ var backticked = regexp.MustCompile("`([^`]+)`")
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]*`)
 
 // resultVocabulary is the words the guide quotes that are values a RESULT
-// carries rather than parameters or enums of a schema: request states,
-// answer kinds, call outcomes, the two search result flags, a loop or
-// watch's last outcome and a watch's undelivered output, what a held
-// request waits on and an older paired computer's unreported rest. Every
-// other backticked word must be a tool name, a parameter or an enum value.
+// carries rather than parameters or enums of a schema: the caller's own row
+// and its defaults, answer kinds, call outcomes, a watch's undelivered
+// output, what a held request waits on and an older paired computer's
+// unreported rest. Every other backticked word must be a tool name, a parameter or an enum value.
 var resultVocabulary = []string{
-	"errors", "indexing", "last_message", "self",
+	"self", "defaults",
 	"reply", "final",
 	"backgrounded", "blocked", "unconfirmed",
-	"last_outcome", "last_output", "waiting_on", "rest_unreported",
+	"last_output", "waiting_on", "rest_unreported",
 }
 
 func schemaVocabulary(t *testing.T, shape Shape) (names, properties, enums []string) {
@@ -106,7 +107,7 @@ func TestSoloInstructionsSayNothingAboutComputers(t *testing.T) {
 			t.Errorf("the single-computer instructions contain %q", forbidden)
 		}
 	}
-	if !strings.Contains(text, "on this computer.") {
+	if !strings.Contains(text, "on this computer, addressed by id.") {
 		t.Error("the single-computer opening paragraph does not say \"on this computer\"")
 	}
 }
@@ -114,7 +115,7 @@ func TestSoloInstructionsSayNothingAboutComputers(t *testing.T) {
 // TestPairedInstructionsCarryTheOtherComputersParagraph is the other half.
 func TestPairedInstructionsCarryTheOtherComputersParagraph(t *testing.T) {
 	text := instructionsFor(pairedShape())
-	for _, want := range []string{"Other computers.", "`computers`", "`computer_id`", "on the user's paired computers"} {
+	for _, want := range []string{"Other computers.", "`computer_id`", "on the user's paired computers"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the paired instructions are missing %q", want)
 		}
@@ -129,7 +130,7 @@ func TestTheDefaultsParagraphKeepsInheritingAndTheReadOnlyWarning(t *testing.T) 
 	for _, shape := range []Shape{soloShape(), pairedShape()} {
 		text := instructionsDefaults(shape)
 		for _, want := range []string{
-			"Defaults. Spawns inherit your provider, model, effort and runtime mode; keep them unless the task suits another agent.",
+			"Defaults. Spawns inherit your provider, model, effort, mode and runtime mode (`defaults` in `thread_options`); keep them unless the task suits another agent.",
 			"`read-only` is the exception, not the safe choice:",
 			"Choose it only when the work needs nothing but reading files",
 		} {
@@ -146,7 +147,7 @@ func TestTheDefaultsParagraphNamesTheProfilesThisComputerRuns(t *testing.T) {
 	shape := soloShape()
 	shape.Spawn = SpawnShape{Level: 0, Limit: 2, Providers: []string{"claude", "codex"}, Profiles: []string{"Opus", "Sol"}}
 	text := instructionsFor(shape)
-	for _, want := range []string{"Pass `profile` (Opus and Sol)", "`thread_options` lists each profile's"} {
+	for _, want := range []string{"`thread_options` says what each `profile` is for: Opus and Sol."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the guide is missing %q", want)
 		}
@@ -202,7 +203,7 @@ func TestTheGuideCountsOneLevelInTheSingular(t *testing.T) {
 
 // spawnEnds opens the Waiting paragraph's sentences on when a spawn ends,
 // which only a session that can spawn reads.
-const spawnEnds = "Spawned threads and sends to them finish only when idle"
+const spawnEnds = "Spawned threads, and sends to them, finish only when idle"
 
 func TestASessionAtTheLimitHasNoSpawnAndReadsNoWordOfIt(t *testing.T) {
 	for _, base := range []Shape{soloShape(), pairedShape()} {
@@ -212,7 +213,7 @@ func TestASessionAtTheLimitHasNoSpawnAndReadsNoWordOfIt(t *testing.T) {
 			t.Fatalf("paired=%v: a session at the limit lists thread_spawn", shape.Paired())
 		}
 		text := instructionsFor(shape)
-		for _, forbidden := range []string{"`thread_spawn`", "Defaults.", "`profile`", "`instructions`", "`from_thread`", spawnEnds} {
+		for _, forbidden := range []string{"`thread_spawn`", "Defaults.", "`profile`", "`instructions`", "`from_thread`", "a spawn delivers", "A spawn there", spawnEnds} {
 			if strings.Contains(text, forbidden) {
 				t.Errorf("paired=%v: the guide at the limit says %q", shape.Paired(), forbidden)
 			}
@@ -224,7 +225,7 @@ func TestASessionAtTheLimitHasNoSpawnAndReadsNoWordOfIt(t *testing.T) {
 		if _, ok := toolsByName(t, shape)["thread_spawn"]; !ok {
 			t.Fatalf("paired=%v: a session one level above the limit has no thread_spawn", shape.Paired())
 		}
-		if !strings.Contains(instructionsFor(shape), "Spawned threads are at the deepest sub-thread level allowed") {
+		if !strings.Contains(instructionsFor(shape), "Threads you spawn cannot spawn threads or subagents.") {
 			t.Errorf("paired=%v: the spawner of the last level is not told its workers cannot spawn", shape.Paired())
 		}
 		if !strings.Contains(instructionsFor(shape), spawnEnds) {
@@ -304,6 +305,36 @@ func TestInstructionsFitClaudesMCPDescriptionCap(t *testing.T) {
 			if n := jsLength(description); n > limit {
 				t.Errorf("paired=%v: %s's description is %d characters, over %d", shape.Paired(), tool["name"], n, limit)
 			}
+		}
+	}
+}
+
+// TestTheSpecQuotesTheGuide: the spec's blockquote is the guide word for
+// word, for the shape it names.
+func TestTheSpecQuotesTheGuide(t *testing.T) {
+	shape := pairedShape()
+	shape.Spawn = SpawnShape{Limit: 2, Providers: []string{"claude", "codex"},
+		Profiles: []string{"Luna", "Terra", "Sol", "Astra", "Haiku", "Sonnet", "Opus", "Fable", "Neon"}}
+	spec, err := os.ReadFile(reporoot.Path(t, "docs/specs/agent-thread-tools.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var quoted []string
+	paragraph := ""
+	for _, line := range strings.Split(string(spec), "\n") {
+		text, inside := strings.CutPrefix(line, ">")
+		if !inside && paragraph == "" {
+			continue
+		}
+		if text = strings.TrimSpace(text); inside && text != "" {
+			paragraph = strings.TrimSpace(paragraph + " " + text)
+			continue
+		}
+		quoted, paragraph = append(quoted, paragraph), ""
+	}
+	for _, want := range strings.Split(instructionsFor(shape), "\n\n") {
+		if !slices.Contains(quoted, want) {
+			t.Errorf("docs/specs/agent-thread-tools.md does not quote this paragraph:\n%s", want)
 		}
 	}
 }

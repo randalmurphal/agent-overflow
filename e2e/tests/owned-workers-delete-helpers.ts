@@ -53,7 +53,7 @@ export async function runOwnedWorkersDelete(harness: HarnessApp, page: Page, lay
   const [lead, archived, nested] = leadProject.threadIds;
 
   const spawn = (title: string, project: string, extra: Record<string, unknown> = {}) => ({
-    call: { tool: 'thread_spawn', args: { prompt: `Do ${title}.`, title, project_id: project, ...extra } },
+    call: { tool: 'thread_spawn', args: { prompt: `Do ${title}.`, title, project_id: project, notify: false, ...extra } },
   });
   await setScenario(harness, leadProject.path, threadToolsScenario({
     name: `${tag}-lead`, provider: 'claude',

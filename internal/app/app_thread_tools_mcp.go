@@ -86,10 +86,9 @@ func (a *App) threadToolsServer() *threadtools.Server {
 }
 
 // threadToolsShape is what the schemas and the guide are computed from:
-// the computers this one is paired with, the calling thread's own live
-// provider settings, which a spawn inherits, and what it may spawn (its
-// place when its session started, and the providers and profiles this
-// computer offers).
+// the computers this one is paired with, the wait the calling thread's
+// provider allows, and what it may spawn (its place when its session
+// started, and the providers and profiles this computer offers).
 func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtools.Shape {
 	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled}
 	adapter := a.threadToolsAdapter()
@@ -99,15 +98,8 @@ func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtool
 		shape.Spawn = threadtools.SpawnShape{Level: place.level, Limit: place.limit}
 		return shape
 	}
-	shape.Defaults = threadtools.SpawnDefaults{
-		Provider:    thread.Provider,
-		Model:       thread.Model,
-		Effort:      thread.Effort,
-		Mode:        thread.Mode,
-		RuntimeMode: thread.RuntimeMode,
-	}
 	shape.MaxWaitSeconds = provider.CapabilitiesForProvider(thread.Provider).EffectiveMaxMCPWaitSeconds(threadtools.MaxWaitSeconds)
-	shape.Spawn = a.spawnShape(threadID, place, shape.Defaults)
+	shape.Spawn = a.spawnShape(threadID, place, thread.Provider)
 	return shape
 }
 

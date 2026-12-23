@@ -307,7 +307,7 @@ export async function writePeerSpawns(harness: HarnessApp, version: string, nonc
     const spawn = (title: string, provider: string) => ({
       call: {
         tool: 'thread_spawn',
-        args: { prompt: `Top-up v${version}: ${title}.`, title: `Top-up v${version}: ${title}`, provider, computer_id: computerId, project_id: projectId, wait_seconds: 0 },
+        args: { prompt: `Top-up v${version}: ${title}.`, title: `Top-up v${version}: ${title}`, provider, computer_id: computerId, project_id: projectId, wait_seconds: 0, notify: false },
         timeoutMs: TURN_TIMEOUT_MS,
       },
     });

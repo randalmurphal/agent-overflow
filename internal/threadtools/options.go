@@ -12,10 +12,13 @@ import (
 // catalogs the app already keeps and never from a hand-written list, so a
 // provider added later appears the moment it registers one.
 //
+// The answer is a summary until the call names what it wants whole:
+// project_id adds that project's workspaces, provider adds that provider's
+// models, and what models adds every provider's.
+//
 // The caller's own computer comes first and states the caller's current
 // provider, model, effort, mode and runtime mode as the defaults a spawn
-// inherits. The thread_spawn descriptions state the same defaults, so the
-// common case needs no call here at all.
+// inherits.
 
 type optionsArgs struct {
 	ComputerID string `json:"computer_id"`
@@ -69,6 +72,30 @@ type optionsAnswerShape struct {
 	Computers []computerOptions `json:"computers"`
 }
 
+// check trims the arguments and refuses a filter on a section what leaves
+// out, which would otherwise be ignored without a word.
+func (a *optionsArgs) check() error {
+	a.What, a.Provider, a.ProjectID = trim(a.What), trim(a.Provider), trim(a.ProjectID)
+	switch a.What {
+	case "":
+	case OptionsModels:
+		if a.ProjectID != "" {
+			return invalidf("what models lists no projects, so it takes no project_id. Omit what to pass both provider and project_id.")
+		}
+	case OptionsProjects, OptionsGroups:
+		if a.Provider != "" {
+			return invalidf("what %s lists no providers, so it takes no provider. Omit what to pass both provider and project_id.", a.What)
+		}
+	default:
+		return invalidf("what must be one of models, projects or groups, or omitted for a summary of everything.")
+	}
+	return nil
+}
+
+// listsModels reports whether the answer lists models rather than the
+// providers alone.
+func (a optionsArgs) listsModels() bool { return a.What == OptionsModels || a.Provider != "" }
+
 func (c *session) options(ctx context.Context, raw json.RawMessage) (any, error) {
 	var args optionsArgs
 	if err := decode(raw, &args); err != nil {
@@ -77,9 +104,8 @@ func (c *session) options(ctx context.Context, raw json.RawMessage) (any, error)
 	if err := c.computerArg(&args.ComputerID); err != nil {
 		return nil, err
 	}
-	args.What = trim(args.What)
-	if args.What != "" && !slices.Contains([]string{OptionsModels, OptionsProjects, OptionsGroups}, args.What) {
-		return nil, invalidf("what must be one of models, projects or groups, or omitted for everything.")
+	if err := args.check(); err != nil {
+		return nil, err
 	}
 	targets := append([]Computer{c.self()}, c.computers...)
 	if id := trim(args.ComputerID); id != "" {
@@ -96,6 +122,14 @@ func (c *session) options(ctx context.Context, raw json.RawMessage) (any, error)
 	}
 	rows, failures, failure := c.runOptions(ctx, targets, args, roster)
 	notes := rosterNotes(roster, rows)
+	if !Forwarded(ctx) {
+		// Last, because the profiles above resolve against every model. A
+		// forwarded answer keeps the models: the computer that asked
+		// resolves its own profiles against them.
+		for i := range rows {
+			rows[i].Providers = providerSection(rows[i].Providers, args.listsModels())
+		}
+	}
 	if !c.paired() {
 		// One target, this computer: its failure is the call's failure.
 		// Answering {"reachable": false} would describe an unreachable
@@ -166,7 +200,7 @@ func (c *session) optionsOne(ctx context.Context, computer Computer, local bool,
 	if err != nil {
 		return computerOptions{}, err
 	}
-	if args.ProjectID != "" && args.What != OptionsModels && len(row.Projects) == 0 {
+	if args.ProjectID != "" && len(row.Projects) == 0 {
 		// project_id narrows the answer to a project that computer does
 		// not list: an empty answer would read as a project with nothing
 		// in it.
@@ -187,11 +221,11 @@ func (c *session) optionsOf(ctx context.Context, computer Computer, local bool, 
 			return computerOptions{}, err
 		}
 		fields := map[string]any{}
-		if trim(args.Provider) != "" {
-			fields["provider"] = trim(args.Provider)
+		if args.Provider != "" {
+			fields["provider"] = args.Provider
 		}
-		if trim(args.ProjectID) != "" {
-			fields["project_id"] = trim(args.ProjectID)
+		if args.ProjectID != "" {
+			fields["project_id"] = args.ProjectID
 		}
 		if args.What != "" {
 			fields["what"] = args.What
@@ -212,7 +246,7 @@ func (c *session) optionsOf(ctx context.Context, computer Computer, local bool, 
 		return row, nil
 	}
 
-	catalog, err := c.app.Catalog(ctx, CatalogQuery{Provider: trim(args.Provider), ProjectID: trim(args.ProjectID), What: args.What})
+	catalog, err := c.app.Catalog(ctx, CatalogQuery{Provider: args.Provider, ProjectID: args.ProjectID, What: args.What})
 	if err != nil {
 		return computerOptions{}, err
 	}
@@ -233,7 +267,7 @@ func (c *session) optionsOf(ctx context.Context, computer Computer, local bool, 
 		}
 	}
 	if args.What != OptionsModels {
-		row.Projects = projectSection(catalog.Projects, args.What)
+		row.Projects = projectSection(catalog.Projects, args)
 	}
 	defaults, err := c.callerDefaults(ctx)
 	if err != nil {
@@ -358,14 +392,32 @@ func (c *session) callerDefaults(ctx context.Context) (*SpawnDefaults, error) {
 	}, nil
 }
 
-// projectSection keeps the part of each project what asks for. The App may
-// skip the reads a section does not need; this is what decides the shape.
-func projectSection(projects []ProjectOption, what string) []ProjectOption {
+// providerSection is providers as the model reads them, with their models
+// or without. It copies: the list may be the App's own.
+func providerSection(providers []ProviderOption, models bool) []ProviderOption {
+	out := slices.Clone(providers)
+	for i := range out {
+		switch {
+		case !models:
+			out[i].Models = nil
+		case out[i].Models == nil:
+			out[i].Models = []ModelOption{}
+		}
+	}
+	return out
+}
+
+// projectSection keeps the part of each project the call asks for. The App
+// may skip the reads a section does not need; this is what decides the shape.
+func projectSection(projects []ProjectOption, args optionsArgs) []ProjectOption {
 	out := make([]ProjectOption, 0, len(projects))
 	for _, project := range projects {
-		switch what {
+		if args.ProjectID == "" {
+			project.Workspaces = nil
+		}
+		switch args.What {
 		case OptionsGroups:
-			project.Path, project.Workspaces, project.WorktreesError = "", nil, ""
+			project.Path, project.WorktreeCount, project.Workspaces, project.WorktreesError = "", nil, nil, ""
 		case OptionsProjects:
 			project.Groups = nil
 		}

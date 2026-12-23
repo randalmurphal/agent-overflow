@@ -211,6 +211,7 @@ test('thread_options and thread_search answer in the paired shape and reach the 
         {
           steps: [
             { call: { tool: 'thread_options', args: {} } },
+            { call: { tool: 'thread_options', args: { what: 'models' } } },
             { call: { tool: 'thread_search', args: { query: 'Kernel profiling' } } },
             // A model the destination does not have is refused by the
             // destination, with the models the destination does have.
@@ -242,7 +243,7 @@ test('thread_options and thread_search answer in the paired shape and reach the 
       local?: boolean;
       reachable: boolean;
       projects: Array<{ project_id: string; project: string }>;
-      providers: ProviderOptionRow[];
+      providers: Array<{ provider: string; default_model?: string; models?: unknown }>;
       runtime_modes?: Array<{ runtime_mode: string; meaning?: string }>;
     }>;
   }
@@ -260,6 +261,16 @@ test('thread_options and thread_search answer in the paired shape and reach the 
   expect(paired.reachable).toBe(true);
   expect(paired.projects.map((project) => project.project_id)).toContain(there.projectId);
   expect(paired.providers.length).toBeGreaterThan(0);
+  // A summary on both computers: neither lists its models or checkouts.
+  for (const row of options.value!.computers) {
+    for (const entry of row.providers) expect(entry).not.toHaveProperty('models');
+    for (const project of row.projects) expect(project).not.toHaveProperty('workspaces');
+  }
+  const models = await awaitToolAnswer<{ computers: Array<{ computer_id?: string; providers: ProviderOptionRow[] }> }>(home, {
+    tool: 'thread_options',
+    timeoutMs: 60_000,
+  });
+  expect(models.isError, models.text).toBe(false);
 
   interface SearchAnswer {
     computers: Array<{
@@ -282,7 +293,7 @@ test('thread_options and thread_search answer in the paired shape and reach the 
   // picks an effort from. Each row carries that computer's runtime modes
   // with what each one means.
   for (const row of [options.value!.computers[0], paired]) {
-    expectEffortsPerModel(row.providers);
+    expectEffortsPerModel(models.value!.computers.find((entry) => entry.computer_id === row.computer_id)!.providers);
     expect(row.runtime_modes?.map((mode) => mode.runtime_mode)).toEqual(
       expect.arrayContaining(['read-only', 'approval-required', 'full-access']),
     );
@@ -291,7 +302,8 @@ test('thread_options and thread_search answer in the paired shape and reach the 
 
   // The destination refuses a model it does not offer and answers with
   // the ones it does, so discovery is never a second round trip.
-  const codex = paired.providers.find((row) => row.provider === 'codex')!;
+  const pairedModels = models.value!.computers.find((row) => row.computer_id === remoteID)!;
+  const codex = pairedModels.providers.find((row) => row.provider === 'codex')!;
   const refused = await awaitToolAnswer(home, { tool: 'thread_spawn', timeoutMs: 60_000 });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain('does not offer model "gpt-9000-imaginary"');
@@ -331,7 +343,7 @@ test('a spawn on the other computer runs there and its answer wakes the caller',
                   title: 'Kernel build',
                   computer_id: remoteID,
                   project_id: there.projectId,
-                  notify: true,
+                  // No notify: a spawn has its outcome delivered by default.
                 },
                 timeoutMs: 120_000,
               },

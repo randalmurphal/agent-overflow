@@ -11,12 +11,11 @@ import (
 func pairedShape() Shape {
 	return Shape{
 		Computers: []Computer{{ID: "studio", Name: "Studio"}},
-		Defaults:  SpawnDefaults{Provider: "claude", Model: "opus-5", Effort: "high", Mode: "chat", RuntimeMode: "full-access"},
 	}
 }
 
 func soloShape() Shape {
-	return Shape{Defaults: SpawnDefaults{Provider: "codex", Model: "gpt-6", Effort: "medium", Mode: "chat", RuntimeMode: "read-only"}}
+	return Shape{}
 }
 
 func toolsByName(t *testing.T, shape Shape) map[string]map[string]any {
@@ -165,20 +164,72 @@ func TestGroupSchemaOffersNoPin(t *testing.T) {
 	}
 }
 
-// TestSpawnDescriptionsStateLiveDefaults: the common case needs no
-// discovery call, so the schema itself says what a spawn inherits.
-func TestSpawnDescriptionsStateLiveDefaults(t *testing.T) {
-	properties := schemaProperties(t, toolsByName(t, pairedShape())["thread_spawn"])
-	for parameter, want := range map[string]string{
-		"provider":     "claude",
-		"model":        "opus-5",
-		"effort":       "high",
-		"mode":         "chat",
-		"runtime_mode": "full-access",
-	} {
-		description := properties[parameter].(map[string]any)["description"].(string)
-		if !strings.Contains(description, "currently "+want) {
-			t.Errorf("thread_spawn %s: description does not state the live default %q: %s", parameter, want, description)
+// TestSchemasCarryNoLiveValues: the tool list opens a provider's cached
+// prompt, so the roster and the calling thread's place above the limit do not
+// change a byte of it. The guide names the profiles instead.
+func TestSchemasCarryNoLiveValues(t *testing.T) {
+	server := New(newFakeApp("laptop"))
+	marshal := func(shape Shape) string {
+		t.Helper()
+		encoded, err := json.Marshal(server.Tools(shape))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	for _, base := range []Shape{soloShape(), pairedShape()} {
+		one, other := base, base
+		one.Spawn = SpawnShape{Level: 0, Limit: 2, Providers: []string{"claude"}, Profiles: []string{"Zephyr"}}
+		other.Spawn = SpawnShape{Level: 1, Limit: 3, Providers: []string{"claude", "codex"}, Profiles: []string{"Quill", "Marlow"}}
+		text := marshal(one)
+		if text != marshal(other) || text != marshal(base) {
+			t.Errorf("paired=%v: the tool list changes with the roster, the providers or the thread's level", base.Paired())
+		}
+		if strings.Contains(text, "currently") || strings.Contains(text, "Zephyr") {
+			t.Errorf("paired=%v: a schema states a live value: %s", base.Paired(), text)
+		}
+		if !strings.Contains(server.Instructions(one), "Zephyr") {
+			t.Errorf("paired=%v: the guide does not name the profile the schema leaves out", base.Paired())
+		}
+	}
+}
+
+// TestSchemasStateTheRulesAgentsMiss pins the parameter text that stops a
+// call from being refused: which checkout workspace_path takes, when a
+// reminder takes a label, whose token thread_reply takes, who may attach home
+// files, and that thread_options answers with a summary.
+func TestSchemasStateTheRulesAgentsMiss(t *testing.T) {
+	for _, shape := range []Shape{soloShape(), pairedShape()} {
+		tools := toolsByName(t, shape)
+		for _, want := range []struct{ tool, property, text string }{
+			{"thread_spawn", "workspace_path", "Existing project root or Git-registered checkout from thread_options(project_id). Use worktree for a branch or tag."},
+			{"thread_spawn", "home_files", "Current assistant only: home files prepended."},
+			{"thread_send", "home_files", "Current assistant only: home files prepended."},
+			{"thread_remind", "label", "Required only with every_seconds. Omit for one-time reminders."},
+			{"thread_reply", "token", "Token from the incoming Agent request footer or worker question/approval wake."},
+		} {
+			property, _ := schemaProperties(t, tools[want.tool])[want.property].(map[string]any)
+			if got := property["description"]; got != want.text {
+				t.Errorf("paired=%v: %s %s = %q, want %q", shape.Paired(), want.tool, want.property, got, want.text)
+			}
+		}
+		options, _ := tools["thread_options"]["description"].(string)
+		for _, want := range []string{"Summarize", "project_id adds that project's workspaces", "provider its models and efforts", "what=models all models"} {
+			if !strings.Contains(options, want) {
+				t.Errorf("paired=%v: thread_options does not say %q: %s", shape.Paired(), want, options)
+			}
+		}
+	}
+}
+
+// TestOnlySpawnNotifiesByDefault: the advertised default is the one the call
+// resolves (TestSpawnNotifiesUnlessTold).
+func TestOnlySpawnNotifiesByDefault(t *testing.T) {
+	tools := toolsByName(t, soloShape())
+	for name, want := range map[string]bool{"thread_spawn": true, "thread_send": false, "thread_ask": false, "thread_status": false} {
+		notify, _ := schemaProperties(t, tools[name])["notify"].(map[string]any)
+		if notify["default"] != want {
+			t.Errorf("%s notify default = %v, want %v", name, notify["default"], want)
 		}
 	}
 }
@@ -198,17 +249,12 @@ func TestReadToolsFrameContentAsData(t *testing.T) {
 
 // TestSpawnTextSaysASpawnIsAWorkerWithoutASidebarRow: a local spawn or
 // fork is owned and has no sidebar row unless placement or group gives it
-// one. The tool, each of its properties and the guide say that one thing,
+// one. The placement and group parameters and the guide say that one thing,
 // and none calls the new thread visible in the sidebar.
 func TestSpawnTextSaysASpawnIsAWorkerWithoutASidebarRow(t *testing.T) {
 	for _, shape := range []Shape{soloShape(), pairedShape()} {
 		spawn := toolsByName(t, shape)["thread_spawn"]
 		description := spawn["description"].(string)
-		for _, want := range []string{"your worker", "with no sidebar row", "only for threads meant for the user"} {
-			if !strings.Contains(description, want) {
-				t.Errorf("paired=%v: thread_spawn description lacks %q: %s", shape.Paired(), want, description)
-			}
-		}
 		texts := map[string]string{"description": description}
 		for name, property := range schemaProperties(t, spawn) {
 			texts[name], _ = property.(map[string]any)["description"].(string)
@@ -216,8 +262,8 @@ func TestSpawnTextSaysASpawnIsAWorkerWithoutASidebarRow(t *testing.T) {
 		if fork := texts["from_thread"]; !strings.Contains(fork, "placed like any spawn") {
 			t.Errorf("paired=%v: from_thread does not say a fork is placed like any spawn: %s", shape.Paired(), fork)
 		}
-		if placement := texts["placement"]; !strings.Contains(placement, "owned (default): your worker, no sidebar row") {
-			t.Errorf("paired=%v: placement does not state the owned default: %s", shape.Paired(), placement)
+		if placement := texts["placement"]; !strings.Contains(placement, "owned (default): your worker, no sidebar row. standalone/grouped: a row, only for the user's threads.") {
+			t.Errorf("paired=%v: placement does not state the owned default and who a row is for: %s", shape.Paired(), placement)
 		}
 		for name, text := range texts {
 			for _, stale := range []string{"visible", "the user sees it in the sidebar", "appears in its sidebar"} {
@@ -227,17 +273,14 @@ func TestSpawnTextSaysASpawnIsAWorkerWithoutASidebarRow(t *testing.T) {
 			}
 		}
 		guide := New(newFakeApp("laptop")).Instructions(shape)
-		if !strings.Contains(guide, "your worker thread (no sidebar row by default)") || !strings.Contains(guide, "only for threads meant for the user to read or continue themselves") {
-			t.Errorf("paired=%v: the guide does not say a spawn is a worker with a row only for the user's threads", shape.Paired())
+		if !strings.Contains(guide, "`thread_spawn` starts your worker thread") || !strings.Contains(guide, "Your workers have no sidebar row unless given `placement` `standalone` or a `group`") {
+			t.Errorf("paired=%v: the guide does not say a spawn is a worker with no row unless placed", shape.Paired())
 		}
 		// A group is a sidebar row, so the choice is the same one: the text
 		// says who a group is for where the group is chosen, and never
 		// offers it as the way to keep a batch of workers together.
 		if group := texts["group"]; !strings.Contains(group, "Sidebar group name") || !strings.Contains(group, "never for your workers") {
 			t.Errorf("paired=%v: group does not say it is a sidebar row and not for a worker: %s", shape.Paired(), group)
-		}
-		if !strings.Contains(guide, "workers whose answers return to you take neither") {
-			t.Errorf("paired=%v: the guide does not say a worker takes no placement or group", shape.Paired())
 		}
 		for name, text := range map[string]string{"group": texts["group"], "guide": guide} {
 			if strings.Contains(text, "sweep of threads") || strings.Contains(text, "threads of one sweep") {

@@ -829,6 +829,9 @@ func TestThreadToolsAdapterAnswersTheCatalog(t *testing.T) {
 	if len(project.Workspaces) != 2 || project.Workspaces[0].Path != f.project.Path || project.WorktreesError != "" {
 		t.Fatalf("workspaces = %#v (error %q)", project.Workspaces, project.WorktreesError)
 	}
+	if project.WorktreeCount == nil || *project.WorktreeCount != 1 {
+		t.Fatalf("worktree count = %v, want the one linked worktree", project.WorktreeCount)
+	}
 	if !project.Workspaces[1].Worktree || project.Workspaces[1].Branch != "topic" ||
 		!gitops.SameFilesystemPath(project.Workspaces[1].Path, handMade) {
 		t.Fatalf("worktree workspace = %#v, want %s on topic", project.Workspaces[1], handMade)
@@ -846,8 +849,28 @@ func TestThreadToolsAdapterAnswersTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Catalog(not a repo): %v", err)
 	}
-	if len(unreadable.Projects) != 1 || len(unreadable.Projects[0].Workspaces) != 1 || unreadable.Projects[0].WorktreesError == "" {
-		t.Fatalf("not-a-repo project = %#v, want its root and the reason its worktrees are missing", unreadable.Projects)
+	if len(unreadable.Projects) != 1 || len(unreadable.Projects[0].Workspaces) != 1 || unreadable.Projects[0].WorktreesError == "" || unreadable.Projects[0].WorktreeCount != nil {
+		t.Fatalf("not-a-repo project = %#v, want its root, no count and the reason its worktrees are missing", unreadable.Projects)
+	}
+
+	// Without a project named, the count alone says a project has worktrees,
+	// and one git cannot read has no count.
+	summary, err := f.adapter.Catalog(t.Context(), threadtools.CatalogQuery{})
+	if err != nil {
+		t.Fatalf("Catalog(summary): %v", err)
+	}
+	summaries := map[string]threadtools.ProjectOption{}
+	for _, option := range summary.Projects {
+		if option.Workspaces != nil {
+			t.Errorf("the summary of %s lists its checkouts: %#v", option.Name, option.Workspaces)
+		}
+		summaries[option.ID] = option
+	}
+	if got := summaries[f.project.ID]; got.WorktreeCount == nil || *got.WorktreeCount != 1 || got.Path != f.project.Path || len(got.Groups) != 1 {
+		t.Errorf("project summary = %#v, want one worktree, the root's path and its group", got)
+	}
+	if got := summaries[broken.ID]; got.WorktreeCount != nil || got.WorktreesError == "" {
+		t.Errorf("not-a-repo summary = %#v, want the reason and no count", got)
 	}
 }
 
@@ -1548,8 +1571,8 @@ func TestThreadToolsCatalogReadsOnlyTheSectionAsked(t *testing.T) {
 		t.Errorf("what groups probed providers %v or lost projects", groups.Providers)
 	}
 	for _, project := range groups.Projects {
-		if len(project.Workspaces) > 1 {
-			t.Errorf("what groups listed worktrees: %+v", project.Workspaces)
+		if project.Workspaces != nil || project.WorktreeCount != nil {
+			t.Errorf("what groups listed worktrees: %+v", project)
 		}
 	}
 	if len(models.Projects) != 0 || len(models.Providers) == 0 {

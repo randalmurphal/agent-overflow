@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 )
@@ -27,6 +29,175 @@ func (f *requestFixture) gatedSpawn(t *testing.T, answer string) (threadtools.Re
 		t.Fatalf("the spawn armed notify on its own: %+v", row)
 	}
 	return ack, gate
+}
+
+// spawnToolAnswer is what these tests read of a thread_spawn result.
+type spawnToolAnswer struct {
+	Token    string `json:"token"`
+	ThreadID string `json:"thread_id"`
+	Outcome  string `json:"outcome"`
+	Answer   string `json:"answer"`
+	Notify   bool   `json:"notify"`
+}
+
+// spawnTool is thread_spawn as an agent calls it, where an omitted notify is
+// resolved.
+func (f *requestFixture) spawnTool(t *testing.T, args string) spawnToolAnswer {
+	t.Helper()
+	answer, err := f.app.threadToolsServer().Call(t.Context(), f.callerIdentity(), "thread_spawn", json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("thread_spawn %s: %v", args, err)
+	}
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ack spawnToolAnswer
+	if err := json.Unmarshal(encoded, &ack); err != nil {
+		t.Fatalf("decode %s: %v", encoded, err)
+	}
+	return ack
+}
+
+// A spawn whose worker outlives the call has its outcome delivered once,
+// unless it said notify false: with no wait, and after a wait that ran out,
+// which arms delivery whatever notify said.
+func TestASpawnDeliversItsOutcomeOnceUnlessToldNotTo(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, args string
+		delivered  bool
+	}{
+		{"omitted", `{"prompt":"watch the canary"}`, true},
+		{"true", `{"prompt":"watch the canary","notify":true}`, true},
+		{"false", `{"prompt":"watch the canary","notify":false}`, false},
+		{"wait ran out", `{"prompt":"watch the canary","wait_seconds":1}`, true},
+		{"wait ran out, false", `{"prompt":"watch the canary","wait_seconds":1,"notify":false}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRequestFixture(t)
+			f.holdCallerSession()
+			gate := filepath.Join(t.TempDir(), "worker-turn")
+			installMockClaudeTurns(t, f.app, [][]string{gatedTurn(gate, "The canary is healthy.")})
+			ack := f.spawnTool(t, tc.args)
+			if ack.Outcome != threadtools.OutcomeBackgrounded || ack.Notify != tc.delivered {
+				t.Fatalf("ack = %+v, want it backgrounded with notify %v", ack, tc.delivered)
+			}
+			f.awaitTurnRunning(t, ack.Token)
+			if row := f.request(t, ack.Token); row.Notify != tc.delivered {
+				t.Fatalf("stored notify = %v, want %v", row.Notify, tc.delivered)
+			}
+			release(t, gate)
+			f.awaitRequestState(t, ack.Token, store.ThreadRequestFinished)
+			if tc.delivered {
+				waitUntil(t, 10*time.Second, func() bool { return f.request(t, ack.Token).DeliveredHow == store.ThreadWakeQueued })
+			}
+			// The settle lock waits out the settlement's own decision, and
+			// the sweep is what would deliver a second time.
+			f.app.threadRequestSettleLock(ack.Token)()
+			f.app.retryUndeliveredThreadWakes(time.Now())
+			f.app.threadRequestsWG.Wait()
+			rows := durableQueueRows(t, f.app, f.caller.ID)
+			switch {
+			case !tc.delivered && len(rows) != 0:
+				t.Fatalf("notify false queued %+v", rows)
+			case tc.delivered && (len(rows) != 1 || !strings.Contains(rows[0].Message, "The canary is healthy.")):
+				t.Fatalf("queue = %+v, want the outcome once", rows)
+			}
+		})
+	}
+}
+
+// An answer the call itself returned is not sent again as a message, although
+// the spawn has notify on.
+func TestASpawnAnsweredInlineSendsNoMessage(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.holdCallerSession()
+	f.mockClaude(t, "The canary is healthy.")
+	ack := f.spawnTool(t, `{"prompt":"watch the canary","wait_seconds":60}`)
+	if ack.Outcome != threadtools.OutcomeSettled || ack.Answer != "The canary is healthy." {
+		t.Fatalf("ack = %+v, want the answer inline", ack)
+	}
+	f.app.threadRequestSettleLock(ack.Token)()
+	f.app.retryUndeliveredThreadWakes(time.Now())
+	f.app.threadRequestsWG.Wait()
+	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
+		t.Fatalf("an inline answer was queued too: %+v", rows)
+	}
+}
+
+// A worker that calls thread_reply and then ends its turn wakes its spawner
+// with the reply alone.
+func TestASpawnsReplyIsItsOneMessage(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.holdCallerSession()
+	gate := filepath.Join(t.TempDir(), "worker-turn")
+	installMockClaudeTurns(t, f.app, [][]string{gatedTurn(gate, "Said it already.")})
+	ack := f.spawnTool(t, `{"prompt":"watch the canary"}`)
+	f.awaitTurnRunning(t, ack.Token)
+	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{Token: ack.Token, Text: "Healthy."}); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	waitUntil(t, 10*time.Second, func() bool { return f.request(t, ack.Token).DeliveredHow == store.ThreadWakeQueued })
+	release(t, gate)
+	waitUntil(t, 10*time.Second, func() bool {
+		_, running := f.app.triageRouter().ActiveTurnSnapshot(ack.ThreadID)
+		return !running
+	})
+	f.app.retryUndeliveredThreadWakes(time.Now())
+	f.app.threadRequestsWG.Wait()
+	rows := durableQueueRows(t, f.app, f.caller.ID)
+	if len(rows) != 1 || !strings.Contains(rows[0].Message, "Healthy.") || strings.Contains(rows[0].Message, "Said it already.") {
+		t.Fatalf("queue = %+v, want the reply alone", rows)
+	}
+}
+
+// A spawn the caller cancels, and one refused before its thread exists, owe
+// no message although notify is on by default.
+func TestACancelledOrRefusedSpawnSendsNoMessage(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.holdCallerSession()
+	f.mockClaudeHoldingTheTurn(t, "watching")
+	if _, err := f.app.threadToolsServer().Call(t.Context(), f.callerIdentity(), "thread_spawn", json.RawMessage(`{"prompt":"x","model":"no-such-model"}`)); err == nil {
+		t.Fatal("a spawn on a model nobody offers was accepted")
+	}
+	ack := f.spawnTool(t, `{"prompt":"watch the canary"}`)
+	f.awaitTurnRunning(t, ack.Token)
+	if _, err := f.adapter().Cancel(t.Context(), f.callerIdentity(), threadtools.CancelCall{Token: ack.Token}); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if row := f.request(t, ack.Token); row.State != store.ThreadRequestCancelled || row.Notify {
+		t.Fatalf("row = %+v, want it cancelled and disarmed", row)
+	}
+	f.app.retryUndeliveredThreadWakes(time.Now())
+	f.app.threadRequestsWG.Wait()
+	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
+		t.Fatalf("queue = %+v, want nothing", rows)
+	}
+}
+
+// A paired spawn records the resolved notify on both computers, and only one
+// that says false is not delivered.
+func TestAPairedSpawnCarriesItsNotify(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	pair := newReachPair(t)
+	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
+	for args, want := range map[string]bool{``: true, `,"notify":true`: true, `,"notify":false`: false} {
+		ack := pair.call(t, "thread_spawn", `{"prompt":"hold on","computer_id":`+quoteJSON(pair.computer)+`,"project_id":`+quoteJSON(pair.project)+args+`}`)
+		token, _ := ack["token"].(string)
+		if ack["notify"] != want || pair.request(t, token).Notify != want {
+			t.Errorf("spawn {%s}: ack notify %v, stored %v; want %v", args, ack["notify"], pair.request(t, token).Notify, want)
+		}
+		prompt := (&requestFixture{app: pair.dest}).userRow(t, ack["thread_id"].(string), token).Summary
+		if told := strings.Contains(prompt, "is not waiting for an answer"); told == want {
+			t.Errorf("spawn {%s}: the worker's footer = %q, want the sender waiting %v", args, prompt, want)
+		}
+	}
 }
 
 // notifyOn is thread_status with notify on one token.

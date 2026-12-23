@@ -86,7 +86,7 @@ export async function runOwnedWorkersSidebar(harness: HarnessApp, page: Page, la
   // The lead spawns one worker into each worker project; each holds its
   // first turn on a gate so it stays open on the lead's row.
   const spawn = (title: string, project: string, extra: Record<string, unknown> = {}) => ({
-    call: { tool: 'thread_spawn', args: { prompt: `Do ${title}.`, title, project_id: project, ...extra } },
+    call: { tool: 'thread_spawn', args: { prompt: `Do ${title}.`, title, project_id: project, notify: false, ...extra } },
   });
   await setScenario(harness, leadProject.path, threadToolsScenario({
     name: `${tag}-lead`, provider: 'claude',

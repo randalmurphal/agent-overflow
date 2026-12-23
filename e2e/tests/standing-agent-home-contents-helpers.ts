@@ -410,6 +410,7 @@ export async function runHomeContents(harness: HarnessApp, provider: ProviderNam
                 title: 'Parser review',
                 project_id: workers.projectId,
                 home_files: ['verification.md'],
+                notify: false,
               },
             },
           },

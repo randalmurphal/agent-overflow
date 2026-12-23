@@ -17,6 +17,11 @@ import (
 // change. A shape removes thread_spawn for a session at the sub-thread
 // limit (SpawnShape.CanSpawn), and thread_watch and thread_new_assistant,
 // the assistants' own tools, while assistants are turned off.
+//
+// No schema carries a value read from the calling thread or the roster: the
+// tool list opens a provider's cached prompt, so it may not change with
+// them. The guide names the profiles, and thread_options has the live
+// defaults.
 
 // ToolNames is the fifteen tools in the order Tools returns them; a
 // session at the sub-thread limit is listed all but thread_spawn, and one
@@ -113,7 +118,7 @@ func computerIDProperty(shape Shape, properties map[string]any, _ string) {
 	properties["computer_id"] = map[string]any{"type": "string"}
 }
 
-func waitProperties(properties map[string]any, defaultWait, maxWait int, _ string) {
+func waitProperties(properties map[string]any, defaultWait, maxWait int, notify bool) {
 	if maxWait <= 0 || maxWait > MaxWaitSeconds {
 		maxWait = MaxWaitSeconds
 	}
@@ -128,8 +133,8 @@ func waitProperties(properties map[string]any, defaultWait, maxWait int, _ strin
 	}
 	properties["notify"] = map[string]any{
 		"type":        "boolean",
-		"default":     false,
-		"description": "Message final output.",
+		"default":     notify,
+		"description": "Deliver the outcome as a message.",
 	}
 }
 
@@ -245,7 +250,7 @@ func optionsSchema(shape Shape) map[string]any {
 		"project_id": map[string]any{"type": "string"},
 		"what":       map[string]any{"type": "string", "enum": []string{OptionsModels, OptionsProjects, OptionsGroups}},
 	}
-	description := "List providers, models, efforts, runtime modes, profiles, projects, workspaces, groups and inherited defaults."
+	description := "Summarize spawn choices: projects, groups, providers, profiles, runtime modes and your defaults. project_id adds that project's workspaces, provider its models and efforts, what=models all models."
 	if shape.Paired() {
 		properties["computer_id"] = map[string]any{"type": "string"}
 		description += " Includes paired computers."
