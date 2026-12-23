@@ -14,7 +14,7 @@ import (
 type stubSite struct {
 	dir    string
 	host   string
-	direct bool
+	known  string
 	closed chan struct{}
 }
 
@@ -36,13 +36,17 @@ type stubServer struct {
 	sites  []*stubSite
 }
 
-func (s *stubServer) open(file, _ string, direct bool) (ServedPage, error) {
+func (s *stubServer) open(file, _, site string) (ServedPage, error) {
 	if s.err != nil || s.direct {
 		return nil, s.err
 	}
-	site := &stubSite{dir: filepath.Dir(file), host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), direct: direct, closed: make(chan struct{})}
-	s.sites = append(s.sites, site)
-	return site, nil
+	dir := filepath.Dir(file)
+	if site != "" {
+		dir = site
+	}
+	served := &stubSite{dir: dir, host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), known: site, closed: make(chan struct{})}
+	s.sites = append(s.sites, served)
+	return served, nil
 }
 
 func servedManager(t *testing.T, server *stubServer) (*Manager, *restoreEngine, Access, string) {
@@ -50,6 +54,24 @@ func servedManager(t *testing.T, server *stubServer) (*Manager, *restoreEngine, 
 	manager, engine := newRestoreManager(t, t.TempDir(), ManagerOptions{ServePage: server.open})
 	workspace := canonical(t, t.TempDir())
 	return manager, engine, manager.Bind(Caller{ThreadID: "served", Workspace: workspace}), workspace
+}
+
+// personOpens opens file in page, a new one when it is empty, from the address
+// bar's entry point, which a chat link uses too.
+func personOpens(t *testing.T, manager *Manager, access Access, page PageID, file string) PageInfo {
+	t.Helper()
+	if page == "" {
+		info, err := manager.NewPage(t.Context(), access)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page = PageID(info.ID)
+	}
+	info, err := manager.NavigateCompanion(t.Context(), access, page, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
 }
 
 // engineAddress is the address the engine's newest page holds.
@@ -73,10 +95,7 @@ func TestServedPageKeepsItsFileAddress(t *testing.T) {
 	}
 	index := writeSmokeFile(t, dist, "index.html", "")
 	writeSmokeFile(t, dist, "b.html", "")
-	info, err := manager.OpenFile(t.Context(), access, index, OpenOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	info := personOpens(t, manager, access, "", index)
 	if info.URL != smokeFileURL(index) || strings.Contains(info.Title, "127.0.0.1") {
 		t.Fatalf("tab shows %q, %q; want the file's address", info.URL, info.Title)
 	}
@@ -120,73 +139,91 @@ func TestServedPageKeepsItsFileAddress(t *testing.T) {
 	}
 }
 
-// Only a site the person opened may load from the network. The choice is the
-// site's: going back to the agent's page shows, and saves, the agent's.
-func TestServedSiteNetworkFollowsWhoOpenedIt(t *testing.T) {
+// An agent's page loads from its file, whose scripts cannot read its folder, in
+// a tab the person used too, and comes back that way.
+func TestAgentPagesAreNotServed(t *testing.T) {
 	server := &stubServer{}
-	manager, _, access, workspace := servedManager(t, server)
+	manager, engine, access, workspace := servedManager(t, server)
 	index := writeSmokeFile(t, workspace, "index.html", "")
-	info, err := manager.OpenFile(t.Context(), access, index, OpenOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := PageID(info.ID)
-	// Again in the same tab: the site is kept, and the spare one closed.
+	page := PageID(personOpens(t, manager, access, "", index).ID)
+	personOpens(t, manager, access, page, index)
+	<-server.sites[1].closed // The tab keeps the site it has.
 	if _, err := manager.OpenFile(t.Context(), access, index, OpenOptions{PageID: page}); err != nil {
 		t.Fatal(err)
 	}
-	<-server.sites[1].closed
-	if _, err := manager.NavigateCompanion(t.Context(), access, page, index); err != nil {
+	if got := engineAddress(t, engine); got != smokeFileURL(index) {
+		t.Fatalf("an agent's page loaded %q; want its file's address", got)
+	}
+	p, _, err := manager.lookupOwnedPage(access, page)
+	if err != nil {
 		t.Fatal(err)
 	}
-	saved := func() bool {
-		t.Helper()
-		p, _, err := manager.lookupOwnedPage(access, page)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return recordOf(p, p.cachedInfo()).direct
-	}
-	if server.sites[0].direct || !server.sites[2].direct || !saved() {
-		t.Fatal("the person's open did not get a site of its own, direct")
+	if site := recordOf(p, p.cachedInfo()).site; site != "" {
+		t.Fatalf("an agent's page is saved as served from %s", site)
 	}
 	if _, err := manager.History(t.Context(), access, page, "back"); err != nil {
 		t.Fatal(err)
 	}
-	if saved() {
-		t.Fatal("back at the agent's page, the tab saves the person's choice")
+	if site := recordOf(p, p.cachedInfo()).site; site != workspace {
+		t.Fatalf("back at the person's page, it is saved as served from %q", site)
 	}
 }
 
-// An address copied from a served page opens as its file in another tab, which
-// serves it for itself.
+// An address copied from a served page opens as its file in another tab, from
+// the site the file is of and not its own folder.
 func TestServedAddressOpensAsItsFile(t *testing.T) {
 	server := &stubServer{}
 	manager, _, access, workspace := servedManager(t, server)
 	index := writeSmokeFile(t, workspace, "index.html", "")
-	next := writeSmokeFile(t, workspace, "next.html", "")
-	if _, err := manager.OpenFile(t.Context(), access, index, OpenOptions{}); err != nil {
+	docs := filepath.Join(workspace, "docs")
+	if err := os.Mkdir(docs, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	info, err := manager.Open(t.Context(), access, "http://127.0.0.1:50001/next.html", OpenOptions{})
-	if err != nil || info.URL != smokeFileURL(next) || len(server.sites) != 2 {
-		t.Fatalf("opened %q, %v, %d sites; want the file, served again", info.URL, err, len(server.sites))
+	next := writeSmokeFile(t, docs, "next.html", "")
+	personOpens(t, manager, access, "", index)
+	info := personOpens(t, manager, access, "", "http://127.0.0.1:50001/docs/next.html")
+	if info.URL != smokeFileURL(next) || len(server.sites) != 2 || server.sites[1].known != workspace {
+		t.Fatalf("opened %q from %d sites; want the file, served again from its site", info.URL, len(server.sites))
 	}
 }
 
-// A restart brings the person's tab back with the network it had.
-func TestServedPageStaysDirectAcrossARestart(t *testing.T) {
+// A popup is of the site it opened at, whatever its opener shows by the time it
+// is adopted, and holds the site after its opener ends.
+func TestPopupHoldsTheSiteItOpenedAt(t *testing.T) {
+	server := &stubServer{}
+	manager, _, access, workspace := servedManager(t, server)
+	index := writeSmokeFile(t, workspace, "index.html", "")
+	page := PageID(personOpens(t, manager, access, "", index).ID)
+	opener, _, err := manager.lookupOwnedPage(access, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personOpens(t, manager, access, page, "https://example.test/")
+	if host, _ := manager.served.popupSite(opener, "https://example.test/popup"); host != "" {
+		t.Fatalf("a popup of another site was counted at %s", host)
+	}
+	host, site := manager.served.popupSite(opener, "http://127.0.0.1:50001/detail.html")
+	if host != "127.0.0.1:50001" || site == nil {
+		t.Fatalf("popup of %q; want the served site", host)
+	}
+	if err := manager.SuspendThread(context.Background(), access.ThreadID()); err != nil {
+		t.Fatal(err)
+	}
+	<-opener.ctx.Done()
+	if !manager.served.allowed(host, workspace) || manager.served.allowed(host, "") {
+		t.Fatal("the site ended while its popup held it")
+	}
+	manager.served.release(host, site)
+	<-server.sites[0].closed
+}
+
+// A restart brings the person's tab back served from the same site.
+func TestServedPageKeepsItsSiteAcrossARestart(t *testing.T) {
 	config, workspace := t.TempDir(), canonical(t, t.TempDir())
 	index := writeSmokeFile(t, workspace, "index.html", "")
 	caller := Caller{ThreadID: "served", Workspace: workspace}
 	first, _ := newRestoreManager(t, config, ManagerOptions{ServePage: (&stubServer{}).open})
-	info, err := first.NewPage(t.Context(), first.Bind(caller))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := first.NavigateCompanion(t.Context(), first.Bind(caller), PageID(info.ID), index); err != nil {
-		t.Fatal(err)
-	}
+	info := personOpens(t, first, first.Bind(caller), "", index)
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -196,8 +233,8 @@ func TestServedPageStaysDirectAcrossARestart(t *testing.T) {
 	if err != nil || restored.cachedInfo().URL != smokeFileURL(index) {
 		t.Fatalf("restore = %v; want the tab back at its file", err)
 	}
-	if len(server.sites) != 1 || !server.sites[0].direct {
-		t.Fatalf("sites = %+v; want one, direct", server.sites)
+	if len(server.sites) != 1 || server.sites[0].known != workspace {
+		t.Fatalf("%d sites; want one, of the folder it was served from", len(server.sites))
 	}
 }
 
@@ -221,9 +258,7 @@ func TestPagesLoadedFromTheirFileAddress(t *testing.T) {
 				manager.mu.Unlock()
 			}
 			file := writeSmokeFile(t, dir, tt.file, "")
-			if _, err := manager.OpenFile(t.Context(), access, file, OpenOptions{}); err != nil {
-				t.Fatal(err)
-			}
+			personOpens(t, manager, access, "", file)
 			if got := engineAddress(t, engine); got != smokeFileURL(file) || len(tt.server.sites) != 0 {
 				t.Fatalf("engine loaded %q, sites %d; want the file's address", got, len(tt.server.sites))
 			}
@@ -235,9 +270,7 @@ func TestPagesLoadedFromTheirFileAddress(t *testing.T) {
 func TestServedOriginBelongsToItsWorkspace(t *testing.T) {
 	manager, _, access, workspace := servedManager(t, &stubServer{})
 	index := writeSmokeFile(t, workspace, "index.html", "")
-	if _, err := manager.OpenFile(t.Context(), access, index, OpenOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	personOpens(t, manager, access, "", index)
 	for name, tt := range map[string]struct {
 		caller Caller
 		host   string

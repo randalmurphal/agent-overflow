@@ -62,7 +62,7 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 			for _, name := range tt.files {
 				writePage(t, workspace, name, "x")
 			}
-			tab, err := OpenTab(file, workspace, false)
+			tab, err := OpenTab(file, workspace, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,16 +91,11 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	openTab := func(direct bool) *Tab {
-		t.Helper()
-		tab, err := OpenTab(index, workspace, direct)
-		if err != nil || tab == nil {
-			t.Fatalf("OpenTab = %v, %v", tab, err)
-		}
-		t.Cleanup(tab.Close)
-		return tab
+	tab, err := OpenTab(index, workspace, "")
+	if err != nil || tab == nil {
+		t.Fatalf("OpenTab = %v, %v", tab, err)
 	}
-	tab := openTab(false)
+	t.Cleanup(tab.Close)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -119,20 +114,12 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 		}
 		return res, string(body)
 	}
-	open := func(tab *Tab) *http.Response {
-		t.Helper()
-		address, err := tab.URL("index.html")
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, _ := get(client, address)
-		return res
+	address, err := tab.URL("index.html")
+	if err != nil {
+		t.Fatal(err)
 	}
-	res := open(tab)
-	if policy := strings.Join(res.Header.Values("Content-Security-Policy"), "; "); !strings.Contains(policy, "connect-src 'self'") || !strings.Contains(policy, "frame-ancestors 'self'") {
-		t.Errorf("an agent's page has the policy %q", policy)
-	}
-	if policy := strings.Join(open(openTab(true)).Header.Values("Content-Security-Policy"), "; "); strings.Contains(policy, "connect-src") || !strings.Contains(policy, "frame-ancestors 'self'") {
+	res, _ := get(client, address)
+	if policy := res.Header.Get("Content-Security-Policy"); policy != "frame-ancestors 'self'" {
 		t.Errorf("a person's page has the policy %q", policy)
 	}
 	origin := (&url.URL{Scheme: "http", Host: res.Request.URL.Host}).String()
@@ -177,6 +164,30 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 	}
 }
 
+// A page reached by a link does not say its site; the tab that knows it does.
+func TestOpenTabKeepsAKnownSite(t *testing.T) {
+	workspace := t.TempDir()
+	page := writePage(t, workspace, "dist/docs/report.html", `<script type="module" src="./report.js"></script>`)
+	at := func(name string) string { return filepath.Join(workspace, name) }
+	for known, want := range map[string]string{
+		"":                      at("dist/docs"),
+		at("dist"):              at("dist"),
+		workspace:               workspace,
+		at("other"):             at("dist/docs"),
+		at("dist/doc"):          at("dist/docs"),
+		filepath.Dir(workspace): at("dist/docs"),
+	} {
+		tab, err := OpenTab(page, workspace, known)
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		if tab.Directory() != want {
+			t.Errorf("known as %q serves %s, want %s", known, tab.Directory(), want)
+		}
+		tab.Close()
+	}
+}
+
 // Another device opens a build the same way, and again after a rebuild.
 func TestManagerServesABuildFromItsOwnFolder(t *testing.T) {
 	for _, folder := range []string{"dist", ".evidence"} {
@@ -184,16 +195,19 @@ func TestManagerServesABuildFromItsOwnFolder(t *testing.T) {
 	}
 }
 
+// rebuildAndOpen opens a page whose module asks for "/app.js", which the page's
+// own tags do not name.
 func rebuildAndOpen(t *testing.T, folder string) {
 	t.Helper()
 	workspace := t.TempDir()
+	writePage(t, workspace, "app.js", "the workspace's")
 	m := New(transport.PreviewGatewayConfig{})
 	t.Cleanup(m.Close)
 	for _, body := range []string{"one", "two"} {
 		if err := os.RemoveAll(filepath.Join(workspace, folder)); err != nil {
 			t.Fatal(err)
 		}
-		index := writePage(t, workspace, folder+"/index.html", `<script src="/app.js"></script>`)
+		index := writePage(t, workspace, folder+"/index.html", `<script type="module" src="./app.js"></script>`)
 		writePage(t, workspace, folder+"/app.js", body)
 		address, err := m.Open(transport.PreviewDirect, index, workspace, "", true)
 		if err != nil {

@@ -137,9 +137,11 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 			return PageInfo{}, err
 		}
 	}
-	targetURL = m.served.file(targetURL, p.access.Workspace)
-	_, direct := ctx.Value(userNavigationKey{}).(*userNavigation)
-	if err := p.driver.Navigate(opCtx, m.loadAddress(opCtx, p, targetURL, direct)); err != nil {
+	targetURL, site := m.served.file(targetURL, p.access.Workspace)
+	if _, person := ctx.Value(userNavigationKey{}).(*userNavigation); person {
+		targetURL = m.servedAddress(opCtx, p, targetURL, site)
+	}
+	if err := p.driver.Navigate(opCtx, targetURL); err != nil {
 		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
 			err = fmt.Errorf("browser: could not load the preview on %s. Reopen the preview from the conversation", p.previewOrigin.Load().Host)
 		}

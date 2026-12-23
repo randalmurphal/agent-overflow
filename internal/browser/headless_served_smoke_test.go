@@ -54,8 +54,8 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 
 	manager := browser.NewManager(t.TempDir(), browser.Config{Enabled: true}, browser.ManagerOptions{
 		HeadlessChromium: &browser.HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
-		ServePage: func(file, workspace string, direct bool) (browser.ServedPage, error) {
-			tab, err := filepreview.OpenTab(file, workspace, direct)
+		ServePage: func(file, workspace, site string) (browser.ServedPage, error) {
+			tab, err := filepreview.OpenTab(file, workspace, site)
 			if tab == nil || err != nil {
 				return nil, err
 			}
@@ -68,16 +68,23 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 		}
 	})
 	access := manager.Bind(browser.Caller{ThreadID: "built", Workspace: project, ProjectRoot: project, ProjectID: "p"})
-	open := func(access browser.Access, file, page string) browser.PageID {
+	open := func(access browser.Access, page browser.PageID, file string) browser.PageID {
 		t.Helper()
-		info, err := manager.OpenFile(t.Context(), access, file, browser.OpenOptions{PageID: browser.PageID(page)})
+		if page == "" {
+			info, err := manager.NewPage(t.Context(), access)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page = browser.PageID(info.ID)
+		}
+		info, err := manager.NavigateCompanion(t.Context(), access, page, file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(info.URL, "file://") || !strings.HasSuffix(info.URL, filepath.Base(file)) {
+		if info.URL != "file://"+file {
 			t.Errorf("the tab shows %q, want the file's address", info.URL)
 		}
-		return browser.PageID(info.ID)
+		return page
 	}
 	ran := func(access browser.Access, page browser.PageID, what, code string) {
 		t.Helper()
@@ -87,9 +94,8 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 		}
 	}
 	const showsApp = `new Promise((done) => { const end = Date.now() + 5000; const look = () => document.body && document.body.dataset.app === "ran yes 404" ? done(true) : Date.now() > end ? done(false) : setTimeout(look, 20); look() })`
-	page := open(access, index, "")
+	page := open(access, "", index)
 	ran(access, page, "the built app", showsApp)
-	ran(access, page, "an agent's page being kept off the network", `new Promise((done) => { document.addEventListener("securitypolicyviolation", () => done(true)); fetch("http://127.0.0.1:9/").catch(() => setTimeout(() => done(false), 1000)) })`)
 	if _, err := manager.History(t.Context(), access, page, "reload"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +114,7 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	if listed := fmt.Sprintf("%+v", assets); !strings.Contains(listed, "file://"+project+"/dist/dot.svg") || strings.Contains(listed, "127.0.0.1") {
 		t.Errorf("assets = %s; want the files' addresses", listed)
 	}
-	open(access, second, string(page))
+	open(access, page, second)
 	if _, err := manager.History(t.Context(), access, page, "back"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,22 +126,15 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page = open(access, index, string(page))
+	page = open(access, page, index)
 	ran(access, page, "the app in the shared jar", showsApp)
 	origin, _, err := manager.Evaluate(t.Context(), access, page, `location.origin`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The neighbor's page is served on the same host, so its requests carry
-	// the cookie, and the person opened it, so its own policy allows them.
-	blank, err := manager.NewPage(t.Context(), neighbor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	from := browser.PageID(blank.ID)
-	if _, err := manager.NavigateCompanion(t.Context(), neighbor, from, otherIndex); err != nil {
-		t.Fatal(err)
-	}
+	// the cookie.
+	from := open(neighbor, "", otherIndex)
 	ran(neighbor, from, "the neighbor being on the same host", `location.hostname === "127.0.0.1"`)
 	ran(neighbor, from, "the neighbor's fetch being refused", `fetch("`+origin.(string)+`/data.json", {credentials: "include", mode: "no-cors"}).then(() => false, () => true)`)
 }

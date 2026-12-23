@@ -23,6 +23,10 @@ type popupReservation struct {
 	scope  *jarScope
 	opener *managedPage
 	page   *managedPage
+	// site is the served site the popup is counted a tab of at host, nil for
+	// none (servedPages.popupSite).
+	site *servedOrigin
+	host string
 }
 
 // runAdoption takes ownership of a page the engine opened by itself. The
@@ -82,7 +86,8 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 	p.info = PageInfo{ID: string(p.id), URL: truncateUTF8(popup.URL, maxBrowserURLBytes), Title: truncateUTF8(popup.Title, maxBrowserTitleBytes)}
 	scope.creating[p] = struct{}{}
 	m.adopting[popup.Handle] = p
-	return popupReservation{popup: popup, scope: scope, opener: opener, page: p}, true
+	host, site := m.served.popupSite(opener, popup.URL)
+	return popupReservation{popup: popup, scope: scope, opener: opener, page: p, site: site, host: host}, true
 }
 
 // readyPopup is the popup's setup between its reservation and its commit:
@@ -94,20 +99,25 @@ func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 	p.touch()
 	driver, err := r.scope.profile.AttachPage(m.ctx, handle, m.pageHooks(p))
 	if err != nil {
+		if r.site != nil {
+			m.served.release(r.host, r.site)
+		}
 		return nil, fmt.Errorf("attach: %w", err)
 	}
 	// Under m.mu: the jar's policy resolves a request to the reserved page
 	// (jarAllows) while it loads, before it is listed.
 	m.mu.Lock()
 	p.attach(driver)
-	m.served.share(p, r.opener)
-	if p.served.Load() != nil {
-		// The address it opened at, read again as one of its opener's site's.
-		info := p.cachedInfo()
-		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
+	if r.site != nil {
+		m.served.keep(p, r.host, r.site)
 	}
 	held, hasHeld := m.takeHeldInfoLocked(handle)
 	m.mu.Unlock()
+	if r.site != nil {
+		// The address it opened at, read again as one of the site's.
+		info := p.cachedInfo()
+		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
+	}
 	m.applyHeldInfo(p, held, hasHeld)
 	if err := m.applyViewport(p); err != nil {
 		return driver, fmt.Errorf("size: %w", err)

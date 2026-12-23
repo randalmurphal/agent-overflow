@@ -13,7 +13,7 @@ const maxDirectories = 16
 
 type key struct {
 	directory string
-	// site is the folder of directory at the origin (siteRoot).
+	// site is the folder of directory at the origin (chooseSite).
 	site  string
 	local bool
 }
@@ -82,7 +82,7 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 	if err != nil {
 		return "", err
 	}
-	site, ok := siteRoot(root, ".", target, links)
+	site, ok := chooseSite(root, ".", target, links)
 	if !ok {
 		site = "."
 	}

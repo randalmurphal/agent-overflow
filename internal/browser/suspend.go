@@ -36,8 +36,9 @@ type suspendedPage struct {
 	// restoring is the restore in flight, which concurrent touches wait for
 	// rather than loading the page twice.
 	restoring *restoreCall
-	// direct is whether the page was a served site the person opened.
-	direct bool
+	// site is the folder the page was served from (servedOrigin), "" for a
+	// page that was not.
+	site string
 	// failure is why the page stopped when its process ended (crash.go),
 	// "" for a page suspended on purpose. Such a tab is restored only when
 	// asked to (ReloadCompanionPage) or used by a tool, never by selecting
@@ -160,7 +161,7 @@ func recordOf(p *managedPage, info PageInfo) *suspendedPage {
 	return &suspendedPage{
 		id: p.id, owner: p.owner,
 		url: info.URL, title: info.Title, label: info.Label,
-		direct:   info.origin != nil && info.origin.direct,
+		site:     info.origin.site(),
 		tabOrder: p.tabOrder.Load(), createdAt: p.createdAt, lastUse: p.lastUse.Load(),
 	}
 }
