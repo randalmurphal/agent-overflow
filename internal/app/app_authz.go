@@ -233,12 +233,14 @@ func (a *App) requireSettingsTier(ctx context.Context, patch map[string]any) err
 		tier, _ := settings.TierForKey(key)
 		switch tier {
 		case settings.TierHost:
+			// The grant first: a proof cannot supply it, so a session without
+			// it must not be asked for one.
 			detail := "writing the host-tier setting " + key
+			if !holdsScope(granted, transport.ScopeSettingsWrite) {
+				return transport.ScopeRequired(transport.ScopeSettingsWrite, detail)
+			}
 			if err := a.requireComputerControl(ctx, detail); err != nil {
 				return err
-			}
-			if !transport.StepUpProvenFromContext(ctx) && !holdsScope(granted, transport.ScopeSettingsWrite) {
-				return transport.ScopeRequired(transport.ScopeSettingsWrite, detail)
 			}
 		case settings.TierUser:
 			if !holdsScope(granted, transport.ScopeSettingsWrite) {

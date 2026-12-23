@@ -629,7 +629,7 @@ func TestUserTierSettingNeedsSettingsWrite(t *testing.T) {
 // bodies run, except for the settings patch, which judges its own.
 func TestComputerControl(t *testing.T) {
 	t.Parallel()
-	app, full, _ := settingsTierApp(t)
+	app, full, limited := settingsTierApp(t)
 	session := func(name string, scopes ...identity.Scope) string {
 		return pairSessionWithScopes(t, app, "thumb-control-"+name, scopes).ID
 	}
@@ -677,7 +677,10 @@ func TestComputerControl(t *testing.T) {
 			t.Errorf("%s from a device with no terminal: code %q, want %q", name, code, transport.ErrCodeStepUpRequired)
 		}
 	}
-	wantScopeRefusal(t, calls["host-tier setting"](callFrom(terminalOnly, false)), transport.ScopeSettingsWrite)
+	// Neither a terminal nor a proof stands in for the settings grant.
+	for _, ctx := range []context.Context{callFrom(terminalOnly, false), callSteppedUp(terminalOnly), callSteppedUp(limited)} {
+		wantScopeRefusal(t, calls["host-tier setting"](ctx), transport.ScopeSettingsWrite)
+	}
 }
 
 // TestUnknownSettingsKeyIsRefusedWithUnknownSetting verifies that an unknown

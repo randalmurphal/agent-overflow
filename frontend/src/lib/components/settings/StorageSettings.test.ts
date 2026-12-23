@@ -10,7 +10,7 @@ import {
   __resetBiometricStepUpStateForTest,
   setBiometricStepUpState,
 } from '../../transport/biometricStepUpState';
-import { setPageGrantsFromBootstrap } from '../../transport/scopes';
+import { clearCarriedSessionScopes, setCarriedSessionScopes, setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { HOST_TIER_REASON } from './settingsComputer';
 
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
@@ -66,10 +66,11 @@ describe('<StorageSettings> — Retention', () => {
   });
 
   it('renders the retention input inert, saying why, off the host without a passkey or biometric confirmation', async () => {
-    // `retention` is host tier (internal/settings/tier.go): the backend takes
-    // the write only under a step-up proof, which a networked page with no
-    // host presence and no passkey or biometric key cannot give.
+    // `retention` is host tier (internal/settings/tier.go): a settings writer
+    // without the computer's terminal needs a step-up proof, which a networked
+    // page with no passkey or biometric key cannot give.
     setPageGrantsFromBootstrap(true);
+    setCarriedSessionScopes(HOME_BACKEND, ['settings:read', 'settings:write']);
     __resetBiometricStepUpStateForTest();
     try {
       const { getByTestId } = render(StorageSettings);
@@ -95,6 +96,7 @@ describe('<StorageSettings> — Retention', () => {
       expect(input.title).toBe(HOST_TIER_REASON);
     } finally {
       __resetBiometricStepUpStateForTest();
+      clearCarriedSessionScopes(HOME_BACKEND);
       setPageGrantsFromBootstrap(false);
     }
   });

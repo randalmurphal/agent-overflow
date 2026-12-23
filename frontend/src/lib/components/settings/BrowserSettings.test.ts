@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, fireEvent } from "@testing-library/svelte";
 import BrowserSettings from "./BrowserSettings.svelte";
 import { loadSettings } from "../../stores/settings.svelte";
@@ -10,6 +10,7 @@ import type { Settings } from "../../types/settings";
 import { makeSettings } from "../../../test/helpers/settings";
 import { HOME_BACKEND } from "../../transport/backendKey";
 import { clearCarriedSessionScopes, setCarriedSessionScopes, setPageGrantsFromBootstrap } from "../../transport/scopes";
+import { __resetPasskeyOfferForTest, setPasskeysAvailableFromBootstrap } from "../../transport/passkey";
 import { HOST_TIER_REASON } from "./settingsComputer";
 
 const BASE_SETTINGS: Settings = makeSettings();
@@ -82,6 +83,28 @@ describe("<BrowserSettings> — off the host without a passkey", () => {
       await fireEvent.click(toggle);
       expect(getBindingMock("UpdateSettings")!.mock.calls.at(-1)![0]).toEqual({ browserAllowOutsideWorkspace: true });
     } finally {
+      clearCarriedSessionScopes(HOME_BACKEND);
+      setPageGrantsFromBootstrap(false);
+    }
+  });
+
+  it.each([
+    ["live for a settings writer", ["settings:read", "settings:write"], false],
+    ["inert for a view-only device", ["settings:read"], true],
+  ] as const)("with a passkey, the toggles are %s", async (_name, scopes, inert) => {
+    await seed({ browserEnabled: true });
+    setPageGrantsFromBootstrap(true);
+    setCarriedSessionScopes(HOME_BACKEND, [...scopes]);
+    vi.stubGlobal("PublicKeyCredential", class {});
+    vi.stubGlobal("navigator", Object.create(navigator, { credentials: { value: { get: vi.fn(), create: vi.fn() } } }));
+    setPasskeysAvailableFromBootstrap(true, HOME_BACKEND);
+    try {
+      const { findByRole } = render(BrowserSettings);
+      const toggle = (await findByRole("switch", { name: "Toggle Outside Workspace Browser Files" })) as HTMLButtonElement;
+      expect(toggle.disabled).toBe(inert);
+    } finally {
+      vi.unstubAllGlobals();
+      __resetPasskeyOfferForTest();
       clearCarriedSessionScopes(HOME_BACKEND);
       setPageGrantsFromBootstrap(false);
     }

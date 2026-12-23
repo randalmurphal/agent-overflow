@@ -1377,28 +1377,13 @@ func TestCheckServiceUpdateRefusesWhereNoCheckCanRun(t *testing.T) {
 func TestTheUpdateSurfaceIsReachableByAPairedAdmin(t *testing.T) {
 	t.Parallel()
 	admin := []string{string(transport.ScopeAccessAdmin)}
-	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases", "CheckServiceUpdate"} {
+	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases", "CheckServiceUpdate", "RequestServiceUpdate"} {
 		if refusal := transport.AuthorizeSessionMethod(admin, method, transport.CallerProof{}); refusal != nil {
 			t.Errorf("an access:admin session is refused %s: %+v", method, refusal)
 		}
 	}
 
-	// The trigger is admitted by the same grant and then STOPPED for want of
-	// a fresh proof, which is the whole shape of //ao:stepup: no standing
-	// grant opens it, and the client's next move is to produce a proof.
-	refusal := transport.AuthorizeSessionMethod(admin, "RequestServiceUpdate", transport.CallerProof{})
-	if refusal == nil {
-		t.Fatal("RequestServiceUpdate was admitted with no step-up proof")
-	}
-	if refusal.Code != transport.ErrCodeStepUpRequired {
-		t.Fatalf("refusal code = %q, want %q", refusal.Code, transport.ErrCodeStepUpRequired)
-	}
-	if refusal := transport.AuthorizeSessionMethod(
-		admin, "RequestServiceUpdate", transport.CallerProof{StepUp: true},
-	); refusal != nil {
-		t.Errorf("a proved step-up is still refused: %+v", refusal)
-	}
-	// A session with no grants gets neither.
+	// A session with no grants gets none, and a proof does not stand in.
 	for _, method := range []string{"GetServiceUpdateStatus", "ListServiceReleases", "CheckServiceUpdate", "RequestServiceUpdate"} {
 		if transport.AuthorizeSessionMethod(nil, method, transport.CallerProof{StepUp: true}) == nil {
 			t.Errorf("%s answered a session granted nothing", method)
@@ -1406,21 +1391,17 @@ func TestTheUpdateSurfaceIsReachableByAPairedAdmin(t *testing.T) {
 	}
 }
 
-// The in-method recheck, which reads the proof the gate already resolved
-// rather than asking again. It matters because the flow is claimed and handed
-// to a goroutine: a call that got past the gate by some other route must still
-// not start one.
+// A session that does not control the computer is asked for a proof before the
+// flow is claimed, and the update runs once it is given. TestComputerControl
+// covers which sessions do.
 func TestRequestServiceUpdateRefusesASessionWithNoProvenStepUp(t *testing.T) {
 	t.Parallel()
 	rig := newServiceUpdateRig(t, serviceUpdateOptions{
 		tags: []string{"v1.5.0"}, configure: true, supervised: true,
 	})
 	err := rig.app.RequestServiceUpdate(callFrom("session-under-test", false), "v1.5.0")
-	if err == nil {
-		t.Fatal("RequestServiceUpdate ran for a session that proved nothing")
-	}
-	if !strings.Contains(err.Error(), "fresh proof") {
-		t.Errorf("the refusal does not name what is missing: %v", err)
+	if frame, ok := transport.AuthzFrame(err); !ok || frame.Code != transport.ErrCodeStepUpRequired {
+		t.Fatalf("RequestServiceUpdate for a session that proved nothing = %v, want %s", err, transport.ErrCodeStepUpRequired)
 	}
 	if got := rig.leftovers(); len(got) != 0 {
 		t.Errorf("a refused request downloaded %v", got)
