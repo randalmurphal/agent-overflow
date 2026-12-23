@@ -228,6 +228,7 @@ func (src *proseSource) newRow(evt provider.ProviderEvent, row proseRow, status,
 // postsBlock is what one completed prose block says about its turn's
 // output.
 type postsBlock struct {
+	providerItemID string
 	// identity is the block's API response, so an abandonment can take the
 	// block back.
 	identity   streamBlockIdentity
@@ -387,7 +388,7 @@ func (r *Router) sealProseLocked(st *threadState, src *proseSource, evt provider
 	delete(st.proseSources, makeStreamBlockKey(src.turnIndex, "", src.providerItemID))
 	segments, output := posttags.Split(text)
 	grows := len(segments) > len(src.rows)
-	block := &postsBlock{identity: src.identity, identified: src.identified, posts: output.Posts, quiet: output.Quiet, unclosed: output.Unclosed}
+	block := &postsBlock{providerItemID: src.providerItemID, identity: src.identity, identified: src.identified, posts: output.Posts, quiet: output.Quiet, unclosed: output.Unclosed}
 	for i, segment := range segments {
 		posts := segmentPosts(segment.Segment)
 		if i == len(src.rows) {
@@ -409,11 +410,26 @@ func (r *Router) sealProseLocked(st *threadState, src *proseSource, evt provider
 	for _, row := range src.rows[len(segments):] {
 		job.stale = append(job.stale, row.itemID)
 	}
-	src.pt.blocks = append(src.pt.blocks, block)
-	src.pt.lastSeq++
-	block.seq = src.pt.lastSeq
+	src.pt.addBlockLocked(block)
 	src.pt.recountLocked()
 	return job
+}
+
+// addBlockLocked gives block its place among the turn's completed blocks:
+// after the others, or, for one the provider sends again because the store
+// refused it, the place of the lost one, so a later block's flag stands.
+func (pt *postsTurn) addBlockLocked(block *postsBlock) {
+	again := slices.IndexFunc(pt.blocks, func(b *postsBlock) bool {
+		return b.lost && b.providerItemID != "" && b.providerItemID == block.providerItemID
+	})
+	if again >= 0 {
+		block.seq = pt.blocks[again].seq
+		pt.blocks[again] = block
+		return
+	}
+	pt.lastSeq++
+	block.seq = pt.lastSeq
+	pt.blocks = append(pt.blocks, block)
 }
 
 // settleProse writes a completed block's rows, and its flag change when it
@@ -442,7 +458,7 @@ func (r *Router) settleProse(job proseSettle, blockMeta json.RawMessage) {
 		block.flag, block.unclosedFlag = raiseOnly(flag), raiseOnly(unclosedFlag)
 		block.lost = true
 		pt.lost = append(pt.lost, lostProse{
-			block: block, providerItemID: job.src.providerItemID, rows: job.src.rows, flag: raiseOnly(job.flag), err: err, told: told,
+			block: block, rows: job.src.rows, flag: raiseOnly(job.flag), err: err, told: told,
 		})
 	}
 	pt.recountLocked()
@@ -451,9 +467,8 @@ func (r *Router) settleProse(job proseSettle, blockMeta json.RawMessage) {
 // lostProse is a completed block the store refused to settle, until the
 // turn's settlement has reported it (settleLostProse).
 type lostProse struct {
-	block          *postsBlock
-	providerItemID string
-	rows           []proseRow
+	block *postsBlock
+	rows  []proseRow
 	// flag is the raise that was refused with the rows.
 	flag store.PostAttention
 	err  error
@@ -461,18 +476,14 @@ type lostProse struct {
 	told bool
 }
 
-// foundProse forgets an earlier settle of src's block that was lost: the
-// provider sent the block again, and it is saved, so it says what the lost
-// one did.
+// foundProse forgets that an earlier settle of src's block was lost: the
+// provider sent the block again, and it is saved in the lost one's place
+// (addBlockLocked).
 func (r *Router) foundProse(src *proseSource) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	src.pt.lost = slices.DeleteFunc(src.pt.lost, func(lost lostProse) bool {
-		found := src.providerItemID != "" && lost.providerItemID == src.providerItemID
-		if found {
-			lost.block.drop()
-		}
-		return found
+		return src.providerItemID != "" && lost.block.providerItemID == src.providerItemID
 	})
 }
 

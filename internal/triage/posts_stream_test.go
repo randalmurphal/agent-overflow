@@ -776,6 +776,42 @@ func TestALostBlockSentAgainIsSaved(t *testing.T) {
 	}
 }
 
+// A lost block the provider sends again keeps its place in the turn: a later
+// block that was saved meanwhile still has the last word on the flag, whether
+// the lost block's change waits for the turn's end or is made at once.
+func TestALostBlockSentAgainKeepsItsPlace(t *testing.T) {
+	for name, first := range map[string]string{
+		"left unclosed": "<ao:post needs=\"none\">\nHi",
+		"closed":        "<ao:post needs=\"none\">\nHi\n</ao:post>\n",
+	} {
+		for later, saveSecond := range map[string]func(t *testing.T, r *Router, text string){
+			"made at once": func(t *testing.T, r *Router, text string) {
+				handleAll(t, r, proseDelta("s", "b2", text), proseFinal("s", "b2", text))
+			},
+			"made at the end": func(t *testing.T, r *Router, text string) { proseAs(t, r, "b2", text) },
+		} {
+			t.Run(name+", later flag "+later, func(t *testing.T) {
+				r, st, raw := refusedProseThread(t)
+				allow := refuseSettles(t, raw)
+				handleAll(t, r, proseDelta("s", "b1", first), proseFinal("s", "b1", first))
+				r.waitThreadSettles("t1")
+				allow()
+				saveSecond(t, r, "<ao:post needs=\"decision\">\nPick one\n</ao:post>\n")
+				r.waitThreadSettles("t1")
+				handleAll(t, r, proseFinal("s", "b1", first))
+				endTurnOf(t, r, "t1", "s", ordinaryEnd())
+				wantProse(t, proseRowsOf(t, r, st), "post|Hi", "post|Pick one")
+				if got := attentionOf(t, st); got == nil || got.Kind != store.AttentionDecision {
+					t.Errorf("attention %+v, want the later post's decision", got)
+				}
+				if got := unsavedPostRows(t, st); got != 0 {
+					t.Errorf("%d error rows, want none", got)
+				}
+			})
+		}
+	}
+}
+
 // A flag change the store refuses as a queued message's split ends the turn
 // is on that turn: its row carries the failure, an error row tells the
 // person, and the next turn's own end is clean.

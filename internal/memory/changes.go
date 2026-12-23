@@ -83,13 +83,18 @@ func PrepareRecords(dir string) error {
 // something removed memory from it: the next prompt of each of its sessions
 // delivers the whole memory. Whether a session was sent an assistant's
 // instructions stays (HoldsAssistant), since only its confirmation of their
-// end settles that.
+// end settles that. When a state cannot be read, nothing is changed.
 func ForgetRecords(dir string) (err error) {
 	kept := map[string]bool{}
-	reduced, encodeErr := json.Marshal(stagedState{Named: map[Part][]string{partAssistant: nil}})
-	errs := []error{encodeErr, eachAssistantState(dir, func(name string) { kept[name] = true })}
+	if err := eachAssistantState(dir, func(name string) { kept[name] = true }); err != nil {
+		return err
+	}
 	if len(kept) == 0 {
-		return errors.Join(append(errs, DeleteRecords(dir))...)
+		return DeleteRecords(dir)
+	}
+	reduced, err := json.Marshal(stagedState{Named: map[Part][]string{partAssistant: nil}})
+	if err != nil {
+		return fmt.Errorf("encode the memory state that keeps an assistant's end: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -100,6 +105,7 @@ func ForgetRecords(dir string) (err error) {
 	if err != nil {
 		return fmt.Errorf("list the memory records %s: %w", dir, err)
 	}
+	var errs []error
 	for _, entry := range entries {
 		if kept[entry.Name()] {
 			errs = append(errs, replaceFile(root, entry.Name(), reduced))
