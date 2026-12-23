@@ -21,7 +21,7 @@ func normalizeConsoleLevel(level string) string {
 
 func (p *managedPage) appendLog(entry ConsoleLog) {
 	entry.Message = truncateUTF8(entry.Message, maxConsoleMessageBytes)
-	entry.URL = truncateUTF8(entry.URL, maxBrowserURLBytes)
+	entry.URL = truncateUTF8(p.fileAddress(entry.URL), maxBrowserURLBytes)
 	p.logMu.Lock()
 	defer p.logMu.Unlock()
 	if len(p.logs) == maxConsoleEntries {

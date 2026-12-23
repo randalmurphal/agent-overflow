@@ -37,7 +37,12 @@ func TestFilesContainmentAndHTTP(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "escape.html")); err != nil {
 		t.Fatal(err)
 	}
-	handler := files{dir}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	handler := files{root: root, dir: "."}
 	for _, tt := range []struct {
 		path, method string
 		code         int
@@ -200,6 +205,9 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 	}
 	if _, err := oldest.gateway.MintURL(transport.PreviewDirect, "", oldest.port, "/index.html"); err == nil {
 		t.Fatal("retired directory retained authorization")
+	}
+	if err := oldest.check("index.html"); err == nil {
+		t.Fatal("retired root remained open")
 	}
 }
 

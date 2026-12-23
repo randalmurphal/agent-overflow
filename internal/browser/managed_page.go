@@ -97,9 +97,15 @@ type managedPage struct {
 	// A ticketed viewer tab stays on the gateway that served it, including
 	// redirects before the engine reports its first committed address.
 	previewOrigin atomic.Pointer[url.URL]
-	stopPreview   func()
-	navMu         sync.Mutex
-	userNav       *userNavigation
+	// served is the sites this tab was served, by host (served_files.go).
+	served atomic.Pointer[map[string]*servedOrigin]
+	// direct is whether the person opened the page's address, so that a
+	// served page may load from the network. It is written under mu, or before
+	// the page is listed.
+	direct      bool
+	stopPreview func()
+	navMu       sync.Mutex
+	userNav     *userNavigation
 	// viewport is the size the page last laid out at (packViewport), and
 	// viewportFailed the size it last refused (viewport.go). A pane resize
 	// lays out only the active page, so a hidden page lags its thread's

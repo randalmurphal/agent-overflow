@@ -7,9 +7,11 @@ parser and click handler. Source files keep their editor behavior on the host;
 on a remote frontend, only HTML paths become actionable. A host advertises
 `preview.files.v1`; older hosts keep the existing link behavior until updated.
 
-The file is read when requested. Relative scripts, stylesheets, images and
-root-relative assets resolve under the thread's workspace. An explicitly linked
-file outside that workspace gets its containing folder as its root. No build or
+The file is read when requested. Relative scripts, stylesheets and images
+resolve under the thread's workspace. When the page names files from the root
+(`/assets/app.js`), the nearest folder above it that holds one is the root, so a
+build opened at `dist/index.html` has `dist`. An explicitly linked file outside
+the workspace gets its containing folder as its root. No build or
 dev server is needed for a standalone page. A framework app that needs a server
 continues using the existing dev-server preview gateway.
 
@@ -23,23 +25,24 @@ sets the policy for subsequent requests to that origin.
 
 ## The computer's own browser tabs
 
-A tab in this computer's browser pane loads an HTML file of its workspace from
-the same directory roots, over loopback (`internal/browser/served_files.go`,
-`filepreview.Tabs`). From a `file://` address an engine blocks module scripts
-and fetches, and resolves `/app.js` at the filesystem root. The tab still shows
-and saves the file's own address, so it reopens after a restart, and Show in
-folder, reopening a closed tab and offers to other devices work on the file.
+A tab in this computer's browser pane loads a workspace's HTML file from its
+`file://` address when that shows the page as well. An engine refuses a
+`file://` page its module scripts and looks for `/app.js` at the filesystem
+root, so a page whose tags name either is served over loopback instead
+(`filepreview.OpenTab`, `internal/browser/served_files.go`). Its root is the
+folder above, or for a page that names nothing from the root, the nearest one
+that holds its relative addresses. A page that only calls `fetch` from an inline
+script is not recognized and loads from its file.
 
-These files load from their own address: one outside the workspace, whose
-folder may hold files the thread cannot open, a hidden one, and a page that
-names `file://` addresses, which a page served over HTTP cannot load. The
-browser's file authorization runs first in every case.
+The tab shows and saves the file's own address, so it reopens after a restart,
+and Show in folder, reopening a closed tab and offers to other devices work on
+the file. The browser's file authorization runs first in every case, and a file
+outside the workspace always loads from its own address.
 
-A tab's grant lasts until the backend stops, behind a session cookie, and its
-directory is not retired. Workspaces can share a cookie jar, so a page may
-navigate only to its own workspace's origin, and
-`Cross-Origin-Resource-Policy` and `frame-ancestors` keep others from embedding
-the files.
+A page the person opened may load from the network. One an agent opened keeps to
+its own origin, as an agent's offer does. The server closes with the last tab
+that holds it. Workspaces can share a cookie jar, so a page may navigate only to
+its own workspace's sites.
 
 ## Serving and authorization
 
@@ -80,16 +83,18 @@ trust for the address it opens. Tailnet HTTPS works without installing a
 private LAN certificate.
 
 The filesystem handler uses `os.Root` for race-resistant containment, refuses
-hidden paths and non-regular files, never lists directories, and serves only
-GET/HEAD. Responses stream through `http.ServeContent` with range support,
+hidden paths, links that lead to one or out of the served folder, and
+non-regular files, never lists directories, and serves only GET/HEAD.
+`Cross-Origin-Resource-Policy` and `frame-ancestors` keep pages of another
+origin from embedding the files. Responses stream through `http.ServeContent` with range support,
 `no-store`, `nosniff`, and no referrer. Generated code may execute at this preview
 origin, but service-worker script requests are refused so workers cannot persist
 across directory/port reuse. This is a page preview, not a persistent PWA host.
 
 ## Lifetime
 
-At most sixteen directory gateways remain open per backend for previews outside
-its own tabs; opening another retires the least recently opened. Reopen an old link to create a fresh preview.
+At most sixteen directory gateways remain open per backend; opening another
+retires the least recently opened. Reopen an old link to create a fresh preview.
 Each new gateway has a fresh grant book, so a cookie for a retired directory
 cannot authorize a new one even when the same port is allocated again.
 

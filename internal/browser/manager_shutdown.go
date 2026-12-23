@@ -125,9 +125,6 @@ func (m *Manager) Close() error {
 	// The browser's close submitted the end of every page's find; what an
 	// engine reports after it has no page left to end a find on.
 	m.findWork.Close()
-	if m.served.server != nil {
-		m.served.server.Close()
-	}
 	// Last: the publishes it waited for wrote through the artifact root.
 	return errors.Join(err, m.closeArtifacts())
 }

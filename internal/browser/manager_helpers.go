@@ -416,13 +416,7 @@ func (m *Manager) navigationAllowed(access Caller, rawURL string) bool {
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http":
-		// A jar shared by two workspaces holds both their served files'
-		// cookies; a page still opens only its own workspace's.
-		if origin, ok := m.served.origin(parsed.Host); ok {
-			workspace, err := canonicalRoot(access.Workspace)
-			return err == nil && access.Workspace != "" && workspace == origin.workspace
-		}
-		return true
+		return m.served.allowed(parsed.Host, access.Workspace)
 	case "https", "about", "data", "blob":
 		return true
 	case "chrome-extension":

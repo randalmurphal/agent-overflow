@@ -137,6 +137,7 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 			return PageInfo{}, err
 		}
 	}
+	_, p.direct = ctx.Value(userNavigationKey{}).(*userNavigation)
 	if err := p.driver.Navigate(opCtx, m.loadAddress(opCtx, p, targetURL)); err != nil {
 		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
 			err = fmt.Errorf("browser: could not load the preview on %s. Reopen the preview from the conversation", p.previewOrigin.Load().Host)

@@ -140,7 +140,7 @@ func (m *Manager) restorePage(ctx context.Context, access Access, rec *suspended
 		}
 
 		p := newManagedPage(access.tb, access.Caller())
-		p.id, p.createdAt = rec.id, createdAt
+		p.id, p.createdAt, p.direct = rec.id, createdAt, rec.direct
 		p.lastUse.Store(lastUse)
 		p.info = PageInfo{ID: string(rec.id), URL: "about:blank", Label: label}
 		scope, err := m.openAndLoad(ctx, access.Caller(), p, target, title, func() error { return m.restoreAdmissionLocked(access, rec) })

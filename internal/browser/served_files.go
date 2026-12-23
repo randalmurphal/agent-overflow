@@ -1,118 +1,191 @@
 package browser
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"log"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
 
-// FileServer serves a workspace's HTML files to the browser's own tabs over
-// loopback (filepreview.Tabs). Open answers a single-use address for file and
-// the directory the address's origin serves; the caller authorized the file.
-type FileServer interface {
-	Open(file, workspace string) (address, directory string, err error)
+// ServedPage serves one HTML file and the rest of its site to a tab over
+// loopback (filepreview.Tab). Names are slash paths under Directory.
+type ServedPage interface {
+	Directory() string
+	Has(name string) bool
+	// URL answers a single-use address for name. direct lets the page load
+	// from the network; without it the page keeps to its own origin.
+	URL(name string, direct bool) (string, error)
 	Close()
 }
 
-// servedFiles loads a workspace's HTML pages over loopback HTTP. From a
-// file:// address an engine blocks module scripts and fetches, and resolves
-// "/app.js" at the filesystem root, so a built web app shows nothing.
-//
-// The HTTP address is only how the engine reaches the file. A tab's address
-// stays the file's own (address), which is what is saved, restored, revealed,
+// PageServer answers how to serve file, or nil for a page that shows as well
+// from its file:// address. The caller authorized file.
+type PageServer func(file, workspace string) (ServedPage, error)
+
+// servedPages is the served origins of live tabs, by host. The HTTP address is
+// only how an engine reaches a file: the tab's address stays the file's own
+// (managedPage.fileAddress), which is what is saved, restored, revealed,
 // reopened and offered to other devices, and which outlives the server.
-type servedFiles struct {
-	server FileServer
+type servedPages struct {
+	open PageServer
 
-	mu sync.RWMutex
-	// origins is each served directory by its origin's host.
-	origins map[string]servedOrigin
+	mu      sync.Mutex
+	origins map[string]*servedOrigin
 }
 
+// servedOrigin is one served site. The tabs that hold it, the one that opened
+// it and its popups, share it until the last of them ends.
 type servedOrigin struct {
-	// base is the directory's file URL as the renderer sees it, its path
-	// ending in a slash.
-	base url.URL
-	// directory is the path served, and workspace the one it belongs to:
-	// both the backend's, canonical.
-	directory, workspace string
+	server ServedPage
+	// base is the site's file URL as the renderer sees it, ending in a slash.
+	base string
+	// workspace is the canonical workspace the site belongs to.
+	workspace string
+	// tabs is how many hold it, guarded by servedPages.mu.
+	tabs int
 }
 
-func (s *servedFiles) origin(host string) (servedOrigin, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	origin, ok := s.origins[host]
-	return origin, ok
+// hold makes p one of origin's tabs until p's engine page ends. p keeps what it
+// needs to read its addresses after that. The caller holds p's page lock, or p
+// is not listed yet.
+func (s *servedPages) hold(p *managedPage, host string, origin *servedOrigin) {
+	s.mu.Lock()
+	s.origins[host] = origin
+	origin.tabs++
+	s.mu.Unlock()
+	s.keep(p, host, origin)
 }
 
-// address is raw as a tab shows it: a served page's file address, and any
-// other address as it is. shown is the tab's address now, which stands while a
-// page's script routes to a path that names no file ("/settings").
-func (s *servedFiles) address(raw, shown string) string {
-	if !strings.HasPrefix(raw, "http://127.0.0.1:") {
-		return raw
+// keep ends p's hold on origin, already counted, with p's engine page.
+func (s *servedPages) keep(p *managedPage, host string, origin *servedOrigin) {
+	next := map[string]*servedOrigin{host: origin}
+	if held := p.served.Load(); held != nil {
+		for host, origin := range *held {
+			next[host] = origin
+		}
+	}
+	p.served.Store(&next)
+	context.AfterFunc(p.ctx, func() {
+		s.mu.Lock()
+		origin.tabs--
+		last := origin.tabs == 0
+		if last {
+			delete(s.origins, host)
+		}
+		s.mu.Unlock()
+		if last {
+			origin.server.Close()
+		}
+	})
+}
+
+// share makes popup a tab of every origin opener holds: it may show any of
+// them, and may outlive opener.
+func (s *servedPages) share(popup, opener *managedPage) {
+	held := opener.served.Load()
+	if held == nil {
+		return
+	}
+	for host, origin := range *held {
+		s.mu.Lock()
+		live := origin.tabs > 0
+		if live {
+			origin.tabs++
+		}
+		s.mu.Unlock()
+		if live {
+			s.keep(popup, host, origin)
+		}
+	}
+}
+
+// allowed answers whether a page of workspace may navigate to host: any host
+// that is no served site, and its own workspace's. Workspaces can share a jar,
+// and so each other's sites' cookies.
+func (s *servedPages) allowed(host, workspace string) bool {
+	s.mu.Lock()
+	origin := s.origins[host]
+	s.mu.Unlock()
+	if origin == nil {
+		return true
+	}
+	if strings.TrimSpace(workspace) == "" {
+		return false
+	}
+	canonical, err := canonicalRoot(workspace)
+	return err == nil && canonical == origin.workspace
+}
+
+// servedName reads raw as an address of a site p was served: the site, the
+// name raw asks it for, and raw parsed.
+func (p *managedPage) servedName(raw string) (*servedOrigin, string, *url.URL) {
+	held := p.served.Load()
+	if held == nil {
+		return nil, "", nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
+	if err != nil || u.Scheme != "http" || (*held)[u.Host] == nil {
+		return nil, "", nil
 	}
-	origin, ok := s.origin(u.Host)
-	if !ok {
-		return raw
-	}
-	name := strings.TrimPrefix(strings.TrimPrefix(u.Path, filepath.ToSlash(origin.directory)+"/"), "/")
-	switch {
-	case name == "" || strings.HasSuffix(name, "/"):
+	name := strings.TrimPrefix(u.Path, "/")
+	if name == "" || strings.HasSuffix(name, "/") {
 		name += "index.html"
-	case path.Ext(name) == "" && strings.HasPrefix(shown, origin.base.String()):
-		return shown
 	}
-	file := origin.base
-	file.Path += name
-	file.RawQuery, file.Fragment, file.RawFragment = u.RawQuery, u.Fragment, u.RawFragment
-	return file.String()
+	return (*held)[u.Host], name, u
 }
 
-// shownLocation is an engine's address and title as p's tab shows them.
-func (p *managedPage) shownLocation(location pageLocation, shown string) pageLocation {
+// fileAddress is raw as AO shows, saves and reports it: a served file's own
+// address, and any other address as it is, without a preview's credential.
+func (p *managedPage) fileAddress(raw string) string {
+	raw = displayAddress(raw)
+	origin, name, u := p.servedName(raw)
+	if origin == nil {
+		return raw
+	}
+	file := url.URL{Path: name, RawQuery: u.RawQuery, Fragment: u.Fragment, RawFragment: u.RawFragment}
+	return origin.base + strings.TrimPrefix(file.String(), "./")
+}
+
+// fileLocation is the engine's address and title of p's document as its tab
+// shows them. A path that names no file of the site is a route the page's
+// script made up ("/settings"), and shows as the page the tab shows now. It
+// reads the file system: the caller holds no lock but p's page lock.
+func (p *managedPage) fileLocation(location pageLocation) pageLocation {
 	raw := displayAddress(location.URL)
-	out := pageLocation{URL: raw, Title: displayAddress(location.Title)}
-	if p.owner == nil || p.owner.manager == nil {
+	out := pageLocation{URL: p.fileAddress(raw), Title: displayAddress(location.Title)}
+	origin, name, _ := p.servedName(raw)
+	if origin == nil {
 		return out
 	}
-	out.URL = p.owner.manager.served.address(raw, shown)
-	if out.URL != raw && (out.Title == raw || out.Title == strings.TrimPrefix(raw, "http://")) {
+	if !origin.server.Has(name) {
+		if shown := p.cachedInfo().URL; strings.HasPrefix(shown, origin.base) {
+			out.URL = shown
+		}
+	}
+	if out.Title == raw || out.Title == strings.TrimPrefix(raw, "http://") {
 		// An engine titles an untitled page with its address.
-		out.Title = path.Base(strings.SplitN(out.URL, "?", 2)[0])
+		out.Title = path.Base(name)
 	}
 	return out
 }
 
 // loadAddress is the address p's engine loads for target, which the caller
-// authorized: a served one for an HTML file in p's workspace, target itself
-// otherwise. A file the server refuses (a hidden one) loads directly.
+// authorized: a served one for a workspace's HTML page that needs it, target
+// itself otherwise. A page that cannot be served loads from its file.
 func (m *Manager) loadAddress(ctx context.Context, p *managedPage, target string) string {
-	if m.served.server == nil || p.access.ThreadID.IsViewer() || strings.TrimSpace(p.access.Workspace) == "" {
+	if m.served.open == nil || p.access.ThreadID.IsViewer() || strings.TrimSpace(p.access.Workspace) == "" {
 		return target
 	}
 	u, err := url.Parse(target)
-	if err != nil || u.Scheme != "file" {
+	if err != nil || u.Scheme != "file" || !slices.Contains([]string{".html", ".htm"}, strings.ToLower(path.Ext(u.Path))) {
 		return target
 	}
-	switch strings.ToLower(path.Ext(u.Path)) {
-	case ".html", ".htm":
-	default:
-		return target
-	}
-	served, err := m.serveFile(ctx, p.access.Workspace, u)
+	served, err := m.servePage(ctx, p, u)
 	if err != nil {
 		log.Printf("browser: page %s opens its file directly: %v", p.id, err)
 		return target
@@ -120,11 +193,7 @@ func (m *Manager) loadAddress(ctx context.Context, p *managedPage, target string
 	return served
 }
 
-// serveFile answers target's served address, or target itself for a file
-// outside workspace, whose folder may hold files the caller cannot open; for a
-// page that names file:// addresses, which no page served over HTTP may load;
-// and for a link whose own path differs from its file's.
-func (m *Manager) serveFile(ctx context.Context, workspace string, target *url.URL) (string, error) {
+func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL) (string, error) {
 	file := filepath.FromSlash(target.Path)
 	if engine, ok := m.engine.(engineFileURL); ok {
 		mapped, err := engine.BackendFilePath(ctx, target.String())
@@ -137,18 +206,46 @@ func (m *Manager) serveFile(ctx context.Context, workspace string, target *url.U
 	if err != nil {
 		return "", err
 	}
-	if workspace, err = canonicalRoot(workspace); err != nil {
+	workspace, err := canonicalRoot(p.access.Workspace)
+	if err != nil {
 		return "", err
 	}
 	if rel, err := filepath.Rel(workspace, file); err != nil || !filepath.IsLocal(rel) {
+		// Its folder may hold files the thread cannot open.
 		return target.String(), nil
 	}
-	if direct, err := namesFileAddresses(file); err != nil {
+	server, err := m.served.open(file, workspace)
+	if err != nil {
 		return "", err
-	} else if direct {
+	}
+	if server == nil {
 		return target.String(), nil
 	}
-	address, directory, err := m.served.server.Open(file, workspace)
+	// The tab returning to a site it holds keeps its origin, and so what the
+	// site stored there.
+	origin := &servedOrigin{server: server, workspace: workspace}
+	if held := p.served.Load(); held != nil {
+		for _, other := range *held {
+			if other.server.Directory() == server.Directory() {
+				server.Close()
+				origin = other
+			}
+		}
+	}
+	address, err := m.serveFrom(p, origin, file, target)
+	if err != nil && origin.server == server {
+		server.Close()
+	}
+	return address, err
+}
+
+func (m *Manager) serveFrom(p *managedPage, origin *servedOrigin, file string, target *url.URL) (string, error) {
+	rel, err := filepath.Rel(origin.server.Directory(), file)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.ToSlash(rel)
+	address, err := origin.server.URL(name, p.direct)
 	if err != nil {
 		return "", err
 	}
@@ -156,35 +253,17 @@ func (m *Manager) serveFile(ctx context.Context, workspace string, target *url.U
 	if err != nil {
 		return "", errors.New("invalid served address")
 	}
-	rel, err := filepath.Rel(directory, file)
-	if err != nil {
-		return "", err
+	if origin.base == "" {
+		folder, ok := strings.CutSuffix(target.Path, name)
+		if !ok {
+			return "", errors.New("the file's address does not end in its path")
+		}
+		origin.base = (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: folder}).String()
+		m.served.hold(p, served.Host, origin)
 	}
-	base := url.URL{Scheme: target.Scheme, Host: target.Host}
-	prefix, ok := strings.CutSuffix(target.Path, filepath.ToSlash(rel))
-	if !ok {
-		return target.String(), nil
-	}
-	base.Path = prefix
-	m.served.mu.Lock()
-	m.served.origins[served.Host] = servedOrigin{base: base, directory: directory, workspace: workspace}
-	m.served.mu.Unlock()
 	if target.RawQuery != "" {
 		served.RawQuery = target.RawQuery + "&" + served.RawQuery
 	}
 	served.Fragment, served.RawFragment = target.Fragment, target.RawFragment
 	return served.String(), nil
-}
-
-// maxScannedPageBytes bounds how much of a page is read for file:// addresses.
-const maxScannedPageBytes = 1 << 20
-
-func namesFileAddresses(name string) (_ bool, err error) {
-	file, err := os.Open(name)
-	if err != nil {
-		return false, err
-	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	page, err := io.ReadAll(io.LimitReader(file, maxScannedPageBytes))
-	return bytes.Contains(page, []byte("file:///")), err
 }

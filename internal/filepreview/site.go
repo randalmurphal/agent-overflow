@@ -1,0 +1,158 @@
+package filepreview
+
+import (
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/net/html"
+)
+
+// maxScannedPageBytes bounds how much of a page is read for its addresses.
+const maxScannedPageBytes = 1 << 20
+
+// pageLinks is what a page's own tags say about where it expects its files.
+type pageLinks struct {
+	// rooted are its addresses from the origin's root ("/assets/app.js"), as
+	// paths under it.
+	rooted []string
+	// up is how many folders above its own its relative addresses reach.
+	up int
+	// module is whether it loads a module script by address from its own site,
+	// which no engine runs for a file:// page.
+	module bool
+}
+
+func readLinks(page io.Reader) pageLinks {
+	var links pageLinks
+	tokens := html.NewTokenizer(io.LimitReader(page, maxScannedPageBytes))
+	for {
+		kind := tokens.Next()
+		if kind == html.ErrorToken {
+			// The end of the page, or of what is read of it.
+			return links
+		}
+		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+			continue
+		}
+		token := tokens.Token()
+		var address, scriptType string
+		for _, attr := range token.Attr {
+			switch attr.Key {
+			case "src", "href":
+				address = attr.Val
+			case "type":
+				scriptType = attr.Val
+			}
+		}
+		u, err := url.Parse(strings.TrimSpace(address))
+		if err != nil || u.Scheme != "" || u.Host != "" || u.Path == "" {
+			continue
+		}
+		if name, rooted := strings.CutPrefix(u.Path, "/"); rooted {
+			links.rooted = append(links.rooted, name)
+		} else {
+			up := 0
+			for rest := path.Clean(u.Path); rest == ".." || strings.HasPrefix(rest, "../"); rest = strings.TrimPrefix(rest[2:], "/") {
+				up++
+			}
+			links.up = max(links.up, up)
+		}
+		if token.Data == "script" && strings.EqualFold(strings.TrimSpace(scriptType), "module") {
+			links.module = true
+		}
+	}
+}
+
+// siteRoot is the folder page's rooted addresses are written against: the
+// nearest one, from the page's own up to top, that holds a file one of them
+// names and every folder its relative addresses reach. "dist/index.html"
+// asking for "/assets/app.js" has dist. ok is false when no folder does. page
+// is a path under root.
+func siteRoot(root *os.Root, top, page string, links pageLinks) (dir string, ok bool) {
+	dir = path.Dir(page)
+	for up := 0; ; up++ {
+		if up >= links.up && slices.ContainsFunc(links.rooted, func(name string) bool {
+			info, err := visibleStat(root, dir, name)
+			return err == nil && info.Mode().IsRegular()
+		}) {
+			return dir, true
+		}
+		if dir == top || dir == "." {
+			return "", false
+		}
+		dir = path.Dir(dir)
+	}
+}
+
+// folderAbove is the folder up levels above page's own, no higher than top.
+func folderAbove(top, page string, up int) string {
+	dir := path.Dir(page)
+	for ; up > 0 && dir != top && dir != "."; up-- {
+		dir = path.Dir(dir)
+	}
+	return dir
+}
+
+// visiblePath is name under dir with its symbolic links followed, refused when
+// one leads to a hidden path or out of dir. os.Root keeps a link inside root,
+// but root can hold more than dir, and a visible name can link to a hidden one.
+func visiblePath(root *os.Root, dir, name string) (string, error) {
+	const maxLinks = 40
+	refused := &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	for range maxLinks {
+		if !allowedPath(name) {
+			return "", refused
+		}
+		full := path.Join(dir, name)
+		followed := false
+		for end := 0; end < len(full) && !followed; {
+			if next := strings.IndexByte(full[end+1:], '/'); next < 0 {
+				end = len(full)
+			} else {
+				end += 1 + next
+			}
+			info, err := root.Lstat(full[:end])
+			if err != nil {
+				return "", err
+			}
+			if info.Mode()&fs.ModeSymlink == 0 {
+				continue
+			}
+			target, err := root.Readlink(full[:end])
+			if err != nil {
+				return "", err
+			}
+			if filepath.IsAbs(target) {
+				return "", refused
+			}
+			full = path.Join(path.Dir(full[:end]), filepath.ToSlash(target), full[end:])
+			followed = true
+		}
+		if !followed {
+			return full, nil
+		}
+		if dir != "." {
+			under, ok := strings.CutPrefix(full, dir+"/")
+			if !ok {
+				return "", refused
+			}
+			full = under
+		}
+		name = full
+	}
+	return "", refused
+}
+
+func visibleStat(root *os.Root, dir, name string) (fs.FileInfo, error) {
+	full, err := visiblePath(root, dir, name)
+	if err != nil {
+		return nil, err
+	}
+	return root.Lstat(full)
+}

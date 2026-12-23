@@ -79,8 +79,7 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 	}
 	p := newManagedPage(opener.owner, opener.access)
 	p.jarGen, p.authority = opener.jarGen, opener.authority
-	location := p.shownLocation(pageLocation{URL: popup.URL, Title: popup.Title}, "")
-	p.info = PageInfo{ID: string(p.id), URL: truncateUTF8(location.URL, maxBrowserURLBytes), Title: truncateUTF8(location.Title, maxBrowserTitleBytes)}
+	p.info = PageInfo{ID: string(p.id), URL: truncateUTF8(popup.URL, maxBrowserURLBytes), Title: truncateUTF8(popup.Title, maxBrowserTitleBytes)}
 	scope.creating[p] = struct{}{}
 	m.adopting[popup.Handle] = p
 	return popupReservation{popup: popup, scope: scope, opener: opener, page: p}, true
@@ -101,6 +100,13 @@ func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 	// (jarAllows) while it loads, before it is listed.
 	m.mu.Lock()
 	p.attach(driver)
+	m.served.share(p, r.opener)
+	if p.served.Load() != nil {
+		// The address it opened at, read again as one of its opener's site's.
+		info := p.cachedInfo()
+		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
+	}
+	p.direct = r.opener.direct
 	held, hasHeld := m.takeHeldInfoLocked(handle)
 	m.mu.Unlock()
 	m.applyHeldInfo(p, held, hasHeld)

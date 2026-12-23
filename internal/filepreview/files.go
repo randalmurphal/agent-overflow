@@ -86,17 +86,34 @@ func allowedPath(name string) bool {
 	return true
 }
 
-// files serves one directory. It opens the directory for each request, so one
-// deleted and built again is served as it is now.
-type files struct{ directory string }
+// files serves the folder dir of root.
+type files struct {
+	root *os.Root
+	dir  string
+}
 
-func (f files) open(name string) (_ *os.File, err error) {
-	root, err := openDirectory(f.directory)
+func (f files) open(name string) (*os.File, error) {
+	full, err := visiblePath(f.root, f.dir, name)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
-	return openFile(root, name)
+	return openFile(f.root, full)
+}
+
+// links reads the page at name, a path under root.
+func (f files) links(name string) (_ pageLinks, err error) {
+	if f.dir != "." {
+		name = strings.TrimPrefix(name, f.dir+"/")
+	}
+	if err := f.check(name); err != nil {
+		return pageLinks{}, err
+	}
+	file, err := f.open(name)
+	if err != nil {
+		return pageLinks{}, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	return readLinks(file), nil
 }
 
 func (f files) check(name string) (err error) {
@@ -119,8 +136,8 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	// Previews share a host, so a page of another directory is same-site and
-	// its requests carry this origin's cookie. It may not embed these files.
+	// Previews share a host, so a page of another folder is same-site and its
+	// requests carry this origin's cookie. It may not embed these files.
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Add("Content-Security-Policy", "frame-ancestors 'self'")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -134,8 +151,7 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Service workers are unavailable in file previews.", http.StatusForbidden)
 		return
 	}
-	// A page may name its files by their full path on this computer.
-	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, filepath.ToSlash(f.directory)+"/"), "/")
+	name := strings.TrimPrefix(r.URL.Path, "/")
 	if name == "" || strings.HasSuffix(name, "/") {
 		name += "index.html"
 	}

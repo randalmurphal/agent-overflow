@@ -3,6 +3,7 @@
 package browser_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ import (
 // TestHeadlessChromiumRealBuiltPage opens a built web app from a workspace in
 // a real Chromium: a module script at a root-relative address, a fetch, a
 // reload, and back from another page. Another workspace's page sharing the
-// cookie jar can neither frame nor fetch it. Gated with
+// cookie jar cannot load its files. Gated with
 // TestHeadlessChromiumReal.
 func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	if os.Getenv("AO_HEADLESS_CHROMIUM_SMOKE") != "1" {
@@ -42,15 +43,23 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 		return dir
 	}
 	project, other := resolved(), resolved()
-	index := write(project, "index.html", `<!doctype html><title>built</title><script type="module" crossorigin src="/assets/app.js"></script><body>`)
-	write(project, "assets/app.js", `const r = await fetch("./data.json"); document.body.textContent = "ran " + (await r.json()).ok`)
-	write(project, "data.json", `{"ok":"yes"}`)
-	second := write(project, "second.html", `<!doctype html><title>second</title><body>second`)
+	index := write(project, "dist/index.html", `<!doctype html><title>built</title><script type="module" crossorigin src="/assets/app.js"></script><body><a id="next" href="second.html">next</a><img src="dot.svg">`)
+	write(project, "dist/assets/app.js", `const r = await fetch("/data.json"); const up = await fetch("/../config.json"); document.querySelector("body").dataset.app = "ran " + (await r.json()).ok + " " + up.status`)
+	write(project, "dist/dot.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>`)
+	write(project, "dist/data.json", `{"ok":"yes"}`)
+	write(project, "config.json", `{"secret":true}`)
+	second := write(project, "dist/second.html", `<!doctype html><title>second</title><body>second`)
 	otherIndex := write(other, "index.html", `<!doctype html><title>other</title><body>other`)
 
 	manager := browser.NewManager(t.TempDir(), browser.Config{Enabled: true}, browser.ManagerOptions{
 		HeadlessChromium: &browser.HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
-		Files:            filepreview.NewTabs(),
+		ServePage: func(file, workspace string) (browser.ServedPage, error) {
+			tab, err := filepreview.OpenTab(file, workspace)
+			if tab == nil || err != nil {
+				return nil, err
+			}
+			return tab, nil
+		},
 	})
 	t.Cleanup(func() {
 		if err := manager.Close(); err != nil {
@@ -76,17 +85,32 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 			t.Fatalf("%s: %v, %v", what, value, err)
 		}
 	}
-	const showsApp = `new Promise((done) => { const end = Date.now() + 5000; const look = () => document.body && document.body.textContent === "ran yes" ? done(true) : Date.now() > end ? done(false) : setTimeout(look, 20); look() })`
+	const showsApp = `new Promise((done) => { const end = Date.now() + 5000; const look = () => document.body && document.body.dataset.app === "ran yes 404" ? done(true) : Date.now() > end ? done(false) : setTimeout(look, 20); look() })`
 	page := open(access, index, "")
 	ran(access, page, "the built app", showsApp)
 	origin, _, err := manager.Evaluate(t.Context(), access, page, `location.origin`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ran(access, page, "an agent's page being kept off the network", `new Promise((done) => { document.addEventListener("securitypolicyviolation", () => done(true)); fetch("http://127.0.0.1:9/").catch(() => setTimeout(() => done(false), 1000)) })`)
 	if _, err := manager.History(t.Context(), access, page, "reload"); err != nil {
 		t.Fatal(err)
 	}
 	ran(access, page, "the app after a reload", showsApp)
+	snapshot, err := manager.Snapshot(t.Context(), access, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Elements) != 1 || snapshot.URL != "file://"+index || snapshot.Elements[0].Href != "file://"+second {
+		t.Errorf("snapshot of %s links %+v; want the files' addresses", snapshot.URL, snapshot.Elements)
+	}
+	assets, err := manager.Assets(t.Context(), access, browser.AssetOptions{PageID: page, Action: "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listed := fmt.Sprintf("%+v", assets); !strings.Contains(listed, "file://"+project+"/dist/dot.svg") || strings.Contains(listed, "127.0.0.1") {
+		t.Errorf("assets = %s; want the files' addresses", listed)
+	}
 	open(access, second, string(page))
 	if _, err := manager.History(t.Context(), access, page, "back"); err != nil {
 		t.Fatal(err)

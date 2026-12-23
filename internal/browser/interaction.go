@@ -254,7 +254,7 @@ func (m *Manager) waitForPage(ctx context.Context, p *managedPage, urlPattern, l
 	defer ticker.Stop()
 	for {
 		if status, statusErr := p.driver.PageStatus(ctx); statusErr == nil {
-			status.URL = p.shownLocation(pageLocation{URL: status.URL}, p.cachedInfo().URL).URL
+			status.URL = p.fileLocation(pageLocation{URL: status.URL}).URL
 			if matchStatus(status, matcher, state) {
 				return nil
 			}

@@ -52,7 +52,7 @@ func (a *App) headlessChromiumOptions(current settings.Settings) *appbrowser.Hea
 func (a *App) newBrowserManager(dbDir string, current settings.Settings) *appbrowser.Manager {
 	return appbrowser.NewManager(dbDir, browserConfigFromSettings(current), appbrowser.ManagerOptions{
 		OpenViewerPreview: a.openViewerPreview,
-		Files:             filepreview.NewTabs(),
+		ServePage:         servePage,
 		FakeEngine:        a.browser.mockEngine,
 		PaneHost:          a.paneHostOptions(),
 		HeadlessChromium:  a.headlessChromiumOptions(current),
@@ -60,6 +60,16 @@ func (a *App) newBrowserManager(dbDir string, current settings.Settings) *appbro
 		Accelerators:      a.browserAccelerators,
 		KeepThread:        a.browserThreadKeepsPages,
 	})
+}
+
+// servePage serves the pages of a workspace that need an origin to the
+// browser's own tabs.
+func servePage(file, workspace string) (appbrowser.ServedPage, error) {
+	tab, err := filepreview.OpenTab(file, workspace)
+	if tab == nil || err != nil {
+		return nil, err
+	}
+	return tab, nil
 }
 
 func browserConfigFromSettings(current settings.Settings) appbrowser.Config {

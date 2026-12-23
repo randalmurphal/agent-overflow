@@ -68,6 +68,15 @@ type pageListing struct {
 // unpushed record when what the tab shows changed. It answers the page's
 // info after, and whether the address u carries was committed.
 func (p *managedPage) commitInfo(u pageUpdate) (PageInfo, bool) {
+	// Read before the lock: a served file's address asks the file system.
+	if u.Location != nil {
+		location := p.fileLocation(*u.Location)
+		u.Location = &location
+	}
+	if u.DocumentTitle != nil {
+		title := p.fileLocation(*u.DocumentTitle)
+		u.DocumentTitle = &title
+	}
 	p.metaMu.Lock()
 	defer p.metaMu.Unlock()
 	if u.Report != 0 {
@@ -84,9 +93,8 @@ func (p *managedPage) commitInfo(u pageUpdate) (PageInfo, bool) {
 	info := p.info
 	located := false
 	if u.Location != nil && stamp > p.locationStamp {
-		location := p.shownLocation(*u.Location, p.info.URL)
-		info.URL = truncateUTF8(location.URL, maxBrowserURLBytes)
-		info.Title = truncateUTF8(location.Title, maxBrowserTitleBytes)
+		info.URL = truncateUTF8(u.Location.URL, maxBrowserURLBytes)
+		info.Title = truncateUTF8(u.Location.Title, maxBrowserTitleBytes)
 		if u.Report != 0 && p.docTitle.URL == info.URL {
 			info.Title = p.docTitle.Title
 		}
@@ -95,10 +103,9 @@ func (p *managedPage) commitInfo(u pageUpdate) (PageInfo, bool) {
 		located = true
 	}
 	if doc := u.DocumentTitle; doc != nil {
-		location := p.shownLocation(*doc, info.URL)
 		p.docTitle = pageLocation{
-			URL:   truncateUTF8(location.URL, maxBrowserURLBytes),
-			Title: truncateUTF8(location.Title, maxBrowserTitleBytes),
+			URL:   truncateUTF8(doc.URL, maxBrowserURLBytes),
+			Title: truncateUTF8(doc.Title, maxBrowserTitleBytes),
 		}
 		// A title write like any other: a read begun before it carries an
 		// older title and is not committed over it.

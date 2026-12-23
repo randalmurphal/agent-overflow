@@ -206,7 +206,7 @@ func (m *Manager) downloadsLeftLocked(scope *jarScope, p *managedPage, reason st
 		listed := func(id downloadID) bool { return held.entry(id) != nil }
 		for _, start := range receiving.TakeReceivedDownloads(listed, carried) {
 			start = boundedStart(start)
-			entry := m.downloadEntry(start)
+			entry := m.downloadEntry(p, start)
 			entry.source = m.downloadFileOf(scope, start.ID)
 			ended.notes = append(ended.notes, m.noteDownloadStartLocked(p, held.add(entry), downloadSource(p, start)))
 		}
