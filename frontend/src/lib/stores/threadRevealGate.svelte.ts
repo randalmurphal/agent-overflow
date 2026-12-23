@@ -14,6 +14,7 @@
 
 import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
+import { inPostsTurn } from '../utils/postsRows';
 import { createReentrantTrampoline } from '../utils/reentrantTrampoline';
 import {
   throwCollectedErrors,
@@ -127,8 +128,9 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
    * input gap is not message completion: releasing there lets a command row
    * mount, disappear on the next text burst, then mount again, repeatedly
    * shrinking/growing the bottom-follow target. The item's terminal patch
-   * is the release condition, together with an empty reveal buffer. No extra
-   * visibility state or frame timers are needed.
+   * is the release condition, together with an empty reveal buffer; a posts
+   * turn's message that goes on in a later row releases the earlier one the
+   * same way. No extra visibility state or frame timers are needed.
    *
    * This derivation stays private to the reveal modules. Mutation entry
    * points own its scheduling, including failed commits and disposal; callers
@@ -195,13 +197,34 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     });
   }
 
+  /**
+   * The last open prose row of a posts turn. One provider message there is
+   * several rows, split at its post tags and all streaming until the message
+   * ends, but only the last of them still gets text.
+   */
+  function lastOpenPostsProse(): Item | null {
+    let last: Item | null = null;
+    for (const id of itemSmoothers.keys()) {
+      const item = options.getItemById(id);
+      if (!item || item.status !== 'streaming' || item.kind !== 'assistant_text' || !inPostsTurn(item)) continue;
+      if (last === null || compareTimelinePositions(item, last) > 0) last = item;
+    }
+    return last;
+  }
+
   function recomputeRevealPass(): void {
     let frontier: Item | null = null;
+    const openProse = lastOpenPostsProse();
     for (const [id, entry] of itemSmoothers) {
       const item = options.getItemById(id);
       if (!item) continue;
-      // An empty buffer is only a pause until this specific message ends.
-      if (entry.smoother.isCaughtUp() && item.status !== 'streaming') continue;
+      if (entry.smoother.isCaughtUp()) {
+        // An empty buffer is only a pause until this specific message ends,
+        // or until a later row of the message takes over its text.
+        if (item.status !== 'streaming') continue;
+        if (openProse !== null && item.kind === 'assistant_text' && inPostsTurn(item)
+          && compareTimelinePositions(item, openProse) < 0) continue;
+      }
       frontier = earlierItem(frontier, item);
     }
     if (options.heldItemIds) {

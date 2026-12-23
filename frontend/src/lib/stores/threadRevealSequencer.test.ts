@@ -48,6 +48,37 @@ describe('threadRevealGate', () => {
       });
     }
 
+    // One message of a posts turn is several streaming rows, and only its
+    // last still gets text: an earlier one gates while it reveals, then no
+    // more. An ordinary open row gates until it ends.
+    it.each([
+      { name: 'a posts turn', posts: [1, 2], released: 1 },
+      { name: 'an ordinary turn', posts: [0, 0], released: 0 },
+    ])('$name: a drained open row before a later open row', async ({ posts, released }) => {
+      const clock = new FakeSmoothingClock();
+      __setSmoothingClockForTest(clock);
+      try {
+        const pane = await buildPane(makeThread({ id: 't' }));
+        for (const [itemIndex, value] of posts.entries()) {
+          const id = `text:0:0:${itemIndex}`;
+          pane.upsertItem(makeItem({
+            id, threadId: 't', kind: 'assistant_text', role: 'assistant', status: 'streaming',
+            turnIndex: 0, itemIndex, posts: value, summary: '', updatedAt: 1,
+          }));
+          pane.applyItemDelta({ threadId: 't', itemId: id, kind: 'assistant_text', delta: 'A few words.', updatedAt: 2 });
+        }
+        expect(pane.revealBoundary).toEqual({ turnIndex: 0, itemIndex: 0 });
+        clock.advanceFrames(2_000);
+        expect(pane.revealBoundary).toEqual({ turnIndex: 0, itemIndex: released });
+        expect(pane.items.map((item) => item.summary)).toEqual(['A few words.', released ? 'A few words.' : '']);
+        finishReceivedItems(pane);
+        clock.advanceFrames(2_000);
+        expect(pane.revealBoundary).toBeNull();
+      } finally {
+        __setSmoothingClockForTest(undefined);
+      }
+    });
+
     it('synchronizes the gate after an upsert bookkeeping failure', async () => {
       const clock = new FakeSmoothingClock();
       __setSmoothingClockForTest(clock);

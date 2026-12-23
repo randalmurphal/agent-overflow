@@ -393,7 +393,9 @@ whether a summary trails. A genuinely divergent authoritative summary wins and
 may snap forward.
 
 Provider completion and an empty reveal backlog do not release successor rows.
-The message must be terminal and its smoother drained. Exercise reveal ordering
+The message must be terminal and its smoother drained. In a posts turn one
+message streams into several rows, split at its post tags, and a drained row
+also releases once a later row of the message is open. Exercise reveal ordering
 through `eventsItemStream`, because independent rows may be batched differently
 even while each item's order is preserved.
 
