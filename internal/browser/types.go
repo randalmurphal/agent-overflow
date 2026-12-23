@@ -156,10 +156,12 @@ type Caller struct {
 }
 
 type PageInfo struct {
-	ID         string `json:"id"`
-	Label      string `json:"label,omitempty"`
-	URL        string `json:"url"`
-	Title      string `json:"title"`
+	ID    string `json:"id"`
+	Label string `json:"label,omitempty"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
+	// origin is pageLocation.origin.
+	origin     *servedOrigin
 	Selected   bool   `json:"selected,omitempty"`
 	LastOpened string `json:"lastOpened,omitempty"`
 	// CanGoBack / CanGoForward mirror the page's session history so the

@@ -52,7 +52,12 @@ type pageUpdate struct {
 	Stamp uint64
 }
 
-type pageLocation struct{ URL, Title string }
+type pageLocation struct {
+	URL, Title string
+	// origin is the served site the address is of, nil for none
+	// (fileLocation).
+	origin *servedOrigin
+}
 
 type pageHistory struct{ CanGoBack, CanGoForward bool }
 
@@ -95,6 +100,7 @@ func (p *managedPage) commitInfo(u pageUpdate) (PageInfo, bool) {
 	if u.Location != nil && stamp > p.locationStamp {
 		info.URL = truncateUTF8(u.Location.URL, maxBrowserURLBytes)
 		info.Title = truncateUTF8(u.Location.Title, maxBrowserTitleBytes)
+		info.origin = u.Location.origin
 		if u.Report != 0 && p.docTitle.URL == info.URL {
 			info.Title = p.docTitle.Title
 		}

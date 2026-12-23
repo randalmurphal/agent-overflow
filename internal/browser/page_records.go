@@ -58,7 +58,7 @@ type pageRecord struct {
 	Order    int64  `json:"order"`
 	Created  int64  `json:"created"`
 	LastUsed int64  `json:"lastUsed"`
-	// Direct is managedPage.direct.
+	// Direct is suspendedPage.direct.
 	Direct bool `json:"direct,omitempty"`
 }
 

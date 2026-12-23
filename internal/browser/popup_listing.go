@@ -106,7 +106,6 @@ func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 		info := p.cachedInfo()
 		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
 	}
-	p.direct = r.opener.direct
 	held, hasHeld := m.takeHeldInfoLocked(handle)
 	m.mu.Unlock()
 	m.applyHeldInfo(p, held, hasHeld)

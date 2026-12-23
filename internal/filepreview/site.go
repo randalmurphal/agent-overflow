@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -41,6 +40,10 @@ func readLinks(page io.Reader) pageLinks {
 			continue
 		}
 		token := tokens.Token()
+		if token.Data == "a" || token.Data == "area" || token.Data == "base" {
+			// Where the page leads, not what it loads.
+			continue
+		}
 		var address, scriptType string
 		for _, attr := range token.Attr {
 			switch attr.Key {
@@ -69,22 +72,28 @@ func readLinks(page io.Reader) pageLinks {
 	}
 }
 
-// siteRoot is the folder page's rooted addresses are written against: the
-// nearest one, from the page's own up to top, that holds a file one of them
-// names and every folder its relative addresses reach. "dist/index.html"
-// asking for "/assets/app.js" has dist. ok is false when no folder does. page
-// is a path under root.
-func siteRoot(root *os.Root, top, page string, links pageLinks) (dir string, ok bool) {
-	dir = path.Dir(page)
+// siteRoot is the folder page's rooted addresses are written against: of those
+// from the page's own up to top that its relative addresses stay in, the one
+// that holds the most of the files they name, and the nearest of equals.
+// "dist/index.html" asking for "/assets/app.js" has dist. ok is false when none
+// holds any. page is a path under root.
+func siteRoot(root *os.Root, top, page string, links pageLinks) (site string, ok bool) {
+	most := 0
+	dir := path.Dir(page)
 	for up := 0; ; up++ {
-		if up >= links.up && slices.ContainsFunc(links.rooted, func(name string) bool {
-			info, err := visibleStat(root, dir, name)
-			return err == nil && info.Mode().IsRegular()
-		}) {
-			return dir, true
+		if up >= links.up {
+			held := 0
+			for _, name := range links.rooted {
+				if info, err := visibleStat(root, dir, name); err == nil && info.Mode().IsRegular() {
+					held++
+				}
+			}
+			if held > most {
+				site, most = dir, held
+			}
 		}
 		if dir == top || dir == "." {
-			return "", false
+			return site, most > 0
 		}
 		dir = path.Dir(dir)
 	}

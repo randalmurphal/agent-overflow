@@ -98,11 +98,7 @@ type managedPage struct {
 	// redirects before the engine reports its first committed address.
 	previewOrigin atomic.Pointer[url.URL]
 	// served is the sites this tab was served, by host (served_files.go).
-	served atomic.Pointer[map[string]*servedOrigin]
-	// direct is whether the person opened the page's address, so that a
-	// served page may load from the network. It is written under mu, or before
-	// the page is listed.
-	direct      bool
+	served      atomic.Pointer[map[string]*servedOrigin]
 	stopPreview func()
 	navMu       sync.Mutex
 	userNav     *userNavigation

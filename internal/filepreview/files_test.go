@@ -197,7 +197,7 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i == 0 {
-			oldest = m.entries[key{dir, true}]
+			oldest = m.entries[key{dir, ".", true}]
 		}
 	}
 	if len(m.entries) != maxDirectories {

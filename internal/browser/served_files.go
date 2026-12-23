@@ -17,15 +17,15 @@ import (
 type ServedPage interface {
 	Directory() string
 	Has(name string) bool
-	// URL answers a single-use address for name. direct lets the page load
-	// from the network; without it the page keeps to its own origin.
-	URL(name string, direct bool) (string, error)
+	// URL answers a single-use address for name.
+	URL(name string) (string, error)
 	Close()
 }
 
 // PageServer answers how to serve file, or nil for a page that shows as well
-// from its file:// address. The caller authorized file.
-type PageServer func(file, workspace string) (ServedPage, error)
+// from its file:// address. direct lets the site load from the network; without
+// it the site keeps to its own origin. The caller authorized file.
+type PageServer func(file, workspace string, direct bool) (ServedPage, error)
 
 // servedPages is the served origins of live tabs, by host. The HTTP address is
 // only how an engine reaches a file: the tab's address stays the file's own
@@ -46,6 +46,8 @@ type servedOrigin struct {
 	base string
 	// workspace is the canonical workspace the site belongs to.
 	workspace string
+	// direct is whether the person opened the site (PageServer).
+	direct bool
 	// tabs is how many hold it, guarded by servedPages.mu.
 	tabs int
 }
@@ -84,24 +86,42 @@ func (s *servedPages) keep(p *managedPage, host string, origin *servedOrigin) {
 	})
 }
 
-// share makes popup a tab of every origin opener holds: it may show any of
-// them, and may outlive opener.
+// share makes popup a tab of the site opener shows, which opened it and which
+// it may outlive.
 func (s *servedPages) share(popup, opener *managedPage) {
-	held := opener.served.Load()
-	if held == nil {
+	shown := opener.cachedInfo().origin
+	if shown == nil {
 		return
 	}
-	for host, origin := range *held {
-		s.mu.Lock()
-		live := origin.tabs > 0
-		if live {
+	s.mu.Lock()
+	host := ""
+	for candidate, origin := range s.origins {
+		if origin == shown {
+			host = candidate
 			origin.tabs++
 		}
-		s.mu.Unlock()
-		if live {
-			s.keep(popup, host, origin)
-		}
 	}
+	s.mu.Unlock()
+	if host != "" {
+		s.keep(popup, host, shown)
+	}
+}
+
+// file is the file address of raw, an address of a live site of workspace that
+// a person or an agent opens in some tab, or raw itself. The tab then holds the
+// site for itself.
+func (s *servedPages) file(raw, workspace string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || !s.allowed(u.Host, workspace) {
+		return raw
+	}
+	s.mu.Lock()
+	origin := s.origins[u.Host]
+	s.mu.Unlock()
+	if origin == nil {
+		return raw
+	}
+	return origin.file(u)
 }
 
 // allowed answers whether a page of workspace may navigate to host: any host
@@ -121,34 +141,42 @@ func (s *servedPages) allowed(host, workspace string) bool {
 	return err == nil && canonical == origin.workspace
 }
 
-// servedName reads raw as an address of a site p was served: the site, the
-// name raw asks it for, and raw parsed.
-func (p *managedPage) servedName(raw string) (*servedOrigin, string, *url.URL) {
-	held := p.served.Load()
-	if held == nil {
-		return nil, "", nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || (*held)[u.Host] == nil {
-		return nil, "", nil
-	}
+// name is the file of the site u asks for.
+func (o *servedOrigin) name(u *url.URL) string {
 	name := strings.TrimPrefix(u.Path, "/")
 	if name == "" || strings.HasSuffix(name, "/") {
 		name += "index.html"
 	}
-	return (*held)[u.Host], name, u
+	return name
+}
+
+// file is the file address of u, an address of the site.
+func (o *servedOrigin) file(u *url.URL) string {
+	file := url.URL{Path: o.name(u), RawQuery: u.RawQuery, Fragment: u.Fragment, RawFragment: u.RawFragment}
+	return o.base + strings.TrimPrefix(file.String(), "./")
+}
+
+// servedBy reads raw as an address of a site p was served.
+func (p *managedPage) servedBy(raw string) (*servedOrigin, *url.URL) {
+	held := p.served.Load()
+	if held == nil {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" {
+		return nil, nil
+	}
+	return (*held)[u.Host], u
 }
 
 // fileAddress is raw as AO shows, saves and reports it: a served file's own
 // address, and any other address as it is, without a preview's credential.
 func (p *managedPage) fileAddress(raw string) string {
 	raw = displayAddress(raw)
-	origin, name, u := p.servedName(raw)
-	if origin == nil {
-		return raw
+	if origin, u := p.servedBy(raw); origin != nil {
+		return origin.file(u)
 	}
-	file := url.URL{Path: name, RawQuery: u.RawQuery, Fragment: u.Fragment, RawFragment: u.RawFragment}
-	return origin.base + strings.TrimPrefix(file.String(), "./")
+	return raw
 }
 
 // fileLocation is the engine's address and title of p's document as its tab
@@ -158,10 +186,12 @@ func (p *managedPage) fileAddress(raw string) string {
 func (p *managedPage) fileLocation(location pageLocation) pageLocation {
 	raw := displayAddress(location.URL)
 	out := pageLocation{URL: p.fileAddress(raw), Title: displayAddress(location.Title)}
-	origin, name, _ := p.servedName(raw)
+	origin, u := p.servedBy(raw)
 	if origin == nil {
 		return out
 	}
+	out.origin = origin
+	name := origin.name(u)
 	if !origin.server.Has(name) {
 		if shown := p.cachedInfo().URL; strings.HasPrefix(shown, origin.base) {
 			out.URL = shown
@@ -176,8 +206,9 @@ func (p *managedPage) fileLocation(location pageLocation) pageLocation {
 
 // loadAddress is the address p's engine loads for target, which the caller
 // authorized: a served one for a workspace's HTML page that needs it, target
-// itself otherwise. A page that cannot be served loads from its file.
-func (m *Manager) loadAddress(ctx context.Context, p *managedPage, target string) string {
+// itself otherwise. direct is whether the person opened it (PageServer). A page
+// that cannot be served loads from its file.
+func (m *Manager) loadAddress(ctx context.Context, p *managedPage, target string, direct bool) string {
 	if m.served.open == nil || p.access.ThreadID.IsViewer() || strings.TrimSpace(p.access.Workspace) == "" {
 		return target
 	}
@@ -185,7 +216,7 @@ func (m *Manager) loadAddress(ctx context.Context, p *managedPage, target string
 	if err != nil || u.Scheme != "file" || !slices.Contains([]string{".html", ".htm"}, strings.ToLower(path.Ext(u.Path))) {
 		return target
 	}
-	served, err := m.servePage(ctx, p, u)
+	served, err := m.servePage(ctx, p, u, direct)
 	if err != nil {
 		log.Printf("browser: page %s opens its file directly: %v", p.id, err)
 		return target
@@ -193,7 +224,7 @@ func (m *Manager) loadAddress(ctx context.Context, p *managedPage, target string
 	return served
 }
 
-func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL) (string, error) {
+func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL, direct bool) (string, error) {
 	file := filepath.FromSlash(target.Path)
 	if engine, ok := m.engine.(engineFileURL); ok {
 		mapped, err := engine.BackendFilePath(ctx, target.String())
@@ -214,7 +245,7 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 		// Its folder may hold files the thread cannot open.
 		return target.String(), nil
 	}
-	server, err := m.served.open(file, workspace)
+	server, err := m.served.open(file, workspace, direct)
 	if err != nil {
 		return "", err
 	}
@@ -223,10 +254,10 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 	}
 	// The tab returning to a site it holds keeps its origin, and so what the
 	// site stored there.
-	origin := &servedOrigin{server: server, workspace: workspace}
+	origin := &servedOrigin{server: server, workspace: workspace, direct: direct}
 	if held := p.served.Load(); held != nil {
 		for _, other := range *held {
-			if other.server.Directory() == server.Directory() {
+			if other.direct == direct && other.server.Directory() == server.Directory() {
 				server.Close()
 				origin = other
 			}
@@ -245,7 +276,7 @@ func (m *Manager) serveFrom(p *managedPage, origin *servedOrigin, file string, t
 		return "", err
 	}
 	name := filepath.ToSlash(rel)
-	address, err := origin.server.URL(name, p.direct)
+	address, err := origin.server.URL(name)
 	if err != nil {
 		return "", err
 	}

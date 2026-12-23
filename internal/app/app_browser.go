@@ -64,8 +64,8 @@ func (a *App) newBrowserManager(dbDir string, current settings.Settings) *appbro
 
 // servePage serves the pages of a workspace that need an origin to the
 // browser's own tabs.
-func servePage(file, workspace string) (appbrowser.ServedPage, error) {
-	tab, err := filepreview.OpenTab(file, workspace)
+func servePage(file, workspace string, direct bool) (appbrowser.ServedPage, error) {
+	tab, err := filepreview.OpenTab(file, workspace, direct)
 	if tab == nil || err != nil {
 		return nil, err
 	}

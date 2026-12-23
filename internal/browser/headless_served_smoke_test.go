@@ -49,12 +49,13 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	write(project, "dist/data.json", `{"ok":"yes"}`)
 	write(project, "config.json", `{"secret":true}`)
 	second := write(project, "dist/second.html", `<!doctype html><title>second</title><body>second`)
-	otherIndex := write(other, "index.html", `<!doctype html><title>other</title><body>other`)
+	otherIndex := write(other, "index.html", `<!doctype html><title>other</title><script type="module" src="/other.js"></script><body>other`)
+	write(other, "other.js", "")
 
 	manager := browser.NewManager(t.TempDir(), browser.Config{Enabled: true}, browser.ManagerOptions{
 		HeadlessChromium: &browser.HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
-		ServePage: func(file, workspace string) (browser.ServedPage, error) {
-			tab, err := filepreview.OpenTab(file, workspace)
+		ServePage: func(file, workspace string, direct bool) (browser.ServedPage, error) {
+			tab, err := filepreview.OpenTab(file, workspace, direct)
 			if tab == nil || err != nil {
 				return nil, err
 			}
@@ -88,10 +89,6 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	const showsApp = `new Promise((done) => { const end = Date.now() + 5000; const look = () => document.body && document.body.dataset.app === "ran yes 404" ? done(true) : Date.now() > end ? done(false) : setTimeout(look, 20); look() })`
 	page := open(access, index, "")
 	ran(access, page, "the built app", showsApp)
-	origin, _, err := manager.Evaluate(t.Context(), access, page, `location.origin`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ran(access, page, "an agent's page being kept off the network", `new Promise((done) => { document.addEventListener("securitypolicyviolation", () => done(true)); fetch("http://127.0.0.1:9/").catch(() => setTimeout(() => done(false), 1000)) })`)
 	if _, err := manager.History(t.Context(), access, page, "reload"); err != nil {
 		t.Fatal(err)
@@ -125,6 +122,20 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	}
 	page = open(access, index, string(page))
 	ran(access, page, "the app in the shared jar", showsApp)
-	from := open(neighbor, otherIndex, "")
+	origin, _, err := manager.Evaluate(t.Context(), access, page, `location.origin`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The neighbor's page is served on the same host, so its requests carry
+	// the cookie, and the person opened it, so its own policy allows them.
+	blank, err := manager.NewPage(t.Context(), neighbor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := browser.PageID(blank.ID)
+	if _, err := manager.NavigateCompanion(t.Context(), neighbor, from, otherIndex); err != nil {
+		t.Fatal(err)
+	}
+	ran(neighbor, from, "the neighbor being on the same host", `location.hostname === "127.0.0.1"`)
 	ran(neighbor, from, "the neighbor's fetch being refused", `fetch("`+origin.(string)+`/data.json", {credentials: "include", mode: "no-cors"}).then(() => false, () => true)`)
 }

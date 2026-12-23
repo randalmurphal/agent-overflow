@@ -140,10 +140,10 @@ func (m *Manager) restorePage(ctx context.Context, access Access, rec *suspended
 		}
 
 		p := newManagedPage(access.tb, access.Caller())
-		p.id, p.createdAt, p.direct = rec.id, createdAt, rec.direct
+		p.id, p.createdAt = rec.id, createdAt
 		p.lastUse.Store(lastUse)
 		p.info = PageInfo{ID: string(rec.id), URL: "about:blank", Label: label}
-		scope, err := m.openAndLoad(ctx, access.Caller(), p, target, title, func() error { return m.restoreAdmissionLocked(access, rec) })
+		scope, err := m.openAndLoad(ctx, access.Caller(), p, target, title, rec.direct, func() error { return m.restoreAdmissionLocked(access, rec) })
 		if errors.Is(err, errJarTeardown) {
 			// Refused at its admission, before any page existed.
 			continue
@@ -273,11 +273,12 @@ func (m *Manager) awaitJarTeardown(ctx context.Context, tb *threadBrowser) error
 }
 
 // openAndLoad creates p's engine page (openPageLocked, which runs admit) and
-// loads target in it when target is set, with title shown while it loads.
+// loads target in it when target is set, with title shown while it loads;
+// direct is loadAddress's.
 // The load runs outside startMu, as any navigation does; the scope stays
 // reserved for the page, the load's failure included, until the caller
 // decides it and registers or abandons it.
-func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage, target, title string, admit func() error) (*jarScope, error) {
+func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage, target, title string, direct bool, admit func() error) (*jarScope, error) {
 	m.startMu.Lock()
 	scope, err := m.openPageLocked(ctx, access, p, admit)
 	m.startMu.Unlock()
@@ -290,7 +291,7 @@ func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage
 	// registration push carries what they committed.
 	p.commitInfo(pageUpdate{Location: &pageLocation{URL: target, Title: title}})
 	opCtx, cancel := operationContext(ctx, p.ctx, operationTimeout)
-	err = p.driver.Navigate(opCtx, m.loadAddress(opCtx, p, target))
+	err = p.driver.Navigate(opCtx, m.loadAddress(opCtx, p, target, direct))
 	if err == nil {
 		_, _, err = m.readInfo(opCtx, p, pageListing{})
 	}

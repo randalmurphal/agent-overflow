@@ -15,6 +15,7 @@ import (
 type Tab struct {
 	entry
 	directory string
+	mode      transport.PreviewMode
 }
 
 // OpenTab serves file's site, or answers nil when the page shows as well from
@@ -22,8 +23,10 @@ type Tab struct {
 // looks for "/app.js" at the filesystem root, and shows it everything else.
 // The site is the page's own folder, or the nearest one above it that its
 // addresses are written against; never more than the workspace, or .evidence
-// for a page in it. The caller authorized file, and both paths are canonical.
-func OpenTab(file, workspace string) (_ *Tab, err error) {
+// for a page in it. direct is for a page the person opened, which may load from
+// the network; any other keeps to its own origin. The caller authorized file, and
+// both paths are canonical.
+func OpenTab(file, workspace string, direct bool) (_ *Tab, err error) {
 	bounds, _, err := resolve(file, workspace)
 	if err != nil {
 		return nil, err
@@ -59,7 +62,11 @@ func OpenTab(file, workspace string) (_ *Tab, err error) {
 		}
 		dir = folderAbove(top, page, links.up)
 	}
-	tab := &Tab{entry: entry{files: files{root: root, dir: dir}}, directory: filepath.Join(workspace, filepath.FromSlash(dir))}
+	mode := transport.PreviewOffered
+	if direct {
+		mode = transport.PreviewDirect
+	}
+	tab := &Tab{mode: mode, entry: entry{files: files{root: root, dir: dir}}, directory: filepath.Join(workspace, filepath.FromSlash(dir))}
 	tab.gateway, tab.port, err = transport.NewContentPreview(transport.PreviewGatewayConfig{UntilClosed: true}, tab.files, true)
 	if err != nil {
 		return nil, err
@@ -77,17 +84,12 @@ func (t *Tab) Has(name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// URL is a single-use address for name. direct is for a page the person
-// opened, which may load from the network; any other keeps to its own origin.
-func (t *Tab) URL(name string, direct bool) (string, error) {
-	mode := transport.PreviewOffered
-	if direct {
-		mode = transport.PreviewDirect
-	}
+// URL is a single-use address for name.
+func (t *Tab) URL(name string) (string, error) {
 	if err := t.check(name); err != nil {
 		return "", err
 	}
-	return t.gateway.MintURL(mode, "", t.port, previewPath(name))
+	return t.gateway.MintURL(t.mode, "", t.port, previewPath(name))
 }
 
 func (t *Tab) Close() { t.close() }

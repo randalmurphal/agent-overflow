@@ -36,7 +36,7 @@ type suspendedPage struct {
 	// restoring is the restore in flight, which concurrent touches wait for
 	// rather than loading the page twice.
 	restoring *restoreCall
-	// direct is managedPage.direct.
+	// direct is whether the page was a served site the person opened.
 	direct bool
 	// failure is why the page stopped when its process ended (crash.go),
 	// "" for a page suspended on purpose. Such a tab is restored only when
@@ -119,6 +119,7 @@ func (m *Manager) suspendPage(ctx context.Context, p *managedPage) (bool, error)
 		location := p.fileLocation(read)
 		info.URL = truncateUTF8(location.URL, maxBrowserURLBytes)
 		info.Title = truncateUTF8(location.Title, maxBrowserTitleBytes)
+		info.origin = location.origin
 	} else if p.ctx.Err() == nil {
 		log.Printf("browser: suspend page %s: read its address: %v; keeping %s", p.id, err, info.URL)
 	}
@@ -159,7 +160,7 @@ func recordOf(p *managedPage, info PageInfo) *suspendedPage {
 	return &suspendedPage{
 		id: p.id, owner: p.owner,
 		url: info.URL, title: info.Title, label: info.Label,
-		direct:   p.direct,
+		direct:   info.origin != nil && info.origin.direct,
 		tabOrder: p.tabOrder.Load(), createdAt: p.createdAt, lastUse: p.lastUse.Load(),
 	}
 }

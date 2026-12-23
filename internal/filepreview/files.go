@@ -92,12 +92,24 @@ type files struct {
 	dir  string
 }
 
+// open answers the file at name once it is known to be the one name visibly
+// leads to: a path replaced while it opens is refused.
 func (f files) open(name string) (*os.File, error) {
-	full, err := visiblePath(f.root, f.dir, name)
+	file, err := openFile(f.root, path.Join(f.dir, name))
 	if err != nil {
 		return nil, err
 	}
-	return openFile(f.root, full)
+	opened, err := file.Stat()
+	if err == nil {
+		var visible fs.FileInfo
+		if visible, err = visibleStat(f.root, f.dir, name); err == nil && !os.SameFile(opened, visible) {
+			err = &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
 }
 
 // links reads the page at name, a path under root.

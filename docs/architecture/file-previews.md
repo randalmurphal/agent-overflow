@@ -9,7 +9,7 @@ on a remote frontend, only HTML paths become actionable. A host advertises
 
 The file is read when requested. Relative scripts, stylesheets and images
 resolve under the thread's workspace. When the page names files from the root
-(`/assets/app.js`), the nearest folder above it that holds one is the root, so a
+(`/assets/app.js`), the root is the folder above it that holds most of them, so a
 build opened at `dist/index.html` has `dist`. An explicitly linked file outside
 the workspace gets its containing folder as its root. No build or
 dev server is needed for a standalone page. A framework app that needs a server
@@ -31,7 +31,7 @@ A tab in this computer's browser pane loads a workspace's HTML file from its
 root, so a page whose tags name either is served over loopback instead
 (`filepreview.OpenTab`, `internal/browser/served_files.go`). Its root is the
 folder above, or for a page that names nothing from the root, the nearest one
-that holds its relative addresses. A page that only calls `fetch` from an inline
+its relative addresses stay in. A page that only calls `fetch` from an inline
 script is not recognized and loads from its file.
 
 The tab shows and saves the file's own address, so it reopens after a restart,
@@ -40,7 +40,7 @@ the file. The browser's file authorization runs first in every case, and a file
 outside the workspace always loads from its own address.
 
 A page the person opened may load from the network. One an agent opened keeps to
-its own origin, as an agent's offer does. The server closes with the last tab
+its own origin, as an agent's offer does, though its links still lead anywhere. The server closes with the last tab
 that holds it. Workspaces can share a cookie jar, so a page may navigate only to
 its own workspace's sites.
 

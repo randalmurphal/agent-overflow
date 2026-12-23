@@ -51,6 +51,8 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 		"a module above its page":      {page: "demo/pages/index.html", content: `<script type="module" src="../app.js"></script>`, want: "demo"},
 		"reaching above the match":     {page: "a/b/index.html", content: `<script src="/x.js"></script><img src="../y.png">`, files: []string{"a/b/x.js", "a/x.js"}, want: "a"},
 		"module above .evidence":       {page: ".evidence/index.html", content: `<script type="module" src="../app.js"></script>`, want: ".evidence"},
+		"every file over the nearest":  {page: "docs/index.html", content: `<link href="/favicon.ico"><script src="/app.js"></script>`, files: []string{"docs/favicon.ico", "favicon.ico", "app.js"}, want: "."},
+		"a link to a document":         {page: "index.html", content: `<a href="/README.html">read</a>`, files: []string{"README.html"}, direct: true},
 		"relative files only":          {page: "index.html", content: `<script src="app.js"></script><img src="../a.png">`, direct: true},
 		"a full path on this computer": {page: "index.html", content: `<img src="/usr/share/a.png">`, direct: true},
 	} {
@@ -60,7 +62,7 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 			for _, name := range tt.files {
 				writePage(t, workspace, name, "x")
 			}
-			tab, err := OpenTab(file, workspace)
+			tab, err := OpenTab(file, workspace, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,11 +91,16 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tab, err := OpenTab(index, workspace)
-	if err != nil || tab == nil {
-		t.Fatalf("OpenTab = %v, %v", tab, err)
+	openTab := func(direct bool) *Tab {
+		t.Helper()
+		tab, err := OpenTab(index, workspace, direct)
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		t.Cleanup(tab.Close)
+		return tab
 	}
-	t.Cleanup(tab.Close)
+	tab := openTab(false)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -112,20 +119,20 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 		}
 		return res, string(body)
 	}
-	open := func(direct bool) *http.Response {
+	open := func(tab *Tab) *http.Response {
 		t.Helper()
-		address, err := tab.URL("index.html", direct)
+		address, err := tab.URL("index.html")
 		if err != nil {
 			t.Fatal(err)
 		}
 		res, _ := get(client, address)
 		return res
 	}
-	res := open(false)
+	res := open(tab)
 	if policy := strings.Join(res.Header.Values("Content-Security-Policy"), "; "); !strings.Contains(policy, "connect-src 'self'") || !strings.Contains(policy, "frame-ancestors 'self'") {
 		t.Errorf("an agent's page has the policy %q", policy)
 	}
-	if policy := strings.Join(open(true).Header.Values("Content-Security-Policy"), "; "); strings.Contains(policy, "connect-src") || !strings.Contains(policy, "frame-ancestors 'self'") {
+	if policy := strings.Join(open(openTab(true)).Header.Values("Content-Security-Policy"), "; "); strings.Contains(policy, "connect-src") || !strings.Contains(policy, "frame-ancestors 'self'") {
 		t.Errorf("a person's page has the policy %q", policy)
 	}
 	origin := (&url.URL{Scheme: "http", Host: res.Request.URL.Host}).String()
@@ -172,15 +179,22 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 
 // Another device opens a build the same way, and again after a rebuild.
 func TestManagerServesABuildFromItsOwnFolder(t *testing.T) {
+	for _, folder := range []string{"dist", ".evidence"} {
+		t.Run(folder, func(t *testing.T) { rebuildAndOpen(t, folder) })
+	}
+}
+
+func rebuildAndOpen(t *testing.T, folder string) {
+	t.Helper()
 	workspace := t.TempDir()
 	m := New(transport.PreviewGatewayConfig{})
 	t.Cleanup(m.Close)
 	for _, body := range []string{"one", "two"} {
-		if err := os.RemoveAll(filepath.Join(workspace, "dist")); err != nil {
+		if err := os.RemoveAll(filepath.Join(workspace, folder)); err != nil {
 			t.Fatal(err)
 		}
-		index := writePage(t, workspace, "dist/index.html", `<script src="/app.js"></script>`)
-		writePage(t, workspace, "dist/app.js", body)
+		index := writePage(t, workspace, folder+"/index.html", `<script src="/app.js"></script>`)
+		writePage(t, workspace, folder+"/app.js", body)
 		address, err := m.Open(transport.PreviewDirect, index, workspace, "", true)
 		if err != nil {
 			t.Fatal(err)

@@ -3,7 +3,6 @@ package filepreview
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -14,7 +13,9 @@ const maxDirectories = 16
 
 type key struct {
 	directory string
-	local     bool
+	// site is the folder of directory at the origin (siteRoot).
+	site  string
+	local bool
 }
 
 type entry struct {
@@ -29,13 +30,13 @@ func (e *entry) close() {
 	_ = e.root.Close()
 }
 
-// current reports whether directory is still the one the entry holds open.
-func (e *entry) current(directory string) bool {
+// holds reports whether root is the directory the entry holds open.
+func (e *entry) holds(root *os.Root) bool {
 	held, err := e.root.Stat(".")
 	if err != nil {
 		return false
 	}
-	now, err := os.Stat(directory)
+	now, err := root.Stat(".")
 	return err == nil && os.SameFile(held, now)
 }
 
@@ -57,12 +58,9 @@ func New(cfg transport.PreviewGatewayConfig) *Manager {
 // Open returns a single-use URL. Local must come from the transport's host
 // presence proof, never a wire argument. Even a local paired caller retains
 // its principal so revoking that session ends its previews.
-func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal string, local bool) (string, error) {
+func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal string, local bool) (_ string, err error) {
 	directory, target, err := resolve(file, workspace)
 	if err != nil {
-		return "", err
-	}
-	if directory, target, err = resolveSite(directory, target); err != nil {
 		return "", err
 	}
 	m.mu.Lock()
@@ -70,29 +68,42 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 	if m.closed {
 		return "", errors.New("file previews stopped; reconnect to this computer")
 	}
-	k := key{directory, local}
+	root, err := openDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			err = errors.Join(err, root.Close())
+		}
+	}()
+	links, err := files{root: root, dir: "."}.links(target)
+	if err != nil {
+		return "", err
+	}
+	site, ok := siteRoot(root, ".", target, links)
+	if !ok {
+		site = "."
+	}
+	if site != "." {
+		target = strings.TrimPrefix(target, site+"/")
+	}
+	k := key{directory, site, local}
 	e := m.entries[k]
-	if e != nil && !e.current(directory) {
+	if e != nil && !e.holds(root) {
 		// Deleted and written again, as a build does to its folder.
 		delete(m.entries, k)
 		e.close()
 		e = nil
 	}
 	if e == nil {
-		root, err := openDirectory(directory)
-		if err != nil {
-			return "", err
-		}
-		e = &entry{files: files{root: root, dir: "."}}
-		if err := e.check(target); err != nil {
-			_ = root.Close()
-			return "", err
-		}
+		e = &entry{files: files{root: root, dir: site}}
 		e.gateway, e.port, err = transport.NewContentPreview(m.config, e.files, k.local)
 		if err != nil {
-			_ = root.Close()
 			return "", err
 		}
+		keep = true
 		if len(m.entries) >= maxDirectories {
 			var oldest key
 			var oldestEntry *entry
@@ -105,30 +116,10 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 			oldestEntry.close()
 		}
 		m.entries[k] = e
-	} else if err := e.check(target); err != nil {
-		return "", err
 	}
 	m.serial++
 	e.used = m.serial
 	return e.gateway.MintURL(mode, principal, e.port, previewPath(target))
-}
-
-// resolveSite narrows directory to the folder inside it that the page target
-// is written against, so a build in dist finds its "/assets".
-func resolveSite(directory, target string) (_, _ string, err error) {
-	root, err := openDirectory(directory)
-	if err != nil {
-		return "", "", err
-	}
-	defer func() { err = errors.Join(err, root.Close()) }()
-	links, err := files{root: root, dir: "."}.links(target)
-	if err != nil {
-		return "", "", err
-	}
-	if dir, ok := siteRoot(root, ".", target, links); ok && dir != "." {
-		return filepath.Join(directory, filepath.FromSlash(dir)), strings.TrimPrefix(target, dir+"/"), nil
-	}
-	return directory, target, nil
 }
 
 func (m *Manager) Close() {
