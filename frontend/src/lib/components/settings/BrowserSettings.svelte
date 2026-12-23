@@ -83,7 +83,7 @@
       <SettingsField id="browser.persist-site-data" label="Remember site data" hint="Keep encrypted cookies and local storage separately for each workspace.">
         <ToggleSwitch checked={settings.browserPersistSiteData} disabled={!settings.browserEnabled || !hostWritable} title={hostReason} ariaLabel="Toggle Browser Site Data" onToggle={(value) => updateSetting('browserPersistSiteData', value)} />
       </SettingsField>
-      <SettingsField id="browser.outside-workspace" label="Files outside workspace" hint="Allow browser tools to open any regular file your OS account can read.">
+      <SettingsField id="browser.outside-workspace" label="Files outside workspace" hint="Let agents open any regular file your OS account can read. Files you open yourself do not need it.">
         <ToggleSwitch checked={settings.browserAllowOutsideWorkspace} disabled={!settings.browserEnabled || !hostWritable} title={hostReason} ariaLabel="Toggle Outside Workspace Browser Files" onToggle={(value) => updateSetting('browserAllowOutsideWorkspace', value)} />
       </SettingsField>
       <SettingsField

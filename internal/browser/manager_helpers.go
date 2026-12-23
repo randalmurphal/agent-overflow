@@ -358,14 +358,53 @@ func (m *Manager) authorizeFileGrant(access Caller, path string) (string, os.Fil
 			return "", nil, err
 		}
 	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", nil, fmt.Errorf("browser: open file: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", nil, fmt.Errorf("browser: local path is not a regular file")
+	if resolved, err = regularFile(resolved); err != nil {
+		return "", nil, err
 	}
 	return resolved, download, nil
+}
+
+// regularFile is the canonical path of the regular file at path.
+func regularFile(path string) (string, error) {
+	resolved, err := canonicalRoot(path)
+	if err != nil {
+		return "", fmt.Errorf("browser: resolve file: %w", err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("browser: open file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("browser: local path is not a regular file")
+	}
+	return resolved, nil
+}
+
+// pageNavigationAllowed is navigationAllowed of p's caller, and of any file on
+// this computer once the person opened one in p.
+func (m *Manager) pageNavigationAllowed(p *managedPage, rawURL string) bool {
+	return m.navigationAllowed(p.access, rawURL) || p.anyFile.Load() && m.isFile(rawURL)
+}
+
+// isFile is whether rawURL is the address of a file on this computer.
+func (m *Manager) isFile(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "file") {
+		return false
+	}
+	_, err = m.backendFilePath(parsed, rawURL)
+	return err == nil
+}
+
+// backendFilePath is the path here of the file rawURL, parsed as parsed, names.
+// The address is in the RENDERER's form (file:///C:/...,
+// file://wsl.localhost/...). One the engine cannot map names a filesystem the
+// backend cannot reach.
+func (m *Manager) backendFilePath(parsed *url.URL, rawURL string) (string, error) {
+	if engine, ok := m.engine.(engineFileURL); ok {
+		return engine.BackendFilePath(m.ctx, rawURL)
+	}
+	return filepath.FromSlash(parsed.Path), nil
 }
 
 // fileGrant answers whether access may open the canonical path resolved
@@ -424,19 +463,11 @@ func (m *Manager) navigationAllowed(access Caller, rawURL string) bool {
 		// pages out of the navigation allow-list.
 		return strings.EqualFold(parsed.Host, "mhjfbmdgcfjbbpaeojofohoefgiehjai")
 	case "file":
-		backendPath := filepath.FromSlash(parsed.Path)
-		if engine, ok := m.engine.(engineFileURL); ok {
-			// The URL is in the RENDERER's form (file:///C:/...,
-			// file://wsl.localhost/...); authorize the backend path behind
-			// it. A URL the engine cannot map names a filesystem the
-			// backend cannot reach, so it stays blocked.
-			mapped, err := engine.BackendFilePath(m.ctx, rawURL)
-			if err != nil {
-				return false
-			}
-			backendPath = mapped
+		backendPath, err := m.backendFilePath(parsed, rawURL)
+		if err != nil {
+			return false
 		}
-		_, err := m.authorizeFile(access, backendPath)
+		_, err = m.authorizeFile(access, backendPath)
 		return err == nil
 	default:
 		return false

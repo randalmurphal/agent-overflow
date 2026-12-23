@@ -35,6 +35,8 @@ type OpenOptions struct {
 	// (tabHold), in place of PageID: an operation that crossed a wait
 	// after it found the page never resolves the tab by id again.
 	tab *tabHold
+	// anyFile is whether the person opens a file (managedPage.anyFile).
+	anyFile bool
 }
 
 type TypeOptions struct {

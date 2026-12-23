@@ -24,8 +24,10 @@ Three settings are independent:
   memory. The site data is the ENGINE's, always: AO reads and writes none of
   it, so the engine's own store is the single source of truth rather than a
   copy of it.
-- `browserAllowOutsideWorkspace` (default `false`) widens direct-file opening
-  beyond the current workspace/project roots.
+- `browserAllowOutsideWorkspace` (default `false`) widens an agent's file
+  opening beyond the current workspace/project roots. The person opens any file
+  from a link or the address bar without it, and that tab then uses and links to
+  any file (`managedPage.anyFile`).
 
 A fourth, `browserChromiumPath` (host tier, default empty), is deployment
 wiring rather than behavior: it names the Chromium a serve host launches when
@@ -644,11 +646,13 @@ or a live page's `browser_downloads`, while it is still the file the
 download wrote (device, inode, size and modification time), never the
 Downloads folder around it (`internal/browser/download_files.go`). A row
 that is listed is openable and one that is gone is not, so a download of
-an earlier run of the app is an outside file. Outside files
-require
-`browserAllowOutsideWorkspace`, an explicit off-by-default setting. This gate
-exists because the MCP server runs outside provider process sandboxes; OS-user
-permissions alone would make it a sandbox bypass.
+an earlier run of the app is an outside file. For an
+agent, outside files require `browserAllowOutsideWorkspace`, an explicit
+off-by-default setting. This gate exists because the MCP server runs outside
+provider process sandboxes; OS-user permissions alone would make it a sandbox
+bypass. The person's own opens do not pass it, and a tab they opened a file in
+is not bounded by it, whoever drives the tab next. The engine still keeps a
+file's contents from another page's scripts.
 
 ## Browser hardening
 

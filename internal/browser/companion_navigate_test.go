@@ -585,66 +585,183 @@ func TestStopCompanionLoadRefusesAnotherThreadsPageAndIgnoresATabWithNoPage(t *t
 	}
 }
 
-// A relative address that leaves the workspace, by ../ or by a symbolic
-// link, reads the same whether or not a file exists at its target: it is a
-// web address, never a refusal that would reveal the file.
-func TestNavigateCompanionRelativeAddressCannotProbeOutsideTheWorkspace(t *testing.T) {
+// A relative address opens the file it names from the workspace, one it leads
+// out to by ../ or a symbolic link included. One that names no file is a web
+// address or a search.
+func TestNavigateCompanionRelativeAddressOpensTheFileItNames(t *testing.T) {
 	m, access, pageID, root := newNavigateFixture(t, false)
-	if err := os.WriteFile(filepath.Join(root, "secret.html"), []byte("secret"), 0o600); err != nil {
-		t.Fatal(err)
+	shared := writeSmokeFile(t, canonical(t, root), "shared report.html", "shared")
+	files := map[string]string{
+		"report.html":           filepath.Join(canonical(t, root), "repo", "report.html"),
+		"../shared report.html": shared,
 	}
-	workspace := filepath.Join(root, "repo")
 	if runtime.GOOS != "windows" {
-		if err := os.Symlink(filepath.Join(root, "secret.html"), filepath.Join(workspace, "present.html")); err != nil {
+		if err := os.Symlink(shared, filepath.Join(root, "repo", "linked.html")); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(filepath.Join(root, "missing.html"), filepath.Join(workspace, "absent.html")); err != nil {
+		files["linked.html"] = shared
+		// ".." after a link leaves the folder the link leads to.
+		built := filepath.Join(canonical(t, root), "out", "current")
+		if err := os.MkdirAll(built, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	pairs := [][2]string{{"../secret.html", "../missing.html"}}
-	if runtime.GOOS != "windows" {
-		pairs = append(pairs, [2]string{"present.html", "absent.html"})
-	}
-	for _, pair := range pairs {
-		var urls [2]string
-		for i, address := range pair {
-			if _, err := m.NavigateCompanion(t.Context(), access, PageID(pageID), address); err != nil {
-				t.Fatalf("navigate %s = %v, want the same web navigation as a missing file", address, err)
-			}
-			urls[i] = pageURL(t, m, access, pageID)
-			if strings.HasPrefix(urls[i], "file:") {
-				t.Fatalf("navigate %s opened %s outside the workspace", address, urls[i])
-			}
+		if err := os.Symlink(built, filepath.Join(root, "repo", "build")); err != nil {
+			t.Fatal(err)
 		}
-		if strings.Replace(urls[0], pair[0], pair[1], 1) != urls[1] {
-			t.Fatalf("existing and missing targets navigate differently: %q vs %q", urls[0], urls[1])
+		files["build/../report.html"] = writeSmokeFile(t, filepath.Dir(built), "report.html", "built")
+	}
+	for address, file := range files {
+		if _, err := m.NavigateCompanion(t.Context(), access, PageID(pageID), address); err != nil {
+			t.Fatalf("navigate %s = %v", address, err)
+		}
+		if got := pageURL(t, m, access, pageID); got != smokeFileURL(file) {
+			t.Errorf("navigate %s opened %q, want %s", address, got, file)
 		}
 	}
-
-	// A relative address of a file in the workspace still opens it.
-	if _, err := m.NavigateCompanion(t.Context(), access, PageID(pageID), "report.html"); err != nil {
-		t.Fatalf("navigate report.html = %v", err)
-	}
-	if got := pageURL(t, m, access, pageID); !strings.HasPrefix(got, "file:") {
-		t.Fatalf("report.html navigated to %q, want the workspace file", got)
+	for _, address := range []string{"../missing.html", "../repo", "missing report.html"} {
+		if _, err := m.NavigateCompanion(t.Context(), access, PageID(pageID), address); err != nil {
+			t.Fatalf("navigate %s = %v", address, err)
+		}
+		if got := pageURL(t, m, access, pageID); !strings.HasPrefix(got, "https:") {
+			t.Errorf("navigate %s opened %q, want a web address", address, got)
+		}
 	}
 }
 
-// With outside-workspace access the user may open any file, so a relative
-// address that leaves the workspace still opens its file.
-func TestNavigateCompanionRelativeAddressOpensOutsideFileWhenAllowed(t *testing.T) {
-	m, access, pageID, root := newNavigateFixture(t, false)
-	m.mu.Lock()
-	m.config.AllowOutsideWorkspace = true
-	m.mu.Unlock()
-	if err := os.WriteFile(filepath.Join(root, "shared.html"), []byte("shared"), 0o600); err != nil {
+// A file the person opens and stops before it shows leaves the tab's page with
+// what it could reach before. In a tab they opened a file in, that is any file.
+func TestAStoppedFileOpenLeavesThePageAsItWas(t *testing.T) {
+	for engine, stopErr := range map[string]error{"chromium": errNavigationAborted, "webkit": errFakeStopped} {
+		t.Run(engine, func(t *testing.T) {
+			m, access, pageID, root := newNavigateFixture(t, false)
+			page := PageID(pageID)
+			outside := writeSmokeFile(t, canonical(t, root), "outside.html", "")
+			p, _, err := m.lookupOwnedPage(access, page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			allowed := func() bool { return m.pageHooks(p).Allow(smokeFileURL(outside)) }
+			fake := p.driver.(*fakePage)
+			stopped := func() {
+				t.Helper()
+				hook := func(hook func(context.Context, string) error) {
+					fake.mu.Lock()
+					defer fake.mu.Unlock()
+					fake.navigateHook = hook
+				}
+				hook(func(context.Context, string) error {
+					if !allowed() {
+						t.Error("the file being opened was not allowed")
+					}
+					if err := m.StopCompanionLoad(context.Background(), access, page); err != nil {
+						t.Errorf("stop: %v", err)
+					}
+					return stopErr
+				})
+				if _, err := m.NavigateCompanion(t.Context(), access, page, outside); err != nil {
+					t.Fatalf("the stopped open = %v", err)
+				}
+				hook(nil)
+			}
+			stopped()
+			if allowed() {
+				t.Error("the page that stayed reaches files outside the workspace")
+			}
+			if _, err := m.NavigateCompanion(t.Context(), access, page, outside); err != nil {
+				t.Fatal(err)
+			}
+			stopped()
+			if !allowed() {
+				t.Error("the person's own page lost its files")
+			}
+		})
+	}
+}
+
+// The person opens a file of theirs outside the workspace without the setting,
+// and its page uses any file of theirs, as in any browser. So do a duplicate, a
+// reopened tab, a restored one, and a workspace file the person opens. A tab an
+// agent opened stays in the workspace, and so does an agent's own open.
+func TestThePersonOpensFilesOutsideTheWorkspace(t *testing.T) {
+	config := t.TempDir()
+	m, _ := newRestoreManager(t, config, ManagerOptions{})
+	caller := Caller{ThreadID: "outside", Workspace: canonical(t, t.TempDir())}
+	access := m.Bind(caller)
+	outside, elsewhere := canonical(t, t.TempDir()), canonical(t, t.TempDir())
+	page := writeSmokeFile(t, outside, "page.html", "")
+	linked := writeSmokeFile(t, elsewhere, "linked.html", "")
+	inside := writeSmokeFile(t, caller.Workspace, "inside.html", "")
+
+	if _, err := m.OpenFile(t.Context(), access, page, OpenOptions{}); !errors.Is(err, errFileOutsideWorkspace) {
+		t.Fatalf("an agent's open = %v; want it refused", err)
+	}
+	tab, err := m.NewPage(t.Context(), access)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.NavigateCompanion(t.Context(), access, PageID(pageID), "../shared.html"); err != nil {
-		t.Fatalf("navigate = %v", err)
+	id := PageID(tab.ID)
+	if tab, err = m.NavigateCompanion(t.Context(), access, id, page); err != nil || tab.URL != smokeFileURL(page) {
+		t.Fatalf("the person's open = %q, %v", tab.URL, err)
 	}
-	if got := pageURL(t, m, access, pageID); !strings.HasPrefix(got, "file:") || !strings.HasSuffix(got, "shared.html") {
-		t.Fatalf("page URL = %q, want the outside file", got)
+	shows := func(m *Manager, id PageID, file string) bool {
+		t.Helper()
+		m.mu.Lock()
+		p, _ := m.livePageLocked(id)
+		m.mu.Unlock()
+		return m.pageHooks(p).Allow(smokeFileURL(file))
+	}
+	if !shows(m, id, linked) {
+		t.Fatal("the page cannot use another folder's file")
+	}
+	agents, err := m.OpenFile(t.Context(), access, inside, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shows(m, PageID(agents.ID), linked) {
+		t.Fatal("an agent's tab uses a file outside the workspace")
+	}
+	if _, err := m.NavigateCompanion(t.Context(), access, PageID(agents.ID), inside); err != nil {
+		t.Fatal(err)
+	}
+	if !shows(m, PageID(agents.ID), linked) {
+		t.Fatal("a workspace page the person opened cannot use a file outside it")
+	}
+	if err := m.CloseCompanionPage(t.Context(), access, PageID(agents.ID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{page, linked} {
+		if _, err := m.OpenFile(t.Context(), access, file, OpenOptions{PageID: id}); !errors.Is(err, errFileOutsideWorkspace) {
+			t.Fatalf("an agent's open of %s in the person's tab = %v; want it refused", file, err)
+		}
+	}
+	if _, err := m.NavigateCompanion(t.Context(), access, id, outside); err == nil {
+		t.Fatal("opened a folder")
+	}
+	if err := m.DuplicateCompanionPage(t.Context(), access, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CloseCompanionPage(t.Context(), access, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReopenClosedTab(t.Context(), access); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, _ := newRestoreManager(t, config, ManagerOptions{})
+	access = again.Bind(caller)
+	tabs := again.CompanionState(caller).Pages
+	if len(tabs) != 2 {
+		t.Fatalf("%d tabs came back; want the duplicate and the reopened one", len(tabs))
+	}
+	for _, tab := range tabs {
+		if _, _, err := again.resolvePage(t.Context(), access, PageID(tab.ID), false); err != nil {
+			t.Fatalf("restore %s: %v", tab.URL, err)
+		}
+		if !shows(again, PageID(tab.ID), linked) {
+			t.Errorf("the restored page cannot use another folder's file")
+		}
 	}
 }

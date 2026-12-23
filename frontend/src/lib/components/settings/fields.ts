@@ -632,7 +632,7 @@ const STATIC_FIELDS = [
     id: 'browser.outside-workspace',
     section: 'browser',
     label: 'Files outside workspace',
-    hint: 'Allow browser tools to open any regular file your OS account can read.',
+    hint: 'Let agents open any regular file your OS account can read. Files you open yourself do not need it.',
     keywords: ['file://', 'local files', 'sandbox'],
   },
   {

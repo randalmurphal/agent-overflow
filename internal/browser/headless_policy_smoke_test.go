@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -229,6 +230,49 @@ func TestHeadlessChromiumRealNavigationPolicy(t *testing.T) {
 			t.Error("the Manager opened chrome://version")
 		}
 	})
+
+	// The person's own page uses files in any folder and links to them, as in
+	// any browser. The engine keeps their contents from its scripts.
+	t.Run("a page the person opened", func(t *testing.T) {
+		access := sides[0].access
+		target := smokeFileURL(filepath.Join(two, "secret.html"))
+		file := writeSmokeFile(t, outside, "mine.html", fmt.Sprintf(
+			`<!doctype html><title>mine</title><body><script>window.got = []</script><script src=%q></script><img src=%q onload="got.push('img')"><a id="link" href=%q>go</a>
+			<script>fetch(%q).then(() => got.push("read"), () => got.push("kept"))</script>`,
+			relativeTo(t, outside, filepath.Join(two, "s.js")), smokeFileURL(filepath.Join(one, "img.svg")), target, target))
+		tab, err := manager.NewPage(ctx, access)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manager.NavigateCompanion(ctx, access, PageID(tab.ID), file); err != nil {
+			t.Fatal(err)
+		}
+		await(t, "its files to load", func() bool {
+			got := evalString(access, tab.ID, `JSON.stringify([got.slice().sort(), window.ran || []])`)
+			return got == fmt.Sprintf(`[["img","kept"],[%q]]`, filepath.Base(two))
+		})
+		before := smokePopups(ctx, t, manager, access, tab.ID)
+		evalString(access, tab.ID, `String(window.open(document.getElementById("link").href))`)
+		var popup string
+		await(t, "the window it opened", func() bool {
+			for _, id := range smokePopups(ctx, t, manager, access, tab.ID) {
+				if !slices.Contains(before, id) {
+					popup = id
+				}
+			}
+			return popup != ""
+		})
+		shows := func(id, text string) func() bool {
+			return func() bool {
+				return strings.Contains(evalString(access, id, `document.body ? document.body.textContent : ""`), text)
+			}
+		}
+		await(t, "the file in that window", shows(popup, "secret-"+filepath.Base(two)))
+		evalString(access, popup, fmt.Sprintf(`location.href = %q`, smokeFileURL(filepath.Join(outside, "secret.html"))))
+		await(t, "another folder's file in that window", shows(popup, "secret-"+filepath.Base(outside)))
+		evalString(access, tab.ID, `document.getElementById("link").click()`)
+		await(t, "the linked file", shows(tab.ID, "secret-"+filepath.Base(two)))
+	})
 }
 
 func resolvedTempDir(t *testing.T) string {
@@ -303,4 +347,13 @@ func assertNotWithin(t *testing.T, window time.Duration, failure string, bad fun
 		case <-tick.C:
 		}
 	}
+}
+
+func relativeTo(t *testing.T, dir, file string) string {
+	t.Helper()
+	rel, err := filepath.Rel(dir, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(rel)
 }

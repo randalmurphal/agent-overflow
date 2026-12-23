@@ -95,6 +95,9 @@ type managedPage struct {
 	// button to mark (companion_navigate.go); navMu guards it.
 	// served is the sites this tab was served, by host (served_files.go).
 	served atomic.Pointer[map[string]*servedOrigin]
+	// anyFile is whether the person opened a file in p. Its pages then use and
+	// link to any file, as in any browser, for as long as p is open.
+	anyFile atomic.Bool
 	// previews is the hosts of the previews a viewer tab holds, guarded by m.mu
 	// (viewer.go).
 	previews map[string]bool

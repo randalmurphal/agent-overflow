@@ -5070,7 +5070,9 @@ export function ReadTrackerWorklogDays(connectionID: string, timeZone: string): 
 /**
  * ReadWorkspaceText reads the current checkout, including unchanged files.
  * ResolveWorkspace authenticates the root independently of the link. The
- * reader keeps the open descriptor inside that root, including symlinks.
+ * reader keeps the open descriptor inside that root, including symlinks. A
+ * caller that can use this computer's terminal can already read any file on
+ * it, so a link that leads out of the checkout opens for it.
  */
 export function ReadWorkspaceText(ws: app$0.WorkspaceRef, path: string): $CancellablePromise<string> {
     return $Call.ByID(492777069, ws, path);

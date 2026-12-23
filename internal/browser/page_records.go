@@ -60,6 +60,8 @@ type pageRecord struct {
 	LastUsed int64  `json:"lastUsed"`
 	// Site is suspendedPage.site.
 	Site string `json:"site,omitempty"`
+	// AnyFile is managedPage.anyFile.
+	AnyFile bool `json:"anyFile,omitempty"`
 }
 
 func (m *Manager) recordPath(threadID ThreadID) string {
@@ -122,7 +124,7 @@ func (m *Manager) recordFileLocked(threadID ThreadID) pageRecordFile {
 func (r *suspendedPage) saved() pageRecord {
 	return pageRecord{
 		ID: string(r.id), URL: r.url, Title: r.title, Label: r.label,
-		Order: r.tabOrder, Created: r.createdAt, LastUsed: r.lastUse, Site: r.site,
+		Order: r.tabOrder, Created: r.createdAt, LastUsed: r.lastUse, Site: r.site, AnyFile: r.anyFile,
 	}
 }
 
@@ -284,7 +286,7 @@ func (m *Manager) addLoadedRecords(file pageRecordFile) {
 		m.suspended[PageID(page.ID)] = &suspendedPage{
 			id: PageID(page.ID), owner: tb,
 			url: page.URL, title: page.Title, label: page.Label,
-			tabOrder: page.Order, createdAt: page.Created, lastUse: page.LastUsed, site: page.Site,
+			tabOrder: page.Order, createdAt: page.Created, lastUse: page.LastUsed, site: page.Site, anyFile: page.AnyFile,
 		}
 	}
 	tb.session.ActivePageID = file.ActivePageID

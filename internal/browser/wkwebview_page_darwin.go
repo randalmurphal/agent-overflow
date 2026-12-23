@@ -149,7 +149,8 @@ func (p *wkPage) Navigate(ctx context.Context, target string) error {
 // file URL handed to -loadRequest: (the page loads blank with no error), so
 // `browser_open_file` goes through -loadFileURL:allowingReadAccessToURL:.
 // The read-access root is the file's own directory, which is the narrowest
-// grant that still lets a local page load the assets beside it.
+// grant that still lets a local page load the assets beside it, or every file
+// for a page the person opened (pageHooks.AnyFile).
 func (p *wkPage) load(target string) error {
 	parsed, err := url.Parse(target)
 	if err != nil || !strings.EqualFold(parsed.Scheme, "file") {
@@ -159,5 +160,9 @@ func (p *wkPage) load(target string) error {
 	if path == "" {
 		return fmt.Errorf("browser: file URL has no path")
 	}
-	return wkLoadFile(p.liveView(), path, filepath.Dir(path))
+	root := filepath.Dir(path)
+	if p.hooks.AnyFile != nil && p.hooks.AnyFile() {
+		root = "/"
+	}
+	return wkLoadFile(p.liveView(), path, root)
 }

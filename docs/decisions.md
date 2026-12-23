@@ -890,8 +890,9 @@ and anti-changes that live only here:
   network exposure and push keys.
 - A page works in AO as it does in any browser, on this computer or another,
   whether a person or an agent opened it: its scripts run, it loads from the
-  network, and its links lead anywhere. Restrict a page only against a third
-  party's reach, never because an agent opened it.
+  network, and its links lead anywhere. A file the person opens is not bound to
+  the project. Restrict a page only against a third party's reach, never
+  because an agent opened it.
 - Clipboard file paste for Teams
   is impossible (Teams refuses every pasted file object); the toolbar button
   is "Show in folder".

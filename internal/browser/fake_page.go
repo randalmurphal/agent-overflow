@@ -109,6 +109,10 @@ func (p *fakePage) Info(context.Context) (string, string, error) {
 	return p.url, p.title, nil
 }
 
+// errFakeStopped, from a navigateHook, ends the load as the WebKit engines end
+// a stopped one: with no new document and no error.
+var errFakeStopped = errors.New("browser: the fake load was stopped")
+
 func (p *fakePage) Navigate(ctx context.Context, rawURL string) error {
 	if p.hooks.Allow != nil && !p.hooks.Allow(rawURL) {
 		return fmt.Errorf("browser: navigation to %s is not allowed", rawURL)
@@ -117,7 +121,9 @@ func (p *fakePage) Navigate(ctx context.Context, rawURL string) error {
 	hook := p.navigateHook
 	p.mu.Unlock()
 	if hook != nil {
-		if err := hook(ctx, rawURL); err != nil {
+		if err := hook(ctx, rawURL); errors.Is(err, errFakeStopped) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 	}
