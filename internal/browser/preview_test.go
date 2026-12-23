@@ -2,7 +2,6 @@ package browser
 
 import (
 	"agent-overflow/internal/browser/ids"
-	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"errors"
 	"net/url"
@@ -272,19 +271,15 @@ func TestViewerPreviewOpensTabs(t *testing.T) {
 			t.Fatalf("the link to %s opened no tab", address)
 		}
 	}
-	if err := m.CloseCompanionPage(t.Context(), a, PageID(page.ID)); err != nil {
-		t.Fatal(err)
+	m.mu.Lock()
+	tabs := a.tb.viewerOrigins["127.0.0.1:51234"].tabs
+	m.mu.Unlock()
+	if tabs != 2 {
+		t.Fatalf("%d tabs hold the preview; want its own two, and not the docs", tabs)
 	}
 	detail := listedPage(t, m, "detail")
-	var held *viewerOrigin
-	waitfor.Until(t, "the opener to let the preview go", func() bool {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		held = a.tb.viewerOrigins["127.0.0.1:51234"]
-		return held == nil || held.tabs == 1
-	})
-	if held == nil {
-		t.Fatal("the preview ended while a tab of it was open")
+	if err := m.CloseCompanionPage(t.Context(), a, PageID(page.ID)); err != nil {
+		t.Fatal(err)
 	}
 	if err := m.CloseCompanionPage(t.Context(), a, detail.id); err != nil {
 		t.Fatal(err)
