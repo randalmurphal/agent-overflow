@@ -109,11 +109,11 @@ func (v threadAgentView) row(request store.ThreadAgentRequest, names map[string]
 			rest.unrest = workerWaiting
 		}
 	}
-	if rest.unrest == "" && (local || settled) && row.Kind == store.ThreadRequestSend && row.RunOpen() && row.TargetThreadID != "" {
+	if rest.unrest == "" && row.Kind == store.ThreadRequestSend && row.RunOpen() && row.TargetThreadID != "" {
 		// A send to the caller's own worker shows the worker's state while
 		// the run it started or joined is open, as a spawn's row does, and
 		// is open while it is: the worker's state here, or as its computer
-		// last reported it once the send settled.
+		// last reported it.
 		if local {
 			rest = v.app.liveThreadRest(row.TargetThreadID)
 		} else {
@@ -121,8 +121,8 @@ func (v threadAgentView) row(request store.ThreadAgentRequest, names map[string]
 		}
 	}
 	if rest.unrest == "" && !local && !settled && row.TargetThreadID != "" {
-		// So does one a paired computer holds for its thread's rest, as
-		// that computer last reported it.
+		// One a paired computer holds for its thread's rest waits, as that
+		// computer last reported it.
 		if line := v.app.remoteRequestBlocked(row.Token).waitingOn; line != "" {
 			rest = workerRest{unrest: workerWaiting, detail: line}
 		}
