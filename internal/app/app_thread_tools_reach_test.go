@@ -364,9 +364,6 @@ func TestThreadToolsReachShapeFollowsThePairingSet(t *testing.T) {
 	if len(shape.Computers) != 1 || shape.Computers[0].ID != pair.computer {
 		t.Fatalf("shape names %+v, want the paired destination alone", shape.Computers)
 	}
-	if shape.Defaults.Provider != string(provider.Claude) {
-		t.Errorf("shape defaults = %+v, want the calling thread's provider", shape.Defaults)
-	}
 	tools := pair.source.threadMCPTools(threadMCPAccess{ThreadID: pair.caller.ID})
 	if !threadToolsOfferComputer(tools) {
 		t.Error("a paired build offers no computer_id parameter")

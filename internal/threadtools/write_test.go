@@ -63,11 +63,6 @@ func TestSpawnPassesATagThrough(t *testing.T) {
 	if got := app.spawns[1]; got.WorktreeBranch != "hotfix" || got.WorktreeBase != "refs/tags/v1.0" {
 		t.Errorf("spawn = %+v, want base as written", got)
 	}
-	for _, shape := range []Shape{soloShape(), pairedShape()} {
-		if text := New(app).Instructions(shape); !strings.Contains(text, "tag detached when not a branch") {
-			t.Errorf("paired=%v: the guide does not say what a tag worktree does", shape.Paired())
-		}
-	}
 }
 
 // TestSpawnValidatesEverythingItCan, so a bad call costs one refusal and
@@ -105,8 +100,9 @@ func TestSpawnOnAnotherComputerNeedsAProjectAndTheRefusalListsThem(t *testing.T)
 	p.remote.catalog.Projects[0].Workspaces = append(p.remote.catalog.Projects[0].Workspaces,
 		WorkspaceOption{Path: "/src/studio-wt/a", Branch: "a", Worktree: true},
 		WorkspaceOption{Path: "/src/studio-wt/b", Branch: "b", Worktree: true})
+	p.remote.catalog.Projects[0].WorktreeCount = new(2)
 	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"go","computer_id":"studio"}`, CodeInvalidRequest)
-	if !strings.Contains(message, "needs project_id") || !strings.Contains(message, "studio repo (p1) at /src/studio with 2 worktrees, listed by thread_options") {
+	if !strings.Contains(message, "needs project_id") || !strings.Contains(message, "studio repo (p1) at /src/studio with 2 worktrees, listed by thread_options with its project_id") {
 		t.Fatalf("the refusal does not list that computer's projects: %q", message)
 	}
 	// The roots are the paths a spawn wants; a project's worktrees can run
@@ -116,6 +112,9 @@ func TestSpawnOnAnotherComputerNeedsAProjectAndTheRefusalListsThem(t *testing.T)
 	}
 	if len(p.remote.spawns) != 0 {
 		t.Fatal("a refused spawn still reached the destination")
+	}
+	if len(p.remote.catalogs) != 1 || p.remote.catalogs[0] != (CatalogQuery{What: OptionsProjects}) {
+		t.Fatalf("the refusal read %+v there, want the projects alone", p.remote.catalogs)
 	}
 
 	p.local.ack = RequestAck{RequestState: RequestState{Token: "tok-9", ComputerID: "studio", Computer: "Studio", State: StateRunning}, Outcome: OutcomeBackgrounded}
@@ -806,9 +805,46 @@ func TestBackgroundedAckSaysWhetherAnythingWillWakeTheThread(t *testing.T) {
 		t.Errorf("notify note = %q", note)
 	}
 
-	unattended := call(t, server, localCaller(), "thread_spawn", `{"prompt":"go"}`)
+	unattended := call(t, server, localCaller(), "thread_spawn", `{"prompt":"go","notify":false}`)
 	if note := unattended["note"].(string); note != "Still working. With no wait and no notify, this thread hears back only if that thread calls thread_reply; its last message is not delivered when its turn ends. To have the outcome delivered either way, call thread_status with token tok-1 and notify: true." {
 		t.Errorf("unattended note = %q", note)
+	}
+}
+
+// TestSpawnNotifiesUnlessTold: a spawn that says nothing about notify has its
+// outcome delivered, one that says false does not, and the resolved value is
+// what reaches the app, for a paired computer too. A send and an ask that say
+// nothing stay off.
+func TestSpawnNotifiesUnlessTold(t *testing.T) {
+	const project = `"project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"`
+	for _, where := range []string{"", `"computer_id":"studio",`} {
+		p := newPair(t)
+		p.local.addThread(Thread{ID: "caller-thread", Provider: "claude"})
+		for _, tc := range []struct {
+			args string
+			want bool
+		}{
+			{``, true},
+			{`,"notify":null`, true},
+			{`,"notify":true`, true},
+			{`,"notify":false`, false},
+			{`,"wait_seconds":5`, true},
+			{`,"wait_seconds":5,"notify":false`, false},
+		} {
+			call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"go",`+where+project+tc.args+`}`)
+			if got := p.local.spawns[len(p.local.spawns)-1].Notify; got != tc.want {
+				t.Errorf("spawn {%s%s}: notify = %v, want %v", where, tc.args, got, tc.want)
+			}
+		}
+	}
+
+	app := spawnApp()
+	app.addThread(Thread{ID: localThreadID, Title: "Other"})
+	server := New(app)
+	call(t, server, localCaller(), "thread_send", `{"thread_id":"`+localThreadID+`","message":"hi"}`)
+	call(t, server, localCaller(), "thread_ask", `{"thread_id":"`+localThreadID+`","question":"why?"}`)
+	if app.sends[0].Notify || app.asks[0].Notify {
+		t.Errorf("send notify = %v, ask notify = %v; want both off unless asked for", app.sends[0].Notify, app.asks[0].Notify)
 	}
 }
 

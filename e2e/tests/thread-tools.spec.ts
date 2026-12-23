@@ -44,6 +44,7 @@ import {
   setScenario,
   threadRows,
   threadToolsScenario,
+  type ProviderOptionRow,
 } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
@@ -393,6 +394,8 @@ test('thread_options renders the catalogs with per-model efforts, and a model th
         {
           steps: [
             { call: { tool: 'thread_options' } },
+            { call: { tool: 'thread_options', args: { what: 'models' } } },
+            { call: { tool: 'thread_options', args: { project_id: seed.projects[1].projectId } } },
             // A model this computer does not have is refused with what it
             // does have, so discovery is never a second round trip.
             {
@@ -417,14 +420,12 @@ test('thread_options renders the catalogs with per-model efforts, and a model th
     reachable?: boolean;
     os?: string;
     defaults?: { provider: string; model: string; mode: string; runtime_mode: string };
-    providers: Array<{
-      provider: string;
-      default_model?: string;
-      models: Array<{ model: string; efforts?: string[]; default_effort?: string }>;
-    }>;
+    providers: Array<{ provider: string; default_model?: string; models?: unknown }>;
     projects: Array<{
       project_id: string;
       project: string;
+      path?: string;
+      worktree_count?: number;
       workspaces?: Array<{ workspace_path: string }>;
     }>;
     runtime_modes?: Array<{ runtime_mode: string; meaning?: string }>;
@@ -443,21 +444,36 @@ test('thread_options renders the catalogs with per-model efforts, and a model th
   const providers = computer.providers.map((entry) => entry.provider);
   expect(providers).toEqual(expect.arrayContaining(['claude', 'codex']));
   const claude = computer.providers.find((entry) => entry.provider === 'claude')!;
-  expect(claude.models.length).toBeGreaterThan(0);
-  expect(claude.default_model).not.toBe('');
+  expect(claude.default_model).toBeTruthy();
   expect(computer.runtime_modes?.map((mode) => mode.runtime_mode)).toEqual(
     expect.arrayContaining(['read-only', 'approval-required', 'full-access']),
   );
   expect(computer.runtime_modes?.every((mode) => (mode.meaning ?? '') !== '')).toBe(true);
-  // Both seeded projects are offered with the checkout each one has.
+  // Both seeded projects are offered with where each one is. The answer is a
+  // summary: it counts worktrees and lists no checkouts and no models.
   const projects = computer.projects.map((entry) => entry.project);
   expect(projects).toEqual(expect.arrayContaining(['tt-options', 'tt-options-other']));
+  for (const project of computer.projects) {
+    expect(project).toMatchObject({ path: expect.any(String), worktree_count: 0 });
+    expect(project).not.toHaveProperty('workspaces');
+  }
+  for (const entry of computer.providers) expect(entry).not.toHaveProperty('models');
+
+  const detailed = await awaitToolAnswer<{ providers: ProviderOptionRow[]; projects?: unknown }>(harness, { tool: 'thread_options' });
+  expect(detailed.isError, detailed.text).toBe(false);
+  expect(detailed.value!).not.toHaveProperty('projects');
+  // Naming a project adds its checkouts, the root among them.
+  const other = await awaitToolAnswer<OptionsAnswer>(harness, { tool: 'thread_options' });
+  expect(other.isError, other.text).toBe(false);
+  expect(other.value!.projects).toEqual([
+    expect.objectContaining({ project: 'tt-options-other', workspaces: [{ workspace_path: seed.projects[1].path }] }),
+  ]);
 
   // Every model of both providers states the efforts it offers and marks
   // its default among them, which is what a spawn picks an effort from.
-  expectEffortsPerModel(computer.providers);
+  expectEffortsPerModel(detailed.value!.providers);
 
-  const codex = computer.providers.find((entry) => entry.provider === 'codex')!;
+  const codex = detailed.value!.providers.find((entry) => entry.provider === 'codex')!;
   const refused = await awaitToolAnswer(harness, { tool: 'thread_spawn' });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain('does not offer model "gpt-9000-imaginary"');
@@ -538,7 +554,7 @@ test('thread_spawn opens a visible thread, delivers the prompt with its footer a
                   prompt: 'Audit the launcher startup path.',
                   title: 'Launcher audit',
                   project_id: targetProject,
-                  notify: true,
+                  // No notify: a spawn has its outcome delivered by default.
                   // A sidebar row, which the spec opens it from (ruling 36).
                   placement: 'standalone',
                 },
@@ -644,7 +660,7 @@ for (const provider of ['claude', 'codex'] as const) {
       name: 'defaults-spawn', provider: 'claude', turns: [{ steps: [{ call: {
         tool: 'thread_spawn', args: {
           project_id: target.projectId, provider, model, effort: 'low',
-          runtime_mode: 'read-only', title: 'Agent override', prompt: 'Read the code.',
+          runtime_mode: 'read-only', title: 'Agent override', prompt: 'Read the code.', notify: false,
           // A sidebar row, which the spec opens it from (ruling 36).
           placement: 'standalone',
         },
@@ -2264,6 +2280,7 @@ test('thread_spawn cuts a worktree and forks an existing thread when asked to', 
                   base_local: true,
                   group: 'Approaches',
                   wait_seconds: 0,
+                  notify: false,
                 },
               },
             },
@@ -2281,6 +2298,7 @@ test('thread_spawn cuts a worktree and forks an existing thread when asked to', 
                   from_thread: source,
                   group: 'Approaches',
                   wait_seconds: 0,
+                  notify: false,
                 },
               },
             },
@@ -2297,6 +2315,7 @@ test('thread_spawn cuts a worktree and forks an existing thread when asked to', 
                   title: 'Existing branch',
                   worktree: 'review/existing',
                   wait_seconds: 0,
+                  notify: false,
                 },
               },
             },
@@ -2313,6 +2332,7 @@ test('thread_spawn cuts a worktree and forks an existing thread when asked to', 
                   title: 'Same branch again',
                   worktree: 'agent/experiment',
                   wait_seconds: 0,
+                  notify: false,
                 },
               },
             },
@@ -2476,6 +2496,7 @@ test('thread_spawn forks a live Codex thread on a process of its own, and the fo
                   title: 'Codex continuation',
                   from_thread: source,
                   wait_seconds: 0,
+                  notify: false,
                 },
               },
             },

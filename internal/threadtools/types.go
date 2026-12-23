@@ -19,15 +19,9 @@ type Computer struct {
 // from every schema, no result row carries a computer field and the "Other
 // computers" paragraph is absent from the instructions.
 //
-// Defaults carries the calling thread's live provider, model, effort, mode
-// and runtime mode. The thread_spawn descriptions state them so the common
-// case needs no discovery call, which is why they are part of the shape
-// rather than read at call time.
-//
 // Spawn is what the session may start, fixed when it registered.
 type Shape struct {
 	Computers []Computer
-	Defaults  SpawnDefaults
 	Spawn     SpawnShape
 	// AssistantsOff is this computer's Assistants setting turned off: the
 	// session has no tool, parameter or sentence of the guide that is about
@@ -557,7 +551,9 @@ type ExportFile struct {
 
 // CatalogQuery narrows a large thread_options answer.
 type CatalogQuery struct {
-	Provider  string
+	Provider string
+	// ProjectID keeps one project and lists its Workspaces. Without it every
+	// project carries its WorktreeCount alone.
 	ProjectID string
 	// What narrows the answer to one section: OptionsModels,
 	// OptionsProjects or OptionsGroups. Empty answers all of them.
@@ -583,10 +579,12 @@ type Catalog struct {
 
 // ProviderOption is one registered provider and its models.
 type ProviderOption struct {
-	ID           string        `json:"provider"`
-	Name         string        `json:"name,omitempty"`
-	DefaultModel string        `json:"default_model,omitempty"`
-	Models       []ModelOption `json:"models"`
+	ID           string `json:"provider"`
+	Name         string `json:"name,omitempty"`
+	DefaultModel string `json:"default_model,omitempty"`
+	// Models is nil, and absent, in a summary (providerSection). A detailed
+	// answer states an empty list, which is a provider with no models.
+	Models []ModelOption `json:"models,omitzero"`
 	// Unlisted are the models the provider no longer offers a new thread
 	// but still runs for one already on them, such as a spawner's own.
 	// The computer that has them resolves with them; they are never
@@ -615,8 +613,13 @@ type ProjectOption struct {
 	// Slug is the project's unique short name there, which project_id
 	// accepts in place of the id. A computer that predates it leaves it
 	// out.
-	Slug       string            `json:"slug,omitempty"`
-	Path       string            `json:"path,omitempty"`
+	Slug string `json:"slug,omitempty"`
+	Path string `json:"path,omitempty"`
+	// WorktreeCount counts the linked worktrees, the root left out. Nil when
+	// git could not list them.
+	WorktreeCount *int `json:"worktree_count,omitempty"`
+	// Workspaces are the root and every linked worktree, for a query that
+	// names this project.
 	Workspaces []WorkspaceOption `json:"workspaces,omitempty"`
 	// WorktreesError says why the linked worktrees are missing when git
 	// could not list them; Workspaces then holds only the root.

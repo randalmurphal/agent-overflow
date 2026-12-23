@@ -323,7 +323,14 @@ func (f *fakeApp) Catalog(_ context.Context, q CatalogQuery) (Catalog, error) {
 	if f.catalogErr != nil {
 		return Catalog{}, f.catalogErr
 	}
-	return f.catalog, nil
+	catalog := f.catalog
+	if q.ProjectID != "" {
+		catalog.Projects = slices.DeleteFunc(slices.Clone(catalog.Projects), func(p ProjectOption) bool { return p.ID != q.ProjectID })
+	}
+	if q.Provider != "" {
+		catalog.Providers = slices.DeleteFunc(slices.Clone(catalog.Providers), func(p ProviderOption) bool { return p.ID != q.Provider })
+	}
+	return catalog, nil
 }
 
 func (f *fakeApp) Roster(context.Context) (Roster, error) { return f.roster, nil }

@@ -26,7 +26,7 @@ for (const provider of ['codex', 'claude'] as const) {
       name: 'unwatched-caller', provider: 'claude', turns: [
         { steps: [
           { call: { tool: 'thread_spawn', args: {
-            prompt: 'Review the change.', title: 'Unwatched review', project_id: seed.projects[1].projectId, provider,
+            prompt: 'Review the change.', title: 'Unwatched review', project_id: seed.projects[1].projectId, provider, notify: false,
             // A sidebar row, whose dot the spec reads (ruling 36).
             placement: 'standalone',
           } } },

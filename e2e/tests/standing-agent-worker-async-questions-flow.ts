@@ -81,7 +81,7 @@ export async function runAsyncQuestionAnsweredBySpawner(
   await setScenario(harness, leadP.path, threadToolsScenario({
     name: `${tag}-lead`, provider: lead, echoUserMessage: true,
     turns: [
-      { steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Ship release 4.2.', title: 'Release worker', project_id: workerP.projectId, provider: 'codex' } } }], text: 'Started the release worker.' },
+      { steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Ship release 4.2.', title: 'Release worker', project_id: workerP.projectId, provider: 'codex', notify: false } } }], text: 'Started the release worker.' },
       {
         steps: [
           { capture: { var: 'TOKEN', from: '${USER_INPUT}', pattern: PROMPT_TOKEN } },
@@ -195,7 +195,7 @@ export async function runAsyncQuestionHandedBack(
     name: `${tag}-lead`, provider: 'codex', echoUserMessage: true,
     turns: [
       { steps: [{ call: { tool: 'thread_spawn', args: {
-        prompt: 'Rotate the logs.', title: 'Ops worker', project_id: workerP.projectId, provider: 'codex',
+        prompt: 'Rotate the logs.', title: 'Ops worker', project_id: workerP.projectId, provider: 'codex', notify: false,
         ...(placement === 'standalone' ? { placement } : {}),
       } } }], text: 'Started the ops worker.' },
       { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },

@@ -53,7 +53,8 @@ type SpawnCall struct {
 	Mode        string `json:"mode,omitempty"`
 	RuntimeMode string `json:"runtime_mode,omitempty"`
 	// WaitSeconds is how long the call waits, not how long the work may
-	// run. Notify delivers the answer as a message when the wait did not.
+	// run. Notify delivers the answer as a message when the wait did not;
+	// thread_spawn's default of true is already resolved here.
 	WaitSeconds int  `json:"wait_seconds"`
 	Notify      bool `json:"notify"`
 	// Profile is the agent profile the call named, already applied to the

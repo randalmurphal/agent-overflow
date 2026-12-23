@@ -94,14 +94,14 @@ All folded into the spec on 2026-09-19; kept here as the record of why.
    the defaults. A spawn refusal still lists the valid choices for the
    one thing that was wrong, so a mistake costs one call, but the
    instructions send the agent to `thread_options` before it needs
-   something other than its own setup. The `thread_spawn` schema
-   descriptions state the live defaults ("default: your provider,
-   currently claude") so the common case needs no discovery call at
-   all.
+   something other than its own setup. The answer is a summary that
+   `project_id`, `provider` or `what` expands, and the live defaults are
+   in it alone: a value in the `thread_spawn` schema would change the tool
+   list, and with it the provider's cached prompt.
 11. **The instructions forbid deliberating over modes.** Agents given
    a choice tend to argue with themselves about it. The instructions
-   carry this paragraph verbatim and the tool descriptions repeat none
-   of it:
+   carried this paragraph, since shortened with its rule kept, and the
+   tool descriptions repeat none of it:
 
    > Defaults. A spawn inherits your provider, model, effort, and
    > runtime mode. Keep them unless the task needs something else, such
@@ -355,7 +355,7 @@ computer's threads made):
 | `target_computer_id` | `''` for this computer, else the paired backend id. Rewritten when the target moves. Empty for `remind`. |
 | `target_thread_id` | The thread the request runs in. For `ask` it is the scratch fork, set once the destination reports it. |
 | `origin_thread_id` | For `ask`, the thread that was forked. |
-| `notify` | Whether a wake is owed on settlement. Set by `notify: true` or by any positive wait that ended unsettled (timed out, blocked, interrupted). |
+| `notify` | Whether a wake is owed on settlement. Set by `notify: true`, which `thread_spawn` defaults to, or by any positive wait that ended unsettled (timed out, blocked, interrupted). |
 | `state` | `unconfirmed`, `accepted`, `running`, `replied`, `finished`, `errored`, `cancelled`, `interrupted`, `expired`, `refused`. |
 | `answer`, `answer_kind` | The whole settled text, uncapped (`payloads`-style BLOB, never truncated), and whether it was an explicit `reply`, the `final` assistant text, an `error`, or a reminder `note`. Wakes carry a 24 KB preview; `thread_status` pages the whole. |
 | `late_reply`, `late_reply_at` | A `thread_reply` that arrived after `finished`. Delivered as a second wake. |
@@ -480,10 +480,8 @@ func (s *Server) Instructions(shape Shape) string
 func (s *Server) Call(ctx context.Context, caller Caller, name string, args json.RawMessage) (any, error)
 ```
 
-`Shape{Computers, Defaults}` is what amendment 3 needs: an empty
-computer list produces the single-computer schemas and text, and
-`Defaults` carries the calling thread's live provider settings into the
-spawn schema descriptions. `Caller{ThreadID, ComputerID, ComputerName,
+`Shape{Computers, ...}` is what amendment 3 needs: an empty computer list
+produces the single-computer schemas and text. `Caller{ThreadID, ComputerID, ComputerName,
 Title}` identifies who is calling, local or via a peer.
 
 `App` is the interface the package needs, satisfied by `*app.App` on
@@ -1025,7 +1023,7 @@ Requests and waits:
 - Wait timed out at the same instant as settlement: serialized by the
   per-token mutex; either the wait carries the answer or the wake does,
   never both, never neither.
-- `wait_seconds: 0` with no `notify`: fire-and-forget, the row still
+- `wait_seconds: 0` with `notify` off: fire-and-forget, the row still
   exists for `thread_status` and `thread_cancel`.
 - `thread_status` after a wake was queued: returns the answer and says
   the message is also arriving.

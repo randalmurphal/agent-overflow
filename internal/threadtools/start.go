@@ -44,7 +44,7 @@ type spawnArgs struct {
 	Profile       string   `json:"profile"`
 	Instructions  string   `json:"instructions"`
 	WaitSeconds   *int     `json:"wait_seconds"`
-	Notify        bool     `json:"notify"`
+	Notify        *bool    `json:"notify"`
 	HomeFiles     []string `json:"home_files"`
 }
 
@@ -114,7 +114,9 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 		Mode:              trim(args.Mode),
 		RuntimeMode:       trim(args.RuntimeMode),
 		Instructions:      trim(args.Instructions),
-		Notify:            args.Notify,
+		// The one place the default is resolved: the request row, the
+		// footer and a paired computer all read the call.
+		Notify: args.Notify == nil || *args.Notify,
 	}
 	if err := checkText(call.Prompt, "prompt"); err != nil {
 		return nil, err
@@ -258,8 +260,7 @@ func checkRuntimeMode(mode string) error {
 // checkSpawnDestination enforces the one rule the destination cannot
 // infer: projects are registered per computer, so a spawn on another
 // computer names one of its projects. The refusal carries that computer's
-// projects and worktrees, so the mistake costs one call and no separate
-// discovery tool exists for it.
+// projects, so the mistake costs one call.
 func (c *session) checkSpawnDestination(ctx context.Context, call *SpawnCall) error {
 	if call.ComputerID == "" || call.ProjectID != "" || call.FromThread != "" {
 		return nil
@@ -276,7 +277,7 @@ func (c *session) checkSpawnDestination(ctx context.Context, call *SpawnCall) er
 	if err != nil {
 		return err
 	}
-	raw, err := peer.Query(ctx, "thread_options", json.RawMessage(`{}`))
+	raw, err := peer.Query(ctx, "thread_options", json.RawMessage(`{"what":"`+OptionsProjects+`"}`))
 	if err != nil {
 		return err
 	}
@@ -294,26 +295,17 @@ func describeProjects(projects []ProjectOption) string {
 	parts := make([]string, 0, len(projects))
 	for _, project := range projects {
 		part := project.Name + " (" + project.ID + ")"
-		// Roots are few and are the paths a spawn wants; worktrees can
-		// run to dozens, so they are counted and left to thread_options.
-		roots := make([]string, 0, len(project.Workspaces))
-		worktrees := 0
-		for _, workspace := range project.Workspaces {
-			if workspace.Worktree {
-				worktrees++
-				continue
+		if project.Path != "" {
+			part += " at " + project.Path
+		}
+		// Worktrees can run to dozens, so they are counted here and left to
+		// thread_options.
+		if count := project.WorktreeCount; count != nil && *count > 0 {
+			noun := "worktrees"
+			if *count == 1 {
+				noun = "worktree"
 			}
-			roots = append(roots, workspace.Path)
-		}
-		if len(roots) > 0 {
-			part += " at " + strings.Join(roots, ", ")
-		}
-		switch worktrees {
-		case 0:
-		case 1:
-			part += " with 1 worktree, listed by thread_options"
-		default:
-			part += fmt.Sprintf(" with %d worktrees, listed by thread_options", worktrees)
+			part += fmt.Sprintf(" with %d %s, listed by thread_options with its project_id", *count, noun)
 		}
 		parts = append(parts, part)
 	}

@@ -185,7 +185,7 @@ func (a *App) subThreadPlaceOf(threadID string) (subThreadPlace, error) {
 // no model list, so a session's start or handshake never starts or waits
 // on a provider probe. A roster that cannot be read leaves the names out
 // rather than the guide.
-func (a *App) spawnShape(threadID string, place subThreadPlace, defaults threadtools.SpawnDefaults) threadtools.SpawnShape {
+func (a *App) spawnShape(threadID string, place subThreadPlace, spawnerProvider string) threadtools.SpawnShape {
 	shape := threadtools.SpawnShape{Level: place.level, Limit: place.limit}
 	for _, name := range threadToolsProviders {
 		if a.providerOffered(name) {
@@ -197,7 +197,7 @@ func (a *App) spawnShape(threadID string, place subThreadPlace, defaults threadt
 		log.Printf("thread tools: agent profiles for the guide of %s: %v", threadID, err)
 		return shape
 	}
-	shape.Profiles = threadtools.GuideProfileNames(roster, shape.Providers, defaults.Provider)
+	shape.Profiles = threadtools.GuideProfileNames(roster, shape.Providers, spawnerProvider)
 	return shape
 }
 

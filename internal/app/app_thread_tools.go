@@ -558,7 +558,7 @@ func (t threadToolsApp) Catalog(ctx context.Context, q threadtools.CatalogQuery)
 	if q.What == threadtools.OptionsModels {
 		return catalog, nil
 	}
-	projects, err := t.projectOptions(ctx, q.ProjectID, q.What != threadtools.OptionsGroups)
+	projects, err := t.projectOptions(ctx, q)
 	if err != nil {
 		return threadtools.Catalog{}, err
 	}
@@ -650,15 +650,14 @@ func (t threadToolsApp) requireToolProject(ctx context.Context, projectID string
 	return threadtools.ProjectNotFound(projectID, candidates, where, err)
 }
 
-// projectOptions lists this computer's projects with the workspaces and
-// groups a spawn can name. Workspaces are each project's checkouts as git
-// lists them, the list the sidebar's picker shows, so a worktree made
-// outside the app is listed too. A project whose checkouts cannot be read
-// keeps its root and says why.
+// projectOptions lists this computer's projects with the groups a spawn can
+// name and how many linked worktrees each has, as git lists them, the list
+// the sidebar's picker shows, so a worktree made outside the app counts too.
+// A query that names a project also lists its checkouts. A project whose
+// checkouts cannot be read has no count, keeps its root and says why.
 //
-// withWorkspaces false skips the worktree listing for an answer that names
-// only groups.
-func (t threadToolsApp) projectOptions(ctx context.Context, projectID string, withWorkspaces bool) ([]threadtools.ProjectOption, error) {
+// An answer that names only groups skips the worktree listing.
+func (t threadToolsApp) projectOptions(ctx context.Context, q threadtools.CatalogQuery) ([]threadtools.ProjectOption, error) {
 	projects, err := t.app.store.ListProjects()
 	if err != nil {
 		return nil, err
@@ -669,24 +668,33 @@ func (t threadToolsApp) projectOptions(ctx context.Context, projectID string, wi
 	}
 	out := []threadtools.ProjectOption{}
 	for _, project := range projects {
-		if projectID != "" && project.ID != projectID {
+		if q.ProjectID != "" && project.ID != q.ProjectID {
 			continue
 		}
 		if project.Archived {
 			continue
 		}
 		option := threadtools.ProjectOption{ID: project.ID, Name: project.Name, Slug: project.Slug, Path: project.Path}
-		option.Workspaces = []threadtools.WorkspaceOption{{Path: project.Path}}
-		if withWorkspaces {
-			worktrees, err := t.app.gitCore().ListWorktreesContext(ctx, project.Path)
-			if err != nil {
-				option.WorktreesError = err.Error()
+		if q.What != threadtools.OptionsGroups {
+			listed := q.ProjectID != ""
+			if listed {
+				option.Workspaces = []threadtools.WorkspaceOption{{Path: project.Path}}
 			}
+			worktrees, err := t.app.gitCore().ListWorktreesContext(ctx, project.Path)
+			linked := 0
 			for _, worktree := range worktrees {
 				if gitops.SameFilesystemPath(worktree.Path, project.Path) {
 					continue
 				}
-				option.Workspaces = append(option.Workspaces, threadtools.WorkspaceOption{Path: worktree.Path, Branch: worktree.Branch, Worktree: true})
+				linked++
+				if listed {
+					option.Workspaces = append(option.Workspaces, threadtools.WorkspaceOption{Path: worktree.Path, Branch: worktree.Branch, Worktree: true})
+				}
+			}
+			if err != nil {
+				option.WorktreesError = err.Error()
+			} else {
+				option.WorktreeCount = &linked
 			}
 		}
 		for _, group := range groups {

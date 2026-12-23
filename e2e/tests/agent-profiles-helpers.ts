@@ -256,7 +256,7 @@ export async function runAgentProfiles(harness: HarnessApp, page: Page, layout: 
           {
             call: {
               tool: 'thread_spawn',
-              args: { prompt: 'Look at README.md.', title: 'Scout look', project_id: worker.projectId, profile: 'scout', instructions: CALL_INSTRUCTIONS },
+              args: { prompt: 'Look at README.md.', title: 'Scout look', project_id: worker.projectId, profile: 'scout', instructions: CALL_INSTRUCTIONS, notify: false },
             },
           },
           // A session for the asked thread, so a copy of it can be made.

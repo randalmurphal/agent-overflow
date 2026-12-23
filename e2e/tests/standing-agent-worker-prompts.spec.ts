@@ -159,7 +159,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
                 call: {
                   tool: 'thread_spawn',
                   // A sidebar row, so the spec reads the worker's status dot.
-                  args: { prompt: 'Ship release 4.2.', title: 'Release worker', project_id: workerP.projectId, placement: 'standalone' },
+                  args: { prompt: 'Ship release 4.2.', title: 'Release worker', project_id: workerP.projectId, placement: 'standalone', notify: false },
                 },
               },
             ],
@@ -382,7 +382,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
               {
                 call: {
                   tool: 'thread_spawn',
-                  args: { prompt: 'Rotate the logs.', title: 'Ops worker', project_id: workerP.projectId },
+                  args: { prompt: 'Rotate the logs.', title: 'Ops worker', project_id: workerP.projectId, notify: false },
                 },
               },
             ],

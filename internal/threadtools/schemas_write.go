@@ -2,7 +2,6 @@ package threadtools
 
 import (
 	"fmt"
-	"strings"
 
 	"agent-overflow/internal/agenthome"
 )
@@ -11,7 +10,6 @@ import (
 // cancel, update, group and remind.
 
 func spawnSchema(shape Shape) map[string]any {
-	defaults := shape.Defaults
 	properties := map[string]any{
 		"prompt": map[string]any{"type": "string", "minLength": 1},
 		"title":  map[string]any{"type": "string", "maxLength": MaxTitleRunes},
@@ -20,7 +18,7 @@ func spawnSchema(shape Shape) map[string]any {
 			"description": "Fork thread id (placed like any spawn; exclusive with workspace_path/worktree/base).",
 		},
 		"project_id":     map[string]any{"type": "string", "description": "Id, slug or name; defaults to yours; required remotely."},
-		"workspace_path": map[string]any{"type": "string", "description": "A thread_options workspace."},
+		"workspace_path": map[string]any{"type": "string", "description": "Existing project root or Git-registered checkout from thread_options(project_id). Use worktree for a branch or tag."},
 		"worktree": map[string]any{
 			"type":        "string",
 			"description": "Branch or tag to run on: reuses checked-out branch, checks out existing local/remote branch or tag (detached; refs/heads/ or refs/tags/), or creates new branch from base.",
@@ -35,20 +33,20 @@ func spawnSchema(shape Shape) map[string]any {
 			"maxLength":   MaxTitleRunes,
 			"description": "Sidebar group name (implies grouped; never for your workers).",
 		},
-		"placement": placementProperty("owned (default): your worker, no sidebar row. standalone/grouped: user-facing row."),
-		"provider":  map[string]any{"type": "string", "description": spawnDefaultText("Provider", defaults.Provider)},
-		"model":     map[string]any{"type": "string", "description": spawnDefaultText("Model or unversioned family (e.g. claude-opus, gpt-sol -> newest)", defaults.Model)},
-		"effort":    map[string]any{"type": "string", "description": spawnDefaultText("Effort", defaults.Effort)},
-		"mode":      map[string]any{"type": "string", "enum": []string{"chat", "plan"}, "description": spawnDefaultText("Mode", defaults.Mode)},
+		"placement": placementProperty("owned (default): your worker, no sidebar row. standalone/grouped: a row, only for the user's threads."),
+		"provider":  map[string]any{"type": "string"},
+		"model":     map[string]any{"type": "string", "description": "Model or unversioned family (e.g. claude-opus, gpt-sol -> newest)."},
+		"effort":    map[string]any{"type": "string"},
+		"mode":      map[string]any{"type": "string", "enum": []string{"chat", "plan"}},
 		"runtime_mode": map[string]any{
 			"type":        "string",
 			"enum":        runtimeModeEnum(),
-			"description": spawnDefaultText("Permission mode", defaults.RuntimeMode) + " read-only blocks shell/writes; see thread_options.",
+			"description": "Read-only restricts writes and shell access. See thread_options for provider differences.",
 		},
 	}
 	properties["profile"] = map[string]any{
 		"type":        "string",
-		"description": profileDescription(shape.Spawn.Profiles),
+		"description": "Agent profile name (see thread_options).",
 	}
 	properties["instructions"] = map[string]any{
 		"type":        "string",
@@ -56,42 +54,23 @@ func spawnSchema(shape Shape) map[string]any {
 		"description": "Persistent system prompt addition.",
 	}
 	if !shape.AssistantsOff {
-		properties["home_files"] = homeFilesProperty("prompt")
+		properties["home_files"] = homeFilesProperty()
 	}
-	waitProperties(properties, 0, shape.maxWaitSeconds(), "answer")
+	waitProperties(properties, 0, shape.maxWaitSeconds(), true)
 	computerIDProperty(shape, properties, "the project")
-	description := "Spawn a worker thread with prompt (returns thread_id and token). Inherits settings. Default is your worker with no sidebar row; pass placement standalone or group only for threads meant for the user."
+	description := "Spawn a worker thread with prompt (returns thread_id and token). Omitted settings inherit yours."
 	return tool("thread_spawn", description, properties, "prompt")
 }
 
-// profileDescription states the profiles on this computer's providers
-// beside the parameter (GuideProfileNames), so a spawn by profile needs no
-// discovery call for the name.
-func profileDescription(names []string) string {
-	if len(names) > 0 {
-		return "Profile (see thread_options): " + strings.Join(names, ", ") + "."
-	}
-	return "Profile (see thread_options)."
-}
-
 // homeFilesProperty is home_files on thread_spawn and thread_send.
-func homeFilesProperty(field string) map[string]any {
+func homeFilesProperty() map[string]any {
 	return map[string]any{
 		"type":        "array",
 		"items":       map[string]any{"type": "string", "minLength": 1},
 		"minItems":    1,
 		"maxItems":    agenthome.MaxHomeFiles,
-		"description": fmt.Sprintf("Assistant home files prepended to %s.", field),
+		"description": "Current assistant only: home files prepended.",
 	}
-}
-
-// spawnDefaultText states the live default beside the parameter, so the
-// common case needs no discovery call at all.
-func spawnDefaultText(what, value string) string {
-	if value == "" {
-		return what + " (inherited)."
-	}
-	return fmt.Sprintf("%s (currently %s).", what, value)
 }
 
 func sendSchema(shape Shape) map[string]any {
@@ -100,11 +79,11 @@ func sendSchema(shape Shape) map[string]any {
 		"message":   map[string]any{"type": "string", "minLength": 1},
 	}
 	if !shape.AssistantsOff {
-		properties["home_files"] = homeFilesProperty("message")
+		properties["home_files"] = homeFilesProperty()
 	}
-	waitProperties(properties, 0, shape.maxWaitSeconds(), "answer")
+	waitProperties(properties, 0, shape.maxWaitSeconds(), false)
 	computerIDProperty(shape, properties, "the thread")
-	description := "Send a message to a thread" + pairedSuffix(shape, " (local or remote)") + " (not self); it steers a running turn. Returns a token. Use thread_ask for read-only questions."
+	description := "Send a message to a thread" + pairedSuffix(shape, " (local or remote)") + " (not self); it steers a running turn. Returns a token."
 	return tool("thread_send", description, properties, "thread_id", "message")
 }
 
@@ -115,7 +94,7 @@ func askSchema(shape Shape) map[string]any {
 	}
 	maxWait := shape.maxWaitSeconds()
 	defaultWait := min(DefaultAskWaitSeconds, maxWait)
-	waitProperties(properties, defaultWait, maxWait, "answer")
+	waitProperties(properties, defaultWait, maxWait, false)
 	computerIDProperty(shape, properties, "the thread")
 	description := fmt.Sprintf("Ask a one-shot question on a hidden read-only throwaway fork (never touches the real thread; not self). Waits %d seconds by default.", defaultWait)
 	return tool("thread_ask", description, properties, "thread_id", "question")
@@ -123,7 +102,7 @@ func askSchema(shape Shape) map[string]any {
 
 func replySchema() map[string]any {
 	properties := map[string]any{
-		"token": map[string]any{"type": "string"},
+		"token": map[string]any{"type": "string", "description": "Token from the incoming Agent request footer or worker question/approval wake."},
 		"text":  map[string]any{"type": "string", "minLength": 1, "description": "Self-contained answer or approval reason."},
 		"decision": map[string]any{
 			"type":        "string",
@@ -138,7 +117,7 @@ func replySchema() map[string]any {
 			"description": "Multi-part worker question answers.",
 		},
 	}
-	description := "Reply once to an Agent request token or worker question/approval wake."
+	description := "Reply once to a request or a worker's question or approval."
 	return tool("thread_reply", description, properties, "token", "text")
 }
 
@@ -220,7 +199,7 @@ func remindSchema(floor int) map[string]any {
 		"after_seconds": map[string]any{"type": "integer", "minimum": 1},
 		"at":            map[string]any{"type": "string", "description": "RFC 3339 wake time."},
 		"every_seconds": map[string]any{"type": "integer", "minimum": floor, "maximum": MaxWakeIntervalSeconds},
-		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes},
+		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes, "description": "Required only with every_seconds. Omit for one-time reminders."},
 		"note":          map[string]any{"type": "string", "minLength": 1, "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
 	}
 	description := "Wake this thread with note: once (after_seconds or at) or as a loop (every_seconds and label; reusing a label replaces the loop)."

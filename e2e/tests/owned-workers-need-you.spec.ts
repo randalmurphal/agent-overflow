@@ -33,7 +33,7 @@ test('a worker waiting on the user badges its assistant row until answered', asy
   await harness.rpc('SetAssistantProjects', agent, false, [agentP.projectId, workerP.projectId]);
   await setScenario(harness, home, threadToolsScenario({
     name: 'need-you-agent', provider: 'claude', echoUserMessage: true,
-    turns: [{ steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Rotate the logs.', title: 'Ops worker', project_id: workerP.projectId } } }], text: 'Started the ops worker.' }],
+    turns: [{ steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Rotate the logs.', title: 'Ops worker', project_id: workerP.projectId, notify: false } } }], text: 'Started the ops worker.' }],
     afterTurns: 'silent',
   }));
   await setScenario(harness, workerP.path, threadToolsScenario({

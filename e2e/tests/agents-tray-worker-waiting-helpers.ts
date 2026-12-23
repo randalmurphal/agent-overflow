@@ -66,8 +66,8 @@ export async function runWorkerWaiting(harness: HarnessApp, page: Page, provider
     name: `${tag}-lead`, provider, echoUserMessage: true,
     turns: [
       { steps: [
-        { call: { tool: 'thread_spawn', args: { prompt: 'Watch the build.', title: SHELL_WORKER, project_id: shellP.projectId, provider } } },
-        { call: { tool: 'thread_spawn', args: { prompt: 'Keep an eye on the board.', title: LOOP_WORKER, project_id: loopP.projectId, provider } } },
+        { call: { tool: 'thread_spawn', args: { prompt: 'Watch the build.', title: SHELL_WORKER, project_id: shellP.projectId, provider, notify: false } } },
+        { call: { tool: 'thread_spawn', args: { prompt: 'Keep an eye on the board.', title: LOOP_WORKER, project_id: loopP.projectId, provider, notify: false } } },
       ], text: 'Started both.' },
       { text: 'Noted.' },
     ],
@@ -131,7 +131,7 @@ export async function runAncestorWaiting(harness: HarnessApp, page: Page, provid
   await setScenario(harness, leadP.path, threadToolsScenario({
     name: `${tag}-lead`, provider, echoUserMessage: true,
     turns: [
-      { steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Run the board.', title: ANCESTOR_WORKER, project_id: childP.projectId, provider } } }], text: 'Started it.' },
+      { steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Run the board.', title: ANCESTOR_WORKER, project_id: childP.projectId, provider, notify: false } } }], text: 'Started it.' },
       { text: 'Noted.' },
     ],
     afterTurns: 'repeatLast',
@@ -139,7 +139,7 @@ export async function runAncestorWaiting(harness: HarnessApp, page: Page, provid
   await setScenario(harness, childP.path, threadToolsScenario({
     name: `${tag}-child`, provider, echoUserMessage: true,
     turns: [
-      { steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Keep an eye on the board.', title: LOOP_WORKER, project_id: grandP.projectId, provider } } }], text: 'Handed it on.' },
+      { steps: [{ call: { tool: 'thread_spawn', args: { prompt: 'Keep an eye on the board.', title: LOOP_WORKER, project_id: grandP.projectId, provider, notify: false } } }], text: 'Handed it on.' },
       { text: 'Noted.' },
     ],
     afterTurns: 'repeatLast',

@@ -20,9 +20,6 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 	t.Parallel()
 	threadShape := threadtools.Shape{
 		Computers: []threadtools.Computer{{ID: "studio", Name: "Studio"}},
-		Defaults: threadtools.SpawnDefaults{
-			Provider: "claude", Model: "claude-opus-4-6", Effort: "high", Mode: "chat", RuntimeMode: "full-access",
-		},
 		Spawn: threadtools.SpawnShape{
 			Level: 0, Limit: 2,
 			Providers: []string{"claude", "codex", "agy"},
@@ -71,7 +68,7 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 		// agy's built-in tools/skills and user customizations.
 		maxAgyEstimatedTokens = 14000
 		maxSingleToolBytes    = 3200
-		maxInstructionsBytes  = 8000
+		maxInstructionsBytes  = 7000
 	)
 
 	var (
