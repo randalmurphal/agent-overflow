@@ -932,8 +932,9 @@ func TestASecondLocalSpawnOfAThreadIsRefused(t *testing.T) {
 // window, a long-settled spawn with open work under it (expired to its
 // lineage or not), a parked quiet ask and a remote spawn that reported
 // open work, oldest first, and not a send or ask that settled, a quiet
-// send, a reminder or a settled spawn with nothing open under it. Every
-// page size reads the same rows.
+// send, a reminder or a settled spawn with nothing open under it. The owed
+// send's row names the quiet one beside it to the same thread, which a Stop
+// of the row stops too. Every page size reads the same rows.
 func TestListThreadAgentStopRowsReadsTheListingsLevelWhole(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
@@ -975,12 +976,19 @@ func TestListThreadAgentStopRowsReadsTheListingsLevelWhole(t *testing.T) {
 		if err != nil {
 			t.Fatalf("page %d: %v", page, err)
 		}
-		if got := agentRequestTokens(rows); !slices.Equal(got, want) {
+		if got := agentStopTokens(rows); !slices.Equal(got, want) {
 			t.Fatalf("page %d read %v; want %v", page, got, want)
 		}
 		for _, row := range rows {
 			if row.Answer != nil || row.LateReply != nil {
 				t.Fatalf("page %d: %s carries its answer", page, row.Token)
+			}
+			var sends []string
+			if row.Token == "owed-send" {
+				sends = []string{"quiet-send", "owed-send"}
+			}
+			if !slices.Equal(row.OpenSends, sends) {
+				t.Fatalf("page %d: %s stands for the open sends %v; want %v", page, row.Token, row.OpenSends, sends)
 			}
 		}
 		if gone := rows[len(rows)-1]; !gone.LineageOnly || gone.TargetThreadID != "w-gone" {
@@ -992,29 +1000,35 @@ func TestListThreadAgentStopRowsReadsTheListingsLevelWhole(t *testing.T) {
 	}
 }
 
-// The pages are one snapshot: a request made between two of them, after
-// every row read so far, is in none of them.
+// The pages are one snapshot: requests made between two of them, one after
+// every row read so far and one beside a row a later page reads, are in none
+// of them, nor among the sends that row stands for.
 func TestListThreadAgentStopRowsReadsOneSnapshot(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
 	mustCreateThread(t, s, "lead")
-	mustCreateThread(t, s, "peer")
 	for index := range 3 {
-		seedAgentRequest(t, s, fmt.Sprintf("owed-%d", index), "lead", ThreadRequestSend, "peer", true, int64(100+index))
+		peer := fmt.Sprintf("peer-%d", index)
+		mustCreateThread(t, s, peer)
+		seedAgentRequest(t, s, fmt.Sprintf("owed-%d", index), "lead", ThreadRequestSend, peer, true, int64(100+index))
 	}
 	pages := 0
 	s.agentStopPageReadForTest = func() {
 		pages++
 		if pages == 1 {
-			seedAgentRequest(t, s, "late", "lead", ThreadRequestSend, "peer", true, 1_000)
+			seedAgentRequest(t, s, "late", "lead", ThreadRequestSend, "lead", true, 1_000)
+			seedAgentRequest(t, s, "late-beside", "lead", ThreadRequestSend, "peer-2", true, 1_001)
 		}
 	}
 	rows, err := s.ListThreadAgentStopRows(ThreadAgentStopRead{Root: "lead", SettledSince: 10_000, Page: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := agentRequestTokens(rows), []string{"owed-0", "owed-1", "owed-2"}; !slices.Equal(got, want) {
+	if got, want := agentStopTokens(rows), []string{"owed-0", "owed-1", "owed-2"}; !slices.Equal(got, want) {
 		t.Fatalf("read %v; want %v, the ledger as the first page found it", got, want)
+	}
+	if got := rows[2].OpenSends; !slices.Equal(got, []string{"owed-2"}) {
+		t.Fatalf("owed-2 stands for %v; want itself alone, as the first page found it", got)
 	}
 	if pages < 2 {
 		t.Fatalf("read %d full pages; the test needs the write between two", pages)

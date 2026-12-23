@@ -24,7 +24,11 @@
 // counted, that joins Past at the worker's rest and delivers the spawner
 // nothing; the spawner's own send to it is one row, the send's, counted
 // once, offering Show in Sidebar, beside the spawn and the nudge in Past,
-// and joins Past itself once the worker rests. The cross-computer rows are
+// and joins Past itself once the worker rests. Two open sends to a thread
+// the caller did not spawn are one row, `1 running`: when the first settles
+// the second takes the row over, each in Past with its own answer, and one
+// Stop, the row's or Stop All, cancels both and cuts the one turn, reported
+// as one agent. The cross-computer rows are
 // thread-tools-paired.spec.ts's.
 import { expect, type SeedResult } from './fixtures.js';
 import type { HarnessApp, HarnessMockEventData } from '../src/harness.js';
@@ -50,6 +54,7 @@ import {
   pastRow,
   pastTotal,
   seedAgentsTree,
+  seedPeerSentTwice,
   startTree,
   test,
 } from './agents-tray-helpers.js';
@@ -368,6 +373,69 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       if (provider === 'claude') await rename(away, leadProject.path).catch(() => undefined);
     }
   });
+}
+
+for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
+  test(`${provider}: a thread sent to twice is one row, which the second send takes over when the first settles`, async ({ harness, page }) => {
+    test.setTimeout(180_000);
+    const { lead, peerPath, peerMock, first, second } = await seedPeerSentTwice(harness, provider, `twice-${provider}`);
+    await harness.open(page);
+    await openAgents(page, LEAD);
+    const rows = agentsBody(page).getByTestId('agent-tray-row');
+    const running = agentsBody(page).getByTestId('activity-rail-agents-running-label');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute('data-token', first);
+    await expect(rows.getByTestId('agent-tray-row-title')).toHaveText(PEER);
+    await expect(rows.getByTestId('agent-tray-row-state')).toHaveText('running');
+    await expect(rows.getByTestId('agent-tray-row-stop')).toHaveCount(1);
+    await expect(running).toHaveText('1 running');
+    await expect(page.getByTestId('activity-rail-agents-count').filter({ visible: true })).toHaveText('1');
+    await capture(page, `agents-${provider}-sent-twice.png`, agentsBody(page));
+
+    // The peer answers the first send and works on: the row that shows is
+    // the second send's from then on.
+    await advanceGate(harness, peerMock, 'peer-hold');
+    await expect(openAgentRow(page, second).getByTestId('agent-tray-row-state')).toHaveText('running', { timeout: 30_000 });
+    await expect(running).toHaveText('1 running');
+    await expect(openAgentRow(page, first)).toHaveCount(0, { timeout: 30_000 });
+    await expect(rows).toHaveCount(1);
+    await expect(agentsBody(page).getByTestId('activity-rail-agents-past-count')).toHaveText('1');
+    expect(ledgerRow(harness, first)).toMatchObject({ state: 'replied', answer: 'The changelog is fine.' });
+    expect(ledgerRow(harness, second)!.state).toMatch(/running|accepted/);
+
+    await awaitGate(harness, 'peer-more', peerPath);
+    await advanceGate(harness, peerMock, 'peer-more');
+    await expect.poll(() => pastTotal(harness, lead), { timeout: 30_000 }).toBe(2);
+    await expect(agentsBody(page).getByTestId('activity-rail-agents-past-count')).toHaveText('2', { timeout: 30_000 });
+    await openPast(page);
+    await expect(pastRow(page, first)).toHaveCount(1);
+    await expect(pastRow(page, second)).toHaveCount(1);
+  });
+
+  for (const all of [false, true]) {
+    test(`${provider}: ${all ? 'Stop All' : 'a Stop'} of a thread sent to twice cancels both sends and cuts its one turn`, async ({ harness, page }) => {
+      test.setTimeout(180_000);
+      const { peerPath, first, second } = await seedPeerSentTwice(harness, provider, `twice-stop-${all}-${provider}`);
+      await harness.open(page);
+      await openAgents(page, LEAD);
+      const rows = agentsBody(page).getByTestId('agent-tray-row');
+      await expect(rows).toHaveCount(1);
+      const interrupted = mockInterrupt(harness, peerPath);
+      if (all) await agentsBody(page).getByTestId('activity-rail-agents-stop-all').click();
+      else await rows.getByTestId('agent-tray-row-stop').click();
+      await expect(page.getByTestId('toast-message').filter({ hasText: 'Stopped' }))
+        .toHaveText(all ? 'Stopped 1 agent (1 turn).' : `Stopped ${PEER}: its turn.`, { timeout: 30_000 });
+      await interrupted;
+      for (const token of [first, second]) {
+        const row = ledgerRow(harness, token)!;
+        expect(row.state, token).toBe('cancelled');
+        expect(row.answer, token).toContain(USER_STOP);
+        expect(row.notify, token).toBe(1);
+      }
+      await expect(rows).toHaveCount(0, { timeout: 30_000 });
+      await expect(agentsBody(page).getByTestId('activity-rail-agents-past-count')).toHaveText('2');
+    });
+  }
 }
 
 // A run's rows are app state (app_thread_agent_rows*.go branch on no

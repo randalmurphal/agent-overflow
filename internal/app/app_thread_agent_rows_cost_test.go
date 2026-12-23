@@ -17,8 +17,9 @@ import (
 
 // agentTreeShape is a standing agent's tree at the size the Agents segment
 // is read at: one chief that spawned three managers, which spawned ten
-// workers, with the chief owed 200 open sends and holding 300 settled
-// answers of 4 KiB each, every one confirmed in a wake row of its own.
+// workers, with the chief owed 200 open sends, each to a thread of its own,
+// and holding 300 settled answers of 4 KiB each, every one confirmed in a
+// wake row of its own.
 type agentTreeShape struct {
 	open, settled []string
 }
@@ -72,6 +73,7 @@ func seedAgentTree(t *testing.T, f *requestFixture) agentTreeShape {
 		target := workers[i%agentTreeWorkers]
 		if i%5 < 2 && len(shape.open) < agentTreeOpen || len(shape.settled) == agentTreeSettled {
 			token := fmt.Sprintf("open-%03d", len(shape.open))
+			target = siblingThread(t, f.app, f.caller, token+"-thread").ID
 			insert(store.ThreadRequest{Token: token, CallerThreadID: chief, Kind: store.ThreadRequestSend,
 				TargetThreadID: target, Notify: true, State: store.ThreadRequestRunning})
 			shape.open = append(shape.open, token)
@@ -154,8 +156,8 @@ func TestAgentTreeReadCost(t *testing.T) {
 
 	list := measureAgentTree(f.app, 20, func() {
 		listing, err := f.app.ListThreadAgentRows(t.Context(), chief)
-		// The read takes the row limit: the chief's sends go to workers it
-		// did not spawn, which count no run, so each is a row of its own.
+		// The read takes the row limit: each of the chief's open sends goes
+		// to a thread of its own, so each is a row.
 		if err != nil || len(listing.Rows) != threadAgentRowLimit || !listing.Hidden {
 			t.Fatalf("ListThreadAgentRows: %d rows, hidden %v, %v", len(listing.Rows), listing.Hidden, err)
 		}

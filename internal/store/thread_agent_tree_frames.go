@@ -16,7 +16,8 @@ type ThreadAgentRowFrame struct {
 // ThreadAgentRowFrames names the frames a batch of changes sends, in one
 // statement: each request among tokens, each request this computer's
 // threads made (the receipts owner names) that is accepted or running in
-// one of targets, and the spawn link of each of targets
+// one of targets, less an open send whose thread an older one's row shows
+// (openSendFramedSQL), and the spawn link of each of targets
 // (idx_thread_requests_spawn_link), whose row shows that thread's live
 // state, framed for its caller; each of callers framed for itself with no
 // token; every link above each of those up to the root, framed for its
@@ -82,7 +83,7 @@ var threadAgentRowFramesSQL = `WITH RECURSIVE
      WHERE r.token IN (SELECT value FROM json_each(?1)
                        UNION SELECT rc.token FROM json_each(?2) CROSS JOIN thread_request_receipts rc
                               WHERE rc.target_thread_id = json_each.value AND rc.owner_device_id = ?3
-                                AND rc.state IN ('accepted','running'))
+                                AND rc.state IN ('accepted','running') AND ` + openSendFramedSQL("rc") + `)
        AND r.lineage_only = 0 AND r.kind <> 'remind'
     UNION SELECT CASE WHEN link.lineage_only = 0 THEN link.token ELSE '' END, link.caller_thread_id
       FROM json_each(?2) CROSS JOIN thread_requests link
@@ -109,3 +110,19 @@ SELECT DISTINCT '', r.caller_thread_id, 1 FROM json_each(?1) CROSS JOIN thread_r
         OR EXISTS (SELECT 1 FROM thread_request_receipts rc
                     WHERE rc.target_thread_id = r.caller_thread_id AND rc.kind = 'spawn'
                       AND NOT EXISTS (SELECT 1 FROM thread_requests own WHERE own.token = rc.token)))`
+
+// openSendFramedSQL is whether a change to the target of receipt alias, one
+// of the owner ?3's, frames its request: not an open send that tracks no
+// run while an older one from its caller to that target, its wake armed, is
+// framed for the same change. The older one or one before it is the row
+// (openSendRowSQL), and a frame naming a request no row shows has a pane
+// read its list and Past again.
+func openSendFramedSQL(alias string) string {
+	rc := alias + "."
+	return `NOT EXISTS (SELECT 1 FROM thread_requests sent CROSS JOIN thread_requests og INDEXED BY idx_thread_requests_open_send
+                                   CROSS JOIN thread_request_receipts older
+                                WHERE sent.token = ` + rc + `token AND ` + openSendSQL("sent") + ` AND ` + openSendToSQL("og", "sent") + `
+                                  AND og.notify = 1 AND (og.created_at, og.token) < (sent.created_at, sent.token)
+                                  AND older.token = og.token AND older.owner_device_id = ` + rc + `owner_device_id
+                                  AND older.target_thread_id = ` + rc + `target_thread_id AND older.state IN ('accepted','running'))`
+}

@@ -23,7 +23,9 @@ const restRequestsPage = 200
 // the same rule, on whichever computer it runs (stopAgentRequestBy). What it
 // stops is what the ledger held once the session had ended, read whole before
 // any of it is stopped, as a Stop All reads its rows; a request made after
-// that read belongs to whoever started the thread again.
+// that read belongs to whoever started the thread again. The open sends it
+// made to one thread that track no run stop together, as the one row of its
+// listing they are (stopOpenSendsHere), and count as one agent in Nested.
 func (a *App) stopRequestsOfRestingThread(ctx context.Context, threadID string, by restStop, visited map[string]bool, result *ThreadAgentStop) {
 	rows, err := a.threadRestRequests(threadID)
 	if err != nil {
@@ -33,6 +35,17 @@ func (a *App) stopRequestsOfRestingThread(ctx context.Context, threadID string, 
 	if hook := a.agentStopCapturedForTest; hook != nil {
 		hook(threadID)
 	}
+	type target struct{ computer, thread string }
+	sendTo := func(row store.ThreadRequest) (target, bool) {
+		return target{row.TargetComputerID, row.TargetThreadID},
+			row.Kind == store.ThreadRequestSend && row.RunToken == "" && row.TargetThreadID != ""
+	}
+	sends := map[target][]string{}
+	for _, row := range rows {
+		if to, ok := sendTo(row); ok {
+			sends[to] = append(sends[to], row.Token)
+		}
+	}
 	for _, row := range rows {
 		if row.Kind == store.ThreadRequestRemind {
 			if _, err := a.dropThreadReminder(row); err != nil {
@@ -40,7 +53,21 @@ func (a *App) stopRequestsOfRestingThread(ctx context.Context, threadID string, 
 			}
 			continue
 		}
-		stop := a.stopAgentRequestBy(ctx, row, visited, false, by)
+		var stops []ThreadAgentStop
+		switch to, isSend := sendTo(row); {
+		case !isSend:
+			stops = []ThreadAgentStop{a.stopAgentRequestBy(ctx, row, visited, false, by)}
+		case sends[to][0] != row.Token:
+			// The first of a thread's sends stopped them all.
+			continue
+		case to.computer == "":
+			stops = a.stopOpenSendsHere(ctx, sends[to], false, by)
+		default:
+			for _, token := range sends[to] {
+				stops = append(stops, a.stopAgentRequestBy(ctx, store.ThreadRequest{Token: token}, visited, false, by))
+			}
+		}
+		stop := foldAgentStops(row.Token, stops)
 		if stop.Outcome == threadAgentStopped {
 			result.Nested++
 		}
@@ -77,29 +104,11 @@ func (a *App) threadRestRequests(threadID string) ([]store.ThreadRequest, error)
 // started there and nothing else of a thread that belongs to someone else.
 func (a *App) stopAgentRequestBy(ctx context.Context, row store.ThreadRequest, visited map[string]bool, pressed bool, by restStop) ThreadAgentStop {
 	result := ThreadAgentStop{Token: row.Token, Outcome: threadAgentStopped}
-	current, found, err := a.store.GetThreadRequest(row.Token)
-	if err != nil {
-		result.Outcome = threadAgentFailed
-		result.Failures = append(result.Failures, "read the request: "+err.Error())
+	current, ok := a.readRequestToStop(row, pressed, &result)
+	if !ok {
 		return result
 	}
-	if !found {
-		result.Outcome = threadAgentEnded
-		if !row.LineageOnly {
-			return result
-		}
-		// Past the retention floor a spawn's token is unknown, and its row
-		// still links the thread it made: the Stop reaches into that thread.
-		current = row
-	}
 	settled := threadRequestSettled(current)
-	if settled {
-		result.Outcome = threadAgentEnded
-	} else if !pressed && current.Notify {
-		if _, err := a.store.SetThreadRequestNotify(current.Token, false); err != nil {
-			result.Failures = append(result.Failures, "disarm its wake: "+err.Error())
-		}
-	}
 	// The Stop reaches into the worker for a run the row's caller started
 	// (app_thread_agent_rows_runs.go): a spawn's until its run ended, and
 	// the open run of a send to the worker the caller spawned. A person's
@@ -132,12 +141,9 @@ func (a *App) stopAgentRequestBy(ctx context.Context, row store.ThreadRequest, v
 	// first, as a stop of the turn alone.
 	rests := spawned && !visited[current.TargetThreadID]
 	if !settled && !rests {
-		effect, err := a.stopThreadRequestWorkBy(ctx, current.Token, by.answer, func(store.ThreadRequestReceipt) turnStop { return by.turn })
-		if err != nil {
-			result.Outcome = threadAgentFailed
-			result.Failures = append(result.Failures, "cancel the request: "+err.Error())
+		if cut := a.cancelRequestToStop(ctx, current.Token, by, &result); cut != nil {
+			a.cutStoppedRequestTurn(ctx, *cut, &result)
 		}
-		result.Interrupted = effect == threadtools.EffectInterrupted
 	}
 	if !rests {
 		return result
@@ -162,6 +168,78 @@ func (a *App) stopAgentRequestBy(ctx context.Context, row store.ThreadRequest, v
 		a.tellSpawnerOfUserStop(current, notice, &result)
 	}
 	return result
+}
+
+// stopOpenSendsHere stops the open sends one row stands for, all to one
+// thread on this computer and none tracking a run, and reports what became
+// of each, in order. One of them may own the turn the others joined, and the
+// turn's end settles a send still running in it interrupted, so every one is
+// cancelled, and its message taken back if it is still queued, before the
+// turn is cut. pressed and by are as in stopAgentRequestBy.
+func (a *App) stopOpenSendsHere(ctx context.Context, tokens []string, pressed bool, by restStop) []ThreadAgentStop {
+	stops := make([]ThreadAgentStop, len(tokens))
+	cuts := make([]*requestTurnCut, len(tokens))
+	for i, token := range tokens {
+		stops[i] = ThreadAgentStop{Token: token, Outcome: threadAgentStopped}
+		current, ok := a.readRequestToStop(store.ThreadRequest{Token: token}, pressed, &stops[i])
+		if ok && !threadRequestSettled(current) {
+			cuts[i] = a.cancelRequestToStop(ctx, token, by, &stops[i])
+		}
+	}
+	for i, cut := range cuts {
+		if cut != nil {
+			a.cutStoppedRequestTurn(ctx, *cut, &stops[i])
+		}
+	}
+	return stops
+}
+
+// readRequestToStop reads row's request again as a Stop reaches it and
+// disarms its wake unless a person pressed its row. It writes to result that
+// the request had already ended, or what failed, and returns false when no
+// row says what to stop.
+func (a *App) readRequestToStop(row store.ThreadRequest, pressed bool, result *ThreadAgentStop) (store.ThreadRequest, bool) {
+	current, found, err := a.store.GetThreadRequest(row.Token)
+	if err != nil {
+		result.Outcome = threadAgentFailed
+		result.Failures = append(result.Failures, "read the request: "+err.Error())
+		return row, false
+	}
+	if !found {
+		// Past the retention floor a spawn's token is unknown, and its row
+		// still links the thread it made: the Stop reaches into that thread.
+		result.Outcome = threadAgentEnded
+		return row, row.LineageOnly
+	}
+	if threadRequestSettled(current) {
+		result.Outcome = threadAgentEnded
+	} else if !pressed && current.Notify {
+		if _, err := a.store.SetThreadRequestNotify(current.Token, false); err != nil {
+			result.Failures = append(result.Failures, "disarm its wake: "+err.Error())
+		}
+	}
+	return current, true
+}
+
+// cancelRequestToStop cancels an open request on this computer for a Stop
+// and returns the interrupt its own turn is owed, nil for none.
+func (a *App) cancelRequestToStop(ctx context.Context, token string, by restStop, result *ThreadAgentStop) *requestTurnCut {
+	_, cut, err := a.cancelThreadRequestWork(ctx, token, by.answer, func(store.ThreadRequestReceipt) turnStop { return by.turn })
+	if err != nil {
+		result.Outcome = threadAgentFailed
+		result.Failures = append(result.Failures, "cancel the request: "+err.Error())
+	}
+	return cut
+}
+
+// cutStoppedRequestTurn cuts the turn of a request a Stop cancelled.
+func (a *App) cutStoppedRequestTurn(ctx context.Context, cut requestTurnCut, result *ThreadAgentStop) {
+	effect, err := a.cutRequestTurn(ctx, cut)
+	if err != nil {
+		result.Outcome = threadAgentFailed
+		result.Failures = append(result.Failures, "cancel the request: "+err.Error())
+	}
+	result.Interrupted = effect == threadtools.EffectInterrupted
 }
 
 // spawnSettledBeforeTheRest reports whether spawn, which a person's Stop

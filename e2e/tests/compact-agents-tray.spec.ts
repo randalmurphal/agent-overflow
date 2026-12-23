@@ -6,7 +6,8 @@
 // its own line above the state, elapsed time and touch-sized actions; a
 // row's digest opens in place; a tap on Stop cascades as a click does
 // on desktop; and the stopped row leaves for Past, whose rows fit the same
-// way with touch-sized Open in Agent Pane and Show in Sidebar. Failed reads
+// way with touch-sized Open in Agent Pane and Show in Sidebar. A thread sent
+// to twice is one row whose tap on Stop cancels both sends. Failed reads
 // of the list and of Past fit with touch-sized Retry, which reads them; an
 // ask's Past row is the thread asked with its provider; a running ask's tap
 // opens its copy with a composer that takes no message, no pickers, no
@@ -27,6 +28,7 @@ import {
   CHILD,
   HELPER,
   LEAD,
+  PEER,
   agentRow,
   agentsBody,
   approvalTool,
@@ -44,6 +46,7 @@ import {
   seedAgentsTree,
   seedAssistantWithHelper,
   seedPastWithAsk,
+  seedPeerSentTwice,
   seedSettledWorkers,
   startTree,
   test,
@@ -126,6 +129,23 @@ test(`claude: Agents rows fit a phone, open their digest in place and stop on a 
   await expect(past.getByTestId('agent-tray-row-stop')).toHaveCount(0);
   await expectFits(past, width, ['agent-tray-row-details', 'agent-tray-row-open-pane', 'agent-tray-row-show-in-sidebar']);
   await capture(page, `agents-${provider}-compact-past.png`, agentsBody(page));
+});
+
+test('claude: a thread sent to twice is one row on a phone, and a tap on its Stop cancels both sends', async ({ harness, page }) => {
+  test.setTimeout(180_000);
+  const { peerPath, first, second } = await seedPeerSentTwice(harness, 'claude', 'compact-twice');
+  await harness.open(page);
+  await openAgents(page, LEAD);
+  const rows = agentsBody(page).getByTestId('agent-tray-row');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAttribute('data-token', first);
+  await expect(agentsBody(page).getByTestId('activity-rail-agents-running-label')).toHaveText('1 running');
+  await expectFits(rows, page.viewportSize()!.width, ['agent-tray-row-stop', 'agent-tray-row-open-pane']);
+  const interrupted = mockInterrupt(harness, peerPath);
+  await rows.getByTestId('agent-tray-row-stop').tap();
+  await expect(page.getByTestId('toast-message').filter({ hasText: 'Stopped' })).toHaveText(`Stopped ${PEER}: its turn.`, { timeout: 30_000 });
+  await interrupted;
+  expect([first, second].map((token) => ledgerRow(harness, token)!.state)).toEqual(['cancelled', 'cancelled']);
 });
 
 test(`claude: a failed read fits a phone with a touch-sized Retry, and Past then shows an ask as the thread asked`, async ({ harness, page }) => {

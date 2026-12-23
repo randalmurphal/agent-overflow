@@ -82,6 +82,8 @@ func TestThreadAgentTreeSearchesItsArms(t *testing.T) {
 		"SEARCH r USING INDEX sqlite_autoindex_thread_requests_1 (token=?)",
 		"SEARCH sp USING INDEX idx_thread_requests_spawn_link (target_thread_id=?)",
 	}
+	const openSendGroup = "SEARCH og USING INDEX idx_thread_requests_open_send (caller_thread_id=? AND target_computer_id=? AND target_thread_id=?"
+	const openSendSearch = openSendGroup + " AND created_at<?)"
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
 			mustExec(t, s.db, `ANALYZE`)
@@ -119,6 +121,10 @@ func TestThreadAgentTreeSearchesItsArms(t *testing.T) {
 				"h": {"idx_thread_requests_run_heads"}, "sh": {"sqlite_autoindex_thread_requests_1"},
 				"nl": {"idx_thread_requests_spawn_link"}, "nr": {"idx_thread_requests_remote_spawn_target"},
 				"uo": {"idx_thread_requests_open_created"},
+				// The older open send to the same thread that hides one.
+				"og": {"idx_thread_requests_open_send"},
+				// The running one a queued row reads its state from.
+				"gr": {"idx_thread_requests_open_send"},
 			}
 			if read.name == "threadAgentTreeSQL" {
 				keyed["x"], keyed["nd"] = []string{"sqlite_autoindex_thread_requests_1"}, []string{"sqlite_autoindex_thread_requests_1"}
@@ -136,6 +142,12 @@ func TestThreadAgentTreeSearchesItsArms(t *testing.T) {
 				assertSearches(t, plan, name, "a", arm)
 			} else {
 				assertSearches(t, plan, name, "sp", []string{"idx_thread_requests_spawn_link"})
+			}
+			if want := strings.Replace(openSendGroup, "SEARCH og", "SEARCH gr", 1) + ")"; !strings.Contains(text, want) {
+				t.Errorf("%s does not read a row's running send by caller and target:\n%s", name, text)
+			}
+			if !strings.Contains(text, openSendSearch) {
+				t.Errorf("%s does not read an older open send by caller, target and time:\n%s", name, text)
 			}
 			if strings.Contains(text, "settled_at<?") {
 				t.Errorf("%s reads the settled history:\n%s", name, text)
@@ -157,8 +169,23 @@ func TestThreadAgentTreeSearchesItsArms(t *testing.T) {
 			"idx_thread_requests_open_below", "sqlite_autoindex_thread_requests_1", "idx_thread_requests_nested_caller",
 			"idx_thread_requests_run_open"})
 		assertSearches(t, state, name, "ps", []string{"idx_thread_requests_spawn_link"})
+		assertSearches(t, state, name, "og", []string{"idx_thread_requests_open_send"})
 		if text := planText(state); strings.Contains(text, "settled_at<?") {
 			t.Errorf("%s reads the settled history:\n%s", name, text)
+		}
+		// What a Stop of an open send's row stops, for one row and for each
+		// row of a page, and the older send a frame is left out for are each
+		// one range of the index.
+		for name, plan := range map[string][]planRow{
+			fmt.Sprintf("openSendGroupOfSQL (analyzed %v)", analyzed): explainPlan(t, s, openSendGroupOfSQL, "open-000050"),
+			fmt.Sprintf("threadAgentStopRowsSQL (analyzed %v)", analyzed): explainPlan(t, s, threadAgentStopRowsSQL(128),
+				chief, "[]", since, nil, 0, int64(100), "recent-000050"),
+			fmt.Sprintf("threadAgentRowFramesSQL (analyzed %v)", analyzed): explainPlan(t, s, threadAgentRowFramesSQL, "[]", `["child"]`, "local", "[]", 4),
+		} {
+			assertSearches(t, plan, name, "og", []string{"idx_thread_requests_open_send"})
+			if text := planText(plan); !strings.Contains(text, openSendGroup) {
+				t.Errorf("%s does not read the open sends by caller and target:\n%s", name, text)
+			}
 		}
 	}
 	// A Stop All's page reads each arm through its index from its cursor,

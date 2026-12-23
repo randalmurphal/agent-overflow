@@ -2135,7 +2135,20 @@ closes up their spacing so the row holds at a phone width.
   its spawn's place, with the worker's own rows nested under it, showing
   the caller's newest run on it: that run's oldest unsettled request,
   else its first while it is open, else its newest settled. A request
-  that counts no run is a row of its own. A send made while the caller's
+  that counts no run is a row of its own, but the open sends one caller
+  has to one thread it did not spawn, on one computer, are one row
+  however many there are: that thread is one thread at work. The row is
+  the oldest of them the listing shows, by creation time then token, with
+  its own token and time. Its state is its own too, except that a row
+  whose send is still queued or unconfirmed reads as running while another
+  of the open sends, a quiet one included, runs, and blocked when the
+  thread waits on a prompt. A quiet send stands for no other, unless
+  a call is parked on it. The store applies this before the listing's limit
+  and in a read of named rows, so a named send that another stands for is
+  not listed. When the row's send settles, the next one is the open row and
+  the settled one keeps its own row for the linger. Each settled send is a
+  Past row of its own with its own answer. An ask runs on a copy of its
+  own, so it is always its own row. A send made while the caller's
   run on that thread is open joins the run; a send to a thread the caller
   spawned after it rested starts a new run, and the earlier run's row
   stays in Past with its figures. A message that starts work on a worker
@@ -2343,7 +2356,18 @@ closes up their spacing so the row holds at a phone width.
   A Stop of a row on this computer works from the ledger, without reading
   the listing. A send to a thread the caller does not own cancels only the
   request; one to a thread the caller spawned whose run is open brings
-  the worker to rest, as a spawn's does. A row whose run ended does not
+  the worker to rest, as a spawn's does. A Stop of the row of several open
+  sends to one thread cancels every one of them, whichever the Stop names,
+  the quiet ones included, since any of them may own the thread's turn.
+  Here every one is cancelled before that turn is cut. A paired computer
+  is asked to cancel each by its token, so a send that joined the turn can
+  settle interrupted there when the turn ends between two of the calls. It
+  cancels the ones open when it was pressed and leaves alone asks, other
+  callers' requests, and a send made later. It reports one result: stopped
+  if any was, else failed if any failed, with every failure named. A Stop
+  that names a send already settled reports it finished and reaches no
+  other. An agent's own `thread_cancel` of a token cancels that request
+  alone. A row whose run ended does not
   reach its worker: what the worker does since is someone else's run. A
   settled row reports it had already finished, unless its run is open and
   its worker, here or on a paired computer, was not at rest or
@@ -2365,7 +2389,8 @@ closes up their spacing so the row holds at a phone width.
   ask already settled whose run is not open, and a spawn whose run
   ended, and withdraws the incoming messages listed then;
   a rest reads every request a spawned thread made, every spawn of it
-  settled or not, once its session has ended. A request made after that
+  settled or not, once its session has ended, and counts the open sends
+  to one thread as one agent of its own. A request made after that
   read is not stopped. The Stops of rows
   here start at once, beside those that wait on a paired computer.
   Background's `Stop All` and Stop background work leave Agents rows
@@ -2412,10 +2437,16 @@ closes up their spacing so the row holds at a phone width.
   paired computer listed or a spawn on one. Frames about local rows the
   pane lists read those rows alone, up to 32 per read
   (`GetThreadAgentRows`), and the pane keeps each row's place, depth and
-  nesting marks; past 32, or when the read says a row is no longer
-  listed, the pane reads the list. Reads go through the rate-bounded
-  refresh scheduler, so a burst of frames is one read. A frame that
-  lands during a list read, about the thread or a thread that read's
+  nesting marks; past 32, when the read says a row is no longer
+  listed, or when it says an open send closed, the pane reads the list:
+  another open send to the same thread may take that row, and no frame
+  need name it. A change to a local thread's activity does not frame an
+  open send to it while an older one of the same caller's, with its wake
+  armed, is accepted or running on it here. An older quiet send, which can
+  be the row while a call is parked on it, and the oldest with its wake
+  armed can both be framed. A change to a send itself is always framed.
+  Reads go through the rate-bounded refresh scheduler, so a burst of
+  frames is one read. A frame that lands during a list read, about the thread or a thread that read's
   answer nests, reads the list again after it. A failed list read keeps
   the last list and is said at the top of the body, with the app's row
   error and a Retry icon button, until a read succeeds; the segment shows
@@ -2477,10 +2508,9 @@ closes up their spacing so the row holds at a phone width.
   elapsed time. Collapsed, the pane holds only the count, read as a page
   of one row when the thread opens; it reads again after a reconnect or
   a lost frame, on a frame naming the thread and no row the list holds,
-  when a row of the thread's own the list shows settles or opens again,
-  so a row that settles or whose run ends is counted and first in
-  Past without a reload, and
-  on a frame about a settled row the list holds that the open list's next
+  when a row of the thread's own the list shows settles, opens again, or
+  leaves the list while open, so a row that settles or whose run ends is
+  counted and first in Past without a reload, and on a frame about a settled row the list holds that the open list's next
   read does not supply. A row of the thread's own that an open-list read
   supplies is taken into Past from that read when settled (a late reply
   while it lingers), and out of it, with the count, when open again, so

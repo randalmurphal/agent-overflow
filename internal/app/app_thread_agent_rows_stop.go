@@ -19,7 +19,9 @@ import (
 // with its wake disarmed: the thread that made it was stopped too, and a wake
 // would start it again. A computer that predates agent_stop has its request
 // cancelled and its turn interrupted, and the result names it in Failures. A
-// nested row a paired computer listed is stopped through that computer. A
+// nested row a paired computer listed is stopped through that computer. The
+// open sends one caller has to a thread it did not spawn are one row, and
+// naming any of them stops them all (store.OpenSendGroup). A
 // row that had already settled reports ended, unless it is a spawn whose
 // worker the Stop found not at rest or cut: it reports stopped and its
 // spawner is told (tellSpawnerOfUserStop).
@@ -57,7 +59,14 @@ func (a *App) stopThreadAgentRowIn(ctx context.Context, threadID, token string) 
 			return ThreadAgentStop{}, err
 		}
 		if mine {
-			return a.stopThreadAgentRequest(ctx, row, map[string]bool{threadID: true}, true), nil
+			sends, err := a.store.OpenSendGroup(row.Token)
+			if err != nil {
+				return ThreadAgentStop{}, err
+			}
+			if hook := a.agentStopCapturedForTest; hook != nil {
+				hook(row.CallerThreadID)
+			}
+			return a.stopAgentRows(ctx, threadID, []store.ThreadAgentStopRow{{ThreadRequest: row, OpenSends: sends}})[0], nil
 		}
 	}
 	if spawn, ok := a.cachedPeerSpawnFor(token); ok {
@@ -126,28 +135,77 @@ func (a *App) StopThreadAgentRows(ctx context.Context, threadID string) ([]Threa
 	// The incoming rows are the ones shown now: the wakes the Stops below
 	// queue tell the agent what the person stopped, and are not withdrawn.
 	incoming := a.incomingAgentSendIDs(threadID)
-	out := make([]ThreadAgentStop, len(top))
-	var here, there []int
-	for index, row := range top {
-		if row.TargetComputerID == "" {
-			here = append(here, index)
-		} else {
-			there = append(there, index)
+	out := a.stopAgentRows(ctx, threadID, top)
+	for _, sendID := range incoming {
+		out = append(out, a.withdrawIncomingAgentMessage(ctx, threadID, sendID))
+	}
+	return out, nil
+}
+
+// stopAgentRows stops each of threadID's rows for a person and reports one
+// result a row, in order, named by the row's token: a row that stands for
+// several open sends stops each of them, the ones rows names and no other,
+// and folds what each did into its one result (foldAgentStops). The sends of
+// a row here stop together (stopOpenSendsHere); a paired computer is asked
+// to cancel each by its token. At most threadAgentStopsInFlight stop here at
+// once, and as many on paired computers beside them.
+func (a *App) stopAgentRows(ctx context.Context, threadID string, rows []store.ThreadAgentStopRow) []ThreadAgentStop {
+	stops := make([][]ThreadAgentStop, len(rows))
+	var here, there []func()
+	for i, row := range rows {
+		if row.TargetComputerID == "" && len(row.OpenSends) > 0 {
+			here = append(here, func() { stops[i] = a.stopOpenSendsHere(ctx, row.OpenSends, true, userRestStop()) })
+			continue
+		}
+		requests := []store.ThreadRequest{row.ThreadRequest}
+		if len(row.OpenSends) > 0 {
+			requests = make([]store.ThreadRequest, len(row.OpenSends))
+			for j, token := range row.OpenSends {
+				// A Stop reads the request again by its token.
+				requests[j] = store.ThreadRequest{Token: token}
+			}
+		}
+		stops[i] = make([]ThreadAgentStop, len(requests))
+		for j, request := range requests {
+			stop := func() {
+				stops[i][j] = a.stopThreadAgentRequest(ctx, request, map[string]bool{threadID: true}, true)
+			}
+			if row.TargetComputerID == "" {
+				here = append(here, stop)
+			} else {
+				there = append(there, stop)
+			}
 		}
 	}
-	stopEach := func(indexes []int) {
-		runBounded(len(indexes), threadAgentStopsInFlight, func(i int) {
-			out[indexes[i]] = a.stopThreadAgentRequest(ctx, top[indexes[i]], map[string]bool{threadID: true}, true)
-		})
+	stopEach := func(work []func()) {
+		runBounded(len(work), threadAgentStopsInFlight, func(i int) { work[i]() })
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { stopEach(there) })
 	stopEach(here)
 	wg.Wait()
-	for _, sendID := range incoming {
-		out = append(out, a.withdrawIncomingAgentMessage(ctx, threadID, sendID))
+	out := make([]ThreadAgentStop, len(rows))
+	for i, row := range rows {
+		out[i] = foldAgentStops(row.Token, stops[i])
 	}
-	return out, nil
+	return out
+}
+
+// foldAgentStops is the one result of a row whose requests stopped as stops
+// say: stopped when any of them did, else failed when any did, with every
+// failure named. The requests are the row's own, so none counts as Nested.
+func foldAgentStops(token string, stops []ThreadAgentStop) ThreadAgentStop {
+	out := ThreadAgentStop{Token: token, Outcome: threadAgentEnded}
+	for _, stop := range stops {
+		if stop.Outcome == threadAgentStopped || (stop.Outcome == threadAgentFailed && out.Outcome == threadAgentEnded) {
+			out.Outcome = stop.Outcome
+		}
+		out.Interrupted = out.Interrupted || stop.Interrupted
+		out.Background += stop.Background
+		out.Nested += stop.Nested
+		out.Failures = append(out.Failures, stop.Failures...)
+	}
+	return out
 }
 
 // stopThreadAgentRequest stops one request for a person and, for a spawn,
@@ -167,10 +225,11 @@ func (a *App) stopThreadAgentTarget(ctx context.Context, target string, visited 
 
 // threadAgentStopRows reads what a Stop of every Agents row of threadID
 // acts on: each of its own rows but a send or ask that already settled, all
-// of them, as the ledger held them when the read began
-// (ListThreadAgentStopRows). The tray's listing is bounded for display; a
-// Stop is not, and a request made after this read is not one it stops.
-func (a *App) threadAgentStopRows(threadID string) ([]store.ThreadRequest, error) {
+// of them, each with the open sends it stands for, as the ledger held them
+// when the read began (ListThreadAgentStopRows). The tray's listing is
+// bounded for display; a Stop is not, and a request made after this read is
+// not one it stops.
+func (a *App) threadAgentStopRows(threadID string) ([]store.ThreadAgentStopRow, error) {
 	view := newThreadAgentView(a)
 	rows, err := a.store.ListThreadAgentStopRows(store.ThreadAgentStopRead{
 		Root: threadID, Waiting: view.waiting, Live: view.live, SettledSince: view.since, Page: threadAgentRowLimit,

@@ -17,7 +17,8 @@
 // forwarded request and replying through thread_reply; a cancel that stops
 // work there; the Agents segment nesting a thread spawned over there with
 // its own spawn, named by that computer, and a Stop on its row cascading
-// there into its background shell, its turn and its own spawn; a nested
+// there into its background shell, its turn and its own spawn; two sends to
+// one thread over there as one Agents row, stopped as one; a nested
 // row over there naming the wake row its answer reached there; a deleted
 // caller stopping the scratch ask it left there; a
 // destination too old to carry the tools; a reply written while the calling
@@ -81,6 +82,7 @@ import {
   expectOutputTaken,
   plainScenario,
   postTurn,
+  queuedAcks,
   releaseAfterBackgrounded,
   setScenario,
   threadRows,
@@ -1269,6 +1271,69 @@ test('the Agents segment nests a spawn on the other computer and its Stop cascad
     () => laterMessage(remote, spawn.value!.thread_id, child.path),
     'the child took a turn for the agent the person stopped',
   );
+});
+
+// Two open sends to one thread there are one row here, and Stop All settles
+// both there and cuts the one turn, reported as one agent.
+test('two sends to a thread on the other computer are one Agents row, and Stop All stops both there', async ({ page }) => {
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(30_000);
+  const caller = await seed(home, 'agents-twice-caller', ['Agents twice caller']);
+  const peer = await seed(remote, 'agents-twice-peer', ['Remote twice peer']);
+  const send = (message: string) => ({ call: {
+    tool: 'thread_send', args: { thread_id: peer.threadIds[0], computer_id: remoteID, message, notify: true }, timeoutMs: 120_000,
+  } });
+  await setScenario(home, caller.path, threadToolsScenario({
+    name: 'agents-twice-caller-script', provider: 'claude',
+    turns: [
+      { steps: [send('Check the changelog.'), { gate: 'twice-between' }, send('Check the migration notes too.')], text: 'Asked twice.' },
+      { text: 'Noted.' },
+    ],
+    afterTurns: 'repeatLast',
+  }));
+  await setScenario(remote, peer.path, threadToolsScenario({
+    name: 'agents-twice-peer-script', provider: 'claude', holdQueuedInput: true,
+    turns: [{ steps: [{ gate: 'twice-peer-started' }, { drainQueuedInput: true }, { gate: 'twice-peer-hold' }], text: 'Both are fine.' }],
+  }));
+  await home.send(caller.threadIds[0], 'ask the other computer');
+  const started = await awaitGate(remote, 'twice-peer-started', peer.path);
+  const between = await awaitGate(home, 'twice-between', caller.path);
+  await advanceGate(home, between.mockId, 'twice-between');
+  await awaitTurnCompleted(home, caller.threadIds[0]);
+  // The turn there takes the second message in and works on.
+  await expect.poll(() => queuedAcks(remote, peer.threadIds[0]), { timeout: 60_000 }).toBe(2);
+  await advanceGate(remote, started.mockId, 'twice-peer-started');
+  await awaitGate(remote, 'twice-peer-hold', peer.path);
+
+  await home.open(page);
+  await page.getByTestId('thread-row-title').getByText('Agents twice caller', { exact: true }).click();
+  await page.getByTestId('activity-rail-agents-toggle').filter({ visible: true }).click();
+  const body = page.getByTestId('activity-rail-agents-body').filter({ visible: true });
+  const rows = body.getByTestId('agent-tray-row');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.getByTestId('agent-tray-row-title')).toHaveText('Remote twice peer');
+  await expect(rows.getByTestId('agent-tray-row-computer')).toHaveText('on GPU computer');
+  await expect(body.getByTestId('activity-rail-agents-running-label')).toHaveText('1 running', { timeout: 60_000 });
+
+  const interrupted = remote.waitForEvent<HarnessMockEventData>(
+    'harness:mock', (ev) => ev.report.kind === 'turn_interrupted' && ev.cwd === peer.path, 90_000);
+  await body.getByTestId('activity-rail-agents-stop-all').click();
+  await expect(page.getByTestId('toast-message').filter({ hasText: 'Stopped 1 agent' })).toHaveText('Stopped 1 agent (1 turn).', { timeout: 60_000 });
+  await interrupted;
+  await expect(rows).toHaveCount(0, { timeout: 60_000 });
+  await expect(body.getByTestId('activity-rail-agents-past-count')).toHaveText('2');
+  // The turn there can end between the two cancels, which settles the send
+  // that joined it interrupted; the one that opened it was cancelled first.
+  const db = new DatabaseSync(join(remote.bootstrap.dataDir, 'agent-overflow.db'), { readOnly: true });
+  try {
+    const states = (db.prepare('SELECT state FROM thread_request_receipts WHERE target_thread_id = ? ORDER BY created_at, token')
+      .all(peer.threadIds[0]) as { state: string }[]).map((row) => row.state);
+    expect(states).toHaveLength(2);
+    expect(states[0]).toBe('cancelled');
+    expect(states[1]).toMatch(/^(cancelled|interrupted)$/);
+  } finally {
+    db.close();
+  }
 });
 
 // A worker there replied and keeps working, then its computer stops

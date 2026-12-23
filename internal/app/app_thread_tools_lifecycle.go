@@ -71,12 +71,41 @@ func (a *App) stopThreadRequestWorkFor(ctx context.Context, token, answer string
 // request's turn named by stopOf, for a stop of a whole thread that settles
 // requests other threads made of it.
 func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string, stopOf func(store.ThreadRequestReceipt) turnStop) (string, error) {
+	effect, cut, err := a.cancelThreadRequestWork(ctx, token, answer, stopOf)
+	if err != nil || cut == nil {
+		return effect, err
+	}
+	return a.cutRequestTurn(ctx, *cut)
+}
+
+// requestTurnCut is the interrupt a cancelled request's own turn is owed,
+// fenced on that turn.
+type requestTurnCut struct {
+	threadID  string
+	turnIndex int
+	stop      turnStop
+}
+
+// cutRequestTurn sends the interrupt a cancel left to its caller. The cancel
+// has settled, so it runs to the end whatever becomes of ctx.
+func (a *App) cutRequestTurn(ctx context.Context, cut requestTurnCut) (string, error) {
+	return a.interruptRequestTurn(context.WithoutCancel(ctx), cut.threadID, cut.turnIndex, cut.stop)
+}
+
+// cancelThreadRequestWork is stopThreadRequestWorkBy up to the interrupt:
+// it settles the receipt cancelled and takes back a queued message, and
+// returns the interrupt of the request's own turn, nil when it owes none,
+// for the caller to send (cutRequestTurn). A Stop of several requests that
+// may share a turn cancels them all before it cuts any
+// (stopOpenSendsHere): the turn's end settles a request still running in
+// it interrupted.
+func (a *App) cancelThreadRequestWork(ctx context.Context, token, answer string, stopOf func(store.ThreadRequestReceipt) turnStop) (string, *requestTurnCut, error) {
 	receipt, found, err := a.store.GetThreadRequestReceipt(token)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !found {
-		return threadtools.EffectNothing, nil
+		return threadtools.EffectNothing, nil, nil
 	}
 	state := receipt.State
 	if hook := a.cancelReadForTest; hook != nil {
@@ -88,7 +117,7 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 	case slices.Contains(store.ThreadReceiptOpenStates(), state):
 		settled, err := a.cancelOpenReceipt(token, answer, &stop, &receipt)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if !settled {
 			// A receipt something else settled first (a reply, a turn end,
@@ -96,7 +125,7 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 			// nothing left to stop: its turn, still running or not, is no
 			// longer this request's work, and the cancel that settled it
 			// owns what it armed.
-			return threadtools.EffectNothing, nil
+			return threadtools.EffectNothing, nil, nil
 		}
 		state = receipt.State
 	case state == store.ThreadReceiptCancelled:
@@ -110,13 +139,13 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 			state = store.ThreadReceiptRunning
 		}
 	default:
-		return threadtools.EffectNothing, nil
+		return threadtools.EffectNothing, nil, nil
 	}
 	if receipt.TargetThreadID == "" {
 		// Settled while the attempt that accepted it was still making its
 		// thread: that attempt's naming write loses and it takes the thread
 		// back, so no message or turn of this request exists to stop.
-		return threadtools.EffectNothing, nil
+		return threadtools.EffectNothing, nil, nil
 	}
 	ctx = context.WithoutCancel(ctx)
 
@@ -129,10 +158,10 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 			a.disarmRequestCancel(token)
 		}
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if removal == queueRemovalRemoved {
-			return threadtools.EffectQueuedRemoved, nil
+			return threadtools.EffectQueuedRemoved, nil, nil
 		}
 		// A group commits before it registers its pending send. Its
 		// delivery can still arrive even if only the queue row is visible.
@@ -141,7 +170,7 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 	if index, ok := threadRequestTurnIndex(receipt.TargetThreadID, receipt.TurnID); ok {
 		turn, found, err := a.store.GetTurnByThreadIndex(receipt.TargetThreadID, index)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		// Only the request's own turn is interrupted. A turn that is over
 		// has nothing to stop, and a LATER turn belongs to whoever started
@@ -153,22 +182,22 @@ func (a *App) stopThreadRequestWorkBy(ctx context.Context, token, answer string,
 		// what stops it; on a thread that turns out to be idle it is a
 		// no-op.
 		if found && turn.CompletedAt != nil {
-			return threadtools.EffectNothing, nil
+			return threadtools.EffectNothing, nil, nil
 		}
 		// A message drained into a turn already running joined a turn the
 		// person or another request started; a token never interrupts it.
 		if !receipt.OwnTurn {
-			return threadtools.EffectLeftRunning, nil
+			return threadtools.EffectLeftRunning, nil, nil
 		}
-		return a.interruptRequestTurn(ctx, receipt.TargetThreadID, index, stop)
+		return "", &requestTurnCut{threadID: receipt.TargetThreadID, turnIndex: index, stop: stop}, nil
 	}
 	if repeated {
-		return threadtools.EffectNothing, nil
+		return threadtools.EffectNothing, nil, nil
 	}
 	// No delivery bound it: the dispatch claimed it while the cancel was
 	// running, it reached the provider before the receipt moved to
 	// `running`, or the provider has it and no turn has read it yet.
-	return a.cancelUndeliveredRequest(ctx, token, receipt.TargetThreadID, mayDeliver, stop)
+	return a.cancelUndeliveredRequest(token, receipt.TargetThreadID, mayDeliver, stop)
 }
 
 // cancelRequestBeforeSessionEnd settles an open request cancelled with
@@ -325,18 +354,18 @@ func (a *App) cancelOnDelivery(token, threadID string, turnIndex int, ownTurn bo
 // message and has not said which turn reads it, and the turn running
 // meanwhile is someone else's: the cancel stays armed for the delivery
 // (cancelOnDelivery) and the request is left unread.
-func (a *App) cancelUndeliveredRequest(ctx context.Context, token, threadID string, mayDeliver bool, stop turnStop) (string, error) {
+func (a *App) cancelUndeliveredRequest(token, threadID string, mayDeliver bool, stop turnStop) (string, *requestTurnCut, error) {
 	record, found, err := a.findRecordedSend(threadID, threadRequestSendID(token))
 	if err != nil {
 		a.disarmRequestCancel(token)
-		return "", err
+		return "", nil, err
 	}
 	if !found || !record.dispatched {
 		if !mayDeliver {
 			a.disarmRequestCancel(token)
-			return threadtools.EffectNothing, nil
+			return threadtools.EffectNothing, nil, nil
 		}
-		return threadtools.EffectLeftUnread, nil
+		return threadtools.EffectLeftUnread, nil, nil
 	}
 	// A message written with no turn running reserved its own turn, as the
 	// send that binds it records (requestMessage): once open, that turn is
@@ -344,10 +373,10 @@ func (a *App) cancelUndeliveredRequest(ctx context.Context, token, threadID stri
 	if a.triageRouter() != nil {
 		if turnIndex, opens := a.triageRouter().PendingSendOpensTurn(threadID, record.item.ID); opens && a.triageRouter().OpenTurnIndex(threadID) == turnIndex {
 			a.disarmRequestCancel(token)
-			return a.interruptRequestTurn(ctx, threadID, turnIndex, stop)
+			return "", &requestTurnCut{threadID: threadID, turnIndex: turnIndex, stop: stop}, nil
 		}
 	}
-	return threadtools.EffectLeftUnread, nil
+	return threadtools.EffectLeftUnread, nil, nil
 }
 
 // interruptRequestTurn interrupts one thread only while the named turn is the

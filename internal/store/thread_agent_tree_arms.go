@@ -47,8 +47,10 @@ func (arm agentArm) first(limit string) string {
 // token); a spawn on another computer that last reported open work
 // (idx_thread_requests_nested_caller); a send whose run is open on a thread
 // not at rest (idx_thread_requests_run_open). Each arm takes one request
-// per run (runFirstUnsettledSQL, runLastSettledSQL), so a run of many
-// requests takes one place in an arm's limit. None reads the caller's
+// per run (runFirstUnsettledSQL, runLastSettledSQL), and the open arm one
+// per target of the open sends that track no run (openSendRowSQL), so
+// neither a run of many requests nor many sends to one thread take more
+// than one place in an arm's limit. None reads the caller's
 // settled history, and only the open arm can hold many rows. The stored and
 // remote arms are held to their index, and the held arm's other terms are
 // kept off theirs: otherwise the planner reads them through
@@ -58,7 +60,7 @@ func agentRowArms(alias, caller string) []agentArm {
 	a := alias + "."
 	by := a + `caller_thread_id = ` + caller + ` AND `
 	return []agentArm{
-		{"idx_thread_requests_open_created", false, by + a + `lineage_only = 0 AND ` + a + `settled_at IS NULL AND ` + runFirstUnsettledSQL(alias)},
+		{"idx_thread_requests_open_created", false, by + a + `lineage_only = 0 AND ` + a + `settled_at IS NULL AND ` + runFirstUnsettledSQL(alias) + ` AND ` + openSendRowSQL(alias)},
 		{"idx_thread_requests_caller_settled", false, by + a + `lineage_only = 0 AND ` + a + `settled_at >= ` + agentWindowSQL + ` AND ` + runLastSettledSQL(alias)},
 		{"idx_thread_requests_open_below", true, by + agentSpawnLinkSQL(alias) + ` AND ` + agentOpenBelowSQL(alias) + ` AND ` + a + `settled_at < ` + agentWindowSQL +
 			` AND ` + spawnActiveSQL(alias)},
@@ -147,10 +149,56 @@ func agentShownSQL(node string) string {
 // spawn's row stands for it (agentNodeSQL). It states the terms of
 // idx_thread_requests_open_created, the caller's open requests.
 func untrackedOpenSendSQL(alias, node string) string {
-	a, n := alias+".", node+"."
-	return a + `caller_thread_id = ` + n + `caller_thread_id AND ` + a + `lineage_only = 0 AND ` + a + `settled_at IS NULL
-	        AND ` + a + `kind = 'send' AND ` + a + `run_token IS NULL AND ` + a + `target_computer_id = ` + n + `target_computer_id
-	        AND ` + a + `target_thread_id = ` + n + `target_thread_id AND ` + agentRowKindSQL(alias)
+	return openSendToSQL(alias, node) + ` AND ` + agentRowKindSQL(alias)
+}
+
+// openSendSQL matches a request alias that is an open send that tracks no
+// run, to a thread already named: the predicate of
+// idx_thread_requests_open_send. A send to a thread its caller did not
+// spawn tracks none.
+func openSendSQL(alias string) string {
+	a := alias + "."
+	return a + `kind = 'send' AND ` + a + `lineage_only = 0 AND ` + a + `settled_at IS NULL AND ` + a + `run_token IS NULL AND ` + a + `target_thread_id <> ''`
+}
+
+// openSendToSQL is openSendSQL for alias, from the caller of request of to
+// its target.
+func openSendToSQL(alias, of string) string {
+	a, o := alias+".", of+"."
+	return openSendSQL(alias) + ` AND ` + a + `caller_thread_id = ` + o + `caller_thread_id
+	        AND ` + a + `target_computer_id = ` + o + `target_computer_id AND ` + a + `target_thread_id = ` + o + `target_thread_id`
+}
+
+// openSendRowSQL matches every request alias but an open send that tracks
+// no run while an older one, by creation time then token, from its caller to
+// its target is a row the listing shows (agentRowKindSQL): however many such
+// sends a caller has open to one thread, that thread is one row, its oldest
+// one's. A send the listing does not show stands for none.
+func openSendRowSQL(alias string) string {
+	a := alias + "."
+	return `(NOT (` + openSendSQL(alias) + `) OR NOT EXISTS (SELECT 1 FROM thread_requests og INDEXED BY idx_thread_requests_open_send
+	          WHERE ` + openSendToSQL("og", alias) + ` AND ` + agentRowKindSQL("og") + `
+	            AND (og.created_at, og.token) < (` + a + `created_at, ` + a + `token)))`
+}
+
+// openSendRunningSQL is the token of the oldest running send of the caller
+// of request alias to its target, one no listing shows included, when alias
+// is an open send that tracks no run and is not running itself, else empty:
+// the thread runs for the row whichever of its sends it runs for.
+func openSendRunningSQL(alias string) string {
+	return `COALESCE((SELECT gr.token FROM thread_requests gr INDEXED BY idx_thread_requests_open_send
+	          WHERE ` + openSendSQL(alias) + ` AND ` + alias + `.state <> 'running' AND ` + openSendToSQL("gr", alias) + ` AND gr.state = 'running'
+	          ORDER BY gr.created_at, gr.token LIMIT 1), '')`
+}
+
+// openSendGroupSQL is the JSON array of what a Stop of the row of request
+// alias stops when alias is an open send that tracks no run: the tokens of
+// every such send of its caller to its target, oldest first, those the
+// listing does not show included, since one of them may own the target's
+// turn. It is empty for any other request.
+func openSendGroupSQL(alias string) string {
+	return `(SELECT json_group_array(token) FROM (SELECT og.token AS token FROM thread_requests og INDEXED BY idx_thread_requests_open_send
+	          WHERE ` + openSendSQL(alias) + ` AND ` + openSendToSQL("og", alias) + ` ORDER BY og.created_at, og.token))`
 }
 
 // agentNodeListedSQL is agentRowListedSQL for node, a request agentNodeSQL

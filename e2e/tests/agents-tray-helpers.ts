@@ -3,7 +3,8 @@
 // sends to a peer, a child that spawns a grandchild and starts a background
 // shell, a grandchild held on an approval, the row locators, and reads of
 // the request ledger, and the Past list's locators (agents-tray-past.spec.ts
-// too). seedLeadWithWorker is the companion pane specs' one
+// too). seedPeerSentTwice is a lead with two open sends to one peer it did not
+// spawn. seedLeadWithWorker is the companion pane specs' one
 // assistant with one held worker. seedPastWithAsk, seedSettledWorkers,
 // seedAssistantWithHelper and failAgentReads set up the Past, paging,
 // helper and failed-read cases the desktop and compact specs share. Their
@@ -16,9 +17,13 @@ import type { Locator, Page } from '@playwright/test';
 import { HARNESS_WORKER_TIMEOUT_MS, expect, test as base, type SeedResult } from './fixtures.js';
 import { harnessTiming, launchHarness, type HarnessApp, type HarnessMockEventData } from '../src/harness.js';
 import {
+  FOOTER_TOKEN_PATTERN,
+  advanceGate,
   assistantHome,
+  awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
+  queuedAcks,
   setScenario,
   threadToolsScenario,
   type ProviderName,
@@ -195,6 +200,80 @@ export async function startTree(harness: HarnessApp, tree: AgentsTree): Promise<
     grandToken: nested.value!.token, grand: nested.value!.thread_id,
     sendToken: send.value!.token,
   };
+}
+
+/** What seedPeerSentTwice made. */
+export interface PeerSentTwice {
+  lead: string;
+  peerPath: string;
+  /** The peer's mock, parked on `peer-hold`. */
+  peerMock: string;
+  /** The send that opened the peer's turn, and the one steered into it. */
+  first: string;
+  second: string;
+}
+
+/**
+ * A lead titled LEAD that sent to a peer titled PEER, which it did not
+ * spawn, and sent again while the peer worked on the first message, both
+ * with notify, and then ended its turn. The peer's running turn took the
+ * second message in and holds on the `peer-hold` gate; released, it answers
+ * the first send by its token and holds on `peer-more` before it ends.
+ */
+export async function seedPeerSentTwice(harness: HarnessApp, provider: ProviderName, tag: string): Promise<PeerSentTwice> {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: `${tag}-lead`, repo: {}, threads: [{ title: LEAD, provider }] },
+      { name: `${tag}-peer`, repo: {}, threads: [{ title: PEER, provider }] },
+    ],
+  });
+  const [leadP, peerP] = seed.projects;
+  const lead = leadP.threadIds[0];
+  const send = (message: string): TurnStep => ({ call: { tool: 'thread_send', args: { thread_id: peerP.threadIds[0], message, notify: true } } });
+  await setScenario(harness, leadP.path, threadToolsScenario({
+    name: `${tag}-lead`, provider, echoUserMessage: true,
+    turns: [
+      { steps: [send('Check the changelog.'), { gate: 'lead-between' }, send('Check the migration notes too.')], text: 'Asked the peer twice.' },
+      { text: 'Noted.' },
+    ],
+    afterTurns: 'repeatLast',
+  }));
+  await setScenario(harness, peerP.path, threadToolsScenario({
+    name: `${tag}-peer`, provider, echoUserMessage: true,
+    // Claude holds a message sent mid-turn until the turn takes it in; a
+    // Codex turn takes it in as it arrives.
+    holdQueuedInput: provider === 'claude',
+    turns: [
+      { steps: [
+        { capture: { var: 'TOKEN', from: '${USER_INPUT}', pattern: FOOTER_TOKEN_PATTERN } },
+        { gate: 'peer-started' },
+        ...(provider === 'claude' ? [{ drainQueuedInput: true } as const] : []),
+        { gate: 'peer-hold' },
+        { call: { tool: 'thread_reply', args: { token: '${TOKEN}', text: 'The changelog is fine.' } } },
+        { gate: 'peer-more' },
+      ], text: 'The migration notes are fine.' },
+      { text: 'Noted.' },
+    ],
+    afterTurns: 'repeatLast',
+  }));
+  await harness.send(lead, 'ask the peer');
+  const started = await awaitGate(harness, 'peer-started', peerP.path);
+  const between = await awaitGate(harness, 'lead-between', leadP.path);
+  await advanceGate(harness, between.mockId, 'lead-between');
+  await awaitTurnCompleted(harness, lead);
+  const sends = ledgerRequests(harness, lead);
+  expect(sends.map((row) => row.kind)).toEqual(['send', 'send']);
+  // The second message is with the provider before the turn goes on: Claude
+  // acks it held, Codex reports the input it steered in.
+  if (provider === 'claude') {
+    await expect.poll(() => queuedAcks(harness, peerP.threadIds[0]), { timeout: 30_000 }).toBe(2);
+  } else {
+    await harness.waitForEvent<HarnessMockEventData>(
+      'harness:mock', (ev) => ev.report.kind === 'user_input' && ev.cwd === peerP.path && (ev.report.input ?? '').includes(sends[1].token), 30_000);
+  }
+  await advanceGate(harness, started.mockId, 'peer-started');
+  const { mockId: peerMock } = await awaitGate(harness, 'peer-hold', peerP.path);
+  return { lead, peerPath: peerP.path, peerMock, first: sends[0].token, second: sends[1].token };
 }
 
 /** What seedLeadWithWorker made. */

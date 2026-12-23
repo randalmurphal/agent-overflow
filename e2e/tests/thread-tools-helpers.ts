@@ -486,6 +486,18 @@ export async function awaitInputsCarrying(
   }
 }
 
+/**
+ * How many `queued` acks the Claude provider has written for the thread.
+ * Every message gets one when it reaches the mock, the turn's own included,
+ * so a send is held once the count passes what it was before the send.
+ */
+export function queuedAcks(harness: HarnessApp, threadId: string): number {
+  return harness.countEvents<{ threadId: string; state: string }>(
+    'provider:command_lifecycle',
+    (ev) => ev.threadId === threadId && ev.state === 'queued',
+  );
+}
+
 /** Release one parked `gate` step. */
 export async function advanceGate(
   harness: HarnessApp,

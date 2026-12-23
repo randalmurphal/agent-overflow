@@ -16,7 +16,8 @@ import (
 // settled spawn is kept), 300 answers settled inside the window, open
 // sends and openSpawns open spawns of the chief, deep open sends of the
 // workers, two spawns down, and busy other threads with an open send each,
-// none of them in the chief's tree. Every answer is 4 KiB.
+// none of them in the chief's tree. Each open send goes to a thread of its
+// own, so each is a row (openSendRowSQL). Every answer is 4 KiB.
 type agentTreeShape struct {
 	history, open, spawns, openSpawns, deep, busy int
 }
@@ -91,9 +92,9 @@ func agentTreeSpawnRest(t testing.TB, s *Store, shape agentTreeShape) (chief str
 	}{
 		{"spawned", "'chief'", "spawn", "printf('spawned-thread-%06d', i)", shape.spawns, old},
 		{"recent", "'chief'", "send", "printf('worker-%d', i % 10)", 300, now - 1_000},
-		{"open", "'chief'", "send", "printf('worker-%d', i % 10)", shape.open, nil},
+		{"open", "'chief'", "send", "printf('open-thread-%06d', i)", shape.open, nil},
 		{"open-spawn", "'chief'", "spawn", "printf('open-spawn-thread-%06d', i)", shape.openSpawns, nil},
-		{"deep", "printf('worker-%d', i % 10)", "send", "'chief'", shape.deep, nil},
+		{"deep", "printf('worker-%d', i % 10)", "send", "printf('deep-thread-%06d', i)", shape.deep, nil},
 		{"busy", "printf('busy-%06d', i)", "send", "'chief'", shape.busy, nil},
 	} {
 		seedAgentTreeBatch(t, s, batch.prefix, batch.caller, batch.kind, batch.target, batch.n, batch.settled, created)
