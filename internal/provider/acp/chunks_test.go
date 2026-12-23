@@ -170,3 +170,36 @@ func TestChunkCoalescerReportsBlockClosedBeforeFinalFlush(t *testing.T) {
 		t.Fatalf("BlockOpen during the closing flush = %v, want [false]", openDuringFlush)
 	}
 }
+
+// A response that ends while its prompt goes on has its text emitted at once
+// and its block left open; the text of the next response closes that block
+// first, so the two never join, and an end with no more text closes it once.
+func TestFlushResponseKeepsTheNextResponseApart(t *testing.T) {
+	t.Parallel()
+	var got []string
+	c := newTestCoalescer(func(evt provider.ProviderEvent) {
+		if evt.Kind == provider.EventContentBlockStop {
+			got = append(got, "stop")
+			return
+		}
+		got = append(got, evt.Content)
+	})
+	want := func(step string, events ...string) {
+		t.Helper()
+		if strings.Join(got, "|") != strings.Join(events, "|") {
+			t.Fatalf("%s emitted %q, want %q", step, got, events)
+		}
+	}
+	c.FlushResponse()
+	want("a flush of nothing")
+	c.Buffer(provider.EventTextDelta, "<ao:quiet/>")
+	c.FlushResponse()
+	want("the flush", "<ao:quiet/>")
+	if !c.BlockOpen() {
+		t.Fatal("the flush closed the block")
+	}
+	c.Buffer(provider.EventTextDelta, "after")
+	c.Buffer(provider.EventTextDelta, " all")
+	c.CloseBlock()
+	want("the next response", "<ao:quiet/>", "stop", "after all", "stop")
+}

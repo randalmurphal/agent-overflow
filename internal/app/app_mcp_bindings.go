@@ -81,10 +81,6 @@ type ThreadMCPServer struct {
 	// Disabled is the saved preference, independent of runtime Status.
 	Disabled             bool   `json:"disabled"`
 	ToggleDisabledReason string `json:"toggleDisabledReason,omitempty"`
-	// UntilRestart marks the thread tools row of a posts session whose
-	// switches turned the tools off: its server stays on so the session
-	// can still post until it restarts (threadMCPKeepsPosts).
-	UntilRestart bool `json:"untilRestart,omitempty"`
 	// Source is "session" when the row is live provider truth for this
 	// thread, "config" when it is the config+cache fallback.
 	Source string `json:"source"`

@@ -213,19 +213,25 @@ func TestALateSpawnFromAThreadAtTheLimitIsRefused(t *testing.T) {
 
 // What a session appends keeps one order on every provider: the app guide,
 // a standing agent's block, on Codex and agy the server guides, and last
-// the spawn's instructions, which replace nothing.
+// the spawn's instructions, which replace nothing. agy's memory hook
+// carries the block instead (TestAgyAssistantInstructionsStayCurrent).
 func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	registered := map[string]any{threadMCPName: map[string]any{}}
 	for _, providerName := range []string{string(provider.Claude), string(provider.ClaudeTUI), string(provider.Codex), string(provider.Agy)} {
 		thread := store.Thread{ID: "t-" + providerName, Provider: providerName, Mode: "chat", SpawnInstructions: "ROLE"}
-		prompts, err := app.sessionPromptsFor(thread, registered, "BLOCK", subThreadPlace{}, false)
+		prompts, err := app.sessionPromptsFor(thread, registered, "BLOCK", subThreadPlace{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		guide := agentGuideText(app.agentGuideServersOn(thread.ID, registered))
-		if want := guide + "\n\nBLOCK\n\nROLE"; prompts.claudeAppend != want {
+		if providerName != string(provider.Agy) {
+			guide += "\n\nBLOCK"
+		} else if strings.Contains(prompts.withServerGuides, "BLOCK") {
+			t.Errorf("agy: the append carries the block: %q", prompts.withServerGuides)
+		}
+		if want := guide + "\n\nROLE"; prompts.claudeAppend != want {
 			t.Errorf("%s: append = %q, want the guide, the block, then the instructions", providerName, prompts.claudeAppend)
 		}
 		if providerName != string(provider.Codex) && providerName != string(provider.Agy) {
@@ -234,7 +240,7 @@ func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 			}
 			continue
 		}
-		if !strings.HasPrefix(prompts.withServerGuides, guide+"\n\nBLOCK\n\n") || !strings.HasSuffix(prompts.withServerGuides, "\n\nROLE") ||
+		if !strings.HasPrefix(prompts.withServerGuides, guide+"\n\n") || !strings.HasSuffix(prompts.withServerGuides, "\n\nROLE") ||
 			!strings.Contains(prompts.withServerGuides, "Starting.") {
 			t.Errorf("%s: with server guides = %q", providerName, prompts.withServerGuides)
 		}
@@ -242,7 +248,7 @@ func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 	if _, err := app.settings.Update(map[string]any{"agentGuideEnabled": false}); err != nil {
 		t.Fatal(err)
 	}
-	prompts, err := app.sessionPromptsFor(store.Thread{ID: "off", Provider: string(provider.Claude), Mode: "chat", SpawnInstructions: "ROLE"}, nil, "", subThreadPlace{}, false)
+	prompts, err := app.sessionPromptsFor(store.Thread{ID: "off", Provider: string(provider.Claude), Mode: "chat", SpawnInstructions: "ROLE"}, nil, "", subThreadPlace{})
 	if err != nil || prompts.claudeAppend != "ROLE" {
 		t.Fatalf("guide off: append = %q, %v; want the instructions alone", prompts.claudeAppend, err)
 	}
@@ -386,7 +392,7 @@ func TestTheSpawnShapeNamesProfilesByOfferedProviderAndReadsNoModels(t *testing.
 	shapeNow := func(when string) threadtools.SpawnShape {
 		t.Helper()
 		done := make(chan threadtools.SpawnShape, 1)
-		go func() { done <- f.app.threadToolsShape(caller.ID, subThreadPlace{}, false).Spawn }()
+		go func() { done <- f.app.threadToolsShape(caller.ID, subThreadPlace{}).Spawn }()
 		select {
 		case shape := <-done:
 			return shape

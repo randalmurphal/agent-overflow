@@ -9,10 +9,10 @@ import (
 
 // A thread asks for the user in two ways that read the same: a completion
 // newer than its read marker, and the attention flag (migration v154),
-// which a post's needs raises or lowers (InsertPost) and a posts turn that
+// which a post's needs raises or lowers (SettleProse) and a posts turn that
 // ended without posting raises (SetThreadAttentionIfNonePending). A read
-// clears both (threadReadTargetColumns). A posts turn that ended with
-// thread_quiet asks for neither: KeepThreadReadPast keeps a thread that was
+// clears both (threadReadTargetColumns). A posts turn that ended
+// quietly asks for neither: KeepThreadReadPast keeps a thread that was
 // read, read past it.
 
 // MaxAttentionReasonRunes bounds the reason of an attention flag: one short
@@ -42,7 +42,7 @@ func CheckAttentionReason(reason string) error {
 }
 
 // SetThreadAttentionIfNonePending raises the attention flag of threadID for
-// the app, as a post's needs raises it (InsertPost): kind, one of
+// the app, as a post's needs raises it (SettleProse): kind, one of
 // AttentionKinds, reason (CheckAttentionReason), and at, which also moves
 // the thread's updated_at. It changes nothing while the thread has a
 // pending flag (Thread.AttentionPending), so a flag the agent raised, and

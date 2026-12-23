@@ -998,23 +998,6 @@ func (a *codexAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 	}), 0, 0)
 }
 
-// mcpCallMeta names the call's mcpToolCall item, the calling thread and its
-// turn, as a root thread's call does
-// (wirecaptures/codex/mcp_tool_call_meta_20261211.ndjson).
-func (a *codexAdapter) mcpCallMeta(vars scenario.Vars, call mcpCall) map[string]any {
-	thread := vars["THREAD_ID"]
-	return map[string]any{
-		"threadId":  thread,
-		"sessionId": thread,
-		"callId":    call.toolUseID,
-		"x-codex-turn-metadata": map[string]any{
-			"session_id": thread,
-			"thread_id":  thread,
-			"turn_id":    vars["TURN_ID"],
-		},
-	}
-}
-
 // writeMcpToolResult emits the item/completed notification. A failure is
 // `status: failed`: a tool that answered isError keeps its text in
 // `result.content` (which is where the app reads a tool's answer from),

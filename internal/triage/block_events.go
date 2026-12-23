@@ -57,6 +57,9 @@ func (r *Router) handleContentBlockStop(evt provider.ProviderEvent) error {
 		r.settleStreamingThinkingAsync(evt.ThreadID, turnIndex, scope, evt.ItemID, statusCompleted, evt.Content, evt.ContentPresent, stop.Narration, evt.Timestamp)
 		return nil
 	case "text":
+		if handled, err := r.completePostsProse(evt, stop); handled {
+			return err
+		}
 		r.settleStreamingTextAsync(evt.ThreadID, turnIndex, scope, evt.ItemID, statusCompleted, evt.Content, evt.ContentPresent, blockDeliveryMeta(stop.Delivery), evt.Timestamp)
 		return nil
 	default:
@@ -75,6 +78,9 @@ type blockStopMeta struct {
 	// thinking block as prose for the user, and it settles as assistant
 	// text (narration.go).
 	Narration bool `json:"narration"`
+	// Accepted is provider.MetaBlockAcceptedKey: Claude keeps the block's
+	// response, so a later abandonment cannot name the block.
+	Accepted bool `json:"accepted"`
 }
 
 func decodeBlockStopMeta(raw json.RawMessage) blockStopMeta {
@@ -120,7 +126,7 @@ func (r *Router) blockTypeForStop(threadID string, turnIndex int, scope, provide
 	if st.activeThinkingBlocks[key] != nil {
 		return "thinking"
 	}
-	if st.activeTextBlocks[key] != nil {
+	if st.activeTextBlocks[key] != nil || (scope == "" && st.proseSourceLocked(turnIndex, providerItemID) != nil) {
 		return "text"
 	}
 	if providerItemID != "" {

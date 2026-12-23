@@ -1,6 +1,7 @@
 package app
 
 import (
+	"agent-overflow/internal/posttags"
 	"context"
 	"encoding/json"
 	"slices"
@@ -12,11 +13,8 @@ import (
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
-
-	"github.com/google/uuid"
 )
 
 const attentionReason = "Pick the release date before Friday"
@@ -31,23 +29,21 @@ func quietTurnCompleted(a *App, quiet bool) func() {
 // does.
 func raiseFlag(t *testing.T, a *App, kind string) {
 	t.Helper()
-	postFlag(t, a, mappingThreadID, 0, store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
+	postFlag(t, a, mappingThreadID, store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
 }
 
-// postFlag writes a post with attention into threadID's turn turn, as a
-// posts session's thread_post writes one (triage.Router.PublishPost), and
-// says what it did to the flag as Post does.
-func postFlag(t *testing.T, a *App, threadID string, turn int, attention store.PostAttention) {
+// postFlag gives threadID the flag attention, as a post does
+// (triage.Router), and says what it did as the router's PostFlagChanged
+// does.
+func postFlag(t *testing.T, a *App, threadID string, attention store.PostAttention) {
 	t.Helper()
-	now := time.Now().UnixMilli()
-	_, thread, changed, err := a.store.InsertPost(store.Item{
-		ID: "post:" + uuid.NewString(), ThreadID: threadID, TurnIndex: turn, Kind: "assistant_text", Role: "assistant",
-		Status: "completed", Summary: attentionReason, Posts: store.PostsPost, CreatedAt: now, UpdatedAt: now,
-	}, attention)
+	thread, changed, err := a.store.SetPostAttention(threadID, attention)
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
-	a.sayPostFlag(threadID, triage.PostResult{Thread: thread, FlagChanged: changed})
+	if changed {
+		a.sayPostFlag(threadID, thread)
+	}
 }
 
 // A raised flag is said when raised, under its own id, as the flag's kind
@@ -221,11 +217,7 @@ func TestAWithdrawalLeavesAPendingFlagsCard(t *testing.T) {
 	}
 	h.app.withdrawAttention(h.thread)
 	n = h.expectSends(n)
-	now := time.Now().UnixMilli()
-	if _, _, _, err := h.app.store.InsertPost(store.Item{
-		ID: "post:lower", ThreadID: h.thread, Kind: "assistant_text", Role: "assistant",
-		Status: "completed", Summary: "Done.", Posts: store.PostsPost, CreatedAt: now, UpdatedAt: now,
-	}, store.PostAttention{Lower: true}); err != nil {
+	if _, _, err := h.app.store.SetPostAttention(h.thread, store.PostAttention{Lower: true}); err != nil {
 		t.Fatal(err)
 	}
 	h.app.withdrawAttention(h.thread)
@@ -377,7 +369,7 @@ func TestAFlaggedPostRaisesTheFlagAndMovesTheThreadUp(t *testing.T) {
 // phrase of its own when raised.
 func TestAttentionKindsAgreeAcrossTheStorePostsAndNotification(t *testing.T) {
 	t.Parallel()
-	needs := []string{threadtools.AttentionDecision, threadtools.AttentionReview, threadtools.AttentionProblem}
+	needs := []string{posttags.NeedsDecision, posttags.NeedsReview, posttags.NeedsProblem}
 	if !slices.Equal(needs, store.AttentionKinds()) {
 		t.Errorf("needs kinds %v, store kinds %v: want one set", needs, store.AttentionKinds())
 	}
@@ -392,11 +384,8 @@ func TestAttentionKindsAgreeAcrossTheStorePostsAndNotification(t *testing.T) {
 		}
 		phrases[rest.Send.Body] = kind
 	}
-	if store.ValidAttentionKind(threadtools.AttentionNone) {
+	if store.ValidAttentionKind(posttags.NeedsNone) {
 		t.Error("the store accepts none as a kind")
-	}
-	if threadtools.MaxAttentionReasonRunes != store.MaxAttentionReasonRunes {
-		t.Errorf("reason bound: tool %d, store %d", threadtools.MaxAttentionReasonRunes, store.MaxAttentionReasonRunes)
 	}
 }
 
@@ -454,19 +443,19 @@ func (h *turnHarness) expectSends(from int, want ...string) int {
 	return len(got)
 }
 
-// raise raises the flag with a post in the open turn, as its agent does,
+// raise raises the flag as a post of its agent does,
 // and waits for the raise to be said: it is mapped on the notification
 // queue, and a lower or a read that lands first leaves it nothing to say.
 func (h *turnHarness) raise(kind string) {
 	h.t.Helper()
-	postFlag(h.t, h.app, h.thread, h.app.triageRouter().OpenTurnIndex(h.thread), store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
+	postFlag(h.t, h.app, h.thread, store.PostAttention{Kind: kind, Reason: attentionReason, At: time.Now().UnixMilli()})
 	h.app.notifications.queue.Wait()
 }
 
 // lower lowers the flag with a post whose needs is none.
 func (h *turnHarness) lower() {
 	h.t.Helper()
-	postFlag(h.t, h.app, h.thread, h.app.triageRouter().OpenTurnIndex(h.thread), store.PostAttention{Lower: true})
+	postFlag(h.t, h.app, h.thread, store.PostAttention{Lower: true})
 }
 
 func (h *turnHarness) start() {

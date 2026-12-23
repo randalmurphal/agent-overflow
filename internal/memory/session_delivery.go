@@ -68,6 +68,20 @@ type stagedMessage struct {
 	Removed  []Part        `json:"removed,omitempty"`
 }
 
+// partAssistant is the plan's Assistant as a Session tracks it. It is not
+// among everyPart: it goes whole on every change, never as memory.
+const partAssistant Part = "assistant"
+
+// The message that carries Plan.Assistant. It says it is current, since the
+// conversation keeps every earlier copy, and the one that ends it is sent
+// when the thread is no longer the assistant's.
+const (
+	assistantHeading = "## Agent Overflow assistant instructions"
+	assistantCurrent = "These are your current instructions as an assistant. They supersede every earlier copy in this conversation and are not memory."
+	assistantOver    = "You are no longer this assistant, and its instructions in this conversation no longer apply. Answer in plain text without <ao:post> or <ao:quiet/>."
+	assistantEnding  = "[End of Agent Overflow assistant instructions]"
+)
+
 // everyPart is every part a delivery can have, in delivery order.
 var everyPart = []Part{PartInstructions, PartHome, PartProject, PartUser, PartWarnings}
 
@@ -147,7 +161,8 @@ type SentPart struct {
 
 // SessionDelivery is what one run sends.
 type SessionDelivery struct {
-	// Parts are the messages, in delivery order, removals last; none when
+	// Parts are the messages, in delivery order, removals of memory last;
+	// none when
 	// nothing changed. Every text carries Stamp.
 	Parts []SentPart
 	// Stamp is the text every message of the delivery carries, which tells
@@ -169,7 +184,8 @@ func DeliveryStamp(at time.Time) string {
 // with no baseline or a cut goes whole when it fits, else cut again when
 // what the cut shows changed. A part the session named that the plan no longer has is
 // named as gone in a message of its own, last. A folder that cannot be
-// read goes to the report and the delivery goes on.
+// read goes to the report and the delivery goes on. The plan's Assistant
+// goes first, whole whenever the session does not hold it as it reads now.
 func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 	d := readDelivery(s.plan, now, "")
 	for _, problem := range d.errs {
@@ -181,6 +197,10 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 		return ChangesHeading + "\n" + out.Stamp + ".]\n" + strings.TrimPrefix(text, ChangesHeading+"\n")
 	}
 	var staged []stagedMessage
+	if text, message := s.assistantChange(); text != "" {
+		out.Parts = append(out.Parts, SentPart{Part: message.Part, Text: assistantHeading + "\n" + out.Stamp + ".]\n\n" + text + "\n\n" + assistantEnding})
+		staged = append(staged, message)
+	}
 	for _, part := range s.plan.Parts() {
 		sections := d.sectionsOf(part)
 		rendered := d.render(part)
@@ -236,6 +256,24 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 	}
 	s.state.Pending = staged
 	return out
+}
+
+// assistantChange is what the session must be shown of the plan's Assistant,
+// with the message to stage for it; "" when it holds it already.
+func (s *Session) assistantChange() (text string, _ stagedMessage) {
+	if s.plan.Assistant == "" {
+		if _, named := s.state.Named[partAssistant]; !named {
+			return "", stagedMessage{}
+		}
+		return assistantOver, stagedMessage{Removed: []Part{partAssistant}}
+	}
+	sum := sha256.Sum256([]byte(s.plan.Assistant))
+	hash := hex.EncodeToString(sum[:])
+	if base := s.state.Parts[partAssistant]; base != nil && base.Notice == hash {
+		return "", stagedMessage{}
+	}
+	s.state.Named[partAssistant] = nil
+	return assistantCurrent + "\n\n" + escape(s.plan.Assistant), stagedMessage{Part: partAssistant, Baseline: &partBaseline{Notice: hash}}
 }
 
 // overBudget is part, whose text rendered is too long for one message, as

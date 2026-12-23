@@ -577,6 +577,9 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 				}
 			}
 			lateErr = errors.Join(lateErr, r.settleTurnStreaming(evt.ThreadID, turnIndex, lateStatus, agentScopes))
+			if lateErr == nil && !lateStopOwed && r.cleanPostsEnd(evt, turnIndex) {
+				lateErr = r.completePostsTurn(evt.ThreadID, turnIndex, now)
+			}
 			lateErr = errors.Join(lateErr, r.forceCloseOrphanToolCalls(evt.ThreadID, turnIndex, now))
 			// A round of its own announced this completion time, which a
 			// client reads as the thread's newest activity; the row
@@ -655,6 +658,11 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			if err := r.drainTurnQueue(evt.ThreadID, agentScopes, truncated); err != nil {
 				persistErr = err
 			}
+		}
+		// The turn's posts are all counted here, before its end is
+		// classified below.
+		if persistErr == nil && !truncated && !cut && r.cleanPostsEnd(evt, turnIndex) {
+			persistErr = r.completePostsTurn(evt.ThreadID, turnIndex, now)
 		}
 	}
 
@@ -1014,7 +1022,7 @@ func turnCountsAsThreadActivity(evt provider.ProviderEvent) bool {
 
 // turnIsQuiet reports whether the top-level turn turnIndex of threadID,
 // ending with meta, is one nobody needs to read: a posts turn its main
-// agent ended with thread_quiet (postsQuiet) that ended cleanly, with no
+// agent ended with <ao:quiet/> (postsQuiet) that ended cleanly, with no
 // error and no interrupt. A turn that failed is the user's to see. Any
 // other turn is never quiet.
 func (r *Router) turnIsQuiet(threadID string, turnIndex int, meta turnCompleteMeta) bool {
@@ -1741,6 +1749,14 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 		log.Printf("triage: settle queued-echo predecessor streaming %s/%d: %v", threadID, turnIndex, err)
 		persistErr = errors.Join(persistErr, err)
 	}
+	// The model's message ended whole before the next turn took the round,
+	// so a post it left unclosed is complete.
+	if stopReason != "interrupted" && !stopOwed {
+		if err := r.completePostsTurn(threadID, turnIndex, completedAt); err != nil {
+			log.Printf("triage: complete the posts of queued-echo predecessor %s/%d: %v", threadID, turnIndex, err)
+			persistErr = errors.Join(persistErr, err)
+		}
+	}
 	if stopOwed {
 		if _, err := r.writeStopRow(threadID, turnIndex, heldStop.summary, completedAt); err != nil {
 			log.Printf("triage: write held stop of queued-echo predecessor %s/%d: %v", threadID, turnIndex, err)
@@ -1785,9 +1801,6 @@ const (
 func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToken string, cut, soft bool) (claim settlementClaim, stop waitingStop, owed bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// A posts turn is claimed only once the posts admitted into it are
-	// written or have failed, so what classifies the turn counts them.
-	r.waitPostsPublishedLocked(threadID, turnIndex)
 	if r.frameRetiredLocked(threadID, sessionToken) {
 		return settlementRetired, waitingStop{}, false
 	}
@@ -1799,10 +1812,6 @@ func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToke
 		st.settledTurns = make(map[int]bool)
 	}
 	st.settledTurns[turnIndex] = true
-	if pt := st.postsTurns[turnIndex]; pt != nil {
-		pt.outputToolUses = nil
-	}
-	r.wakePostsCallersLocked()
 	stop, owed = st.settleWaitingStopLocked(turnIndex, cut, soft)
 	return settlementClaimed, stop, owed
 }
@@ -2054,9 +2063,6 @@ func (r *Router) clearOpenTurn(threadID string, agentScopes map[string]bool) {
 	}
 	st.openTurn = 0
 	st.openTurnSet = false
-	// A fatal error that leaves its result to come closes the turn here
-	// without claiming its settlement.
-	r.wakePostsCallersLocked()
 	bgWakeNotify := r.promoteMidTurnBackgroundCompletionsLocked(threadID, st)
 	// openAPIRetryRows tracks "thread has a running api_retry row that
 	// still needs flipping". By turn-end the row was either flipped
@@ -2730,7 +2736,6 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	identity.closing = false
 	identity.stopped = false
 	identity.sessionToken = sessionToken
-	r.wakePostsCallersLocked()
 	identity.epoch++
 	// This is NOT the cleanup sweep: a start that replaces a live session
 	// reaches here without CleanupThread, so the thread's state entry can be fully

@@ -144,7 +144,7 @@ func (e *engine) runMcpCall(vars scenario.Vars, turn int, step *scenario.McpCall
 		}
 	}()
 
-	text, callErr := mcpToolCall(ctx, target, call.tool, call.args, e.adapter.mcpCallMeta(vars, call))
+	text, callErr := mcpToolCall(ctx, target, call.tool, call.args)
 	switch callErr {
 	case nil:
 		call.text = text
@@ -254,21 +254,17 @@ type mcpToolResultError struct{ text string }
 func (e mcpToolResultError) Error() string { return e.text }
 
 // mcpToolCall runs one streamable-HTTP MCP session against target:
-// initialize, notifications/initialized, then tools/call with meta as its
-// `_meta`. Returns the result's joined text content.
-func mcpToolCall(ctx context.Context, target mcpTarget, tool string, args json.RawMessage, meta map[string]any) (string, error) {
+// initialize, notifications/initialized, then tools/call. Returns the
+// result's joined text content.
+func mcpToolCall(ctx context.Context, target mcpTarget, tool string, args json.RawMessage) (string, error) {
 	client, session, _, err := mcpHandshake(ctx, target)
 	if err != nil {
 		return "", err
 	}
-	params := map[string]any{"name": tool, "arguments": args}
-	if meta != nil {
-		params["_meta"] = meta
-	}
 	result, _, err := mcpRequest(ctx, client, target, session, mcpRPC{
 		ID:     2,
 		Method: "tools/call",
-		Params: params,
+		Params: map[string]any{"name": tool, "arguments": args},
 	})
 	if err != nil {
 		return "", err

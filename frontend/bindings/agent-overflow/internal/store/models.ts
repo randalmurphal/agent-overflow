@@ -1999,7 +1999,7 @@ export class Thread {
     "lastReadAt"?: number | null;
 
     /**
-     * Attention is the flag raised for the user (a post's needs, InsertPost,
+     * Attention is the flag raised for the user (a post's needs, SettleProse,
      * or SetThreadAttentionIfNonePending), nil when none is raised. It is
      * pending while LastReadAt is before its At, as an unread completion is,
      * so a read of the thread clears it.

@@ -193,6 +193,13 @@ func TestNarrowTurnReadsMatchTheView(t *testing.T) {
 				if found != (len(want) > 0) || (found && got.ID != want[0]) {
 					t.Errorf("%s turn %d stream item %+v = %q (found %v), the view holds %v", threadID, turn, key, got.ID, found, want)
 				}
+				all, err := s.StreamItemsByProviderItemID(threadID, turn, key.kind, key.parent, key.provider)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(itemIDs(all), want) {
+					t.Errorf("%s turn %d stream items %+v = %v, the view holds %v", threadID, turn, key, itemIDs(all), want)
+				}
 			}
 
 			maxIndex, found, err := s.MaxItemIndexForTurn(threadID, turn)

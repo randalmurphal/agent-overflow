@@ -178,7 +178,7 @@ func TestAnAssistantsSubThreadsReceiveMemory(t *testing.T) {
 		if !slices.Equal(projects, want) {
 			t.Fatalf("%s: projects %q, want %q", name, projects, want)
 		}
-		mem, err := app.readSessionMemory(sub, nil, false, false)
+		mem, err := app.readSessionMemory(sub, standingAgentSession{}, false, false)
 		if err != nil || mem.Hook == nil || !slices.Contains(mem.Dirs, userDir) {
 			t.Fatalf("%s: session memory = %+v, %v", name, mem, err)
 		}
@@ -246,7 +246,7 @@ func TestOwnMemoryFollowsItsSettingPerSession(t *testing.T) {
 				if _, err := app.settings.Update(map[string]any{key: when, other: otherWhen, "sharedMemoryEnabled": tc.shared}); err != nil {
 					t.Fatal(err)
 				}
-				mem, err := app.readSessionMemory(tc.thread, tc.agent, false, tc.readOnly)
+				mem, err := app.readSessionMemory(tc.thread, standingAgentSession{Agent: tc.agent}, false, tc.readOnly)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -480,7 +480,7 @@ func TestASessionWhoseHookCannotBeBuiltForgetsTheRecords(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(app.configDir, "memory-plans"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mem, err := app.readSessionMemory(thread, nil, true, false)
+	mem, err := app.readSessionMemory(thread, standingAgentSession{}, true, false)
 	if err != nil || mem.Hook != nil || !slices.ContainsFunc(mem.Problems, func(p memoryProblem) bool { return p.cost == memoryUndelivered }) {
 		t.Fatalf("session memory = %+v, %v; want no hook and the undelivered problem", mem, err)
 	}

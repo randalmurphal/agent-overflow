@@ -1420,7 +1420,8 @@ func (s *Store) markThreadsRead(ctx context.Context, ids []string, shownAt *int6
 // agent asked for the user, which the answer reaching its spawner does not
 // settle. So does a post (PostsPost) of any turn that completed after the
 // marker, the answering turn's own included: the answer reached the
-// spawner, not the person, even when it was that post. A row whose
+// spawner, not the person, even when it was that post. A post Claude
+// discarded (discardedPostSQL) holds nothing. A row whose
 // marker already covers at (NULL, "never tracked", included: that reads as
 // read), that is pinned, flagged, owes a post's read or is gone changes
 // nothing and hands back (zero row, false, nil). The context bounds the
@@ -1442,7 +1443,8 @@ func (s *Store) MarkThreadReadThrough(ctx context.Context, id string, at int64) 
 		   AND NOT EXISTS (SELECT 1 FROM items CROSS JOIN turns
 		         ON turns.thread_id = items.thread_id AND turns.turn_index = items.turn_index
 		       WHERE items.thread_id = threads.id AND items.posts = `+strconv.Itoa(PostsPost)+`
-		         AND turns.completed_at > threads.last_read_at AND turns.completed_at <= ?1)`, at, id)
+		         AND turns.completed_at > threads.last_read_at AND turns.completed_at <= ?1
+		         AND NOT `+discardedPostSQL("items")+`)`, at, id)
 	if err != nil {
 		return Thread{}, false, fmt.Errorf("store: mark thread read through %s: %w", id, err)
 	}

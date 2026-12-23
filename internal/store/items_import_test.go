@@ -422,3 +422,21 @@ func TestApplyImportBatchRequiresAThreadID(t *testing.T) {
 		t.Error("ApplyImportBatch accepted an empty thread id")
 	}
 }
+
+// A row marked for a posts turn has no place in imported history, which
+// keeps no mark: the batch is refused whole, so the row cannot read back as
+// ordinary text.
+func TestApplyImportBatchRefusesAPostsTurnsRows(t *testing.T) {
+	for _, posts := range []int{PostsTurn, PostsPost} {
+		s := newTestStore(t)
+		newImportTargetThread(t, s, "t-batch-posts")
+		batch := importBatchFixture("t-batch-posts")
+		batch.Rows[len(batch.Rows)-1].Item.Posts = posts
+		if err := s.ApplyImportBatch("t-batch-posts", batch); err == nil || !strings.Contains(err.Error(), "posts turn") {
+			t.Fatalf("posts %d: %v, want the batch refused", posts, err)
+		}
+		if items, err := s.ListItems("t-batch-posts"); err != nil || len(items) != 0 {
+			t.Fatalf("posts %d: a refused batch left %d rows, %v", posts, len(items), err)
+		}
+	}
+}

@@ -32,36 +32,14 @@ const threadToolsDisabledCode = "thread_tools_disabled"
 type threadMCPAccess struct {
 	ThreadID, SessionToken string
 	Place                  subThreadPlace
-	// Posts is a posts session's registration: it has the posts tools,
-	// which it keeps while thread tools are switched off, until the next
-	// registration.
-	Posts bool
-}
-
-// postsKeptTools are the tools access keeps whatever the switches say: the
-// posts tools of a posts session's registration.
-func postsKeptTools(access threadMCPAccess) []map[string]any {
-	if !access.Posts {
-		return nil
-	}
-	return threadtools.PostsTools()
-}
-
-// threadMCPKeepsPosts reports whether the thread's live registration is a
-// posts session's, whose provider-side server stays on whatever the
-// switches say so it can still post.
-func (a *App) threadMCPKeepsPosts(threadID string) bool {
-	access, ok := a.threadMCPServer().Access(threadID)
-	return ok && access.Posts
 }
 
 // threadMCPServerOn is whether threadID's provider-side thread tools server
 // is on, with this computer's switch at switchOn: the tools are open to the
-// thread and its conversation toggle is on, or its registration is a posts
-// session's, which keeps its output tools whatever the switches say.
+// thread and its conversation toggle is on.
 func (a *App) threadMCPServerOn(threadID string, switchOn bool) bool {
 	open := switchOn || a.threadToolsOpenForeign(threadID)
-	return open && a.threadMCPServer().ThreadEnabled(threadID) || a.threadMCPKeepsPosts(threadID)
+	return open && a.threadMCPServer().ThreadEnabled(threadID)
 }
 
 type appThreadMCP struct {
@@ -93,9 +71,8 @@ func (a *App) threadMCPServer() *threadmcp.Server[threadMCPAccess] {
 		// recomputed per handshake: pairing a computer changes what a
 		// running session sees without adding or removing a tool.
 		server.SetInstructionsFunc(func(access threadMCPAccess) string {
-			return a.threadMCP.tools.Instructions(a.threadToolsShape(access.ThreadID, access.Place, access.Posts))
+			return a.threadMCP.tools.Instructions(a.threadToolsShape(access.ThreadID, access.Place))
 		})
-		server.SetKeptTools(postsKeptTools)
 		server.SetDisabledError(errorsx.Public(threadToolsDisabledCode,
 			"Thread tools are turned off for this conversation. Turn them on in Settings → Agents → Thread tools, or in this conversation's MCP menu.", nil))
 		a.threadMCP.server = server
@@ -110,11 +87,11 @@ func (a *App) threadToolsServer() *threadtools.Server {
 
 // threadToolsShape is what the schemas and the guide are computed from:
 // the computers this one is paired with, the calling thread's own live
-// provider settings, which a spawn inherits, what it may spawn (its place
-// when its session started, and the providers and profiles this computer
-// offers), and whether its registration is a posts session's.
-func (a *App) threadToolsShape(threadID string, place subThreadPlace, posts bool) threadtools.Shape {
-	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled, Posts: posts}
+// provider settings, which a spawn inherits, and what it may spawn (its
+// place when its session started, and the providers and profiles this
+// computer offers).
+func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtools.Shape {
+	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled}
 	adapter := a.threadToolsAdapter()
 	shape.Computers = a.threadToolsShapeComputers(adapter)
 	thread, err := adapter.Thread(a.lifeCtx(), threadID)
@@ -155,9 +132,9 @@ func (a *App) threadToolsShapeComputers(adapter threadtools.App) []threadtools.C
 
 func (a *App) threadMCPTools(access threadMCPAccess) []map[string]any {
 	if !a.threadToolsEnabledFor(access.ThreadID) {
-		return postsKeptTools(access)
+		return nil
 	}
-	return a.threadToolsServer().Tools(a.threadToolsShape(access.ThreadID, access.Place, access.Posts))
+	return a.threadToolsServer().Tools(a.threadToolsShape(access.ThreadID, access.Place))
 }
 
 // threadToolsEnabledFor is the effective per-thread answer. The settings
@@ -252,15 +229,6 @@ func (a *App) threadMCPConfigForThread(thread store.Thread, sessionToken string,
 	return a.threadMCPServer().RegisterThread(thread.ID, sessionToken, threadMCPAccess{ThreadID: thread.ID, SessionToken: sessionToken, Place: place})
 }
 
-// registerPostsTools gives sessionToken's registration of thread the posts
-// tools for its life (threadMCPAccess.Posts). The registration keeps the
-// route its first registration (threadMCPConfigForThread) gave the
-// session's provider.
-func (a *App) registerPostsTools(thread store.Thread, sessionToken string, place subThreadPlace) error {
-	_, err := a.threadMCPServer().RegisterThread(thread.ID, sessionToken, threadMCPAccess{ThreadID: thread.ID, SessionToken: sessionToken, Place: place, Posts: true})
-	return err
-}
-
 // threadMCPServerConfig decorates the shared entry with what each provider
 // needs to run these tools without prompting the user for every call and
 // without failing a parked one. Claude, on either provider, takes a
@@ -305,34 +273,18 @@ func (a *App) revokeThreadMCP(threadID, token string) {
 func (a *App) callThreadMCP(w http.ResponseWriter, ctx context.Context, req threadmcp.Request, access threadMCPAccess) {
 	live, ok := a.sessionManager().get(access.ThreadID)
 	if !ok || live.Token != access.SessionToken {
-		// A posts session's output call can come before its session is
-		// published (a turn the provider starts during its start), and is
-		// told to call again, as when no turn of it is open.
-		if call, err := threadmcp.DecodeToolCall(req.Params); err == nil && access.Posts && threadtools.IsPostsTool(call.Name) {
-			threadmcp.WriteToolError(w, req.ID, postNoTurnRefusal(call.Name))
-			return
-		}
 		threadmcp.WriteToolError(w, req.ID, errorsx.Public("thread_session_inactive",
 			"The agent session is no longer active. Resume the conversation before using thread tools.", nil))
 		return
 	}
-	// While thread tools are off, only a posts session's posts tools run.
-	on := a.threadToolsEnabledFor(access.ThreadID)
-	disabled := func() {
+	if !a.threadToolsEnabledFor(access.ThreadID) {
 		threadmcp.WriteToolError(w, req.ID, errorsx.Public(threadToolsDisabledCode,
 			"Thread tools are turned off for this conversation.", nil))
-	}
-	if !on && !access.Posts {
-		disabled()
 		return
 	}
 	call, err := threadmcp.DecodeToolCall(req.Params)
 	if err != nil {
 		threadmcp.WriteError(w, req.ID, http.StatusOK, -32602, "invalid tools/call params")
-		return
-	}
-	if !on && !threadtools.IsPostsTool(call.Name) {
-		disabled()
 		return
 	}
 	caller, err := a.threadToolsCaller(access.ThreadID)
@@ -343,7 +295,6 @@ func (a *App) callThreadMCP(w http.ResponseWriter, ctx context.Context, req thre
 	// The work the call starts is the session's that authenticated it
 	// (admitWork), however long the call takes to get there.
 	caller.Session = access.SessionToken
-	caller.Posts, caller.Meta = access.Posts, call.Meta
 	// Work a call defers until its answer is written: the inline delivery
 	// marks, and the deletion of a scratch thread whose own agent is still
 	// inside this call.
@@ -387,8 +338,7 @@ func (a *App) threadToolsCaller(threadID string) (threadtools.Caller, error) {
 }
 
 // withThreadMCPRow adds or corrects the thread tools row of thread's MCP
-// menu. A posts session whose switches turned the tools off keeps its
-// server on and its row says so (UntilRestart).
+// menu.
 func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live bool) []ThreadMCPServer {
 	if !provider.CapabilitiesForProvider(thread.Provider).SupportsAppManagedMCP {
 		return rows
@@ -399,14 +349,9 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 	}
 	enabled := a.threadMCPServer().ThreadEnabled(thread.ID)
 	available := enabled && a.threadToolsEnabledFor(thread.ID)
-	untilRestart := !available && a.threadMCPKeepsPosts(thread.ID)
 	toggleDisabledReason := ""
-	switch {
-	case a.threadToolsEnabledFor(thread.ID):
-	case untilRestart:
-		toggleDisabledReason = threadToolsOffPostsKept
-	default:
-		toggleDisabledReason = threadToolsOff
+	if !a.threadToolsEnabledFor(thread.ID) {
+		toggleDisabledReason = "Thread tools are disabled in Settings."
 	}
 	source := mcpRowSourceConfig
 	if live {
@@ -418,7 +363,6 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 		}
 		rows[i].Source = source
 		rows[i].ToggleDisabledReason = toggleDisabledReason
-		rows[i].UntilRestart = untilRestart
 		rows[i].Disabled = !enabled
 		if !available {
 			rows[i].Status = string(mcpstatus.StatusDisabled)
@@ -430,16 +374,8 @@ func (a *App) withThreadMCPRow(thread store.Thread, rows []ThreadMCPServer, live
 	if !available {
 		status = mcpstatus.StatusDisabled
 	}
-	return append(rows, ThreadMCPServer{Provider: thread.Provider, Name: threadMCPName, Status: string(status), Disabled: !enabled, Source: source, ToggleDisabledReason: toggleDisabledReason, UntilRestart: untilRestart})
+	return append(rows, ThreadMCPServer{Provider: thread.Provider, Name: threadMCPName, Status: string(status), Disabled: !enabled, Source: source, ToggleDisabledReason: toggleDisabledReason})
 }
-
-// Why the thread tools row's toggle is disabled: the Settings switch is
-// off, and for a posts session, which keeps its posts tools, that it can
-// still post until it restarts.
-const (
-	threadToolsOff          = "Thread tools are disabled in Settings."
-	threadToolsOffPostsKept = "Thread tools are disabled in Settings. This session can still post until it restarts."
-)
 
 // setThreadToolsThreadMCPEnabled is the per-conversation toggle in the MCP
 // menu. It is ANDed with the settings switch: a conversation the user

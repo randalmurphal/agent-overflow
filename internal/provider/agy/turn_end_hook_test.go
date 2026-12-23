@@ -47,7 +47,7 @@ func TestTurnEndConversation(t *testing.T) {
 // (antigravity.google/docs/hooks). An input missing either conversation
 // id names no caller. terminationReason is not read. Only fullyIdle
 // false says background work runs; true, null or missing does not.
-func TestTurnEndCaller(t *testing.T) {
+func TestReadTurnEnd(t *testing.T) {
 	t.Parallel()
 	for input, pending := range map[string]provider.TurnEndPending{
 		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","continuationActive":false,"executionNum":0,"fullyIdle":true}`:  provider.PendingNone,
@@ -55,8 +55,8 @@ func TestTurnEndCaller(t *testing.T) {
 		`{"conversationId":"conv-1","rootConversationId":"conv-1","fullyIdle":null}`:                                                                                            provider.PendingNone,
 		`{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"MAX_INVOCATIONS"}`:                                                                       provider.PendingNone,
 	} {
-		got, err := TurnEndCaller([]byte(input))
-		if err != nil || got.Caller == nil || *got.Caller != (provider.ToolCaller{Conversation: "conv-1"}) || got.Pending != pending {
+		got, err := ReadTurnEnd([]byte(input))
+		if err != nil || got.Agent == nil || *got.Agent != (provider.TurnEndAgent{Conversation: "conv-1"}) || got.Pending != pending {
 			t.Fatalf("%s: %+v, %v; want pending %d", input, got, err, pending)
 		}
 	}
@@ -64,7 +64,7 @@ func TestTurnEndCaller(t *testing.T) {
 		"a subagent's end": `{"conversationId":"conv-sub","rootConversationId":"conv-1","terminationReason":"NO_TOOL_CALL","error":"","fullyIdle":false}`,
 		"a system error":   `{"conversationId":"conv-1","rootConversationId":"conv-1","terminationReason":"ERROR","error":"model unavailable"}`,
 	} {
-		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {
+		if _, err := ReadTurnEnd([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {
 			t.Errorf("%s: %v, want ErrTurnEndNotChecked", name, err)
 		}
 	}
@@ -72,11 +72,11 @@ func TestTurnEndCaller(t *testing.T) {
 		"no conversation": `{"rootConversationId":"conv-1"}`,
 		"no root":         `{"conversationId":"conv-1"}`,
 	} {
-		if _, err := TurnEndCaller([]byte(input)); !errors.Is(err, provider.ErrNoToolCaller) {
-			t.Errorf("%s: %v, want ErrNoToolCaller", name, err)
+		if _, err := ReadTurnEnd([]byte(input)); !errors.Is(err, provider.ErrNoTurnEndAgent) {
+			t.Errorf("%s: %v, want ErrNoTurnEndAgent", name, err)
 		}
 	}
-	if _, err := TurnEndCaller([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
+	if _, err := ReadTurnEnd([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
 		t.Fatalf("unreadable input: %v", err)
 	}
 }

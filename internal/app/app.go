@@ -758,6 +758,9 @@ type App struct {
 	// agyMemoryRouteRemovalForTest, when set, runs as an agy session's
 	// release is about to remove its memory index entry.
 	agyMemoryRouteRemovalForTest func(sessionID string)
+	// agyChunkWindowForTest, when set, is a new agy session's
+	// acp.SessionConfig.ChunkWindowForTest.
+	agyChunkWindowForTest time.Duration
 	// pendingConfigReconnectLockForTest, when set, runs as the pending-config
 	// reconnect watcher is about to block on the thread's action lock.
 	pendingConfigReconnectLockForTest func(threadID string)

@@ -322,6 +322,77 @@ func TestAgyAssistantReceivesItsHomeFilesThroughTheHook(t *testing.T) {
 	}
 }
 
+// An assistant's agy session is told who it is and how it works by the hook,
+// not by its system prompt, which agy keeps from the conversation's opening:
+// first and whole, again after a checkpoint and after the assistant's name
+// changed, and never while nothing did. When the thread is no longer the
+// assistant's, the conversation is told so once.
+func TestAgyAssistantInstructionsStayCurrent(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	thread := f.thread(t, provider.RuntimeAuto)
+	testAssistant(t, f.app, thread.ID)
+	const heading = "## Agent Overflow assistant instructions\n"
+	prompt := func(text string) (block string, others int) {
+		t.Helper()
+		messages := f.lastCall(t, f.send(t, thread, text)).Messages
+		for i, message := range messages {
+			if !strings.HasPrefix(message, heading) {
+				others++
+				continue
+			}
+			if i != 0 || block != "" {
+				t.Fatalf("%q got %q, want the instructions once and first", text, messages)
+			}
+			block = message
+		}
+		return block, others
+	}
+	first, others := prompt("hello")
+	if !strings.Contains(first, agenthome.BaseInstructions) || !strings.Contains(first, "supersede every earlier copy") || others == 0 {
+		t.Fatalf("the first prompt got %q and %d parts of memory", first, others)
+	}
+	for _, open := range readFakeAgyLines[fakeAgyOpen](t, f.state, "opens.jsonl") {
+		if strings.Contains(open.Append, "<ao:post>") {
+			t.Fatalf("session %s's system prompt carries the instructions:\n%s", open.Session, open.Append)
+		}
+	}
+	if again, others := prompt("again"); again != "" || others != 0 {
+		t.Fatalf("an unchanged prompt got %q and %d parts of memory", again, others)
+	}
+	f.send(t, thread, "please compact")
+	if whole, _ := prompt("after the checkpoint"); !strings.Contains(whole, agenthome.BaseInstructions) {
+		t.Fatalf("the prompt after a checkpoint got %q", whole)
+	}
+
+	restart := func() {
+		t.Helper()
+		if err := f.app.StopSession(thread.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.app.store.UpdateTitle(thread.ID, "Renamed Lead"); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if renamed, _ := prompt("after the rename"); !strings.Contains(renamed, `standing agent "Renamed Lead"`) || !strings.Contains(renamed, agenthome.BaseInstructions) {
+		t.Fatalf("the prompt after a rename got %q", renamed)
+	}
+
+	successor := f.thread(t, provider.RuntimeAuto)
+	placeInAssistantHome(t, f.app, successor.ID, thread.ID)
+	if _, err := f.app.store.HandOffAssistant(thread.ID, successor.ID, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if ended, _ := prompt("after the hand-off"); !strings.Contains(ended, "no longer this assistant") || strings.Contains(ended, agenthome.BaseInstructions) {
+		t.Fatalf("the past thread's prompt got %q", ended)
+	}
+	if again, _ := prompt("and again"); again != "" {
+		t.Fatalf("the past thread was told again: %q", again)
+	}
+}
+
 // memoryRoutes counts the index entries of session in every live
 // process's index.
 func (f agyMemoryFixture) memoryRoutes(t *testing.T, session string) int {

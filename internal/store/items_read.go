@@ -16,9 +16,30 @@ import (
 // thinking row from the provider's item id stored in items.meta. A settled
 // block with no stream in memory finds its row this way: every block of a
 // background agent, which never streams, a transcript snapshot and a
-// repeated stop. idx_items_provider_item keeps the lookup off the turn's
-// other rows.
+// repeated stop. A root prose block of a posts turn can stand in several
+// rows: StreamItemsByProviderItemID reads them all.
 func (s *Store) FindStreamItemByProviderItemID(threadID string, turnIndex int, kind, parentID, providerItemID string) (Item, bool, error) {
+	items, err := s.streamItemsByProviderItemID(threadID, turnIndex, kind, parentID, providerItemID, 1)
+	if err != nil || len(items) == 0 {
+		return Item{}, false, err
+	}
+	return items[0], true, nil
+}
+
+// maxBlockSegments bounds the rows one read of a block's segments returns.
+// A segment needs a control line, so no block comes near it.
+const maxBlockSegments = 100_000
+
+// StreamItemsByProviderItemID is every row of one provider prose block, in
+// timeline order: the segments a posts turn split it into.
+func (s *Store) StreamItemsByProviderItemID(threadID string, turnIndex int, kind, parentID, providerItemID string) ([]Item, error) {
+	return s.streamItemsByProviderItemID(threadID, turnIndex, kind, parentID, providerItemID, maxBlockSegments)
+}
+
+// streamItemsByProviderItemID reads the first limit rows of one provider
+// block. idx_items_provider_item keeps the lookup off the turn's other
+// rows.
+func (s *Store) streamItemsByProviderItemID(threadID string, turnIndex int, kind, parentID, providerItemID string, limit int) ([]Item, error) {
 	// idx_items_provider_item finds the id on the local and lineage arms;
 	// the turn keeps the imported arms on the chunks that hold it.
 	selection, err := materializedIDSelection(s.reader(), threadID, timelineSelection{
@@ -28,15 +49,15 @@ func (s *Store) FindStreamItemByProviderItemID(threadID string, turnIndex int, k
 		    AND items.parent_id = ` + boundText + `
 		    AND json_extract(items.meta, '$.provider_item_id') = ?`,
 		WhereArgs: []any{kind, parentID, providerItemID},
-	}, "item_index ASC", 1)
+	}, "item_index ASC", limit)
 	if err != nil {
-		return Item{}, false, err
+		return nil, err
 	}
-	item, found, err := queryOneHydratedTimelineItem(s.reader(), threadID, selection)
+	items, err := queryHydratedTimelineItems(s.reader(), threadID, selection)
 	if err != nil {
-		return Item{}, false, fmt.Errorf("store: find stream item by provider item id: %w", err)
+		return nil, fmt.Errorf("store: find stream items by provider item id: %w", err)
 	}
-	return item, found, nil
+	return items, nil
 }
 
 // TurnItemIDsWithPrefix returns the ids of turnIndex's logical rows that

@@ -144,21 +144,20 @@ describe('mcpServers store — one listing per entity', () => {
 
   // Two panes on one backend whose threads share a workspace (Claude) or a
   // provider (Codex, agy): each menu shows its own thread's rows, whichever
-  // pane attached first. A thread's rows carry its own toggle and whether
-  // its thread tools stay on until its posts session restarts.
+  // pane attached first. A thread's rows carry its own toggle.
   for (const provider of ['claude', 'codex'] as const) {
     for (const order of ['the thread with its tools on first', 'the thread with its tools off first'] as const) {
       it(`${provider}: two panes each show their own thread's rows, ${order}`, async () => {
         const list = setBindingMock('ListThreadMcpServers', async (threadId: string) => [
-          row({ provider, name: 'ao-thread-tools', disabled: threadId === 'off', untilRestart: threadId === 'on' }),
+          row({ provider, name: 'ao-thread-tools', disabled: threadId === 'off' }),
         ]);
         const ids = order === 'the thread with its tools on first' ? ['on', 'off'] : ['off', 'on'];
         const panes = Object.fromEntries(ids.map((id) => [id, attach(target(provider, id, '/repo'))]));
         await flush();
 
         expect(list).toHaveBeenCalledTimes(2);
-        expect(panes.on.current?.[0]).toMatchObject({ disabled: false, untilRestart: true });
-        expect(panes.off.current?.[0]).toMatchObject({ disabled: true, untilRestart: false });
+        expect(panes.on.current?.[0]).toMatchObject({ disabled: false });
+        expect(panes.off.current?.[0]).toMatchObject({ disabled: true });
       });
     }
   }

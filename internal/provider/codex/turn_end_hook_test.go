@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -171,5 +172,36 @@ func TestAColdReloadRegistersTheTurnEndCheckAgain(t *testing.T) {
 	}
 	if errs := recorder.take(); len(errs) > 0 {
 		t.Fatalf("errors %v", errs)
+	}
+}
+
+// The turn-end check's caller is the Stop hook input's thread and turn
+// (codex-wire.md, Stop hook). A SubagentStop, which names the parent's
+// session and the child's own turn and agent, or any other event, is not
+// an end the check decides (codex-rs/hooks/src/schema.rs at rust-v0.178.0).
+func TestReadTurnEndReadsTheThreadAndTurn(t *testing.T) {
+	got, err := ReadTurnEnd([]byte(`{"session_id":"thread-1","turn_id":"turn-1","hook_event_name":"Stop","stop_hook_active":false}`))
+	if err != nil || got.Agent == nil || *got.Agent != (provider.TurnEndAgent{Conversation: "thread-1", Turn: "turn-1"}) || got.Pending != provider.PendingNone {
+		t.Fatalf("turn end %+v, %v", got, err)
+	}
+	for name, input := range map[string]string{
+		"a subagent's end": `{"session_id":"thread-1","turn_id":"turn-c","hook_event_name":"SubagentStop","agent_id":"thread-c","agent_type":"worker"}`,
+		"another event":    `{"session_id":"thread-1","turn_id":"turn-1","hook_event_name":"PostToolUse"}`,
+	} {
+		if _, err := ReadTurnEnd([]byte(input)); !errors.Is(err, provider.ErrTurnEndNotChecked) {
+			t.Errorf("%s: %v, want ErrTurnEndNotChecked", name, err)
+		}
+	}
+	for name, input := range map[string]string{
+		"no session_id": `{"turn_id":"turn-1","hook_event_name":"Stop"}`,
+		"no turn_id":    `{"session_id":"thread-1","hook_event_name":"Stop"}`,
+		"no event":      `{"session_id":"thread-1","turn_id":"turn-1"}`,
+	} {
+		if _, err := ReadTurnEnd([]byte(input)); !errors.Is(err, provider.ErrNoTurnEndAgent) {
+			t.Errorf("%s: %v, want ErrNoTurnEndAgent", name, err)
+		}
+	}
+	if _, err := ReadTurnEnd([]byte(`not json`)); err == nil || errors.Is(err, provider.ErrTurnEndNotChecked) {
+		t.Fatalf("unreadable input: %v", err)
 	}
 }

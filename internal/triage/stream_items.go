@@ -36,6 +36,9 @@ func (r *Router) handleTextDelta(evt provider.ProviderEvent) error {
 	if now == 0 {
 		now = time.Now().UnixMilli()
 	}
+	if handled, err := r.streamPostsProse(evt, now); handled {
+		return err
+	}
 	if evt.ParentToolUseID == "" {
 		if hit, retired, itemID, offset, flushAfterEmit := r.advanceActiveStreamAndStage(
 			evt.ThreadID, evt.ItemID, evt.SessionToken, itemKindAssistantText, evt.Content, now,
@@ -338,6 +341,14 @@ func (r *Router) persistCompletedBlockEmitStreaming(
 	if err != nil {
 		return err
 	}
+	r.emitCompletedAsStream(persisted, content)
+	return nil
+}
+
+// emitCompletedAsStream emits persisted, a completed text or thinking row
+// the client does not have, in the streaming wire shape
+// (persistCompletedBlockEmitStreaming). content is its whole text.
+func (r *Router) emitCompletedAsStream(persisted store.Item, content string) {
 	r.emitItemUpsert(blankedStreamingWireRow(persisted))
 	r.emitItemDelta(ItemDeltaEvent{
 		ThreadID:  persisted.ThreadID,
@@ -356,7 +367,6 @@ func (r *Router) persistCompletedBlockEmitStreaming(
 		Summary:   &persisted.Summary,
 		UpdatedAt: &persisted.UpdatedAt,
 	})
-	return nil
 }
 
 // scopeCounterKey keys the per-thread id-allocating counters and the

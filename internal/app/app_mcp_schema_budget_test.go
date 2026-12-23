@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"testing"
 
 	"agent-overflow/internal/browser"
@@ -19,17 +18,7 @@ import (
 // loads them all eagerly. A posts session carries the posts tools too.
 func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 	t.Parallel()
-	for name, posts := range map[string]bool{"plain": false, "posts": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			checkBuiltInMCPToolSchemaBudget(t, posts)
-		})
-	}
-}
-
-func checkBuiltInMCPToolSchemaBudget(t *testing.T, posts bool) {
 	threadShape := threadtools.Shape{
-		Posts:     posts,
 		Computers: []threadtools.Computer{{ID: "studio", Name: "Studio"}},
 		Defaults: threadtools.SpawnDefaults{
 			Provider: "claude", Model: "claude-opus-4-6", Effort: "high", Mode: "chat", RuntimeMode: "full-access",
@@ -43,9 +32,6 @@ func checkBuiltInMCPToolSchemaBudget(t *testing.T, posts bool) {
 	}
 	workflowCaller := workflowtools.Caller{MaxWaitSeconds: 150}
 	threadTools := threadtools.New(nil).Tools(threadShape)
-	if listed := slices.ContainsFunc(threadTools, func(tool map[string]any) bool { return tool["name"] == threadtools.ToolPost }); listed != posts {
-		t.Fatalf("posts=%v: thread_post listed = %v, so the shape measured is not the one named", posts, listed)
-	}
 
 	type serverSpec struct {
 		name         string

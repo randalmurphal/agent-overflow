@@ -43,12 +43,10 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 	}{
 		"ended without posting": {posts: true, end: ordinaryEnd(), flag: true},
 		"posted": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
-			if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."}); err != nil || result.Refusal != PostTaken {
-				t.Fatalf("post %+v %v", result, err)
-			}
+			postAs(t, r, "block_main", "Done.")
 		}},
 		"ended quiet": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
-			r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_main"})
+			quietAs(t, r, "block_main")
 		}},
 		"stopped": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) { r.MarkPostsTurnStopped("t1", 0) }},
 		"paused for background agents": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) {
@@ -56,7 +54,7 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 		}},
 		"paused, then a child's end": {posts: true, end: ordinaryEnd(), setup: func(_ *testing.T, r *Router, _ *store.Store) {
 			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
-			r.DecideTurnEnd("t1", "s", &provider.ToolCaller{Conversation: "child", Parent: "root"}, NoPause)
+			r.DecideTurnEnd("t1", "s", &provider.TurnEndAgent{Conversation: "child"}, NoPause)
 		}},
 		"paused, then ended": {posts: true, end: ordinaryEnd(), flag: true, setup: func(_ *testing.T, r *Router, _ *store.Store) {
 			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
@@ -69,14 +67,12 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 		}},
 		"paused, then posted": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
 			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
-			if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."}); err != nil || result.Refusal != PostTaken {
-				t.Fatalf("post %+v %v", result, err)
-			}
+			postAs(t, r, "block_main", "Done.")
 			r.DecideTurnEnd("t1", "s", nil, NoPause)
 		}},
 		"paused, then ended quiet": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
 			r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn)
-			r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_main"})
+			quietAs(t, r, "block_main")
 			r.DecideTurnEnd("t1", "s", nil, NoPause)
 		}},
 		"a stop accepted, not yet sent": {posts: true, end: ordinaryEnd(), setup: func(t *testing.T, r *Router, _ *store.Store) {
@@ -95,9 +91,6 @@ func TestAPostsTurnEndedWithoutPostingIsFlagged(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, st, emissions := postsDeferralThread(t, "s", tc.posts)
-			if err := r.Handle(outputToolStart("t1", "s", "toolu_main", "thread_post", "")); err != nil {
-				t.Fatal(err)
-			}
 			if tc.setup != nil {
 				tc.setup(t, r, st)
 			}
@@ -134,13 +127,8 @@ func TestAPostsTurnsEndWriteDecidesItsMarkAndFlag(t *testing.T) {
 			r.MarkThreadActive("t1", "s")
 			r.AdmitPostsSession("t1", "s")
 			startTurnOf(t, r, "t1", "s", 0)
-			if err := r.Handle(outputToolStart("t1", "s", "toolu_main", "thread_post", "")); err != nil {
-				t.Fatal(err)
-			}
 			if tc.post {
-				if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."}); err != nil || result.Refusal != PostTaken {
-					t.Fatalf("post %+v %v", result, err)
-				}
+				postAs(t, r, "block_main", "Done.")
 			}
 			switch tc.refuse {
 			case "end":
@@ -173,20 +161,13 @@ func TestAPostsTurnsEndWriteDecidesItsMarkAndFlag(t *testing.T) {
 // whose post was not yet reported is the person's to read.
 func TestAPostsTurnIsQuietOnlyWithNothingNewToRead(t *testing.T) {
 	r, _, emissions := postsDeferralThread(t, "s", true)
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_main", "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."}); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("post %+v %v", result, err)
-	}
+	postAs(t, r, "block_main", "Done.")
 	frame(t, r, softCloseOf("s", "msg_1"))
 	if lastCompletion(t, emissions).Quiet {
 		t.Fatal("a turn with an unread post was quiet")
 	}
 	// The model continues the turn and ends it again with nothing new.
-	if err := r.Handle(outputBlockStart("t1", "s", "toolu_more", "thread_post")); err != nil {
-		t.Fatal(err)
-	}
+	resumeProse(t, r, "s")
 	if open, ok := r.openTurnIndex("t1"); !ok || open != 0 {
 		t.Fatalf("open turn %d/%v, want the continued turn 0", open, ok)
 	}
@@ -195,25 +176,15 @@ func TestAPostsTurnIsQuietOnlyWithNothingNewToRead(t *testing.T) {
 		t.Fatal("a later round with its posts already reported was not quiet")
 	}
 	// A further continuation posts again: its end has a post to read.
-	if err := r.Handle(outputBlockStart("t1", "s", "toolu_again", "thread_post")); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_again", "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_again"}, Text: "One more."}); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("second post %+v %v", result, err)
-	}
+	resumeProse(t, r, "s")
+	postAs(t, r, "block_again", "One more.")
 	endTurnOf(t, r, "t1", "s", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 	if lastCompletion(t, emissions).Quiet {
 		t.Fatal("a round with a new post was quiet")
 	}
 
 	startTurnOf(t, r, "t1", "s", 1)
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_quiet", "thread_quiet", "")); err != nil {
-		t.Fatal(err)
-	}
-	r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_quiet"})
+	quietAs(t, r, "block_quiet")
 	endTurnOf(t, r, "t1", "s", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 	if !lastCompletion(t, emissions).Quiet {
 		t.Fatal("a turn that ended quiet was not quiet")
@@ -224,20 +195,9 @@ func TestAPostsTurnIsQuietOnlyWithNothingNewToRead(t *testing.T) {
 // the turn the person's to read: the turn is not quiet.
 func TestAPostAfterAQuietEndMakesTheTurnNotQuiet(t *testing.T) {
 	r, _, emissions := postsDeferralThread(t, "s", true)
-	for _, id := range []string{"toolu_quiet", "toolu_quiet_again"} {
-		if err := r.Handle(outputToolStart("t1", "s", id, "thread_quiet", "")); err != nil {
-			t.Fatal(err)
-		}
-		if refusal := r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: id}); refusal != PostTaken {
-			t.Fatalf("quiet end %s refused: %v", id, refusal)
-		}
-	}
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_post", "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Something did change."}); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("post after the quiet end %+v %v", result, err)
-	}
+	quietAs(t, r, "quiet")
+	quietAs(t, r, "quiet-again")
+	postAs(t, r, "block_post", "Something did change.")
 	endTurnOf(t, r, "t1", "s", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
 	if lastCompletion(t, emissions).Quiet {
 		t.Fatal("a turn that posted after its quiet end was quiet")
@@ -257,12 +217,7 @@ func TestAQuietLaterRoundLeavesAnUnreadPostUnread(t *testing.T) {
 			if _, _, err := st.MarkThreadReadThrough(ctx, "t1", start); err != nil {
 				t.Fatal(err)
 			}
-			if err := r.Handle(outputToolStart("t1", "s", "toolu_main", "thread_post", "")); err != nil {
-				t.Fatal(err)
-			}
-			if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done: PR ready."}); err != nil || result.Refusal != PostTaken {
-				t.Fatalf("post %+v %v", result, err)
-			}
+			postAs(t, r, "block_main", "Done: PR ready.")
 			first := time.UnixMilli(start + 10_000)
 			soft := softCloseOf("s", "msg_1")
 			soft.Timestamp = first
@@ -278,9 +233,7 @@ func TestAQuietLaterRoundLeavesAnUnreadPostUnread(t *testing.T) {
 			}
 			before := readAt(mustThread(t, st))
 
-			if err := r.Handle(outputBlockStart("t1", "s", "toolu_more", "thread_post")); err != nil {
-				t.Fatal(err)
-			}
+			resumeProse(t, r, "s")
 			second := time.UnixMilli(start + 20_000)
 			soft = softCloseOf("s", "msg_2")
 			soft.Timestamp = second
@@ -317,24 +270,6 @@ func mustThread(t *testing.T, st *store.Store) store.Thread {
 		t.Fatal(err)
 	}
 	return thread
-}
-
-func postAs(t *testing.T, r *Router, toolUse, text string) {
-	t.Helper()
-	if err := r.Handle(outputToolStart("t1", "s", toolUse, "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: toolUse}, Text: text}); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("post %+v %v", result, err)
-	}
-}
-
-func quietAs(t *testing.T, r *Router, toolUse string) {
-	t.Helper()
-	if err := r.Handle(outputToolStart("t1", "s", toolUse, "thread_quiet", "")); err != nil {
-		t.Fatal(err)
-	}
-	r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: toolUse})
 }
 
 // roundPostsOf is turnIndex's reported posts and the round's held
@@ -382,12 +317,12 @@ func TestARoundReportsThePostsOfTheTurnsItRanOnFrom(t *testing.T) {
 						quietAs(t, r, toolUse)
 					}
 				}
-				act(tc.before, "toolu_before")
+				act(tc.before, "block_before")
 				split(t, r)
 				if completions := filterEmissions(emissions.snapshot(), "provider:turn_completed"); len(completions) != 0 {
 					t.Fatalf("the replaced turn announced a completion: %+v", completions)
 				}
-				act(tc.after, "toolu_after")
+				act(tc.after, "block_after")
 				endAt := time.Now().Add(10 * time.Second)
 				if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
 					TurnComplete: ordinaryEnd(), Timestamp: endAt}); err != nil {
@@ -419,7 +354,7 @@ func TestARoundReportsThePostsOfTheTurnsItRanOnFrom(t *testing.T) {
 // next round reports only its own.
 func TestATruncatedRoundReportsTheTurnsItRanOnFrom(t *testing.T) {
 	r, _, emissions := postsDeferralThread(t, "s", true)
-	postAs(t, r, "toolu_before", "Done: PR ready.")
+	postAs(t, r, "block_before", "Done: PR ready.")
 	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
 	if err := r.synthesizeTruncatedTurnComplete("t1", time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
@@ -432,7 +367,7 @@ func TestATruncatedRoundReportsTheTurnsItRanOnFrom(t *testing.T) {
 	}
 
 	startTurnOf(t, r, "t1", "s", 2)
-	quietAs(t, r, "toolu_next")
+	quietAs(t, r, "block_next")
 	endTurnOf(t, r, "t1", "s", ordinaryEnd())
 	if !lastCompletion(t, emissions).Quiet {
 		t.Fatal("the next round reported the earlier round's posts again")
@@ -443,7 +378,7 @@ func TestATruncatedRoundReportsTheTurnsItRanOnFrom(t *testing.T) {
 // does not report the replaced session's posts.
 func TestAReplacementDropsTheTurnsTheRoundHeld(t *testing.T) {
 	r, _, _ := postsDeferralThread(t, "s", true)
-	postAs(t, r, "toolu_before", "Done: PR ready.")
+	postAs(t, r, "block_before", "Done: PR ready.")
 	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
 	if _, held := roundPostsOf(r, 0); held != 1 {
 		t.Fatalf("held predecessors %d, want 1", held)
@@ -470,14 +405,14 @@ func TestAPlainSessionsReplacedTurnHoldsNothing(t *testing.T) {
 func TestAQuietLaterRoundLeavesAReplacedTurnsUnreadPostUnread(t *testing.T) {
 	r, st, emissions := postsDeferralThread(t, "s", true)
 	start := time.Now().UnixMilli()
-	postAs(t, r, "toolu_before", "Done: PR ready.")
+	postAs(t, r, "block_before", "Done: PR ready.")
 	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
 	// The person reads the thread after the replaced turn's row ended and
 	// before the round reports its post.
 	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+5_000); err != nil {
 		t.Fatal(err)
 	}
-	quietAs(t, r, "toolu_after")
+	quietAs(t, r, "block_after")
 	first := time.UnixMilli(start + 10_000)
 	soft := softCloseOf("s", "msg_1")
 	soft.Timestamp = first
@@ -487,9 +422,7 @@ func TestAQuietLaterRoundLeavesAReplacedTurnsUnreadPostUnread(t *testing.T) {
 	}
 	before := readAt(mustThread(t, st))
 
-	if err := r.Handle(outputBlockStart("t1", "s", "toolu_more", "thread_quiet")); err != nil {
-		t.Fatal(err)
-	}
+	resumeProse(t, r, "s")
 	soft = softCloseOf("s", "msg_2")
 	soft.Timestamp = time.UnixMilli(start + 20_000)
 	frame(t, r, soft)
@@ -533,7 +466,7 @@ func TestASplitThatShowsNothingKeepsAReadThreadRead(t *testing.T) {
 				t1, t2, t3 := time.UnixMilli(start+10_000), time.UnixMilli(start+20_000), time.UnixMilli(start+30_000)
 				switch tc {
 				case "read before the split":
-					postAs(t, r, "toolu_before", "Done: PR ready.")
+					postAs(t, r, "block_before", "Done: PR ready.")
 					soft := softCloseOf("s", "msg_1")
 					soft.Timestamp = t1
 					frame(t, r, soft)
@@ -541,11 +474,9 @@ func TestASplitThatShowsNothingKeepsAReadThreadRead(t *testing.T) {
 					if _, _, _, err := st.MarkThreadReadShown(ctx, "t1", t1.UnixMilli()); err != nil {
 						t.Fatal(err)
 					}
-					if err := r.Handle(outputBlockStart("t1", "s", "toolu_more", "thread_quiet")); err != nil {
-						t.Fatal(err)
-					}
+					resumeProse(t, r, "s")
 				case "unread post":
-					postAs(t, r, "toolu_before", "Done: PR ready.")
+					postAs(t, r, "block_before", "Done: PR ready.")
 				}
 				before := readAt(mustThread(t, st))
 				split(t, r, t2)
@@ -556,7 +487,7 @@ func TestASplitThatShowsNothingKeepsAReadThreadRead(t *testing.T) {
 				} else if got := readAt(mustThread(t, st)); got != t2.UnixMilli() {
 					t.Fatalf("read marker %d after the split, want it kept read past the split %d", got, t2.UnixMilli())
 				}
-				quietAs(t, r, "toolu_after")
+				quietAs(t, r, "block_after")
 				if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
 					TurnComplete: ordinaryEnd(), Timestamp: t3}); err != nil {
 					t.Fatal(err)
@@ -594,22 +525,14 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_0", "thread_quiet", "")); err != nil {
-		t.Fatal(err)
-	}
-	r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_0"})
+	quietAs(t, r, "block_0")
 	endTurn(start + 5_000)
 	readThrough := readAt(mustThread(t, st))
 	if readThrough != start+5_000 {
 		t.Fatalf("read marker %d, want the quiet turn 0 kept read at %d", readThrough, start+5_000)
 	}
 	startTurnOf(t, r, "t1", "s", 1)
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_1", "thread_post", "")); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := r.PublishPost(t.Context(), "t1", "s", Post{Caller: provider.ToolCaller{ToolUse: "toolu_1"}, Text: "Done: PR ready."}); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("post %+v %v", result, err)
-	}
+	postAs(t, r, "block_1", "Done: PR ready.")
 	endTurn(start + 10_000)
 
 	if _, _, _, err := st.DeleteConversationFromTurn(mustLiveSession(t, st, "t1"), 1); err != nil {
@@ -617,10 +540,7 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 	}
 	r.ForgetCutHistory("t1", 1)
 	startTurnOf(t, r, "t1", "s", 1)
-	if err := r.Handle(outputToolStart("t1", "s", "toolu_again", "thread_quiet", "")); err != nil {
-		t.Fatal(err)
-	}
-	r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_again"})
+	quietAs(t, r, "block_again")
 	endTurn(start + 20_000)
 	if !lastCompletion(t, emissions).Quiet {
 		t.Fatal("the quiet turn after the cut was not quiet")
@@ -636,12 +556,12 @@ func TestACutForgetsThePostItDeleted(t *testing.T) {
 func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
 	r, st, _ := postsDeferralThread(t, "s", true)
 	start := time.Now().UnixMilli()
-	postAs(t, r, "toolu_0", "Done: PR ready.")
+	postAs(t, r, "block_0", "Done: PR ready.")
 	r.openQueuedEchoTurn("t1", 1, start+1_000, -1, "s")
 	if _, _, err := st.MarkThreadReadThrough(t.Context(), "t1", start+2_000); err != nil {
 		t.Fatal(err)
 	}
-	postAs(t, r, "toolu_1", "And the docs.")
+	postAs(t, r, "block_1", "And the docs.")
 	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
 		TurnComplete: ordinaryEnd(), Timestamp: time.UnixMilli(start + 10_000)}); err != nil {
 		t.Fatal(err)
@@ -653,7 +573,7 @@ func TestACutKeepsTheShownPostOfAnEarlierTurn(t *testing.T) {
 	}
 	r.ForgetCutHistory("t1", 1)
 	startTurnOf(t, r, "t1", "s", 1)
-	quietAs(t, r, "toolu_again")
+	quietAs(t, r, "block_again")
 	if err := r.Handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: "s",
 		TurnComplete: ordinaryEnd(), Timestamp: time.UnixMilli(start + 20_000)}); err != nil {
 		t.Fatal(err)
@@ -673,7 +593,7 @@ func TestARefusedRoundEndLeavesItsReplacedTurnsPostUnreported(t *testing.T) {
 			r.MarkThreadActive("t1", "s")
 			r.AdmitPostsSession("t1", "s")
 			startTurnOf(t, r, "t1", "s", 0)
-			postAs(t, r, "toolu_before", "Done: PR ready.")
+			postAs(t, r, "block_before", "Done: PR ready.")
 			r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
 			if refuse {
 				refuseTurnEnds(t, raw, "database or disk is full")
@@ -683,7 +603,7 @@ func TestARefusedRoundEndLeavesItsReplacedTurnsPostUnreported(t *testing.T) {
 			if refuse {
 				want = 0
 			}
-			if got := postsTurnState(r, 0).reported; got != want {
+			if got := reportedPosts(r, 0); got != want {
 				t.Fatalf("the replaced turn's reported posts = %d, want %d", got, want)
 			}
 		})
@@ -697,7 +617,7 @@ func TestARefusedRoundEndLeavesItsReplacedTurnsPostUnreported(t *testing.T) {
 // warned that the check never arrived.
 func TestACheckThatLandsOnTheReplacedTurnLeavesTheSuccessorFlagged(t *testing.T) {
 	r, st, emissions := postsDeferralThread(t, "s", true)
-	postAs(t, r, "toolu_before", "Done: PR ready.")
+	postAs(t, r, "block_before", "Done: PR ready.")
 	if r.DecideTurnEnd("t1", "s", nil, NoPause) {
 		t.Fatal("reminded a turn that posted")
 	}

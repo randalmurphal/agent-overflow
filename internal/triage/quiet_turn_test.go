@@ -17,7 +17,7 @@ import (
 
 // quietTurnRouter is a router with cfg's dependencies and a thread t1 read
 // up to now, whose session "s" is a posts session when quiet is set: its
-// main agent then ends every turn runTurn runs with thread_quiet. Any other
+// main agent then ends every turn runTurn runs quiet. Any other
 // session's turns are never quiet.
 func quietTurnRouter(t *testing.T, quiet bool, cfg RouterConfig) (*Router, *store.Store, *emissionLog, int64) {
 	t.Helper()
@@ -40,7 +40,7 @@ func quietTurnRouter(t *testing.T, quiet bool, cfg RouterConfig) (*Router, *stor
 func millis(at int64) time.Time { return time.UnixMilli(at) }
 
 // runTurn runs one turn of t1's session "s"; a posts session's main agent
-// ends it with thread_quiet before it completes.
+// ends it quiet before it completes.
 func runTurn(t *testing.T, router *Router, startAt, completeAt int64, meta provider.TurnCompleteMeta) {
 	t.Helper()
 	if err := router.Handle(provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", SessionToken: "s", TurnIndex: 0, Timestamp: millis(startAt)}); err != nil {

@@ -130,18 +130,21 @@ type sessionPrompts struct {
 
 // sessionPromptsFor composes a session's sessionPrompts. A standing
 // agent's block (app_standing_agents.go) rides whatever the guide setting
-// says. Memory rides a SessionStart hook instead (app_memory.go), so an
+// says, except on a provider whose memory hook carries it
+// (AssistantBlockInMemoryHook). Memory rides a SessionStart hook instead (app_memory.go), so an
 // edit to it leaves the prompt, and the provider's prompt cache, as they
 // were.
-func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agentBlock string, place subThreadPlace, posts bool) (sessionPrompts, error) {
+func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agentBlock string, place subThreadPlace) (sessionPrompts, error) {
 	guide, err := a.agentGuideFor(t, registered)
 	if err != nil {
 		return sessionPrompts{}, err
 	}
-	guide = joinPromptParts(guide, agentBlock)
+	if !provider.CapabilitiesForProvider(t.Provider).AssistantBlockInMemoryHook {
+		guide = joinPromptParts(guide, agentBlock)
+	}
 	prompts := sessionPrompts{claudeAppend: joinPromptParts(guide, t.SpawnInstructions)}
 	if provider.CapabilitiesForProvider(t.Provider).HidesMCPInstructions {
-		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place, posts), t.SpawnInstructions)
+		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place), t.SpawnInstructions)
 	}
 	return prompts, nil
 }
@@ -152,7 +155,7 @@ func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agent
 // writes them to a file in its app data directory), so this is the only
 // way those guides reach it. Empty when nothing applies, and Codex then
 // omits the field so the cwd's configured instructions stand unchanged.
-func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[string]any, place subThreadPlace, posts bool) string {
+func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[string]any, place subThreadPlace) string {
 	on := a.agentGuideServersOn(threadID, registered)
 	parts := make([]string, 0, 3)
 	if appGuide != "" {
@@ -162,7 +165,7 @@ func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[strin
 		parts = append(parts, appbrowser.Instructions())
 	}
 	if on[threadMCPName] {
-		parts = append(parts, a.threadToolsServer().Instructions(a.threadToolsShape(threadID, place, posts)))
+		parts = append(parts, a.threadToolsServer().Instructions(a.threadToolsShape(threadID, place)))
 	}
 	if on[workflowMCPName] {
 		parts = append(parts, a.workflowToolsInstructions(threadID))

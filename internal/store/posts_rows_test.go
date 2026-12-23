@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -61,13 +62,13 @@ func seedLocalPostsTurn(t *testing.T, s *Store, threadID string, marked bool) {
 	}
 }
 
-// seedImportedPostsTurn imports the posts turn's rows. Imported history
-// has no posts column: its rows are ordinary whatever the batch says.
+// seedImportedPostsTurn imports the posts turn's rows unmarked: imported
+// history has no posts column, and its writer refuses a marked row.
 func seedImportedPostsTurn(t *testing.T, s *Store, threadID string) {
 	t.Helper()
 	newImportTargetThread(t, s, threadID)
 	batch := ImportBatch{Turns: []Turn{postsTurn(threadID)}}
-	for _, row := range postsTurnRows(threadID, true) {
+	for _, row := range postsTurnRows(threadID, false) {
 		batch.Rows = append(batch.Rows, ImportRow{Item: row})
 	}
 	if err := s.ApplyImportBatch(threadID, batch); err != nil {
@@ -328,5 +329,51 @@ func assertCoveringOutputPlan(t *testing.T, plan []planRow, levels int) {
 	if local != levels || imported != levels || probes != levels {
 		t.Errorf("local arms %d, imported arms %d, probes %d; want %d, %d, %d\n%s",
 			local, imported, probes, levels, levels, levels, planText(plan))
+	}
+}
+
+// insertAbandonedRecord records that Claude discarded itemIDs of a
+// response, as triage writes it.
+func insertAbandonedRecord(t *testing.T, s *Store, threadID string, turnIndex int, apiMessageID string, itemIDs ...string) {
+	t.Helper()
+	meta, err := json.Marshal(map[string]any{"kind": AbandonedBlocksNotificationKind, "api_message_id": apiMessageID, "item_ids": itemIDs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertItem(Item{ID: AbandonedBlocksRecordID(turnIndex, "", apiMessageID), ThreadID: threadID, TurnIndex: turnIndex, ItemIndex: 90,
+		Kind: notificationKind, ToolName: AbandonedBlocksNotificationKind, Role: "system", Status: "completed", Meta: string(meta), CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A post Claude discarded is no answer: the readers return the post before
+// it, on the thread's own rows and on those a fork shows. A post of the
+// same response that the record does not name stays the answer.
+func TestADiscardedPostIsNoAnswer(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "own")
+	if err := s.InsertTurn(postsTurn("own")); err != nil {
+		t.Fatal(err)
+	}
+	for i, summary := range []string{"kept", "discarded"} {
+		if err := s.InsertItem(Item{ID: summary, ThreadID: "own", ItemIndex: i, Kind: "assistant_text", Role: "assistant", Status: "completed",
+			Summary: summary, Meta: `{"api_message_id":"msg_1"}`, Posts: PostsPost, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertAbandonedRecord(t, s, "own", 0, "msg_1", "discarded")
+	mustPointerFork(t, s, "own", "fork", throughTurn(0))
+	for _, threadID := range []string{"own", "fork"} {
+		last, found, err := s.LastOutputItem(threadID)
+		if err != nil || !found || last.Summary != "kept" {
+			t.Errorf("%s: LastOutputItem = %q, %v, %v; want the kept post", threadID, last.Summary, found, err)
+		}
+		messages, err := s.ListThreadLastMessages([]string{threadID}, "")
+		if err != nil || messages[threadID].Tail != "kept" {
+			t.Errorf("%s: last message = %q, %v; want the kept post", threadID, messages[threadID].Tail, err)
+		}
+	}
+	if row, found, err := s.GetThreadItem("own", "discarded"); err != nil || !found || row.Posts != PostsPost {
+		t.Errorf("the discarded post reads as posts %d, %v; want it still a post", row.Posts, err)
 	}
 }

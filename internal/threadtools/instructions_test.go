@@ -64,10 +64,9 @@ func enumValues(raw any) []string {
 func TestInstructionsOnlyNameThingsThatExist(t *testing.T) {
 	atLimit := soloShape()
 	atLimit.Spawn = SpawnShape{Level: 1, Limit: 1}
-	posts, postsLoops := soloShape(), soloShape()
-	posts.Posts = true
-	postsLoops.Posts, postsLoops.AssistantsOff = true, true
-	for _, shape := range []Shape{soloShape(), pairedShape(), atLimit, posts, postsLoops} {
+	loops := soloShape()
+	loops.AssistantsOff = true
+	for _, shape := range []Shape{soloShape(), pairedShape(), atLimit, loops} {
 		names, properties, enums := schemaVocabulary(t, shape)
 		text := instructionsFor(shape)
 		for _, match := range backticked.FindAllStringSubmatch(text, -1) {
@@ -82,25 +81,6 @@ func TestInstructionsOnlyNameThingsThatExist(t *testing.T) {
 				t.Errorf("paired=%v: the instructions name tool %s, which is not in the tool list", shape.Paired(), word)
 			default:
 				t.Errorf("paired=%v: the instructions name %q, which is neither a parameter, an enum value nor result vocabulary", shape.Paired(), word)
-			}
-		}
-	}
-}
-
-// A posts session's Scheduling paragraph says that loop and watch turns
-// run unattended; any other session's says nothing of them.
-func TestOnlyAPostsSessionIsToldLoopTurnsRunUnattended(t *testing.T) {
-	for _, assistantsOff := range []bool{false, true} {
-		want := instructionsUnattendedPosts
-		if assistantsOff {
-			want = instructionsUnattendedPostsLoops
-		}
-		for _, posts := range []bool{false, true} {
-			shape := soloShape()
-			shape.Posts, shape.AssistantsOff = posts, assistantsOff
-			text := instructionsFor(shape)
-			if strings.Contains(text, want) != posts || strings.Contains(text, "unattended") != posts {
-				t.Errorf("posts=%v assistantsOff=%v: the guide says %q", posts, assistantsOff, text)
 			}
 		}
 	}
@@ -313,32 +293,17 @@ func TestInstructionsFitClaudesMCPDescriptionCap(t *testing.T) {
 	withProfiles := pairedShape()
 	withProfiles.Spawn = SpawnShape{Level: 1, Limit: 2, Providers: []string{"claude", "codex", "agy"},
 		Profiles: []string{"Astra", "Fable", "Sol", "Opus", "Sonnet", "Terra", "Haiku", "Luna", "Neon"}}
-	posts := withProfiles
-	posts.Posts = true
-	sawPosts := false
-	for _, shape := range []Shape{soloShape(), pairedShape(), withProfiles, posts} {
+	for _, shape := range []Shape{soloShape(), pairedShape(), withProfiles} {
 		text := New(newFakeApp("laptop")).Instructions(shape)
 		t.Logf("paired=%v: guide is %d characters", shape.Paired(), jsLength(text))
 		if n := jsLength(text); n > limit {
 			t.Errorf("paired=%v: the guide is %d characters, over the %d Claude sessions are given", shape.Paired(), n, limit)
 		}
-		var measured []string
 		for _, tool := range New(newFakeApp("laptop")).Tools(shape) {
-			name, _ := tool["name"].(string)
-			measured = append(measured, name)
 			description, _ := tool["description"].(string)
 			if n := jsLength(description); n > limit {
 				t.Errorf("paired=%v: %s's description is %d characters, over %d", shape.Paired(), tool["name"], n, limit)
 			}
 		}
-		if shape.Posts {
-			sawPosts = true
-			if !slices.Contains(measured, ToolPost) || !slices.Contains(measured, ToolQuiet) {
-				t.Errorf("the posts shape measured %q, want %s and %s among them", measured, ToolPost, ToolQuiet)
-			}
-		}
-	}
-	if !sawPosts {
-		t.Error("no posts shape was measured")
 	}
 }

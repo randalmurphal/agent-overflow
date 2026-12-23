@@ -50,6 +50,11 @@ type Plan struct {
 	// is, "" for any other session. It delivers the home's instructions.md
 	// and memory, and the maintenance warnings.
 	Home string `json:"home,omitempty"`
+	// Assistant is what the session's assistant starts with
+	// (agenthome.SessionBlock), for a provider that takes it with the
+	// memory (Session.Deliver); "" for any other. It is no part of the
+	// memory: it goes in a message of its own, before it.
+	Assistant string `json:"assistant,omitempty"`
 	// Projects are the projects whose memory the session reads: one is
 	// indexed; more, an assistant's, are listed with their folders.
 	Projects []Project `json:"projects,omitempty"`

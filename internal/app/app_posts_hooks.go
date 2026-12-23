@@ -36,8 +36,8 @@ import (
 
 // postsReminder is what a posts turn that ends without a post or a quiet
 // end is told, once.
-const postsReminder = "[Agent Overflow] Call thread_post with what the user needs, or thread_quiet if they need nothing. " +
-	"Ending without either will flag the thread."
+const postsReminder = "[Agent Overflow] Put your answer between <ao:post> and </ao:post> on separate lines, or end with <ao:quiet/> alone. " +
+	"Ending without either flags this thread."
 
 // postsHooks is the live turn-end grants. Its lock is a leaf, and no file
 // is read or written under it.
@@ -54,10 +54,10 @@ type postsHooks struct {
 type turnEndGrant struct {
 	id, secret, path string
 	reminder         func(reason string) ([]byte, error)
-	// caller reads who ran a check, and the background work it leaves
-	// running, from its provider's input (claude.TurnEndCaller,
-	// codex.TurnEndCaller, agy.TurnEndCaller).
-	caller func(input []byte) (provider.TurnEnd, error)
+	// read is who ran a check, and the background work it leaves running,
+	// from its provider's input (claude.ReadTurnEnd, codex.ReadTurnEnd,
+	// agy.ReadTurnEnd).
+	read func(input []byte) (provider.TurnEnd, error)
 	// session is the registration a Claude or Codex grant serves.
 	session turnEndSession
 	// conversations routes an agy process's posts sessions by the id agy
@@ -71,16 +71,16 @@ type turnEndSession struct {
 }
 
 // sessionTurnEndHook issues the turn-end grant of a posts session of a
-// Claude or Codex thread and returns the hook that sends to it. caller
+// Claude or Codex thread and returns the hook that sends to it. read
 // reads a check's input.
-func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) ([]byte, error), caller func([]byte) (provider.TurnEnd, error)) (*provider.TurnEndHook, error) {
+func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) ([]byte, error), read func([]byte) (provider.TurnEnd, error)) (*provider.TurnEndHook, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this executable for the turn-end check: %w", err)
 	}
 	hook, err := a.issueTurnEndGrant(exe, &turnEndGrant{
 		reminder: reminder,
-		caller:   caller,
+		read:     read,
 		session:  turnEndSession{threadID: threadID, token: token},
 	})
 	if err != nil {
@@ -93,7 +93,7 @@ func (a *App) sessionTurnEndHook(threadID, token string, reminder func(string) (
 // routes no conversation until a posts session on it opens
 // (routeAgyTurnEnd), and returns its handler.
 func (a *App) agyTurnEndGrant(exe string) (*turnEndGrant, agy.HookHandler, error) {
-	grant := &turnEndGrant{reminder: agy.TurnEndReminder, caller: agy.TurnEndCaller, conversations: map[string]turnEndSession{}}
+	grant := &turnEndGrant{reminder: agy.TurnEndReminder, read: agy.ReadTurnEnd, conversations: map[string]turnEndSession{}}
 	hook, err := a.issueTurnEndGrant(exe, grant)
 	if err != nil {
 		return nil, agy.HookHandler{}, err
@@ -269,7 +269,11 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 	// it, the turn's start included, however long one takes to handle. The
 	// wait ends with the hook's request, at the hook's own limit, or at
 	// shutdown. A hook that gave up waiting is gone: a reminder counted now
-	// would never reach the provider.
+	// would never reach the provider. An agy session holds its last text
+	// back to batch it, so that text joins the queue first.
+	if live, ok := a.sessionManager().get(session.threadID); ok && live.Token == session.token && live.ACP != nil {
+		live.ACP.FlushResponse()
+	}
 	ctx, cancel := a.liveCallContext(r.Context(), postshook.RequestTimeout)
 	defer cancel()
 	err = a.providerEvents.drainContext(ctx, session.threadID)
@@ -281,7 +285,7 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pause, err := a.turnEndPause(session.threadID, end.Pending)
-	a.answerTurnEnd(ctx, w, r, grant, session, end.Caller, pause, err)
+	a.answerTurnEnd(ctx, w, r, grant, session, end.Agent, pause, err)
 }
 
 // answerTurnEnd decides and answers the check r of session once its
@@ -289,7 +293,7 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 // the check's own context (liveCallContext). A failed read is reported
 // whether or not either context ended meanwhile. A check whose hook left or
 // whose ctx ended is not decided, so it spends no reminder.
-func (a *App) answerTurnEnd(ctx context.Context, w http.ResponseWriter, r *http.Request, grant *turnEndGrant, session turnEndSession, caller *provider.ToolCaller, pause triage.TurnEndPause, readErr error) {
+func (a *App) answerTurnEnd(ctx context.Context, w http.ResponseWriter, r *http.Request, grant *turnEndGrant, session turnEndSession, agent *provider.TurnEndAgent, pause triage.TurnEndPause, readErr error) {
 	if readErr != nil {
 		refuseTurnEndCheck(w, session.threadID, readErr)
 		return
@@ -302,7 +306,7 @@ func (a *App) answerTurnEnd(ctx context.Context, w http.ResponseWriter, r *http.
 		return
 	}
 	router := a.triageRouter()
-	if router == nil || !router.DecideTurnEnd(session.threadID, session.token, caller, pause) {
+	if router == nil || !router.DecideTurnEnd(session.threadID, session.token, agent, pause) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -354,7 +358,7 @@ func (a *App) turnEndPause(threadID string, pending provider.TurnEndPending) (tr
 // route, a subagent's among them, is refused. An input that is not an end
 // the check decides is provider.ErrTurnEndNotChecked. An input that does
 // not say who ran it is decided as a check no one can be confirmed to
-// have run: an empty caller.
+// have run: an empty agent.
 func (a *App) turnEndSessionOf(grant *turnEndGrant, input []byte) (turnEndSession, provider.TurnEnd, error) {
 	session := grant.session
 	if grant.conversations != nil {
@@ -371,13 +375,13 @@ func (a *App) turnEndSessionOf(grant *turnEndGrant, input []byte) (turnEndSessio
 		}
 		session = routed
 	}
-	end, err := grant.caller(input)
+	end, err := grant.read(input)
 	switch {
 	case errors.Is(err, provider.ErrTurnEndNotChecked):
 		return session, provider.TurnEnd{}, err
 	case err != nil:
 		log.Printf("posts: the turn-end check of %s does not say who ran it: %v", session.threadID, err)
-		return session, provider.TurnEnd{Caller: &provider.ToolCaller{}}, nil
+		return session, provider.TurnEnd{Agent: &provider.TurnEndAgent{}}, nil
 	}
 	return session, end, nil
 }

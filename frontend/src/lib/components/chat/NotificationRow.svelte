@@ -46,9 +46,7 @@
       // session start reads the queue.
       kind === 'codex_queue_unreconciled' ||
       // A posts session runs without its turn-end check.
-      kind === 'turn_end_check' ||
-      // A posts session's output calls cannot be accepted.
-      kind === 'post_caller_unknown'
+      kind === 'turn_end_check'
     ) {
       return AlertTriangle;
     }

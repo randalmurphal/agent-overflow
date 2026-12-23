@@ -48,12 +48,9 @@
     return release;
   });
 
-  type StatusKey = 'connected' | 'not-started' | 'starting' | 'needs-auth' | 'failed' | 'disabled' | 'blocked' | 'until-restart' | 'unknown';
+  type StatusKey = 'connected' | 'not-started' | 'starting' | 'needs-auth' | 'failed' | 'disabled' | 'blocked' | 'unknown';
 
   function statusKey(row: ThreadMCPServer): StatusKey {
-    // A posts session keeps its thread tools server on after the switches
-    // turned it off, until the session restarts.
-    if (row.untilRestart) return 'until-restart';
     const s = row.status;
     if (s === 'disabled' && !row.disabled) return 'blocked';
     if (s === 'connected' || s === 'not-started' || s === 'starting' || s === 'needs-auth' || s === 'failed' || s === 'disabled') {
@@ -70,7 +67,6 @@
     failed: 'bg-error',
     disabled: 'bg-fg-subtle/40',
     blocked: 'bg-fg-subtle/40',
-    'until-restart': 'bg-success',
     unknown: 'bg-fg-subtle/40',
   };
 
@@ -82,7 +78,6 @@
     failed: 'Failed',
     disabled: 'Off',
     blocked: 'Blocked',
-    'until-restart': 'On until restart',
     unknown: 'Not checked',
   };
 

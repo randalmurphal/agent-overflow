@@ -45,10 +45,6 @@ type protocolAdapter interface {
 	// writeMcpToolResult frames the answer (Claude's tool_result, Codex's
 	// item/completed). Not called for a call the turn's interrupt aborted.
 	writeMcpToolResult(vars scenario.Vars, call mcpCall)
-	// mcpCallMeta is the tools/call `params._meta` the provider's own MCP
-	// client sends with call: what says which agent made it (each
-	// provider's MCPToolCaller in internal/provider).
-	mcpCallMeta(vars scenario.Vars, call mcpCall) map[string]any
 }
 
 // maxPendingAdvances bounds the per-turn buffered-advance backlog. The

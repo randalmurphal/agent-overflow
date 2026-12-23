@@ -14,7 +14,7 @@ import {
   shortToken,
   type AoToolNames,
 } from './aoTools';
-import { POSTS_THREAD_TOOL_NAMES, READONLY_TOOL_NAMES, REMINDER_TOKEN_ROOT, RETIRED_THREAD_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
+import { READONLY_TOOL_NAMES, REMINDER_TOKEN_ROOT, RETIRED_THREAD_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
 
 function meta(server: string, tool: string, input: Record<string, unknown> = {}) {
   return { mcp: { server, tool }, input };
@@ -98,8 +98,8 @@ describe('AO tool presentation', () => {
   describe('thread tools', () => {
     const tid = '7f2c9a41-aaaa-bbbb-cccc-dddddddddddd';
 
-    it('presents every tool the thread tools server lists, a posts session\'s included, and every retired one in history, in its own words', () => {
-      for (const tool of [...THREAD_TOOL_NAMES, ...POSTS_THREAD_TOOL_NAMES, ...RETIRED_THREAD_TOOL_NAMES]) {
+    it('presents every tool the thread tools server lists, and every retired one in history, in its own words', () => {
+      for (const tool of [...THREAD_TOOL_NAMES, ...RETIRED_THREAD_TOOL_NAMES]) {
         // A tool the table does not know lists its inputs as key=value.
         const p = aoToolPresentation(meta(THREAD_TOOLS_SERVER, tool, { unlisted: 'x' }), names)!;
         expect(p.fullWhat, tool).not.toContain('unlisted=');
@@ -152,18 +152,9 @@ describe('AO tool presentation', () => {
       ['thread_attention', { kind: 'review', reason: 'Notes ready\nsee the doc' }, 'flag', 'review · Notes ready'],
       ['thread_attention', { kind: 'none' }, 'flag', 'lowered'],
       ['thread_new_assistant', { name: 'Ops', role: 'Watch the deploys.' }, 'create', 'Ops'],
-      ['thread_post', { text: 'The board is clear\nNothing is blocked.' }, 'post', 'The board is clear'],
-      ['thread_post', { text: 'Pick a column\nDoing or Review.', needs: 'decision' }, 'post', 'Pick a column · flags decision'],
-      ['thread_post', { text: 'Moved it myself.', needs: 'none' }, 'post', 'Moved it myself. · clears the flag'],
-      ['thread_quiet', {}, 'quiet', ''],
     ])('%s', (tool, input, label, what) => {
       const p = aoToolPresentation(meta(THREAD_TOOLS_SERVER, tool, input), names)!;
       expect(p).toMatchObject({ icon: 'speech-bubble', label, what, headerLabel: `Thread ${label}` });
-    });
-
-    it('lists none of a post\'s arguments as facts: its header already says them', () => {
-      expect(aoToolFacts(meta(THREAD_TOOLS_SERVER, 'thread_post', { text: 'Pick a column\nDoing or Review.', needs: 'decision' }))).toEqual([]);
-      expect(aoToolFacts(meta(THREAD_TOOLS_SERVER, 'thread_quiet', {}))).toEqual([]);
     });
 
     it('ends a schedule call with the next fire its reply named, dated against the row, not today', () => {

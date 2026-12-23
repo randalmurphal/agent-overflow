@@ -159,9 +159,6 @@ func (p *Parser) parseStreamEventPayload(
 		ContentBlock struct {
 			Type      string `json:"type"`
 			Signature string `json:"signature"`
-			// ID and Name are a tool_use block's (blockStartMeta).
-			ID   string `json:"id"`
-			Name string `json:"name"`
 		} `json:"content_block"`
 		Delta json.RawMessage `json:"delta"`
 		Usage json.RawMessage `json:"usage"`
@@ -229,23 +226,31 @@ func (p *Parser) parseStreamEventPayload(
 			return nil, nil
 		}
 		p.rememberStreamBlock(parentToolUseID, inner.Index, inner.ContentBlock.Type)
+		if parentToolUseID == "" {
+			p.textBlockAccepted = false
+		}
 		// The streamed block opens with an empty signature that
 		// signature_delta fills; a start that already carries one seeds it.
 		p.appendStreamSignature(parentToolUseID, inner.Index, inner.ContentBlock.Signature)
 		return []provider.ProviderEvent{{
 			Kind:            provider.EventContentBlockStart,
 			ThreadID:        threadID,
-			Meta:            blockStartMeta(inner.Index, inner.ContentBlock.Type, apiMessageIDFor(), inner.ContentBlock.ID, inner.ContentBlock.Name),
+			Meta:            blockMeta(inner.Index, inner.ContentBlock.Type, apiMessageIDFor()),
 			ParentToolUseID: parentToolUseID,
 			Timestamp:       now,
 		}}, nil
 
 	case "content_block_stop":
 		blockType, signature := p.takeStreamBlock(parentToolUseID, inner.Index)
+		accepted := false
+		if parentToolUseID == "" {
+			accepted = p.textBlockAccepted && blockType == "text"
+			p.textBlockAccepted = false
+		}
 		return []provider.ProviderEvent{{
 			Kind:            provider.EventContentBlockStop,
 			ThreadID:        threadID,
-			Meta:            settledBlockMeta(inner.Index, blockType, apiMessageIDFor(), sessionimport.ThinkingIsNarration(signature)),
+			Meta:            settledBlockMeta(inner.Index, blockType, apiMessageIDFor(), sessionimport.ThinkingIsNarration(signature), accepted),
 			ParentToolUseID: parentToolUseID,
 			Timestamp:       now,
 		}}, nil
@@ -357,41 +362,16 @@ func (p *Parser) parseStreamEventPayload(
 // row at content_block_start so an abandoned_blocks message_stop can name
 // the rows it discards; apiMessageId is omitted when unknown.
 func blockMeta(index int, blockType, apiMessageID string) json.RawMessage {
-	return settledBlockMeta(index, blockType, apiMessageID, false)
-}
-
-// blockStartMeta is blockMeta for a block's start, which names a tool_use
-// block's call: provider.MetaToolUseIDKey and provider.MetaToolUseNameKey,
-// and for an MCP tool the `mcp` {server, tool} pair the call's tool row
-// carries (marshalToolMeta). The start is the call's first frame; the
-// whole assistant message that names it again (parse_assistant.go) follows
-// once its input has streamed.
-func blockStartMeta(index int, blockType, apiMessageID, toolUseID, toolName string) json.RawMessage {
-	if blockType != "tool_use" || toolUseID == "" {
-		return blockMeta(index, blockType, apiMessageID)
-	}
-	fields := map[string]any{
-		"index":                     index,
-		"blockType":                 blockType,
-		provider.MetaToolUseIDKey:   toolUseID,
-		provider.MetaToolUseNameKey: toolName,
-	}
-	if server, tool, ok := parseClaudeMCPToolName(toolName); ok {
-		fields["mcp"] = map[string]string{"server": server, "tool": tool}
-	}
-	if apiMessageID != "" {
-		fields[provider.MetaAPIMessageIDKey] = apiMessageID
-	}
-	meta, _ := json.Marshal(fields)
-	return meta
+	return settledBlockMeta(index, blockType, apiMessageID, false, false)
 }
 
 // settledBlockMeta is blockMeta for a block's stop. narration reports that
 // a thinking block's signature tags it as prose for the user
 // (sessionimport.ThinkingTag); the stop then carries
-// provider.MetaNarrationKey, and an untagged stop is byte-identical to
-// blockMeta.
-func settledBlockMeta(index int, blockType, apiMessageID string, narration bool) json.RawMessage {
+// provider.MetaNarrationKey. accepted reports that the CLI keeps the block's
+// response (provider.MetaBlockAcceptedKey). A stop with neither is
+// byte-identical to blockMeta.
+func settledBlockMeta(index int, blockType, apiMessageID string, narration, accepted bool) json.RawMessage {
 	fields := map[string]any{
 		"index":     index,
 		"blockType": blockType,
@@ -401,6 +381,9 @@ func settledBlockMeta(index int, blockType, apiMessageID string, narration bool)
 	}
 	if narration && blockType == "thinking" {
 		fields[provider.MetaNarrationKey] = true
+	}
+	if accepted {
+		fields[provider.MetaBlockAcceptedKey] = true
 	}
 	meta, _ := json.Marshal(fields)
 	return meta

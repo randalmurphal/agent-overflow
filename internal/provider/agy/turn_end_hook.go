@@ -43,19 +43,19 @@ func TurnEndConversation(input []byte) (string, error) {
 	return stop.ConversationID, nil
 }
 
-// TurnEndCaller reads who ran the turn-end check from the Stop hook input
+// ReadTurnEnd reads who ran the turn-end check from the Stop hook input
 // (agy-wire.md, Stop hook; antigravity.google/docs/hooks):
 // conversationId, the conversation whose turn ended, and
 // rootConversationId, its top-level conversation, which is the same id
 // for a top-level conversation and the parent's for a subagent's. A
 // subagent's input, or one whose error says a system error ended the
 // turn, is provider.ErrTurnEndNotChecked. An input missing either id is
-// provider.ErrNoToolCaller. terminationReason is not read: which of its
+// provider.ErrNoTurnEndAgent. terminationReason is not read: which of its
 // values end a turn ordinarily is not documented, and only NO_TOOL_CALL
 // was captured. fullyIdle false says background work still runs, a
 // command or a subagent (provider.PendingBackground); true, a null or a
 // missing value is provider.PendingNone.
-func TurnEndCaller(input []byte) (provider.TurnEnd, error) {
+func ReadTurnEnd(input []byte) (provider.TurnEnd, error) {
 	var stop struct {
 		ConversationID string `json:"conversationId"`
 		Root           string `json:"rootConversationId"`
@@ -66,12 +66,12 @@ func TurnEndCaller(input []byte) (provider.TurnEnd, error) {
 		return provider.TurnEnd{}, fmt.Errorf("read the agy Stop hook input: %w", err)
 	}
 	if stop.ConversationID == "" || stop.Root == "" {
-		return provider.TurnEnd{}, provider.ErrNoToolCaller
+		return provider.TurnEnd{}, provider.ErrNoTurnEndAgent
 	}
 	if stop.Root != stop.ConversationID || stop.Error != "" {
 		return provider.TurnEnd{}, provider.ErrTurnEndNotChecked
 	}
-	end := provider.TurnEnd{Caller: &provider.ToolCaller{Conversation: stop.ConversationID}}
+	end := provider.TurnEnd{Agent: &provider.TurnEndAgent{Conversation: stop.ConversationID}}
 	if stop.FullyIdle != nil && !*stop.FullyIdle {
 		end.Pending = provider.PendingBackground
 	}

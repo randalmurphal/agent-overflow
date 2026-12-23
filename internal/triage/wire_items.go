@@ -208,6 +208,14 @@ func (r *Router) persistItemFieldsAndPatch(item store.Item, update store.ItemPar
 	if err != nil {
 		return err
 	}
+	r.pushItemFields(stored, update, item.StreamEnd)
+	return nil
+}
+
+// pushItemFields pushes update, a written change of stored's fields. stored
+// is the row as the write left it, and streamEnd the stream end the row was
+// read at before it.
+func (r *Router) pushItemFields(stored store.Item, update store.ItemPartialUpdate, streamEnd *int64) {
 	probe := r.probeWireItem(stored)
 	if probe.NeedsDecoration {
 		stored.Rev = store.UnstampedItemRev
@@ -222,12 +230,11 @@ func (r *Router) persistItemFieldsAndPatch(item store.Item, update store.ItemPar
 			patch.Meta = &meta
 		}
 		if update.Summary == nil {
-			patch.StreamEnd = item.StreamEnd
+			patch.StreamEnd = streamEnd
 		}
 		r.emitItemPatch(stored.ThreadID, stored.ID, stored.ParentID, stored.Kind, stored.Rev, patch)
 	}
 	r.announceTrayLaunches(stored.ThreadID, appendTrayLaunches(nil, stored.ThreadID, stored, probe.Anchors))
-	return nil
 }
 
 func patchFromPartial(u store.ItemPartialUpdate) ItemPatchFields {
