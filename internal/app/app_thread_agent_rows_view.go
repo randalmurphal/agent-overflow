@@ -89,6 +89,12 @@ func (v threadAgentView) rows(requests []store.ThreadAgentRequest) ([]ThreadAgen
 
 func (v threadAgentView) row(request store.ThreadAgentRequest, names map[string]store.ThreadName) ThreadAgentRow {
 	row := request.ThreadRequest
+	// The live readings below are kept by request. A queued row whose thread
+	// runs another of the caller's sends reads as running, with that send's.
+	acting := row.Token
+	if request.RunningSend != "" {
+		row.State, acting = store.ThreadRequestRunning, request.RunningSend
+	}
 	settled := threadRequestSettled(row)
 	local := row.TargetComputerID == "" && row.TargetThreadID != ""
 	// A spawn's worker is read whatever its request's state, until its run
@@ -101,7 +107,7 @@ func (v threadAgentView) row(request store.ThreadAgentRequest, names map[string]
 	if local && row.Kind == store.ThreadRequestSpawn && !row.RunEnded() {
 		rest = v.app.liveWorkerUnrest(row)
 	}
-	if rest.unrest == "" && local && !settled && v.app.restHeld(row.TargetThreadID, row.Token) {
+	if rest.unrest == "" && local && !settled && v.app.restHeld(row.TargetThreadID, acting) {
 		// A request held for its thread's rest, a send to the caller's own
 		// worker among them, reads as that thread waits.
 		rest = v.app.liveThreadRest(row.TargetThreadID)
@@ -123,7 +129,7 @@ func (v threadAgentView) row(request store.ThreadAgentRequest, names map[string]
 	if rest.unrest == "" && !local && !settled && row.TargetThreadID != "" {
 		// One a paired computer holds for its thread's rest waits, as that
 		// computer last reported it.
-		if line := v.app.remoteRequestBlocked(row.Token).waitingOn; line != "" {
+		if line := v.app.remoteRequestBlocked(acting).waitingOn; line != "" {
 			rest = workerRest{unrest: workerWaiting, detail: line}
 		}
 	}
@@ -139,7 +145,7 @@ func (v threadAgentView) row(request store.ThreadAgentRequest, names map[string]
 	switch {
 	case !live || row.TargetThreadID == "":
 	case !local:
-		remote = v.app.remoteRequestBlocked(row.Token)
+		remote = v.app.remoteRequestBlocked(acting)
 		blocked = remote.blocked
 	default:
 		waiting = v.app.threadWaitingOn(row.TargetThreadID)

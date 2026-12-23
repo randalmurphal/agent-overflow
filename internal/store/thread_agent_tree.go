@@ -52,6 +52,10 @@ type ThreadAgentRequest struct {
 	// depth below it, as agentTargetOpenSQL reads it: the one answer the
 	// listing's membership, the row's state and Past share.
 	TargetOpen bool
+	// RunningSend is the token of the oldest running send among the open
+	// ones this row's request stands for (openSendRowSQL) when the request
+	// itself is still queued or unconfirmed, empty otherwise.
+	RunningSend string
 	// Node is the token of the request whose place the row takes
 	// (agentNodeSQL): the spawn of the worker a send of a run went to, or the
 	// request itself. Empty in Past, where a row is its own request.
@@ -91,7 +95,8 @@ type ThreadAgentTreeRead struct {
 // target, its own thread included (its marks, a parked request, a thread
 // among Live, or stored work deeper than the marks count), or a remote
 // spawn whose computer last reported open work or its thread live
-// (`nested_open`). A thread is reached by at most one local spawn
+// (`nested_open`). The open sends of one caller to one thread that track no
+// run are one row, the oldest's. A thread is reached by at most one local spawn
 // (idx_thread_requests_spawn_link), so each request is listed once, under
 // the chain of spawns above its caller. A local spawn at the depth bound
 // nests nothing. At most Limit rows, and whether there were more.
@@ -121,7 +126,7 @@ func (s *Store) ListThreadAgentTree(read ThreadAgentTreeRead) (_ []ThreadAgentRe
 	for rows.Next() {
 		var row ThreadAgentRequest
 		var late, hidden, open int
-		row.ThreadRequest, err = scanThreadRequestWith(rows, &row.AnswerHead, &late, &row.WakeItemID, &row.Depth, &hidden, &open, &row.Node)
+		row.ThreadRequest, err = scanThreadRequestWith(rows, &row.AnswerHead, &late, &row.WakeItemID, &row.Depth, &hidden, &open, &row.RunningSend, &row.Node)
 		if err != nil {
 			return nil, false, fmt.Errorf("%s: scan: %w", action, err)
 		}
@@ -190,7 +195,7 @@ SELECT ` + threadAgentRequestColumns + `, tree.t_depth,
        tree.t_depth = ?4 - 1 AND tree.t_kind = 'spawn' AND tree.t_active AND tree.t_computer = '' AND tree.t_target <> ''
          AND NOT EXISTS (SELECT 1 FROM json_each(tree.t_path) WHERE json_each.value = tree.t_target)
          AND (` + agentRowsUnderSQL("tree.t_target") + `),
-       ` + agentTargetOpenSQL("r") + `, tree.t_token
+       ` + agentTargetOpenSQL("r") + `, ` + openSendRunningSQL("r") + `, tree.t_token
   FROM tree CROSS JOIN thread_requests nd CROSS JOIN thread_requests r
  WHERE nd.token = tree.t_token AND r.token = ` + agentDisplayedSQL("nd", "tree.t_free") + `
  ORDER BY tree.t_sort`
@@ -199,7 +204,8 @@ SELECT ` + threadAgentRequestColumns + `, tree.t_depth,
 // threadAgentNamedRowsSQL reads the listing's rows among ?6, each at the
 // place the listing gives it, with the parameters of threadAgentTreeSQL.
 // A named request is read at its node (agentNodeSQL) and listed when it is
-// the request the node's row shows (agentDisplayedSQL). `up` climbs from
+// the request the node's row shows (agentDisplayedSQL), so an open send
+// another one's row stands for (openSendRowSQL) is not. `up` climbs from
 // the node's caller to the root, one spawn a step
 // (idx_thread_requests_spawn_link), prefixing each spawn's part of the
 // listing's sort key: the row is listed when its node and every spawn
@@ -213,7 +219,7 @@ var threadAgentNamedRowsSQL = `WITH RECURSIVE
     SELECT nm.token, n.token, n.caller_thread_id, 0, printf('%020d', n.created_at) || n.token || char(1),
            ` + doneRowSQL("n") + ` AND ` + agentNodeListedSQL("n", doneRowSQL("lm")) + `, 1
       FROM json_each(?6) CROSS JOIN thread_requests nm CROSS JOIN thread_requests n
-     WHERE nm.token = json_each.value AND ` + agentRowKindSQL("nm") + ` AND n.token = ` + agentNodeSQL("nm") + `
+     WHERE nm.token = json_each.value AND ` + agentRowKindSQL("nm") + ` AND ` + openSendRowSQL("nm") + ` AND n.token = ` + agentNodeSQL("nm") + `
        AND ` + agentNodeListedSQL("n", "1") + `
     UNION ALL
     SELECT up.token, up.node, sp.caller_thread_id, up.depth + 1, printf('%020d', sp.created_at) || sp.token || char(1) || up.sort,
@@ -223,7 +229,7 @@ var threadAgentNamedRowsSQL = `WITH RECURSIVE
        AND ` + agentNodeListedSQL("sp", "1") + ` AND (` + spawnActiveSQL("sp") + ` OR up.done))
 SELECT ` + threadAgentRequestColumns + `, up.depth,
        up.depth = ?4 - 1 AND ` + agentSpawnLinkSQL("n") + ` AND ` + spawnActiveSQL("n") + ` AND (` + agentRowsUnderSQL("n.target_thread_id") + `),
-       ` + agentTargetOpenSQL("r") + `, up.node
+       ` + agentTargetOpenSQL("r") + `, ` + openSendRunningSQL("r") + `, up.node
   FROM up CROSS JOIN thread_requests n CROSS JOIN thread_requests r
  WHERE up.at = ` + agentRootSQL + ` AND n.token = up.node AND r.token = up.token
    AND r.token = ` + agentDisplayedSQL("n", "up.free") + `

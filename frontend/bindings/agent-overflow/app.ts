@@ -7100,7 +7100,9 @@ export function StopThreadAgentIncoming(threadID: string, sendID: string): $Canc
  * with its wake disarmed: the thread that made it was stopped too, and a wake
  * would start it again. A computer that predates agent_stop has its request
  * cancelled and its turn interrupted, and the result names it in Failures. A
- * nested row a paired computer listed is stopped through that computer. A
+ * nested row a paired computer listed is stopped through that computer. The
+ * open sends one caller has to a thread it did not spawn are one row, and
+ * naming any of them stops them all (store.OpenSendGroup). A
  * row that had already settled reports ended, unless it is a spawn whose
  * worker the Stop found not at rest or cut: it reports stopped and its
  * spawner is told (tellSpawnerOfUserStop).

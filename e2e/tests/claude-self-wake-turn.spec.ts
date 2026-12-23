@@ -24,7 +24,6 @@
 // it. When the model instead continues its message's turn with no init (a
 // ToolSearch or ExitPlanMode continuation), that turn reopens: a message
 // sent during the continuation queues behind it like any running turn.
-import type { HarnessApp } from '../src/harness.js';
 import { test, expect } from './fixtures.js';
 import {
   RESULT_LINE,
@@ -38,6 +37,7 @@ import {
   thinkingLines,
   waitForGate,
 } from './agent-visibility-helpers.js';
+import { queuedAcks } from './thread-tools-helpers.js';
 
 const INIT_LINE = JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-mock-1', tools: [] });
 const STARTED = 'Started the batch in the background.';
@@ -54,16 +54,6 @@ const CONT_THINKING_OPEN = 'Loading the deferred tool; ';
 const CONT_THINKING_FULL = 'Loading the deferred tool; then exit plan mode.';
 const CONT_SENT = 'Also run the flaky suite twice.';
 const CONT_REPLY = 'Plan approved: running batch 6 and the flaky suite twice.';
-
-// How many `queued` acks the provider has written for the thread. Every
-// message gets one when it reaches the mock, the turn's own included, so a
-// send is held once the count passes what it was before the send.
-function queuedAcks(harness: HarnessApp, threadId: string): number {
-  return harness.countEvents(
-    'provider:command_lifecycle',
-    (ev: any) => ev.threadId === threadId && ev.state === 'queued',
-  );
-}
 
 // Streamed text whose message ends with end_turn: the soft round close.
 function endedTextLines(messageId: string, text: string): string[] {

@@ -401,6 +401,78 @@ describe('agents controller', () => {
     void read;
   });
 
+  // Two open sends to one thread are one row, the older one's: a frame about
+  // it alone is all the pane hears when it settles.
+  it('takes the next open send to the same thread from one frame about the send that settled', async () => {
+    const send = (token: string, over: Partial<ThreadAgentRow> = {}) =>
+      row(token, { kind: 'send', threadId: 't-peer', title: 'Peer desk', ...over });
+    const { pane, controller, clock } = await mountAgents([]);
+    const own = { callerThreadId: pane.threadId! };
+    const show = (rows: ThreadAgentRow[]) => setBindingMock('ListThreadAgentRows', async () => ({ rows, hidden: false }));
+    show([send('a', own)]);
+    emitWailsEvent('thread:agent_rows_changed', { threadId: pane.threadId });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(controller.rows.map((r) => r.token)).toEqual(['a']);
+    expect(controller.count).toBe(1);
+
+    const settled = send('a', { ...own, state: 'replied', settledAt: Date.now(), answer: 'Fine.' });
+    const rowRead = setBindingMock('GetThreadAgentRows', async () => [{ token: 'a', row: settled, listed: true }]);
+    const list = show([settled, send('b', own)]);
+    const past = setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [settled], total: 1 }));
+    const seen: string[][] = [];
+    const stop = $effect.root(() => {
+      $effect(() => { seen.push(controller.rows.filter((r) => r.state === 'running').map((r) => r.token)); });
+    });
+    emitWailsEvent('thread:agent_rows_changed', { threadId: pane.threadId, id: 'a' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    stop();
+    expect(rowRead).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(controller.rows.map((r) => [r.token, r.state])).toEqual([['a', 'replied'], ['b', 'running']]);
+    // One open row at every step: never none, and never both.
+    expect(seen).toEqual([['a'], ['b']]);
+    expect(controller.count).toBe(1);
+    expect(controller.runningCount).toBe(1);
+    expect(past).toHaveBeenCalled();
+    expect(controller.past.total).toBe(1);
+
+    clock.now = Date.now() + AGENT_ROW_SETTLED_LINGER_MS;
+    expect(controller.rows.map((r) => r.token)).toEqual(['b']);
+  });
+
+  it('reads the list for a settled send and patches a settled spawn or ask in place', async () => {
+    for (const [kind, lists] of [['send', 1], ['spawn', 0], ['ask', 0]] as const) {
+      const { pane, controller } = await mountAgents([row('a', { kind })]);
+      const settled = row('a', { kind, state: 'finished', settledAt: Date.now() });
+      const list = setBindingMock('ListThreadAgentRows', async () => ({ rows: [settled], hidden: false }));
+      setBindingMock('GetThreadAgentRows', async () => [{ token: 'a', row: settled, listed: true }]);
+      emitWailsEvent('thread:agent_rows_changed', { threadId: pane.threadId, id: 'a' });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(controller.rows[0].state, kind).toBe('finished');
+      expect(list, kind).toHaveBeenCalledTimes(lists);
+      release();
+      stopEvents();
+    }
+  });
+
+  it('reads Past again when an open send of its own is gone from the list', async () => {
+    const { pane, controller } = await mountAgents([]);
+    const own = { kind: 'send', callerThreadId: pane.threadId!, threadId: 't-peer' };
+    setBindingMock('ListThreadAgentRows', async () => ({ rows: [row('a', own)], hidden: false }));
+    emitWailsEvent('thread:agent_rows_changed', { threadId: pane.threadId, id: 'a' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const past = setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [row('a', { ...own, state: 'finished', settledAt: 1 })], total: 1 }));
+    // The settled send is past the listing's window: only the open one is
+    // listed, from a frame about a thread the list nests, which says nothing
+    // of Past.
+    setBindingMock('ListThreadAgentRows', async () => ({ rows: [row('b', own)], hidden: false }));
+    emitWailsEvent('thread:agent_rows_changed', { threadId: 't-peer', id: 'nested' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(controller.rows.map((r) => r.token)).toEqual(['b']);
+    expect(past).toHaveBeenCalled();
+    expect(controller.past.total).toBe(1);
+  });
+
   it('lists an agent\'s queued message as incoming until it leaves the queue, and not a person\'s', async () => {
     const { pane, controller } = await mountAgents([row('child')]);
     const request = queued('thread-request:tok', {

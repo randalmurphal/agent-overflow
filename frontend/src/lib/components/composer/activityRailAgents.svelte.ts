@@ -9,10 +9,11 @@
 // the answer may predate it. Frames about rows it
 // lists that run here read those rows alone, in one read of at most
 // MAX_ROW_READ (GetThreadAgentRows), and keep their places; more rows than
-// that, any other frame, and a row the read says left the listing read the
-// list. Nothing polls. Reads go through one rate-bounded refresh scheduler,
-// so a burst of frames is one read and a row read never lands over a newer
-// list.
+// that, any other frame, a row the read says left the listing, and an open
+// send the read says closed, which may have stood for another open one to
+// the same thread, read the list. Nothing polls. Reads go through one
+// rate-bounded refresh scheduler, so a burst of frames is one read and a row
+// read never lands over a newer list.
 //
 // A settled row stays AGENT_ROW_SETTLED_LINGER_MS from when this pane first
 // saw it settled, then leaves; the thread's wake item is the durable record.
@@ -25,8 +26,8 @@
 // thread's settled rows from the ledger. This controller says when it may
 // have changed: on the reads above, a frame naming the thread and no row the
 // list holds open or settled, a row of the thread's own that the list shows
-// settling or reopening, and a frame about a settled row the next read did
-// not supply. A row of the thread's own that a read supplies is patched into
+// settling or reopening, or that left the list open, and a frame about a
+// settled row the next read did not supply. A row of the thread's own that a read supplies is patched into
 // Past, settled, or out of it, open again; while Past lists a row the open
 // rows leave it out, so no row shows in both. The segment
 // shows while Past holds any row, so it stays reachable.
@@ -213,8 +214,9 @@ export function createAgentController(
    * Puts a read's rows in place. `read` is the rows the read itself
    * supplied (all of `next` for a list read): Past takes its rows of this
    * thread's own from them, ordered by `at`, the read's start, and reads
-   * again when one of them closed or opened again since the list held it, or
-   * for a settled row a frame named (`named`) that the read did not supply.
+   * again when one of them closed or opened again since the list held it,
+   * when one the list held open is gone from `next`, or for a settled row a
+   * frame named (`named`) that the read did not supply.
    */
   function replace(
     forThreadId: string | null,
@@ -248,7 +250,8 @@ export function createAgentController(
       const before = wasOpen.get(row.token);
       return before !== undefined && before !== isOpenAgentRow(row);
     });
-    if (turned || named.some((token) => !supplied.has(token))) past.due();
+    const left = listed.some((row) => row.callerThreadId === forThreadId && isOpenAgentRow(row) && !tokens.has(row.token));
+    if (turned || left || named.some((token) => !supplied.has(token))) past.due();
     settledSeen = seen;
     dismissed = new Set([...dismissed].filter((token) => tokens.has(token)));
     listed = next;
@@ -266,8 +269,9 @@ export function createAgentController(
 
   /**
    * Reads the rows frames named and puts each in its place, keeping what the
-   * list says of its nesting. False when one left the listing, which only a
-   * read of the list can place.
+   * list says of its nesting. False when only a read of the list can place
+   * what changed: one left the listing, or an open send closed, whose row
+   * another open send to the same thread may take.
    */
   async function readRows(id: string, tokens: string[], token: RefreshToken, named: readonly string[]): Promise<boolean> {
     if (tokens.length > MAX_ROW_READ) return false;
@@ -288,6 +292,11 @@ export function createAgentController(
       byToken.set(read.row.token, read.row);
     }
     if (![...byToken.keys()].every(patchable)) return false;
+    const sendClosed = listed.some((row) => {
+      const read = byToken.get(row.token);
+      return read !== undefined && row.kind === 'send' && isOpenAgentRow(row) && !isOpenAgentRow(read);
+    });
+    if (sendClosed) return false;
     const next = listed.map((row) => {
       const read = byToken.get(row.token);
       return read ? {
