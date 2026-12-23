@@ -11,9 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"agent-overflow/internal/workspacefiles"
-	"agent-overflow/internal/workspacepath"
 )
 
 // NavigateCompanion is the pane's address bar: a file address opens the file
@@ -102,12 +99,8 @@ func (m *Manager) navigateCompanion(ctx context.Context, access Access, opts Ope
 	if filepath.IsAbs(address) {
 		return m.OpenFile(ctx, access, address, opts)
 	}
-	workspaceFile, ok, err := m.typedWorkspaceFile(access, address)
-	if err != nil {
-		return PageInfo{}, err
-	}
-	if ok {
-		return m.OpenFile(ctx, access, workspaceFile, opts)
+	if file, ok := typedFile(access, address); ok {
+		return m.OpenFile(ctx, access, file, opts)
 	}
 	lower := strings.ToLower(address)
 	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
@@ -127,33 +120,16 @@ func (m *Manager) navigateCompanion(ctx context.Context, access Access, opts Ope
 	return m.Open(ctx, access, address, opts)
 }
 
-// typedWorkspaceFile resolves a relative address to the regular file it
-// names, if any. Without outside-workspace access the lookup runs only
-// inside the workspace through os.Root, so an address that climbs out with
-// ../ or a symbolic link reads as a web address whether or not a file exists
-// at its target: the address bar cannot probe the host's files.
-func (m *Manager) typedWorkspaceFile(access Access, address string) (string, bool, error) {
-	workspace := access.Workspace()
-	if workspace == "" {
-		return "", false, nil
+// typedFile is the regular file a relative address names from the workspace, if
+// any. The person opens any file of theirs, so it may lead out of there. A
+// viewer has no files here.
+func typedFile(access Access, address string) (string, bool) {
+	if access.Workspace() == "" || access.ThreadID().IsViewer() {
+		return "", false
 	}
-	if m.allowOutsideWorkspace() {
-		path := filepath.Join(workspace, filepath.FromSlash(address))
-		info, err := os.Stat(path)
-		return path, err == nil && info.Mode().IsRegular(), nil
-	}
-	rel, err := workspacepath.NormalizeRelative(filepath.FromSlash(address))
-	if err != nil {
-		return "", false, nil
-	}
-	file, _, err := workspacefiles.OpenRegularInRoot(workspace, rel)
-	if err != nil {
-		return "", false, nil
-	}
-	if err := file.Close(); err != nil {
-		return "", false, fmt.Errorf("browser: close %s: %w", rel, err)
-	}
-	return filepath.Join(workspace, rel), true, nil
+	path := filepath.Join(access.Workspace(), filepath.FromSlash(address))
+	info, err := os.Stat(path)
+	return path, err == nil && info.Mode().IsRegular()
 }
 
 // fileTarget is the file a typed address names: a path in the backend's own
