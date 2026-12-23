@@ -138,6 +138,9 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 		}
 	}
 	targetURL, site := m.served.file(targetURL, p.access.Workspace)
+	if opts.tab != nil && opts.tab.claim != nil {
+		site = opts.tab.claim.site
+	}
 	if _, person := ctx.Value(userNavigationKey{}).(*userNavigation); person {
 		targetURL = m.servedAddress(opCtx, p, targetURL, site)
 	}

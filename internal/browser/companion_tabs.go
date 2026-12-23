@@ -29,6 +29,8 @@ type closedTab struct {
 	url, label string
 	// index is the tab's position when it closed.
 	index int
+	// site is the folder it was served from (pageLocation.site).
+	site string
 }
 
 // closedTabs is one thread lifetime's closed-tab history, most recent
@@ -138,7 +140,7 @@ func (m *Manager) recordUserCloseLocked(tb *threadBrowser, pageID PageID) {
 			continue
 		}
 		if tab.pending == nil && reopenable(tab.info.URL) {
-			tb.browsing.closed.push(closedTab{url: tab.info.URL, label: tab.info.Label, index: i})
+			tb.browsing.closed.push(closedTab{url: tab.info.URL, label: tab.info.Label, index: i, site: tab.info.site})
 		}
 		return
 	}

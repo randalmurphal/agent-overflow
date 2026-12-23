@@ -91,11 +91,18 @@ func (s *servedPages) release(host string, origin *servedOrigin) {
 }
 
 // popupSite counts a popup of opener, which opened at address, among the tabs of
-// the site it is of: the one address names, or the one opener shows. The caller
-// passes it to keep or release. It answers no host for a popup of no live site.
+// the site it is of: the one address names, or for a blank popup, which its
+// opener's script fills, the one opener shows. The caller passes it to keep or
+// release. It answers no host for a popup of no live site.
 func (s *servedPages) popupSite(opener *managedPage, address string) (host string, origin *servedOrigin) {
-	if origin, _ = opener.servedBy(address); origin == nil {
-		origin = opener.cachedInfo().origin
+	origin, _ = opener.servedBy(address)
+	if held := opener.served.Load(); held != nil && (address == "" || address == "about:blank") {
+		site := opener.cachedInfo().site
+		for _, candidate := range *held {
+			if candidate.server.Directory() == site {
+				origin = candidate
+			}
+		}
 	}
 	if origin == nil {
 		return "", nil
@@ -125,7 +132,7 @@ func (s *servedPages) file(raw, workspace string) (address, site string) {
 	if origin == nil {
 		return raw, ""
 	}
-	return origin.file(u), origin.site()
+	return origin.file(u), origin.server.Directory()
 }
 
 // allowed answers whether a page of workspace may navigate to host: any host
@@ -143,14 +150,6 @@ func (s *servedPages) allowed(host, workspace string) bool {
 	}
 	canonical, err := canonicalRoot(workspace)
 	return err == nil && canonical == origin.workspace
-}
-
-// site is the folder o serves, "" for none.
-func (o *servedOrigin) site() string {
-	if o == nil {
-		return ""
-	}
-	return o.server.Directory()
 }
 
 // name is the file of the site u asks for.
@@ -202,7 +201,7 @@ func (p *managedPage) fileLocation(location pageLocation) pageLocation {
 	if origin == nil {
 		return out
 	}
-	out.origin = origin
+	out.site = origin.server.Directory()
 	name := origin.name(u)
 	if !origin.server.Has(name) {
 		if shown := p.cachedInfo().URL; strings.HasPrefix(shown, origin.base) {

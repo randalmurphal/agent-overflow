@@ -48,7 +48,7 @@ type suspendedPage struct {
 }
 
 func (r *suspendedPage) info() PageInfo {
-	return PageInfo{ID: string(r.id), Label: r.label, URL: r.url, Title: r.title, Suspended: true}
+	return PageInfo{ID: string(r.id), Label: r.label, URL: r.url, Title: r.title, site: r.site, Suspended: true}
 }
 
 // SuspendThread unloads the live pages the thread owns and keeps each as a
@@ -120,7 +120,7 @@ func (m *Manager) suspendPage(ctx context.Context, p *managedPage) (bool, error)
 		location := p.fileLocation(read)
 		info.URL = truncateUTF8(location.URL, maxBrowserURLBytes)
 		info.Title = truncateUTF8(location.Title, maxBrowserTitleBytes)
-		info.origin = location.origin
+		info.site = location.site
 	} else if p.ctx.Err() == nil {
 		log.Printf("browser: suspend page %s: read its address: %v; keeping %s", p.id, err, info.URL)
 	}
@@ -161,7 +161,7 @@ func recordOf(p *managedPage, info PageInfo) *suspendedPage {
 	return &suspendedPage{
 		id: p.id, owner: p.owner,
 		url: info.URL, title: info.Title, label: info.Label,
-		site:     info.origin.site(),
+		site:     info.site,
 		tabOrder: p.tabOrder.Load(), createdAt: p.createdAt, lastUse: p.lastUse.Load(),
 	}
 }

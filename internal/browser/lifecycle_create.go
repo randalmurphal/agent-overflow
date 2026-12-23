@@ -27,6 +27,9 @@ type tabClaim struct {
 	address  string
 	label    string
 	index    int
+	// site is the folder the tab's address was served from
+	// (pageLocation.site).
+	site string
 	// reopen is set for a reopen, whose closed tab is closed; taken once the
 	// hold that added the tab took closed off the history.
 	reopen bool
@@ -47,7 +50,7 @@ func reopenClaimLocked(tb *threadBrowser) (*tabClaim, bool) {
 	}
 	last := stack[len(stack)-1]
 	return &tabClaim{
-		browsing: tb.browsing, address: last.url, label: last.label, index: last.index,
+		browsing: tb.browsing, address: last.url, label: last.label, index: last.index, site: last.site,
 		reopen: true, closed: last,
 	}, true
 }
@@ -62,7 +65,7 @@ func (m *Manager) duplicateClaimLocked(tb *threadBrowser, pageID PageID) (*tabCl
 		}
 		claim := &tabClaim{browsing: tb.browsing, index: i + 1}
 		if tab.pending == nil && reopenable(tab.info.URL) {
-			claim.address = tab.info.URL
+			claim.address, claim.site = tab.info.URL, tab.info.site
 		}
 		return claim, true
 	}

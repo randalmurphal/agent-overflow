@@ -160,8 +160,8 @@ type PageInfo struct {
 	Label string `json:"label,omitempty"`
 	URL   string `json:"url"`
 	Title string `json:"title"`
-	// origin is pageLocation.origin.
-	origin     *servedOrigin
+	// site is pageLocation.site.
+	site       string
 	Selected   bool   `json:"selected,omitempty"`
 	LastOpened string `json:"lastOpened,omitempty"`
 	// CanGoBack / CanGoForward mirror the page's session history so the

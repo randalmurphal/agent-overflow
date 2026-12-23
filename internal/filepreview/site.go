@@ -29,6 +29,9 @@ type pageLinks struct {
 
 func readLinks(page io.Reader) pageLinks {
 	var links pageLinks
+	// base is the folder of the page's first <base>, which its relative
+	// addresses start from; foreign is one on another site.
+	base, based, foreign := "", false, false
 	tokens := html.NewTokenizer(io.LimitReader(page, maxScannedPageBytes))
 	for {
 		kind := tokens.Next()
@@ -40,7 +43,7 @@ func readLinks(page io.Reader) pageLinks {
 			continue
 		}
 		token := tokens.Token()
-		if token.Data == "a" || token.Data == "area" || token.Data == "base" {
+		if token.Data == "a" || token.Data == "area" {
 			// Where the page leads, not what it loads.
 			continue
 		}
@@ -54,14 +57,28 @@ func readLinks(page io.Reader) pageLinks {
 			}
 		}
 		u, err := url.Parse(strings.TrimSpace(address))
-		if err != nil || u.Scheme != "" || u.Host != "" || u.Path == "" {
+		if err != nil {
 			continue
 		}
-		if name, rooted := strings.CutPrefix(u.Path, "/"); rooted {
-			links.rooted = append(links.rooted, name)
+		if token.Data == "base" {
+			if address != "" && !based {
+				based, foreign = true, u.Scheme != "" || u.Host != ""
+				base = u.Path[:strings.LastIndexByte(u.Path, '/')+1]
+			}
+			continue
+		}
+		if foreign || u.Scheme != "" || u.Host != "" || u.Path == "" {
+			continue
+		}
+		target := u.Path
+		if !strings.HasPrefix(target, "/") {
+			target = base + target
+		}
+		if strings.HasPrefix(target, "/") {
+			links.rooted = append(links.rooted, path.Clean(target)[1:])
 		} else {
 			up := 0
-			for rest := path.Clean(u.Path); rest == ".." || strings.HasPrefix(rest, "../"); rest = strings.TrimPrefix(rest[2:], "/") {
+			for rest := path.Clean(target); rest == ".." || strings.HasPrefix(rest, "../"); rest = strings.TrimPrefix(rest[2:], "/") {
 				up++
 			}
 			links.up = max(links.up, up)

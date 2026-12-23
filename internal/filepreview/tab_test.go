@@ -27,6 +27,7 @@ func TestReadLinks(t *testing.T) {
 		`<script type=module>import x from "https://cdn.test/x.js"</script>`,
 		`<script type=module src="https://cdn.test/x.js"></script>`,
 		`<script src="./a.js"></script>`,
+		`<base href="https://cdn.test/"><script type=module src="x.js"></script>`,
 	} {
 		if readLinks(strings.NewReader(page)).module {
 			t.Errorf("%s runs from its file, and reads as needing an origin", page)
@@ -77,6 +78,36 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 				t.Fatalf("serves %s, want %s (direct %v)", tab.Directory(), want, tt.direct)
 			}
 		})
+	}
+}
+
+// The page's <base> moves its relative addresses, on another device too.
+func TestSiteFollowsTheBase(t *testing.T) {
+	for _, tt := range []struct{ page, base, module, site string }{
+		{"dist/index.html", "/", "dist/main.js", "dist"},
+		{".evidence/pages/index.html", "../", ".evidence/main.js", ".evidence"},
+	} {
+		workspace := t.TempDir()
+		file := writePage(t, workspace, tt.page, `<base href="`+tt.base+`"><script type="module" src="main.js"></script>`)
+		writePage(t, workspace, tt.module, "ran")
+		tab, err := OpenTab(file, workspace, "")
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		t.Cleanup(tab.Close)
+		if want := filepath.Join(workspace, tt.site); tab.Directory() != want || !tab.Has("main.js") {
+			t.Errorf("%s with base %q serves %s, want %s", tt.page, tt.base, tab.Directory(), want)
+		}
+		m := New(transport.PreviewGatewayConfig{})
+		t.Cleanup(m.Close)
+		if _, err := m.Open(transport.PreviewDirect, file, workspace, "", true); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range m.entries {
+			if err := e.check("main.js"); err != nil {
+				t.Errorf("another device opening %s misses its script: %v", tt.page, err)
+			}
+		}
 	}
 }
 

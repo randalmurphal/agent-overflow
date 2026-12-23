@@ -187,6 +187,36 @@ func TestServedAddressOpensAsItsFile(t *testing.T) {
 	}
 }
 
+// A page reached by a link inside a site does not say which folder it is of, so
+// a duplicate and a reopened tab take it from the tab they came from, a
+// suspended one included.
+func TestDuplicateAndReopenKeepTheSite(t *testing.T) {
+	server := &stubServer{}
+	manager, _, access, workspace := servedManager(t, server)
+	index := writeSmokeFile(t, workspace, "index.html", "")
+	page := PageID(personOpens(t, manager, access, "", index).ID)
+	sites := func(count int, what string) {
+		t.Helper()
+		if len(server.sites) != count || server.sites[count-1].known != workspace {
+			t.Fatalf("%s: %d sites, the last known as %q; want %d and the workspace", what, len(server.sites), server.sites[len(server.sites)-1].known, count)
+		}
+	}
+	if err := manager.DuplicateCompanionPage(t.Context(), access, page); err != nil {
+		t.Fatal(err)
+	}
+	sites(2, "duplicate")
+	if err := manager.SuspendThread(context.Background(), access.ThreadID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.CloseCompanionPage(t.Context(), access, page); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ReopenClosedTab(t.Context(), access); err != nil {
+		t.Fatal(err)
+	}
+	sites(3, "reopen")
+}
+
 // A popup is of the site it opened at, whatever its opener shows by the time it
 // is adopted, and holds the site after its opener ends.
 func TestPopupHoldsTheSiteItOpenedAt(t *testing.T) {
@@ -198,10 +228,15 @@ func TestPopupHoldsTheSiteItOpenedAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	personOpens(t, manager, access, page, "https://example.test/")
 	if host, _ := manager.served.popupSite(opener, "https://example.test/popup"); host != "" {
 		t.Fatalf("a popup of another site was counted at %s", host)
 	}
+	blank, blankSite := manager.served.popupSite(opener, "about:blank")
+	if blank != "127.0.0.1:50001" {
+		t.Fatalf("a blank popup was counted at %q; want its opener's site", blank)
+	}
+	manager.served.release(blank, blankSite)
+	personOpens(t, manager, access, page, "https://example.test/")
 	host, site := manager.served.popupSite(opener, "http://127.0.0.1:50001/detail.html")
 	if host != "127.0.0.1:50001" || site == nil {
 		t.Fatalf("popup of %q; want the served site", host)
