@@ -1,3 +1,4 @@
+import { setClientLease } from '../transport/lease';
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apkCandidateFrom, createApkUpdater, isPublishedRelease, pickApkOffer, startApkUpdate, type ApkCandidate } from './apkUpdate';
@@ -8,6 +9,7 @@ import {
   allowApkInstalls,
   apkBuildAdvertised,
   apkOffer,
+  apkOfferLabel,
   apkUpdateError,
   apkUpdatePhase,
   apkUpdateProgress,
@@ -15,6 +17,8 @@ import {
   confirmApkUpdate,
   installApkUpdate,
   installedApk,
+  mainApkCheck,
+  checkMainApk,
 } from '../stores/apkUpdate.svelte';
 
 function deferred<T>() {
@@ -78,6 +82,8 @@ class FakePlugin implements ApkUpdatePlugin {
   state_: ApkUpdateState = { versionCode: 18, versionName: '1.4.0', canRequestInstalls: true, ...IDLE };
   listener: ((event: ApkFlowState) => void) | null = null;
   removed = 0;
+  mainBuild = vi.fn(async () => ({ versionCode: 348 }));
+  prepare = vi.fn(async (_target: { version: string; versionCode: number }) => {});
   install = vi.fn(async (_options: { version: string }) => {});
   cancel = vi.fn(async () => ({ cancelled: true }));
   confirmInstall = vi.fn(async () => {});
@@ -135,12 +141,138 @@ describe('the APK updater', () => {
     expect(apkBuildAdvertised()).toBe(false);
   });
 
-  it('never offers a development build, which publishes no APK', async () => {
+  it('only offers stable releases on an older plugin', async () => {
     const { updater, hello: send } = setup();
     stopping = await updater.start();
     send(HOME_BACKEND, hello({ bundleVersion: '1.6.0-dev.1765000000', shellBuild: 25 }));
     expect(apkOffer()).toBeNull();
     expect(apkBuildAdvertised()).toBe(false);
+  });
+
+  const dev = hello({ bundleVersion: '1.6.0-dev.1765000000' });
+
+  it('prepares main once across reconnects and waits for a tap before asking permission', async () => {
+    const { updater, plugin, hello: send } = setup();
+    plugin.state_.canPrepare = true;
+    stopping = await updater.start();
+    send(HOME_BACKEND, { ...dev, shellBuild: 0 });
+    expect(plugin.mainBuild).not.toHaveBeenCalled();
+    send(HOME_BACKEND, dev);
+    send('b-stable', hello());
+    await settle();
+    send(HOME_BACKEND, null);
+    send(HOME_BACKEND, dev);
+    await settle();
+    expect(plugin.mainBuild).toHaveBeenCalledOnce();
+    const target = { version: 'main.348', versionCode: 348 };
+    expect(plugin.prepare).toHaveBeenCalledExactlyOnceWith(target);
+    expect(apkOfferLabel()).toBe('Android build 348');
+    expect(apkOffer()?.ready).toBe(true);
+    expect(plugin.install).not.toHaveBeenCalled();
+    expect(plugin.openInstallSettings).not.toHaveBeenCalled();
+    plugin.install.mockRejectedValueOnce(Object.assign(new Error('permission'), { code: 'permission-needed' }));
+    installApkUpdate();
+    await settle();
+    send('b-stable', hello({ shellBuild: 10018 }));
+    expect(apkOffer()?.shellBuild).toBe(10018);
+    allowApkInstalls();
+    await settle();
+    expect(plugin.install).toHaveBeenLastCalledWith(target);
+  });
+
+  it('keeps a prepared APK through lookup failures and retries on a later resume', async () => {
+    const { updater, plugin, hello: send } = setup();
+    plugin.state_.canPrepare = true;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(10000);
+    try {
+      stopping = await updater.start();
+      send(HOME_BACKEND, dev);
+      await settle();
+      plugin.mainBuild.mockRejectedValueOnce(new Error('offline'));
+      await checkMainApk();
+      expect(mainApkCheck()).toBe('unavailable');
+      expect(apkOffer()?.ready).toBe(true);
+      setClientLease('background');
+      setClientLease('active');
+      expect(plugin.mainBuild).toHaveBeenCalledTimes(2);
+      now.mockReturnValue(310001);
+      plugin.mainBuild.mockResolvedValueOnce({ versionCode: 349 });
+      setClientLease('background');
+      setClientLease('active');
+      await settle();
+      expect(apkOffer()?.shellBuild).toBe(349);
+      expect(apkOffer()?.ready).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('retries a failed background download on resume, but respects cancellation', async () => {
+    const { updater, plugin, hello: send } = setup();
+    plugin.state_.canPrepare = true;
+    plugin.prepare.mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
+    stopping = await updater.start();
+    send(HOME_BACKEND, hello());
+    await settle();
+    expect(apkUpdatePhase()).toBe('idle');
+    expect(apkOffer()?.shellBuild).toBe(19);
+    send(HOME_BACKEND, hello());
+    await settle();
+    expect(plugin.prepare).toHaveBeenCalledOnce();
+    setClientLease('background');
+    setClientLease('active');
+    await settle();
+    expect(plugin.prepare).toHaveBeenCalledTimes(2);
+    setClientLease('background');
+    setClientLease('active');
+    await settle();
+    expect(plugin.prepare).toHaveBeenCalledTimes(2);
+    expect(apkUpdatePhase()).toBe('idle');
+    installApkUpdate();
+    expect(plugin.install).toHaveBeenCalledExactlyOnceWith({ version: '1.5.0', versionCode: 19 });
+  });
+
+  it('keeps stable-only phones off main and orders releases by native build', async () => {
+    const { updater, plugin, hello: send } = setup();
+    plugin.state_.canPrepare = true;
+    stopping = await updater.start();
+    send(HOME_BACKEND, hello({ bundleVersion: '1.9.0' }));
+    send('b-new', hello({ shellBuild: 10018 }));
+    await settle();
+    expect(plugin.mainBuild).not.toHaveBeenCalled();
+    expect(plugin.prepare).toHaveBeenCalledExactlyOnceWith({ version: '1.5.0', versionCode: 10018 });
+    send(HOME_BACKEND, dev);
+    await settle();
+    expect(apkOffer()?.shellBuild).toBe(10018);
+    expect(plugin.prepare).toHaveBeenCalledOnce();
+  });
+
+  it('ignores late lookups after disconnect and never downgrades a newer phone', async () => {
+    const { updater, plugin, hello: send } = setup();
+    plugin.state_.canPrepare = true;
+    plugin.state_.versionCode = 350;
+    plugin.mainBuild.mockResolvedValueOnce({ versionCode: 370 });
+    stopping = await updater.start();
+    send(HOME_BACKEND, dev);
+    send(HOME_BACKEND, null);
+    await settle();
+    expect(mainApkCheck()).toBe('off');
+    expect(apkOffer()).toBeNull();
+    send(HOME_BACKEND, dev);
+    await checkMainApk();
+    await settle();
+    expect(apkOffer()).toBeNull();
+    expect(plugin.prepare).not.toHaveBeenCalled();
+  });
+
+  it('shows a one-time main install for a development peer on a pre-updater APK', async () => {
+    const { updater, hello: send } = setup(null);
+    stopping = await updater.start();
+    send(HOME_BACKEND, dev);
+    expect(mainApkCheck()).toBe('manual');
+    send(HOME_BACKEND, null);
+    expect(mainApkCheck()).toBe('off');
   });
 
   it('does nothing without the native plugin (an APK built before in-app updates)', async () => {

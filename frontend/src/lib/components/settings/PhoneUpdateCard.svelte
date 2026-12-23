@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings → Updates on the phone app: what this phone runs, and the APK a
   // paired computer's release published when it is newer
-  // (stores/apkUpdate.svelte.ts). Every step is a tap; Android installs.
+  // (stores/apkUpdate.svelte.ts). Only a tap starts installation.
   // Each phase that has something to do shows its control, so a session
   // Android is waiting on can always be confirmed or cancelled.
   import SettingsCallout from './SettingsCallout.svelte';
@@ -18,13 +18,16 @@
     apkUpdatePhase,
     apkUpdateProgress,
     cancelApkUpdate,
+    checkMainApk,
     confirmApkUpdate,
     installApkUpdate,
     installedApk,
+    mainApkCheck,
   } from '../../stores/apkUpdate.svelte';
 
   // Where a phone whose APK cannot update itself gets a newer one.
-  const APK_RELEASES_URL = 'https://github.com/randalmurphal/agent-overflow/releases/latest';
+  const RELEASES = 'https://github.com/randalmurphal/agent-overflow/releases/';
+  const manualMain = $derived(mainApkCheck() === 'manual');
 
   const installed = $derived(installedApk());
   const offer = $derived(apkOffer());
@@ -42,17 +45,21 @@
     <span class="text-[0.75rem] tabular-nums text-fg-muted">Web bundle {PAGE_VERSION}</span>
   {/snippet}
   {#snippet actions()}
-    {#if !installed}
+    {#if !installed || (manualMain && !offer && phase === 'idle')}
       <button
         class={SECONDARY_BUTTON_CLASS}
         data-testid="phone-update-releases"
-        onclick={() => void handleExternalURL(APK_RELEASES_URL)}
+        onclick={() => void handleExternalURL(RELEASES + (manualMain ? 'tag/android-main' : 'latest'))}
       >
-        Open releases
+        {manualMain ? 'Open main builds' : 'Open releases'}
       </button>
     {:else if offer && (phase === 'idle' || phase === 'error')}
       <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-install" onclick={installApkUpdate}>
-        Update to v{offer.version}
+        {offer.ready ? 'Update and restart' : offer.version.startsWith('main.') ? 'Install update' : `Update to v${offer.version}`}
+      </button>
+    {:else if phase === 'idle' && mainApkCheck() !== 'off'}
+      <button class={SECONDARY_BUTTON_CLASS} disabled={mainApkCheck() === 'checking'} onclick={() => void checkMainApk()}>
+        Check for updates
       </button>
     {:else if phase === 'permission-needed'}
       <button class={PRIMARY_BUTTON_CLASS} data-testid="phone-update-allow" onclick={allowApkInstalls}>
@@ -72,7 +79,11 @@
     {/if}
   {/snippet}
 
-  {#if !installed}
+  {#if manualMain && !offer && phase === 'idle'}
+    <p class="text-[0.75rem] text-fg-muted">
+      Install the highest numbered APK from main once to enable development updates.
+    </p>
+  {:else if !installed}
     <p class="text-[0.75rem] text-fg-muted">
       This app cannot update itself. Install the latest Agent Overflow APK from its release page.
     </p>
@@ -97,7 +108,7 @@
           style="width: {percent}%"
         ></div>
       </div>
-      <p class="text-[0.6875rem] text-fg-muted">The app closes during installation. Tap its notification to reopen.</p>
+      <p class="text-[0.6875rem] text-fg-muted">Installation requires your approval.</p>
     </div>
   {:else if phase === 'installing'}
     <p class="text-[0.75rem] text-fg-muted" data-testid="phone-update-installing">
@@ -109,8 +120,17 @@
     </p>
   {:else if offer}
     <p class="text-[0.75rem] text-fg-muted">
-      {offer.backendName} runs Agent Overflow {offer.version}, which has a newer phone app (build {offer.shellBuild}).
+      {#if offer.version.startsWith('main.')}
+        Android build {offer.shellBuild} from main is {offer.ready ? 'ready to install' : 'available'}.
+      {:else}
+        {offer.backendName} runs Agent Overflow {offer.version}, which has a newer phone app (build {offer.shellBuild}).
+      {/if}
+      The app closes during installation. Tap its notification to reopen.
     </p>
+  {:else if mainApkCheck() === 'checking'}
+    <p class="text-[0.75rem] text-fg-muted">Checking Android builds on main…</p>
+  {:else if mainApkCheck() === 'unavailable'}
+    <p class="text-[0.75rem] text-fg-muted">Could not check Android builds on main. Try again later.</p>
   {:else if apkBuildAdvertised()}
     <p class="text-[0.75rem] text-fg-muted">The phone app is up to date with your paired computers.</p>
   {:else}

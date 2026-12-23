@@ -5,7 +5,7 @@
 // one computer's card. Settings-only, so it loads with that page.
 
 import { getAttachedBackends } from './attachedBackends.svelte';
-import { apkBuildAdvertised, apkOffer, apkUpdatePhase, installedApk } from './apkUpdate.svelte';
+import { apkBuildAdvertised, apkOffer, apkUpdatePhase, checkMainApk, mainApkCheck, installedApk } from './apkUpdate.svelte';
 import {
   checkServiceUpdate,
   isServiceUpdateInFlight,
@@ -79,18 +79,17 @@ function checkableComputers(): BackendKey[] {
   });
 }
 
-/**
- * How many devices Check all reaches: this computer's own updater and each
- * checkable paired computer. The phone's APK offer follows its computers,
- * so it adds none.
- */
+function checksMain(): boolean {
+  return mainApkCheck() !== 'off' && mainApkCheck() !== 'manual';
+}
+
 export function fleetCheckCount(): number {
-  return (getUpdateState().supported ? 1 : 0) + checkableComputers().length;
+  return (getUpdateState().supported ? 1 : 0) + checkableComputers().length + (checksMain() ? 1 : 0);
 }
 
 /** Whether a check is running on any device Check all reaches. */
 export function fleetChecking(): boolean {
-  return getUpdateState().phase === 'checking' || checkableComputers().some((key) => machineUpdate(key).checking);
+  return mainApkCheck() === 'checking' || getUpdateState().phase === 'checking' || checkableComputers().some((key) => machineUpdate(key).checking);
 }
 
 /**
@@ -101,6 +100,7 @@ export function fleetChecking(): boolean {
 export async function checkFleet(): Promise<void> {
   const checks = checkableComputers().map((key) => checkServiceUpdate(key));
   if (getUpdateState().supported) checks.push(runUpdateCheck());
+  if (checksMain()) checks.push(checkMainApk());
   await Promise.all(checks);
 }
 
@@ -122,6 +122,7 @@ function phoneState(): DeviceState | null {
   if (!isNativeShell() || installedApk() === null) return null;
   const phase = apkUpdatePhase();
   if (phase === 'downloading' || phase === 'installing' || phase === 'confirm') return 'updating';
+  if (mainApkCheck() === 'checking') return 'checking';
   if (apkOffer() !== null) return 'available';
   return apkBuildAdvertised() && phase === 'idle' ? 'current' : 'unknown';
 }

@@ -254,7 +254,39 @@ public class BundleStoreTest {
     }
 
     @Test
-    public void anApkUpgradeReplacesCachedAndStagedCodeWithoutTouchingOtherData() throws Exception {
+    public void aNewShellTriesTheHealthyBranchAgainAndRecoversToItsOwnAssets() throws Exception {
+        BundleStore store = new BundleStore(root(), "1.0.0");
+        Map<String, byte[]> files = spa();
+        files.put(BundleStore.RELEASE_FILE, "{\"version\":\"1.0.1-dev.987\"}".getBytes(StandardCharsets.UTF_8));
+        store.onBoot(18);
+        store.stage("branch", BundleStore.readManifest(manifestFor(files)), archiveFor(files));
+        store.onBoot(18);
+        store.ready();
+
+        BundleStore main = new BundleStore(root(), "1.0.1-dev.0");
+        assertEquals(main.dir("branch"), main.onBoot(300));
+        assertTrue(main.awaitingHealth());
+        main.ready();
+        assertEquals(main.dir("branch"), main.onBoot(300));
+        assertFalse(main.awaitingHealth());
+        assertEquals(main.dir("branch"), main.onBoot(301));
+        assertNull("a failed carry falls back to the new APK", main.onBoot(301));
+        assertTrue(main.read().rolledBack.contains("branch"));
+    }
+
+    @Test
+    public void aNewerStableBundleSurvivesAMainApkUpgrade() throws Exception {
+        BundleStore store = new BundleStore(root(), "1.0.0");
+        stageOk(store, "stable", spa());
+        store.onBoot(1);
+        store.ready();
+        BundleStore main = new BundleStore(root(), "2.0.0-dev.0");
+        assertEquals(main.dir("stable"), main.onBoot(2));
+        assertTrue(main.awaitingHealth());
+    }
+
+    @Test
+    public void anApkUpgradeReplacesOlderCachedAndStagedCodeWithoutTouchingOtherData() throws Exception {
         BundleStore store = new BundleStore(root(), "1.0.0");
         stageOk(store, "old", spa());
         store.onBoot(1);
@@ -263,7 +295,8 @@ public class BundleStoreTest {
         File outsideBundles = new File(temp.getRoot(), "frontend-data");
         Files.write(outsideBundles.toPath(), "keep".getBytes(StandardCharsets.UTF_8));
 
-        assertNull("the newly installed APK owns the first launch", store.onBoot(2));
+        store = new BundleStore(root(), "3.0.0");
+        assertNull("the newly installed APK is newer than the cached bundle", store.onBoot(2));
         BundleStore.State upgraded = store.read();
         assertEquals(2, upgraded.apkBuild);
         assertEquals("", upgraded.current);

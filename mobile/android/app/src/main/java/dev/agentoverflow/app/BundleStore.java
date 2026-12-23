@@ -285,10 +285,9 @@ final class BundleStore {
      * Apply this launch's transition and answer the directory to serve,
      * or {@code null} for the APK's own assets.
      *
-     * <p>An APK replacement first resets bundle selection to its packaged
-     * assets. Downloaded code from the previous shell must not mask an
-     * installed update, including when migrating a state with no build stamp.
-     * Only this bundle state changes; pairing and WebView storage stay intact.
+     * <p>A newer APK may try a healthy downloaded bundle again. Stage it
+     * as a fresh candidate so it must beat the new packaged version and
+     * pass the health check again. Recovery always leads to the new APK.
      * An unavailable build number leaves the existing selection alone.
      *
      * <p>Within the same APK, three cases apply in order:
@@ -317,8 +316,14 @@ final class BundleStore {
         synchronized (LOCK) {
             State state = readLocked();
             if (apkBuild > 0 && state.apkBuild != apkBuild) {
+                State previous = state;
                 state = new State();
                 state.apkBuild = apkBuild;
+                if (previous.apkBuild > 0 && previous.apkBuild < apkBuild
+                        && previous.pendingHealth.isEmpty() && !previous.current.isEmpty()
+                        && previous.current.equals(previous.lastKnownGood)) {
+                    state.next = previous.current;
+                }
             }
             if (!state.pendingHealth.isEmpty()) {
                 rollbackLocked(state);

@@ -465,10 +465,15 @@ jobs:
             echo "Delete the release manually if you intend to republish this tag." >&2
             exit 1
           fi
-          # --generate-notes builds the body from merged PRs/commits since the
-          # previous tag; the client renders it in the Updates panel.
+          # The rolling android-main prerelease must not truncate stable notes.
+          previous="$(gh release view --json tagName --jq .tagName)"
+          previous_code="$(gh api "repos/$GITHUB_REPOSITORY/contents/mobile/shell-build.txt?ref=$previous" --jq '.content | @base64d')"
+          if [[ ! "$previous_code" =~ ^[0-9]+$ || "$(cat mobile/shell-build.txt)" != "$((previous_code + 10000))" ]]; then
+            echo "Android versionCode must advance by 10000 from $previous." >&2
+            exit 1
+          fi
           gh release create "$release_tag" \
             --verify-tag \
             --title "Agent Overflow $release_tag" \
-            --generate-notes \
+            --generate-notes --notes-start-tag "$previous" \
             dist/release/"$VERSION"/*

@@ -25,6 +25,12 @@ node "$here/generate-icons.mjs" --check
 variant="${1:-debug}"
 case "$variant" in
   debug) task=Debug ;;
+  unsigned)
+    # CI signs this artifact on a separate runner without checking out code.
+    task=Release
+    : "${AO_ANDROID_MAIN_BUILD:?missing main APK build number}"
+    unset AO_ANDROID_KEYSTORE
+    ;;
   release)
     task=Release
     for name in AO_ANDROID_KEYSTORE AO_ANDROID_STORE_PASSWORD AO_ANDROID_KEY_ALIAS AO_ANDROID_KEY_PASSWORD; do
@@ -38,7 +44,7 @@ case "$variant" in
       exit 1
     fi
     ;;
-  *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [debug|release|unsigned]" >&2; exit 2 ;;
 esac
 
 if [[ -z "${JAVA_HOME:-}" ]]; then
@@ -100,6 +106,9 @@ echo "==> test${task}UnitTest and assemble${task}"
 (cd "$mobile/android" && ./gradlew --no-daemon "test${task}UnitTest" "assemble${task}")
 
 apk="$mobile/android/app/build/outputs/apk/$variant/app-$variant.apk"
+if [[ "$variant" == unsigned ]]; then
+  apk="$mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+fi
 if [[ ! -f "$apk" ]]; then
   echo "gradle reported success but no APK is at $apk" >&2
   exit 1

@@ -136,8 +136,7 @@ export async function installNativeShell(
   // (./bundleSync.ts, `reportBundleHealthy`).
   void bundles.startBundleSync();
   void bundles.confirmLaunchHealthy();
-  // The APK update offer: read from hellos the transport already has, and
-  // acted on only from a tap (./apkUpdate.ts).
+  // Prepare the phone update from paired computers. Installation requires a tap.
   void apkUpdate.startApkUpdate();
   // Push, in three pieces that are deliberately independent: telling the
   // backends where to reach this phone, presenting what arrives over the

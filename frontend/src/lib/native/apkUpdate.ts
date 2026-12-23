@@ -1,21 +1,8 @@
-// In-app APK updates for the sideloaded phone app (ApkUpdatePlugin.java,
-// mobile/AGENTS.md § APK updates).
-//
-// The phone polls nothing. Each paired computer's hello carries the
-// `shellBuild` released with its `bundleVersion` (mobile/shell-build.txt),
-// and the APK at that release is the one to offer when its build is newer
-// than the installed `versionCode`. Only a published release names an APK:
-// a development or prerelease build has none, so it is never offered.
-// Among several computers the newest release wins and home breaks ties,
-// the order the bundle updater picks its source by (bundleSync.ts).
-//
-// The page names the release version and nothing else; the plugin builds
-// the GitHub URL itself, streams the APK into Android's PackageInstaller,
-// and publishes its process-scoped flow as `state` events, which this
-// module mirrors into the store. A page that reloads mid-update reads the
-// flow again from `state()`. Every step starts from a tap
-// (stores/apkUpdate.svelte.ts).
+// Stable APKs come from release hellos. A development computer opts the
+// phone into the signed main APK, independently of web bundle selection.
+// Only the plugin knows download URLs. Preparation never starts an install.
 
+import { clientLease, onClientLeaseChange } from '../transport/lease';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import type { TransportHello } from '../transport/wsClient';
 import { onBackendHelloChange } from '../stores/transportStatus.svelte';
@@ -23,6 +10,7 @@ import {
   apkOffer,
   apkUpdatePhase,
   setApkOffer,
+  setMainApkCheck,
   setApkUpdateDriver,
   setApkUpdatePhase,
   setApkUpdateProgress,
@@ -43,7 +31,7 @@ export interface ApkCandidate {
   shellBuild: number;
 }
 
-// Mirrors ApkRelease.RELEASE: the plugin refuses anything else.
+// Mirrors ApkRelease.RELEASE.
 const PUBLISHED_RELEASE = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 
 /** Whether `version` names a published release with an APK. */
@@ -65,12 +53,14 @@ export function apkCandidateFrom(backend: BackendKey, hello: TransportHello | nu
 
 /**
  * The APK to offer: among computers advertising a build strictly newer than
- * `versionCode`, the newest release (home breaks ties). Null when the
+ * `versionCode`, the highest build (release and home break ties). Null when the
  * installed build is unknown (0), which never authorizes an update.
  */
 export function pickApkOffer(candidates: readonly ApkCandidate[], versionCode: number): ApkOffer | null {
   if (!(versionCode > 0)) return null;
-  const best = pickBundleSource(candidates.filter((candidate) => candidate.shellBuild > versionCode));
+  const highest = candidates.reduce((build, candidate) => Math.max(build, candidate.shellBuild), versionCode);
+  if (highest <= versionCode) return null;
+  const best = pickBundleSource(candidates.filter((candidate) => candidate.shellBuild === highest));
   if (best === null) return null;
   return {
     version: best.bundleVersion,
@@ -130,12 +120,21 @@ export function createApkUpdater(deps: ApkUpdaterDeps): { start(): Promise<() =>
     const launch = generation;
     const current = () => launch === generation;
     const plugin = await deps.plugin();
-    // No plugin: an APK built before in-app updates, which cannot update
-    // itself. The phone card says so (installedApk() stays null).
-    if (!current() || plugin === null) return () => {};
-    // The release a permission prompt was raised for: the update the person
-    // asked for continues with exactly that release when they come back.
-    let awaitingPermission = '';
+    if (!current()) return () => {};
+    const developers = new Set<BackendKey>();
+    function updateDeveloper(backend: BackendKey, hello: TransportHello | null | undefined): void {
+      const match = /^(.*)-dev\.\d+$/.exec(hello?.bundleVersion ?? '');
+      if (hello?.bundleId && hello.shellBuild > 0 && match && isPublishedRelease(match[1])) developers.add(backend);
+      else developers.delete(backend);
+    }
+    if (!plugin) {
+      teardown.push(deps.onHello((backend, hello) => {
+        updateDeveloper(backend, hello);
+        setMainApkCheck(developers.size ? 'manual' : 'off');
+      }));
+      return () => { if (current()) stop(); };
+    }
+    let awaitingPermission: ApkOffer | null = null;
 
     async function refresh(): Promise<void> {
       try {
@@ -146,18 +145,18 @@ export function createApkUpdater(deps: ApkUpdaterDeps): { start(): Promise<() =>
       }
     }
 
-    async function install(version: string): Promise<void> {
+    async function install(offer: ApkOffer): Promise<void> {
       if (!current() || ACTIVE.has(apkUpdatePhase())) return;
       setApkUpdatePhase('downloading');
       try {
-        await plugin!.install({ version });
+        await plugin!.install(state.canPrepare ? target(offer) : { version: offer.version });
         // Normally the plugin's own events have moved on already.
         if (current() && apkUpdatePhase() === 'downloading') setApkUpdatePhase('installing');
       } catch (err) {
         if (!current()) return;
         const code = codeOf(err);
         if (code === 'permission-needed') {
-          awaitingPermission = version;
+          awaitingPermission = offer;
           setApkUpdatePhase('permission-needed');
         } else if (code === 'busy' || code === 'cancelled') {
           await refresh();
@@ -194,17 +193,17 @@ export function createApkUpdater(deps: ApkUpdaterDeps): { start(): Promise<() =>
     }
 
     async function allowInstalls(): Promise<void> {
-      const version = awaitingPermission || apkOffer()?.version || '';
-      if (!current() || version === '') return;
+      const offer = awaitingPermission ?? apkOffer();
+      if (!current() || !offer) return;
       try {
         const { canRequestInstalls } = await plugin!.openInstallSettings();
         if (!current()) return;
         // The person came back having allowed it: carry on with the release
         // they asked for, even if the offer moved meanwhile.
         if (canRequestInstalls) {
-          awaitingPermission = '';
+          awaitingPermission = null;
           setApkUpdatePhase('idle');
-          await install(version);
+          await install(offer);
         } else {
           setApkUpdatePhase('permission-needed');
         }
@@ -225,7 +224,9 @@ export function createApkUpdater(deps: ApkUpdaterDeps): { start(): Promise<() =>
       const handle = await plugin.addListener('state', (flow) => {
         if (current()) applyFlow(flow);
       });
-      teardown.push(() => void handle.remove().catch((err: unknown) => console.warn('apkUpdate: a listener did not detach', err)));
+      const remove = () => void handle.remove().catch((err: unknown) => console.warn('apkUpdate: a listener did not detach', err));
+      if (!current()) remove();
+      else teardown.push(remove);
     } catch (err) {
       console.warn('apkUpdate: the native plugin did not accept a listener', err);
       if (current()) stop();
@@ -233,16 +234,104 @@ export function createApkUpdater(deps: ApkUpdaterDeps): { start(): Promise<() =>
     }
     if (!current()) return () => {};
 
-    setApkUpdateDriver({ install, cancel, allowInstalls, confirm }, { versionCode: state.versionCode, versionName: state.versionName });
-    // Resume what the plugin still has in flight after a page reload.
+    const { versionCode, canPrepare } = state;
+    let mainCode = 0;
+    let unavailable = false;
+    let checking = false;
+    let retryAt = 0;
+    let preparing = false;
+    let attempted = '';
+    let prepared = '';
+    let retryOnResume = false;
+
+    function target(offer: ApkOffer) {
+      return { version: offer.version, versionCode: offer.shellBuild };
+    }
+
+    function select(): void {
+      const all = [...candidates.values()];
+      let offer = pickApkOffer(all, versionCode);
+      if (developers.size && versionCode > 0 && mainCode > (offer?.shellBuild ?? versionCode)) {
+        offer = { version: `main.${mainCode}`, shellBuild: mainCode, backendName: 'main' };
+      }
+      if (offer && prepared === offer.version) offer = { ...offer, ready: true };
+      if (apkUpdatePhase() === 'error' && apkOffer()?.version !== offer?.version) setApkUpdatePhase('idle');
+      setApkOffer(offer, versionCode > 0 && (developers.size ? mainCode > 0 && !unavailable : all.length > 0));
+      // Coalesce the synchronous replay of already connected computers.
+      if (canPrepare && offer && !checking && !preparing && attempted !== offer.version) void prepare(offer);
+    }
+
+    async function prepare(offer: ApkOffer): Promise<void> {
+      await Promise.resolve();
+      if (!current() || preparing || checking || apkOffer()?.version !== offer.version ||
+          attempted === offer.version || apkUpdatePhase() !== 'idle' || clientLease() !== 'active') return;
+      preparing = true;
+      prepared = '';
+      attempted = offer.version;
+      retryOnResume = false;
+      setApkUpdatePhase('downloading');
+      try {
+        await plugin!.prepare(target(offer));
+        prepared = offer.version;
+        if (current() && apkUpdatePhase() === 'downloading') setApkUpdatePhase('idle');
+      } catch (err) {
+        if (!current()) return;
+        if (codeOf(err) === 'busy' || codeOf(err) === 'cancelled') await refresh();
+        else {
+          console.warn('apkUpdate: background download failed', err);
+          retryOnResume = true;
+          setApkUpdatePhase('idle');
+        }
+      } finally {
+        preparing = false;
+        if (current()) select();
+      }
+    }
+
+    async function checkMain(force = true): Promise<void> {
+      if (!current() || !developers.size || !canPrepare || versionCode <= 0 || checking ||
+          clientLease() !== 'active' || (!force && Date.now() < retryAt)) return;
+      checking = true;
+      setMainApkCheck('checking');
+      try {
+        const { versionCode: latest } = await plugin!.mainBuild();
+        if (latest > 0) mainCode = latest;
+        unavailable = !latest;
+      } catch (err) {
+        console.warn('apkUpdate: main build unavailable', err);
+        unavailable = true;
+      } finally {
+        retryAt = Date.now() + (unavailable ? 5 : 60) * 60_000;
+        checking = false;
+        if (current()) evaluate();
+      }
+    }
+
+    function evaluate(): void {
+      if (!developers.size) setMainApkCheck('off');
+      else if (!canPrepare || versionCode <= 0) setMainApkCheck('manual');
+      else {
+        void checkMain(false);
+        setMainApkCheck(checking ? 'checking' : unavailable || !mainCode ? 'unavailable' : 'checked');
+      }
+      select();
+    }
+
+    setApkUpdateDriver({
+      install, cancel, allowInstalls, confirm, checkMain,
+    }, { versionCode, versionName: state.versionName });
     applyFlow({ ...state, outcome: '', message: '' });
-    const versionCode = state.versionCode;
     teardown.push(deps.onHello((backend, hello) => {
+      updateDeveloper(backend, hello);
       const candidate = apkCandidateFrom(backend, hello);
       if (candidate === null) candidates.delete(backend);
       else candidates.set(backend, candidate);
-      const all = [...candidates.values()];
-      setApkOffer(pickApkOffer(all, versionCode), versionCode > 0 && all.length > 0);
+      evaluate();
+    }));
+    teardown.push(onClientLeaseChange((lease) => {
+      if (lease !== 'active') return;
+      if (retryOnResume) attempted = '';
+      evaluate();
     }));
     return () => { if (current()) stop(); };
   }

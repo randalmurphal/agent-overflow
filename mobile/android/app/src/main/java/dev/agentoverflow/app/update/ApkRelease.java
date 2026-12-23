@@ -1,9 +1,19 @@
 package dev.agentoverflow.app.update;
 
+import java.io.IOException;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
  * Where a released APK is published, and the only place this shell may
@@ -29,7 +39,7 @@ public final class ApkRelease {
     /** The release asset the Android build job uploads. */
     static final String ASSET = "agent-overflow-android.apk";
 
-    /** A release APK is ~10 MB; this bounds a hostile or broken response. */
+    /** Bound the cost of a hostile or broken response. */
     static final long MAX_BYTES = 256L * 1024 * 1024;
 
     /**
@@ -44,6 +54,44 @@ public final class ApkRelease {
     /** Whether {@code version} names a published release. */
     static boolean isRelease(String version) {
         return version != null && RELEASE.matcher(version).matches();
+    }
+
+    private static final Pattern MAIN_ASSET = Pattern.compile("agent-overflow-android-([1-9][0-9]{0,9})\\.apk");
+
+    /** Metadata has a separate fixed host. Never follow a URL supplied by the response. */
+    static int latestMain(OkHttpClient client) throws IOException, JSONException {
+        Request request = new Request.Builder()
+                .url("https://api.github.com/repos/" + REPOSITORY + "/releases/tags/android-main").build();
+        try (Response response = client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+                .newCall(request).execute()) {
+            if (response.code() == 404) return 0;
+            if (!response.isSuccessful()) throw new IOException("GitHub answered HTTP " + response.code());
+            if (response.body().source().request(128 * 1024 + 1)) {
+                throw new IOException("The Android release metadata is too large.");
+            }
+            JSONObject release = new JSONObject(response.body().string());
+            if (!release.getBoolean("prerelease") || release.getBoolean("draft")
+                    || !"android-main".equals(release.getString("tag_name"))) return 0;
+            JSONArray assets = release.getJSONArray("assets");
+            int latest = 0;
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.getJSONObject(i);
+                Matcher match = MAIN_ASSET.matcher(asset.optString("name"));
+                if ("uploaded".equals(asset.optString("state")) && match.matches()) {
+                    long code = Long.parseLong(match.group(1));
+                    if (code > latest && code <= Integer.MAX_VALUE) latest = (int) code;
+                }
+            }
+            return latest;
+        }
+    }
+
+    static HttpUrl downloadUrl(String version, int code) {
+        if (code > 0 && ("main." + code).equals(version)) {
+            return HttpUrl.get("https://github.com/" + REPOSITORY
+                    + "/releases/download/android-main/agent-overflow-android-" + code + ".apk");
+        }
+        return downloadUrl(version);
     }
 
     /** The download URL for release {@code version}. */

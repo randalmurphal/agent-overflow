@@ -622,7 +622,7 @@ describe('<TransportStatusBanner> and the bundle notice', () => {
     setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'desk' }, true);
     await tick();
     await fireEvent.click(getByTestId('transport-status-update-app'));
-    expect(install).toHaveBeenCalledExactlyOnceWith('1.5.0');
+    expect(install).toHaveBeenCalledExactlyOnceWith({ version: '1.5.0', shellBuild: 19, backendName: 'desk' });
     expect(isSettingsOpen()).toBe(true);
     expect(getSettingsSection()).toBe('updates');
     // While it downloads the strip offers nothing more to press.
