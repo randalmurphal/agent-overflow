@@ -629,7 +629,7 @@ func TestSetWorkspaceMcpServerEnabled_Claude_TogglesWorkspaceDisabledList(t *tes
   }
 }`)
 
-	if err := app.SetWorkspaceMcpServerEnabled("claude", "/workspace/a", "fs", false); err != nil {
+	if err := app.SetWorkspaceMcpServerEnabled(t.Context(), "claude", "/workspace/a", "fs", false); err != nil {
 		t.Fatalf("SetWorkspaceMcpServerEnabled disable: %v", err)
 	}
 	got, err := app.ListWorkspaceMcpServers("claude", "/workspace/a")
@@ -648,7 +648,7 @@ func TestSetWorkspaceMcpServerEnabled_Claude_TogglesWorkspaceDisabledList(t *tes
 		t.Errorf("workspace /workspace/b fs: want enabled (disable leaked across workspaces)")
 	}
 
-	if err := app.SetWorkspaceMcpServerEnabled("claude", "/workspace/a", "fs", true); err != nil {
+	if err := app.SetWorkspaceMcpServerEnabled(t.Context(), "claude", "/workspace/a", "fs", true); err != nil {
 		t.Fatalf("SetWorkspaceMcpServerEnabled enable: %v", err)
 	}
 	got2, _ := app.ListWorkspaceMcpServers("claude", "/workspace/a")
@@ -663,7 +663,7 @@ func TestSetWorkspaceMcpServerEnabled_Claude_TogglesWorkspaceDisabledList(t *tes
 func TestSetWorkspaceMcpServerEnabled_Claude_RequiresWorkspacePath(t *testing.T) {
 	t.Parallel()
 	app, _, _ := newMCPTestApp(t)
-	if err := app.SetWorkspaceMcpServerEnabled("claude", "  ", "fs", false); err == nil {
+	if err := app.SetWorkspaceMcpServerEnabled(t.Context(), "claude", "  ", "fs", false); err == nil {
 		t.Fatal("expected error for blank workspace path")
 	}
 }
@@ -685,7 +685,7 @@ func TestSetThreadMcpServerEnabled_Claude_NoSession_WritesWorkspaceConfig(t *tes
 		t.Fatalf("createTestThread: %v", err)
 	}
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, "fs", false); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, "fs", false); err != nil {
 		t.Fatalf("SetThreadMcpServerEnabled disable: %v", err)
 	}
 	got, err := app.ListWorkspaceMcpServers("claude", workspace)
@@ -715,7 +715,7 @@ command = "gh-mcp"
 		t.Fatalf("precondition: no session expected")
 	}
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, "github", false); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, "github", false); err != nil {
 		t.Fatalf("SetThreadMcpServerEnabled disable: %v", err)
 	}
 	raw, _ := os.ReadFile(codexPath)

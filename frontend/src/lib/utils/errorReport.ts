@@ -5,7 +5,7 @@
 
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import type { ErrorDetail } from '../transport/errorDetail';
-import { userFacingError } from './userFacingError';
+import { UNKNOWN_REASON, userFacingError } from './userFacingError';
 
 export interface ErrorReport {
   /** What the person was doing when it failed, phrased by the call site. */
@@ -80,6 +80,15 @@ export function errorHeadline(report: ErrorReport): string {
 export function shownBesideHeadline(report: ErrorReport, headline: string): string | undefined {
   if (report.refusal === undefined || saysAlready(headline, report.refusal)) return undefined;
   return report.refusal;
+}
+
+/**
+ * What a surface with room for it shows under `headline`: the refusal, else
+ * the reason when it says something the headline does not.
+ */
+export function reasonBesideHeadline(report: ErrorReport, headline: string): string | undefined {
+  const reason = report.refusal ?? report.reason;
+  return reason === UNKNOWN_REASON || saysAlready(headline, reason) ? undefined : reason;
 }
 
 /**

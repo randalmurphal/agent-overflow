@@ -11,7 +11,7 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import { settingsComputer } from './settingsComputer';
-  const { call, scopeGrant, hostTierWritable } = settingsComputer();
+  const { call, scopeGrant, stepUpWritable } = settingsComputer();
 
   import {
     GetNetworkSettings,
@@ -72,7 +72,7 @@
   // Network writes need host presence or a step-up proof. A plain HTTP page
   // on a computer with no browser has neither, so the page names the local
   // command that changes the same toggle from a terminal on that computer.
-  let consoleOnly = $derived(!hostTierWritable());
+  let consoleOnly = $derived(!stepUpWritable());
 
   let settings = $state<NetworkSettings | null>(null);
   let loadError = $state('');

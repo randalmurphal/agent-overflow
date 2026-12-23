@@ -512,18 +512,20 @@ mechanism gap.
 ### Step-up (mandatory, not optional)
 
 A per-call fresh passkey, hardware biometric step-up key (on the Android shell),
-or host-presence proof, never an ambient standing scope, is required for:
-minting pairing links (including opening a
-nearby/address pairing window with `OpenComputerPairing`), enrolling the selected
-computer with an agent peer, network bind /
-exposure changes, provider custom-env writes, MCP config writes, WSL
-distro preference, worktree-setup recipe writes (stored argv that runs
-unattended with the user's environment on every worktree cut — the
-same class as an MCP config write), remote update triggering (§7), and
-running a provider CLI's update command (`RunProviderUpdate`), which
-replaces the provider binary the host runs.
-These calls require step-up because they change credentials, prompt
-routing, or commands the host will execute.
+or host-presence proof, never an ambient standing scope, is required for what
+lets somebody new reach the computer: minting pairing links (including opening a
+nearby/address pairing window with `OpenComputerPairing`), registering a
+passkey, enrolling the selected computer with an agent peer, network bind /
+exposure changes, and the push sender key. The WSL distro and launcher
+preferences are `host` calls and need presence too.
+
+What the computer runs is not in this set. Host-tier settings, provider custom
+environment, MCP switches, worktree setup recipes, provider updates and remote
+updates need their own scope and control of the computer: `terminal:operate`,
+which can already run any command there, or a step-up proof from a device
+without it (`requireComputerControl`). A second proof from a device that holds a
+terminal would guard nothing, and leave a paired desktop unable to change a
+setting.
 
 ### Hardware-backed biometric step-up keys (Android shell)
 
@@ -689,7 +691,7 @@ the floor (its own tier below observe — wave 7b, §6), and `host`
 | `git:operate` | execute | git mutations, worktrees, PR surface |
 | `attachments:write` | execute | uploads (reads ride payload auth) |
 | `settings:read` | observe | settings and preference reads: settings snapshot, keybindings, themes, spinners, chat-bar favorites (added wave 6b — the original ten could not spell a settings read) |
-| `settings:write` | execute | user/device-tier settings; host-tier and the step-up set are excluded |
+| `settings:write` | execute | user/device-tier settings; host-tier settings with `terminal:operate` or a step-up proof |
 | `access:admin` | execute | device list/revoke, audit read; **minting and network changes additionally require step-up** |
 | `tracker:read` | observe | issue tracker connection reads: site, account, verified identity, key file state and last problem, never the token |
 | `tracker:operate` | execute | adding, renaming, turning on and off, verifying and removing tracker connections, recording a token's expiry; editing a key file and opening a token page are `host` |
@@ -1029,7 +1031,7 @@ waves:
   session" carried by `UpdateSettings` (and `GetUIState`),
   with the per-key tier gate doing all real enforcement: device keys
   pass on session presence, user keys require `settings:write`, host
-  keys require step-up. A view-only device changing its own font size
+  keys require control of the computer too. A view-only device changing its own font size
   is the case the floor exists for. `GetDeviceName` also sits at this floor:
   it reads the display name already advertised by bootstrap and hello.
   `GetComputerRoutes` reads the same public route candidates as authenticated

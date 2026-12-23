@@ -70,7 +70,7 @@ func testDraftProjectTransfer(t *testing.T, providerName string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := source.SetThreadMcpServerEnabled(thread.ID, threadMCPName, true); err == nil {
+	if err := source.SetThreadMcpServerEnabled(t.Context(), thread.ID, threadMCPName, true); err == nil {
 		t.Fatal("accepted changed tool settings while transferring")
 	}
 	if _, err := source.GetThreadTransferStatus("wrong-thread", operation); err == nil {

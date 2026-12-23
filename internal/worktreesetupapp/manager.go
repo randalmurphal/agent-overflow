@@ -123,9 +123,7 @@ func (s *Service) GetThreadWorktreeSetup(threadID string) (RunState, error) {
 //
 // The App wrapper carries //ao:scope terminal:operate: this executes the
 // project's argv commands, which is running a command on the host by another
-// name. Configuring the recipe is stricter still — SetProjectWorktreeSetup is
-// //ao:stepup, because it stores argv that then runs unattended on every
-// worktree cut.
+// name. Configuring the recipe asks for the same (SetProjectWorktreeSetup).
 func (s *Service) RetryThreadWorktreeSetup(threadID string) error {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {

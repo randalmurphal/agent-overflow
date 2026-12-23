@@ -5715,17 +5715,10 @@ export function ReportUpdateInstallStatus(stage: string, version: string, messag
  * `service:update-status` instead, and correlates the restart through
  * `service:update-outcome`.
  * 
- * `//ao:stepup`: this replaces the code the machine runs. It is the same class
- * of act as minting a pairing link or rebinding the listener, and §4 puts
- * those behind a fresh per-call proof — host presence, or a passkey assertion
- * this backend verified moments ago.
- * 
- * `access:admin` rather than `host`, deliberately. `host` would make this
- * callable only from the machine, which is exactly `agent-overflow service
- * update`, and would leave the wave with no remote trigger at all; the spec
- * (§7) asks for one that "requires step-up plus artifact verification", which
- * is what this is. The download is verified against the published checksum and
- * preflighted before anything is staged.
+ * It replaces the code the machine runs, so the caller must control the
+ * computer (requireComputerControl), from there or from another one. The
+ * download is verified against the published checksum and preflighted before
+ * anything is staged.
  */
 export function RequestServiceUpdate(tag: string): $CancellablePromise<void> {
     return $Call.ByID(3093237072, tag);
@@ -6018,8 +6011,8 @@ export function RunPipelineAction(subscriptionID: string, req: app$0.CIActionReq
  * once the run is claimed. The client follows provider:updates for the
  * outcome.
  * 
- * `//ao:stepup`: this replaces the provider CLI this machine runs, the same
- * class of act as RequestServiceUpdate.
+ * It replaces the provider CLI this machine runs, so the caller must control
+ * the computer, as for RequestServiceUpdate.
  */
 export function RunProviderUpdate(providerName: string): $CancellablePromise<void> {
     return $Call.ByID(4161672510, providerName);
@@ -7971,8 +7964,8 @@ export function UpdateProposedPlanComment(threadID: string, commentID: string, i
  * The scope below is the FLOOR, and it is the floor VALUE: one method carries
  * all three of §6's tiers, so the only honest thing its name can require is a
  * live session. requireSettingsTier is where the real answer is decided, per
- * key — device keys ride the session, user keys need settings:write, host keys
- * need a fresh step-up proof.
+ * key: device keys ride the session, user keys need settings:write, and host keys
+ * need control of this computer as well.
  */
 export function UpdateSettings(patch: { [_ in string]?: any }): $CancellablePromise<settings$0.Settings> {
     return $Call.ByID(2894041249, patch).then(($result: any) => {

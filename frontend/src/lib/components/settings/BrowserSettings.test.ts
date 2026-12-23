@@ -8,7 +8,8 @@ import {
 } from "../../../test/mocks/bindings-app";
 import type { Settings } from "../../types/settings";
 import { makeSettings } from "../../../test/helpers/settings";
-import { setPageGrantsFromBootstrap } from "../../transport/scopes";
+import { HOME_BACKEND } from "../../transport/backendKey";
+import { clearCarriedSessionScopes, setCarriedSessionScopes, setPageGrantsFromBootstrap } from "../../transport/scopes";
 import { HOST_TIER_REASON } from "./settingsComputer";
 
 const BASE_SETTINGS: Settings = makeSettings();
@@ -67,12 +68,29 @@ describe("<BrowserSettings> — Chromium path", () => {
 });
 
 // Every browser* key is host tier (internal/settings/tier.go): a networked
-// page with no host presence and no passkey cannot give the step-up proof
-// the backend demands, so the controls show inert with the reason.
+// page writes one with the computer's terminal or a passkey. With neither, the
+// backend refuses it, so the controls show inert with the reason.
 describe("<BrowserSettings> — off the host without a passkey", () => {
+  it("saves from a device with the computer's terminal", async () => {
+    await seed({ browserEnabled: true });
+    setPageGrantsFromBootstrap(true);
+    setCarriedSessionScopes(HOME_BACKEND, ["settings:read", "settings:write", "terminal:operate"]);
+    try {
+      const { findByRole } = render(BrowserSettings);
+      const toggle = (await findByRole("switch", { name: "Toggle Outside Workspace Browser Files" })) as HTMLButtonElement;
+      expect(toggle.disabled).toBe(false);
+      await fireEvent.click(toggle);
+      expect(getBindingMock("UpdateSettings")!.mock.calls.at(-1)![0]).toEqual({ browserAllowOutsideWorkspace: true });
+    } finally {
+      clearCarriedSessionScopes(HOME_BACKEND);
+      setPageGrantsFromBootstrap(false);
+    }
+  });
+
   it("renders the toggles and the path input inert, saying why", async () => {
     await seed({ browserEnabled: true });
     setPageGrantsFromBootstrap(true);
+    setCarriedSessionScopes(HOME_BACKEND, ["settings:read", "settings:write"]);
     try {
       const { findByTestId, getAllByRole } = render(BrowserSettings);
       const input = (await findByTestId("settings-browser-chromium-path")) as HTMLInputElement;
@@ -87,6 +105,7 @@ describe("<BrowserSettings> — off the host without a passkey", () => {
       await fireEvent.click(switches[0]);
       expect(getBindingMock("UpdateSettings")?.mock.calls ?? []).toHaveLength(0);
     } finally {
+      clearCarriedSessionScopes(HOME_BACKEND);
       setPageGrantsFromBootstrap(false);
     }
   });

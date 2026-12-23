@@ -28,7 +28,10 @@ import { DisconnectedError, TransportError } from '../transport/wsClient';
 // Codes whose message is internal prose rather than a reviewed sentence.
 const UNREVIEWED_CODES = new Set(['method_error', 'internal', 'temporarily_unavailable']);
 
-export function userFacingError(err: unknown, fallback = 'Something went wrong.'): string {
+/** What an error that says nothing usable reads as. */
+export const UNKNOWN_REASON = 'Something went wrong.';
+
+export function userFacingError(err: unknown, fallback = UNKNOWN_REASON): string {
   if (err === null || err === undefined) return fallback;
   // Authorization refusals carry the missing capability as a wire FIELD
   // (scope_required / step_up_required), and the one presentation module

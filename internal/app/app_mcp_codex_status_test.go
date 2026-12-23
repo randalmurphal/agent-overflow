@@ -574,7 +574,7 @@ enabled = false
 	}
 	for _, name := range []string{"blocked", "external"} {
 		for _, enabled := range []bool{true, false} {
-			if err := app.SetThreadMcpServerEnabled(thread.ID, name, enabled); err == nil {
+			if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, name, enabled); err == nil {
 				t.Fatalf("toggle %s accepted", name)
 			}
 		}
@@ -638,7 +638,7 @@ func TestCodexMCPMenuToggleRoundTrip(t *testing.T) {
 		if before.Disabled != enabled {
 			t.Fatalf("before toggle %d: %#v", i, before)
 		}
-		if err := app.SetThreadMcpServerEnabled(thread.ID, "srv", enabled); err != nil {
+		if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, "srv", enabled); err != nil {
 			t.Fatal(err)
 		}
 		waitForCaptureLineCount(t, capture, i+1, 3*time.Second)
@@ -694,7 +694,7 @@ func TestCodexMCPMenuReloadFailureReportsAndRetainsPreference(t *testing.T) {
 	script = script[:start] + strings.Replace(script[start:], `"result":{}`, `"error":{"code":-32603,"message":"reload refused"}`, 1)
 	mockexec.Write(t, binary, script)
 	newCodexMcpStatusSession(t, app, thread.ID, binary, workspace, "mcp-failed-reload")
-	if err := app.SetThreadMcpServerEnabled(thread.ID, "srv", true); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, "srv", true); err != nil {
 		t.Fatal(err)
 	}
 	select {

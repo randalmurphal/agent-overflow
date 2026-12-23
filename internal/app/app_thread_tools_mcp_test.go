@@ -411,7 +411,7 @@ func TestThreadToolsSwitchReachesLiveSessions(t *testing.T) {
 			if row.Name == "" || row.Disabled || row.Status != "disabled" || row.ToggleDisabledReason == "" {
 				t.Fatalf("row with the switch off = %#v", row)
 			}
-			if err := app.SetThreadMcpServerEnabled(thread.ID, threadMCPName, true); err == nil {
+			if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, threadMCPName, true); err == nil {
 				t.Fatal("enabled thread tools while settings blocked them")
 			}
 		})
@@ -462,7 +462,7 @@ func TestThreadMCPPerConversationToggleIsANDedWithTheSwitch(t *testing.T) {
 	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
 	thread, token := remoteMCPThread(t, app, string(provider.Claude))
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, threadMCPName, false); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, threadMCPName, false); err != nil {
 		t.Fatalf("SetThreadMcpServerEnabled: %v", err)
 	}
 	servers, err := app.threadMCPConfigForThread(thread, token, subThreadPlace{})
@@ -480,7 +480,7 @@ func TestThreadMCPPerConversationToggleIsANDedWithTheSwitch(t *testing.T) {
 		t.Fatal("the settings switch re-enabled a conversation the user turned off")
 	}
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, threadMCPName, true); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, threadMCPName, true); err != nil {
 		t.Fatalf("SetThreadMcpServerEnabled(on): %v", err)
 	}
 	servers, err = app.threadMCPConfigForThread(thread, token, subThreadPlace{})

@@ -20,7 +20,11 @@ func (*bridgeContractStub) GetServiceUpdateStatus() (map[string]any, error) {
 	return map[string]any{"phase": "idle"}, nil
 }
 
-func (*bridgeContractStub) RequestServiceUpdate(_ context.Context, _ string) (string, error) {
+// The App asks this of a device with no terminal (requireComputerControl).
+func (*bridgeContractStub) RequestServiceUpdate(ctx context.Context, _ string) (string, error) {
+	if !StepUpProvenFromContext(ctx) {
+		return "", StepUpRequired("installing a different version of this backend")
+	}
 	return "accepted", nil
 }
 
@@ -172,7 +176,7 @@ func TestBridgeWireContract(t *testing.T) {
 			t.Fatalf("unexpected GetServiceUpdateStatus result: %v", okResp["result"])
 		}
 
-		// 2. Step-up-protected bridge RPC without stepUpToken returns error.code == "step_up_required".
+		// 2. A bridge RPC its method asks a proof for, without stepUpToken returns error.code == "step_up_required".
 		refused := sendRaw(`{"type":"rpc","id":"b2","methodId":3093237072,"params":["v0.1.0"]}`)
 		if refused["type"] != "rpc" || refused["id"] != "b2" {
 			t.Fatalf("unexpected bridge refusal envelope: %v", refused)

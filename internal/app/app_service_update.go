@@ -574,25 +574,17 @@ func (d supervisedServiceUpdates) check(ctx context.Context) error {
 // `service:update-status` instead, and correlates the restart through
 // `service:update-outcome`.
 //
-// `//ao:stepup`: this replaces the code the machine runs. It is the same class
-// of act as minting a pairing link or rebinding the listener, and §4 puts
-// those behind a fresh per-call proof — host presence, or a passkey assertion
-// this backend verified moments ago.
-//
-// `access:admin` rather than `host`, deliberately. `host` would make this
-// callable only from the machine, which is exactly `agent-overflow service
-// update`, and would leave the wave with no remote trigger at all; the spec
-// (§7) asks for one that "requires step-up plus artifact verification", which
-// is what this is. The download is verified against the published checksum and
-// preflighted before anything is staged.
+// It replaces the code the machine runs, so the caller must control the
+// computer (requireComputerControl), from there or from another one. The
+// download is verified against the published checksum and preflighted before
+// anything is staged.
 //
 //ao:scope access:admin
-//ao:stepup
 //ao:route selected
 //ao:remote
 //ao:bridge
 func (a *App) RequestServiceUpdate(ctx context.Context, tag string) error {
-	if err := a.requireStepUp(ctx, "installing a different version of this backend"); err != nil {
+	if err := a.requireComputerControl(ctx, "installing a different version of this backend"); err != nil {
 		return err
 	}
 	if a.shuttingDown.Load() {

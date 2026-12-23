@@ -68,7 +68,7 @@ func TestSetThreadMcpServerEnabled_Claude_LiveSession_FiresToggleRPC(t *testing.
 		Claude:   sess,
 	})
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, "github", false); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, "github", false); err != nil {
 		t.Fatalf("SetThreadMcpServerEnabled: %v", err)
 	}
 
@@ -137,7 +137,7 @@ command = "gh-mcp"
 		Codex:    sess,
 	})
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, "github", false); err != nil {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, "github", false); err != nil {
 		t.Fatalf("SetThreadMcpServerEnabled: %v", err)
 	}
 

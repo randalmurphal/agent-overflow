@@ -622,27 +622,62 @@ func TestUserTierSettingNeedsSettingsWrite(t *testing.T) {
 	}
 }
 
-// TestHostTierSettingNeedsAStepUpProof: no standing grant reaches the backend
-// machine's own configuration. The session below holds EVERY scope and is
-// still refused off-host, which is the property worth pinning — a host-tier
-// write is not a scope anybody can be given.
-func TestHostTierSettingNeedsAStepUpProof(t *testing.T) {
+// TestComputerControl: what this computer runs is decided at it, by a session
+// that can use its terminal, or with a step-up proof. A session that can write
+// settings and has no terminal is refused, since a binary path or an environment
+// variable would give it one. The method's own scope is judged before these
+// bodies run, except for the settings patch, which judges its own.
+func TestComputerControl(t *testing.T) {
 	t.Parallel()
 	app, full, _ := settingsTierApp(t)
-	patch := map[string]any{"retention": map[string]any{}}
-
-	err := app.requireSettingsTier(callFrom(full, false), patch)
-	frame, ok := transport.AuthzFrame(err)
-	if !ok {
-		t.Fatalf("err = %v, want a typed authorization refusal", err)
+	session := func(name string, scopes ...identity.Scope) string {
+		return pairSessionWithScopes(t, app, "thumb-control-"+name, scopes).ID
 	}
-	if frame.Code != transport.ErrCodeStepUpRequired {
-		t.Errorf("code = %q, want %q", frame.Code, transport.ErrCodeStepUpRequired)
+	settingsOnly := session("settings", identity.ScopeSettingsWrite, identity.ScopeAccessAdmin)
+	terminalOnly := session("terminal", identity.ScopeTerminalOperate)
+	calls := map[string]func(context.Context) error{
+		"host-tier setting": func(ctx context.Context) error {
+			return app.requireSettingsTier(ctx, map[string]any{"browserAllowOutsideWorkspace": true})
+		},
+		"thread MCP switch": func(ctx context.Context) error {
+			return app.SetThreadMcpServerEnabled(ctx, "missing", threadMCPName, false)
+		},
+		"workspace MCP switch": func(ctx context.Context) error {
+			return app.SetWorkspaceMcpServerEnabled(ctx, "claude", "/workspace", threadMCPName, false)
+		},
+		"set environment": func(ctx context.Context) error {
+			_, err := app.SetProviderCustomEnvVar(ctx, "none", "A", "b", false)
+			return err
+		},
+		"delete environment": func(ctx context.Context) error {
+			_, err := app.DeleteProviderCustomEnvVar(ctx, "none", "A")
+			return err
+		},
+		"provider update": func(ctx context.Context) error { return app.RunProviderUpdate(ctx, "none") },
+		"service update":  func(ctx context.Context) error { return app.RequestServiceUpdate(ctx, "none") },
 	}
-
-	if err := app.requireSettingsTier(callFrom(full, true), patch); err != nil {
-		t.Fatalf("a host-tier key with host presence proven: %v", err)
+	// Past the gate, a call answers for itself: these arguments fail there.
+	gated := func(err error) (code string) {
+		if frame, ok := transport.AuthzFrame(err); ok {
+			return frame.Code
+		}
+		return ""
 	}
+	for name, call := range calls {
+		for who, ctx := range map[string]context.Context{
+			"a full-access device": callFrom(full, false),
+			"the computer itself":  callFrom(settingsOnly, true),
+			"a passkey":            callSteppedUp(settingsOnly),
+		} {
+			if code := gated(call(ctx)); code != "" {
+				t.Errorf("%s from %s was refused: %s", name, who, code)
+			}
+		}
+		if code := gated(call(callFrom(settingsOnly, false))); code != transport.ErrCodeStepUpRequired {
+			t.Errorf("%s from a device with no terminal: code %q, want %q", name, code, transport.ErrCodeStepUpRequired)
+		}
+	}
+	wantScopeRefusal(t, calls["host-tier setting"](callFrom(terminalOnly, false)), transport.ScopeSettingsWrite)
 }
 
 // TestUnknownSettingsKeyIsRefusedWithUnknownSetting verifies that an unknown
@@ -781,10 +816,10 @@ func TestSettingsTierAdmitsACallWithNoSession(t *testing.T) {
 // have applied the change.
 func TestUpdateSettingsRefusesBeforeItWrites(t *testing.T) {
 	t.Parallel()
-	app, full, _ := settingsTierApp(t)
+	app, full, limited := settingsTierApp(t)
 	before := app.currentSettings()
 
-	_, err := app.UpdateSettings(callFrom(full, false), map[string]any{
+	_, err := app.UpdateSettings(callFrom(limited, false), map[string]any{
 		"observabilityTracingEnabled": !before.ObservabilityTracingEnabled,
 	})
 	if _, ok := transport.AuthzFrame(err); !ok {
@@ -792,5 +827,13 @@ func TestUpdateSettingsRefusesBeforeItWrites(t *testing.T) {
 	}
 	if got := app.currentSettings().ObservabilityTracingEnabled; got != before.ObservabilityTracingEnabled {
 		t.Errorf("the refused patch was persisted anyway: tracing = %v", got)
+	}
+
+	// A full-access device changes the same setting from where it is.
+	saved, err := app.UpdateSettings(callFrom(full, false), map[string]any{
+		"observabilityTracingEnabled": !before.ObservabilityTracingEnabled,
+	})
+	if err != nil || saved.ObservabilityTracingEnabled == before.ObservabilityTracingEnabled {
+		t.Errorf("a full-access device's write = %v, %v", saved.ObservabilityTracingEnabled, err)
 	}
 }

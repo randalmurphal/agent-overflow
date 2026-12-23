@@ -53,6 +53,18 @@ describe('<Toast> error reports', () => {
     expect(getToasts()).toHaveLength(1);
   });
 
+  // The headline names what failed; without the reason beside it the person has
+  // nothing to act on until they open Details.
+  it('says why under a headline that does not', () => {
+    addErrorToast('Failed to save setting', new TransportError('step_up_required', 'needs a proof'));
+    addErrorToast('Save failed: disk full', new Error('disk full'));
+    addErrorToast('Failed to load', undefined);
+    const { getAllByTestId } = render(Toast);
+    expect(getAllByTestId('toast-reason').map((reason) => reason.textContent)).toEqual([
+      'That change can only be made at the computer running Agent Overflow. Open Agent Overflow there and make it from that screen.',
+    ]);
+  });
+
   it('shows a refusal passed as its own headline once, whole', () => {
     const refusal = new TransportError('method_not_found', 'unsupported', { dispatch: { refusal: 'unsupported' } });
     addErrorToast(refusal.message, refusal);

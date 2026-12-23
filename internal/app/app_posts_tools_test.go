@@ -249,7 +249,7 @@ func TestThePostsToolsOutliveTheSwitches(t *testing.T) {
 				if _, err := app.UpdateSettings(context.Background(), map[string]any{"threadToolsEnabled": false}); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := app.SetThreadMcpServerEnabled(thread.ID, threadMCPName, false); err != nil {
+			} else if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, threadMCPName, false); err != nil {
 				t.Fatal(err)
 			}
 			status, reply := remoteMCPRequest(t, endpoint, "tools/list", map[string]any{})
@@ -324,7 +324,7 @@ func TestTurningThreadToolsOffKeepsAPostsSessionsServerOn(t *testing.T) {
 				if _, err := app.UpdateSettings(context.Background(), map[string]any{"threadToolsEnabled": false}); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := app.SetThreadMcpServerEnabled(thread.ID, threadMCPName, false); err != nil {
+			} else if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, threadMCPName, false); err != nil {
 				t.Fatal(err)
 			}
 			envelope := readClaudeMcpToggleCapture(t, capture, 3*time.Second)
