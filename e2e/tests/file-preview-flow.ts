@@ -145,10 +145,16 @@ export function filePreviewFlow(): void {
         return child.contentDocument?.title;
       });
       expect(frame).toBe('Evidence ready');
-      const reached = await offered.evaluate(async (origin) => {
-        try { await fetch(origin, { mode: 'no-cors' }); return 'reached'; } catch { return 'refused'; }
+      // WebKit itself refuses this request to a plain HTTP loopback address, so
+      // the check is that no policy of the page's does.
+      const denials = await offered.evaluate(async (origin) => {
+        const seen: string[] = [];
+        document.addEventListener('securitypolicyviolation', (event) => seen.push(event.effectiveDirective));
+        await fetch(origin, { mode: 'no-cors' }).catch(() => undefined);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        return seen;
       }, new URL(page.url()).origin);
-      expect(reached).toBe('reached');
+      expect(denials).toEqual([]);
       await offered.close();
       await page.reload();
       await surface.openThread(page, 'Generated report');
