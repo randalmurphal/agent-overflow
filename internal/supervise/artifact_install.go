@@ -16,41 +16,18 @@ import (
 // PreparedInstall holds a verified artifact copy staged beside the installed
 // supervisor executable (or macOS .app bundle), ready to be published
 // atomically once the service stops. Close removes an unpublished staged file
-// or bundle and becomes a no-op after Publish succeeds.
+// or bundle and becomes a no-op once Publish is attempted.
 type PreparedInstall struct {
-	installPath string
-	stagedPath  string
-	bundle      bool
-	files       DesktopFiles
-	published   bool
+	installPath      string
+	stagedPath       string
+	bundle           bool
+	files            DesktopFiles
+	published        bool
+	replaceAttempted bool
 }
 
 // InstallPath is the executable or macOS .app bundle Publish will replace.
 func (p *PreparedInstall) InstallPath() string { return p.installPath }
-
-// PrepareInstall copies a verified artifact into the directory holding
-// executable (or its enclosing .app bundle on macOS). Running this before the
-// service is stopped proves the destination is writable and completes any
-// cross-filesystem copy while the service stays up.
-//
-// On macOS, a release ZIP carries a signed .app bundle and requires executable
-// (after resolving symlinks) to live inside a .app bundle. A bare executable
-// cannot be replaced in place with a bundle.
-func (a *Artifact) PrepareInstall(ctx context.Context, executable, goos string, files *DesktopFiles) (*PreparedInstall, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if a == nil || a.dir == "" || a.Binary == "" {
-		return nil, errors.New("supervise: artifact was already staged or closed")
-	}
-	if !filepath.IsAbs(executable) {
-		return nil, fmt.Errorf("supervise: the executable path %q is not absolute", executable)
-	}
-	if a.bundle {
-		return a.prepareBundleInstall(ctx, executable, goos, files)
-	}
-	return a.prepareBinaryInstall(ctx, executable)
-}
 
 // CheckInstallTarget verifies that executable can be replaced by a release
 // artifact on goos before any network download begins: it validates the target
@@ -88,6 +65,30 @@ func CheckInstallTarget(executable, goos string, bundle bool) error {
 		return fmt.Errorf("supervise: remove write check %s: %w", name, removeErr)
 	}
 	return nil
+}
+
+// PrepareInstall copies a verified artifact into the directory holding
+// executable (or its enclosing .app bundle on macOS). Running this before the
+// service is stopped proves the destination is writable and completes any
+// cross-filesystem copy while the service stays up.
+//
+// On macOS, a release ZIP carries a signed .app bundle and requires executable
+// (after resolving symlinks) to live inside a .app bundle. A bare executable
+// cannot be replaced in place with a bundle.
+func (a *Artifact) PrepareInstall(ctx context.Context, executable, goos string, files *DesktopFiles) (*PreparedInstall, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a == nil || a.dir == "" || a.Binary == "" {
+		return nil, errors.New("supervise: artifact was already staged or closed")
+	}
+	if !filepath.IsAbs(executable) {
+		return nil, fmt.Errorf("supervise: the executable path %q is not absolute", executable)
+	}
+	if a.bundle {
+		return a.prepareBundleInstall(ctx, executable, goos, files)
+	}
+	return a.prepareBinaryInstall(ctx, executable)
 }
 
 func checkBinaryInstallPath(executable string) error {
@@ -193,11 +194,11 @@ func (a *Artifact) prepareBundleInstall(ctx context.Context, executable, goos st
 
 	parent := filepath.Dir(installPath)
 	base := filepath.Base(installPath)
-	stagedPath, err := os.MkdirTemp(parent, "."+base+".previous.*.app")
+	id, err := NewUpdateID()
 	if err != nil {
-		return nil, fmt.Errorf("supervise: cannot stage replacement bundle beside %s (ensure %s is writable): %w",
-			installPath, parent, err)
+		return nil, fmt.Errorf("supervise: allocate staging id for %s: %w", installPath, err)
 	}
+	stagedPath := filepath.Join(parent, "."+base+".previous."+id+".app")
 	cleanup := func(cause error) error {
 		if rmErr := os.RemoveAll(stagedPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return errors.Join(cause, fmt.Errorf("supervise: remove staged bundle %s: %w", stagedPath, rmErr))
@@ -205,11 +206,15 @@ func (a *Artifact) prepareBundleInstall(ctx context.Context, executable, goos st
 		return cause
 	}
 
-	if err := copyBundleContents(ctx, filepath.Join(a.dir, appBundleName), stagedPath); err != nil {
-		return nil, cleanup(fmt.Errorf("supervise: stage bundle beside %s: %w", installPath, err))
+	if err := copyTree(ctx, filepath.Join(a.dir, appBundleName), stagedPath); err != nil {
+		return nil, cleanup(fmt.Errorf("supervise: cannot stage replacement bundle beside %s (ensure %s is writable): %w",
+			installPath, parent, err))
 	}
-	if err := os.Chmod(stagedPath, 0o755); err != nil {
-		return nil, cleanup(fmt.Errorf("supervise: chmod %s: %w", stagedPath, err))
+	// unpackAppBundle writes private 0700/0600 modes inside runtime/; restore
+	// standard world-readable .app permissions (0755 dirs/executables, 0644
+	// regular files) so shared macOS installs remain readable by every user.
+	if err := restoreBundlePermissions(stagedPath); err != nil {
+		return nil, cleanup(fmt.Errorf("supervise: set permissions on staged bundle %s: %w", stagedPath, err))
 	}
 	if err := syncArtifactDirs(stagedPath); err != nil {
 		return nil, cleanup(fmt.Errorf("supervise: sync staged bundle %s: %w", stagedPath, err))
@@ -225,6 +230,29 @@ func (a *Artifact) prepareBundleInstall(ctx context.Context, executable, goos st
 		bundle:      true,
 		files:       df,
 	}, nil
+}
+
+func restoreBundlePermissions(root string) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if entry.IsDir() {
+			return os.Chmod(path, 0o755)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		mode := fs.FileMode(0o644)
+		if info.Mode().Perm()&0o100 != 0 {
+			mode = 0o755
+		}
+		return os.Chmod(path, mode)
+	})
 }
 
 // Publish atomically installs the staged supervisor binary or macOS .app
@@ -261,6 +289,10 @@ func (p *PreparedInstall) Publish(ctx context.Context, warn func(string)) error 
 		}
 		base := filepath.Base(p.installPath)
 		previousPath := filepath.Join(parent, "."+base+".previous."+id+".app")
+		// Once Replace has been attempted, Close must not delete stagedPath:
+		// on a partial non-APFS two-rename failure it may hold the only copy of
+		// the new bundle while the previous bundle sits at previousPath.
+		p.replaceAttempted = true
 		if err := p.files.Replace(p.stagedPath, p.installPath, previousPath); err != nil {
 			return fmt.Errorf("supervise: replace bundle %s: %w", p.installPath, err)
 		}
@@ -309,9 +341,9 @@ func (p *PreparedInstall) retireUnusedBundles(ctx context.Context, parent string
 }
 
 // Close deletes an unpublished staged file or bundle. Safe to call after
-// Publish or multiple times.
+// Publish or multiple times; skipped if a bundle Replace was already attempted.
 func (p *PreparedInstall) Close() error {
-	if p == nil || p.published || p.stagedPath == "" {
+	if p == nil || p.published || p.replaceAttempted || p.stagedPath == "" {
 		return nil
 	}
 	path := p.stagedPath
@@ -320,58 +352,4 @@ func (p *PreparedInstall) Close() error {
 		return fmt.Errorf("supervise: remove unpublished update %s: %w", path, err)
 	}
 	return nil
-}
-
-// copyBundleContents copies all entries inside src into an existing directory
-// dst, preserving file modes, symlinks, and context cancellation.
-func copyBundleContents(ctx context.Context, src, dst string) error {
-	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-		target := filepath.Join(dst, rel)
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case entry.IsDir():
-			return os.Mkdir(target, info.Mode().Perm()|0o700)
-		case info.Mode()&fs.ModeSymlink != 0:
-			link, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			return os.Symlink(link, target)
-		case info.Mode().IsRegular():
-			return copyRegularContext(ctx, path, target, info.Mode().Perm())
-		}
-		return fmt.Errorf("%s is neither a file, a directory nor a link", path)
-	})
-}
-
-func copyRegularContext(ctx context.Context, src, dst string, perm fs.FileMode) (err error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if cerr := in.Close(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("close %s: %w", src, cerr))
-		}
-	}()
-	return writeArtifactFileWith(dst, perm, func(out *os.File) error {
-		_, err := io.Copy(out, &artifactReader{ctx: ctx, Reader: in})
-		return err
-	})
 }

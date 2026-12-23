@@ -38,7 +38,7 @@ test('linter install passes the complete worktree path as GOBIN', () => {
   }
 });
 
-function setupUpdateServiceWorktree(temp, version, fakeUname, preflightExit = 0) {
+function setupUpdateServiceWorktree(temp, version, fakeUname, preflightExit = 0, fakeSha = 'abc1234') {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const worktree = join(temp, 'checkout');
   mkdirSync(join(worktree, 'build'), { recursive: true });
@@ -55,7 +55,7 @@ function setupUpdateServiceWorktree(temp, version, fakeUname, preflightExit = 0)
   mkdirSync(binDir, { recursive: true });
   const logFile = join(temp, 'events.log');
   writeFileSync(join(binDir, 'uname'), `#!/bin/sh\necho "${fakeUname}"\n`, { mode: 0o755 });
-  writeFileSync(join(binDir, 'git'), '#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "abc1234"; exit 0; fi\nexit 1\n', { mode: 0o755 });
+  writeFileSync(join(binDir, 'git'), `#!/bin/sh\nif [ "$1" = rev-parse ]; then echo "${fakeSha}"; exit 0; fi\nexit 1\n`, { mode: 0o755 });
   writeFileSync(join(binDir, 'pnpm'), `#!/bin/sh\necho "pnpm $*" >> "${logFile}"\n`, { mode: 0o755 });
   writeFileSync(
     join(binDir, 'go'),
@@ -117,13 +117,13 @@ test('make update-service fails fast on non-Linux hosts', () => {
 });
 
 test('make update-service builds, preflights, installs atomically, and updates service', () => {
-  for (const [configVersion, wantVersion] of [
-    ['0.0.22', '0.0.23-dev.abc1234'],
-    ['0.1.0', '0.1.1-dev.abc1234'],
+  for (const [configVersion, fakeSha, wantVersion] of [
+    ['0.0.22', 'abc1234', '0.0.23-dev.gabc1234'],
+    ['0.1.0', '0123456', '0.1.1-dev.g0123456'],
   ]) {
     const temp = mkdtempSync(join(tmpdir(), 'ao-update-service-linux-'));
     try {
-      const { worktree, binDir, logFile } = setupUpdateServiceWorktree(temp, configVersion, 'Linux');
+      const { worktree, binDir, logFile } = setupUpdateServiceWorktree(temp, configVersion, 'Linux', 0, fakeSha);
       const serviceBin = join(temp, 'localbin', 'agent-overflow');
       execFileSync('make', ['update-service', `SERVICE_BIN=${serviceBin}`], {
         cwd: worktree,
@@ -142,6 +142,26 @@ test('make update-service builds, preflights, installs atomically, and updates s
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
+  }
+});
+
+test('make update-service validates explicit SERVICE_VERSION safely', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'ao-update-service-ver-'));
+  try {
+    const { worktree, binDir } = setupUpdateServiceWorktree(temp, '0.1.0', 'Linux');
+    assert.throws(
+      () => execFileSync('make', ['update-service', 'SERVICE_VERSION=bad version $(id)'], {
+        cwd: worktree,
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` },
+        stdio: 'pipe',
+      }),
+      (err) => {
+        assert.match(String(err.stderr), /invalid SERVICE_VERSION/);
+        return true;
+      },
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 

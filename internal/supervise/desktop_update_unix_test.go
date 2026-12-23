@@ -868,7 +868,7 @@ func TestMovePathCopiesAcrossFilesystems(t *testing.T) {
 		renames++
 		return &os.LinkError{Op: "rename", Err: syscall.EXDEV}
 	}
-	if err := movePath(src, dst, crossDeviceRename); err != nil {
+	if err := movePath(context.Background(), src, dst, crossDeviceRename); err != nil {
 		t.Fatal(err)
 	}
 	if exists(src) {
@@ -886,7 +886,7 @@ func TestMovePathCopiesAcrossFilesystems(t *testing.T) {
 	src2 := filepath.Join(t.TempDir(), "agent-overflow")
 	writeExecutable(t, src2, "new")
 	dst2 := filepath.Join(t.TempDir(), "missing", "agent-overflow")
-	if err := movePath(src2, dst2, crossDeviceRename); err == nil {
+	if err := movePath(context.Background(), src2, dst2, crossDeviceRename); err == nil {
 		t.Fatal("a copy into a missing folder succeeded")
 	}
 	if !exists(src2) || exists(dst2) {
@@ -969,7 +969,7 @@ func TestMovePathCopiesAnExecutableWithForksHeldOff(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	syscall.ForkLock.Lock()
-	go func() { done <- movePath(src, dst, crossDeviceRename) }()
+	go func() { done <- movePath(context.Background(), src, dst, crossDeviceRename) }()
 	select {
 	case err := <-done:
 		syscall.ForkLock.Unlock()

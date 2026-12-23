@@ -588,3 +588,35 @@ func TestStopReportsManagerRefusals(t *testing.T) {
 		t.Fatalf("stop = %v, want manager refusal", err)
 	}
 }
+
+func TestInstalledExecutableRoundTripsLinuxAndDarwinUnits(t *testing.T) {
+	paths := []string{
+		"/home/ada/.local/bin/agent-overflow",
+		"/Users/ada/My Apps/100% & Co/agent-overflow.app/Contents/MacOS/agent-overflow",
+		`/opt/ao "quoted"/agent-overflow`,
+	}
+	for _, goos := range []string{"linux", "darwin"} {
+		for _, execPath := range paths {
+			t.Run(goos+"/"+execPath, func(t *testing.T) {
+				cfg := Config{
+					GOOS:       goos,
+					Executable: execPath,
+					HomeDir:    t.TempDir(),
+					UID:        "501",
+					Listen:     "127.0.0.1:7777",
+				}
+				manager := mustNew(t, cfg, newRunner())
+				if err := manager.Install(t.Context()); err != nil {
+					t.Fatalf("Install: %v", err)
+				}
+				got, err := InstalledExecutable(manager.UnitPath(), goos)
+				if err != nil {
+					t.Fatalf("InstalledExecutable: %v", err)
+				}
+				if got != execPath {
+					t.Fatalf("InstalledExecutable = %q, want %q", got, execPath)
+				}
+			})
+		}
+	}
+}

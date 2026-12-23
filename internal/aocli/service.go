@@ -9,10 +9,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,7 +57,7 @@ type serviceEnv struct {
 	// releaseSource constructs the release feed for `service update --latest`
 	// and `--version`. Production leaves this nil and constructs an
 	// appupdate.ReleaseSource; tests inject a loopback server.
-	releaseSource func(platform, arch string) (*appupdate.ReleaseSource, error)
+	releaseSource func(platform, arch, currentVersion string) (*appupdate.ReleaseSource, error)
 	// desktopFiles overrides macOS bundle swap and in-use checks in tests.
 	desktopFiles *supervise.DesktopFiles
 }
@@ -212,7 +214,7 @@ func serviceUpdate(args []string, env serviceEnv, stdout, stderr io.Writer) int 
 	if binaryFlag.set {
 		modeCount++
 	}
-	if latestFlag.set {
+	if latestFlag.value {
 		modeCount++
 	}
 	if versionFlag.set {
@@ -308,25 +310,74 @@ func serviceUpdateFromRelease(
 			"no release artifact is published for %s/%s (headless=%t); update with --binary <path>",
 			env.goos, env.goarch, env.headless))
 	}
+
+	// Confirm the service is installed and starts THIS executable before
+	// downloading anything: replacing an unrelated copy leaves the real
+	// supervisor untouched while adopting the new version.
+	statusCtx, cancelStatus := context.WithTimeout(context.Background(), 30*time.Second)
+	status, err := manager.Status(statusCtx)
+	cancelStatus()
+	if err != nil {
+		return operationalError(stderr, err)
+	}
+	if !status.Installed {
+		return operationalError(stderr, errors.New("no service is installed; run agent-overflow service install first"))
+	}
+	installedExec, err := serviceinstall.InstalledExecutable(manager.UnitPath(), env.goos)
+	if err != nil {
+		return operationalError(stderr, err)
+	}
+	if canonicalPath(installedExec) != canonicalPath(config.Executable) {
+		return operationalError(stderr, fmt.Errorf(
+			"the installed service starts %s, not %s; run %s service update (or reinstall the service with %s service install)",
+			installedExec, config.Executable, installedExec, config.Executable))
+	}
+
 	if err := supervise.CheckInstallTarget(config.Executable, env.goos, env.goos == "darwin"); err != nil {
 		return operationalError(stderr, err)
 	}
 
-	source, err := serviceReleaseSource(env, platform, env.goarch)
+	var currentVersion string
+	if state, found, err := supervise.LoadState(layout); err != nil {
+		return operationalError(stderr, err)
+	} else if found {
+		currentVersion = state.ActiveVersion
+	}
+
+	source, err := serviceReleaseSource(env, platform, env.goarch, currentVersion)
 	if err != nil {
 		return operationalError(stderr, err)
 	}
+
+	prepCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
 	if tag == "" {
-		checkCtx, cancelCheck := context.WithTimeout(context.Background(), serviceUpdateCheckTimeout)
-		latest, err := source.Latest(checkCtx)
+		checkCtx, cancelCheck := context.WithTimeout(prepCtx, serviceUpdateCheckTimeout)
+		releases, err := source.List(checkCtx)
 		cancelCheck()
 		if err != nil {
 			return operationalError(stderr, fmt.Errorf("checking latest release: %w", err))
 		}
-		if latest == nil {
+		var newest *appupdate.ReleaseSummary
+		for i := range releases {
+			if releases[i].IsLatest {
+				newest = &releases[i]
+				break
+			}
+		}
+		if newest == nil {
 			return operationalError(stderr, fmt.Errorf("no published release has an installable artifact for %s/%s", platform, env.goarch))
 		}
-		tag = latest.Tag
+		if newest.IsCurrent {
+			return succeed(stdout, stderr, fmt.Sprintf("Agent Overflow service is already on the latest version (%s).\n", currentVersion))
+		}
+		if newest.IsOlder {
+			return succeed(stdout, stderr, fmt.Sprintf(
+				"Agent Overflow service is running %s, which is ahead of the latest published release (%s). Pass --version %s to downgrade explicitly.\n",
+				currentVersion, newest.Tag, newest.Tag))
+		}
+		tag = newest.Tag
 	}
 
 	if err := os.MkdirAll(layout.Root(), 0o700); err != nil {
@@ -346,7 +397,8 @@ func serviceUpdateFromRelease(
 		return operationalError(stderr, fmt.Errorf("preparing download: %w", errors.Join(err, file.Close())))
 	}
 
-	downloadCtx, cancelDownload := context.WithTimeout(context.Background(), serviceUpdateDownloadTimeout)
+	_, _ = fmt.Fprintf(stderr, "Downloading %s...\n", tag)
+	downloadCtx, cancelDownload := context.WithTimeout(prepCtx, serviceUpdateDownloadTimeout)
 	defer cancelDownload()
 	resolved, err := source.Fetch(downloadCtx, tag, file, nil)
 	if closeErr := file.Close(); closeErr != nil && err == nil {
@@ -381,26 +433,30 @@ func serviceUpdateFromRelease(
 		}
 	}()
 
+	// Stop intercepting Ctrl-C before cutting over the stopped service so the
+	// brief stage/publish/save/start sequence completes coherently.
+	stopSignals()
+
 	if err := manager.Stop(context.Background()); err != nil {
 		return operationalError(stderr, err)
 	}
 	if err := artifact.Stage(layout, answer.Version); err != nil {
-		return operationalError(stderr, err)
+		return operationalError(stderr, fmt.Errorf("the service is stopped; staging version %s failed: %w", answer.Version, err))
 	}
 	if err := prepared.Publish(context.Background(), func(msg string) {
 		_, _ = fmt.Fprintf(stderr, "agent-overflow service: warning: %s\n", msg)
 	}); err != nil {
-		return operationalError(stderr, err)
+		return operationalError(stderr, fmt.Errorf("the service is stopped; replacing supervisor failed: %w", err))
 	}
 	state, err := supervise.Adopt(answer.Version)
 	if err != nil {
-		return operationalError(stderr, err)
+		return operationalError(stderr, fmt.Errorf("the service is stopped; adopting version %s failed: %w", answer.Version, err))
 	}
 	if err := supervise.SaveState(layout, state); err != nil {
-		return operationalError(stderr, err)
+		return operationalError(stderr, fmt.Errorf("the service is stopped; saving service state failed: %w", err))
 	}
 	if err := manager.Start(context.Background()); err != nil {
-		return operationalError(stderr, err)
+		return operationalError(stderr, fmt.Errorf("the service is stopped; starting updated service failed: %w", err))
 	}
 
 	return succeed(stdout, stderr, fmt.Sprintf("Updated the Agent Overflow service to version %s.\n", answer.Version)+
@@ -410,20 +466,33 @@ func serviceUpdateFromRelease(
 		fmt.Sprintf("  Starts:  %s\n", strings.Join(serviceStartCommand(config), " ")))
 }
 
-func serviceReleaseSource(env serviceEnv, platform, arch string) (*appupdate.ReleaseSource, error) {
+func serviceReleaseSource(env serviceEnv, platform, arch, currentVersion string) (*appupdate.ReleaseSource, error) {
 	if env.releaseSource != nil {
-		return env.releaseSource(platform, arch)
+		return env.releaseSource(platform, arch, currentVersion)
 	}
 	if testing.Testing() {
 		return nil, errors.New("tests must inject a release source")
 	}
+	if appupdate.ReleaseProjectLinked() {
+		return nil, errors.New(
+			"this build updates from a private GitLab release project that requires an authenticated session; " +
+				"download the release artifact and run `agent-overflow service update --binary <path>`")
+	}
 	// No global HTTP client timeout: the same client streams tens of MB, and
 	// each phase sets its own context deadline.
 	return appupdate.NewReleaseSource(appupdate.Config{
-		Platform:   platform,
-		Arch:       arch,
-		HTTPClient: &http.Client{},
+		CurrentVersion: currentVersion,
+		Platform:       platform,
+		Arch:           arch,
+		HTTPClient:     &http.Client{},
 	})
+}
+
+func canonicalPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(path)
 }
 
 type onceStringFlag struct {

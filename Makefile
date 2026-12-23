@@ -899,15 +899,18 @@ endif
 # checkout, verifies it with __service-preflight, atomically installs it into
 # SERVICE_BIN, and runs `service update` so both the supervisor and staged
 # backend update in one command. Default SERVICE_VERSION is
-# <next-patch>-dev.<short-sha> (matching frontend/scripts/bundleId.ts) so a dev
-# build sorts above the current release in build/config.yml and below the next
-# published release.
+# <next-patch>-dev.g<short-sha> (a next-patch prerelease, matching the SemVer
+# ordering of frontend/scripts/bundleId.ts; the `g` prefix keeps all-digit
+# leading-zero SHAs valid SemVer) so a dev build sorts above the current
+# release in build/config.yml and below the next published release.
 SERVICE_BIN ?= $(HOME)/.local/bin/agent-overflow
 SERVICE_VERSION ?=
 ifeq ($(shell uname -s),Linux)
+update-service: export SERVICE_BIN := $(SERVICE_BIN)
+update-service: export SERVICE_VERSION := $(SERVICE_VERSION)
 update-service: $(FRONTEND_DEPS)
 	@set -e; \
-	ver="$(SERVICE_VERSION)"; \
+	ver="$$SERVICE_VERSION"; \
 	if [ -z "$$ver" ]; then \
 		base="$(VERSION)"; \
 		core=$${base%%[-+]*}; \
@@ -921,7 +924,13 @@ update-service: $(FRONTEND_DEPS)
 			exit 1; \
 		fi; \
 		sha=$$(git rev-parse --short HEAD 2>/dev/null || echo local); \
-		ver="$$major.$$minor.$$((patch + 1))-dev.$$sha"; \
+		ver="$$major.$$minor.$$((patch + 1))-dev.g$$sha"; \
+	else \
+		case "$$ver" in \
+			*[!0-9A-Za-z._+-]*|.*|-*|+*|_*|'') \
+				echo "ERROR: invalid SERVICE_VERSION '$$ver'" >&2; \
+				exit 1 ;; \
+		esac; \
 	fi; \
 	echo "==> Building frontend bundle"; \
 	(cd frontend && pnpm run build); \
@@ -932,7 +941,7 @@ update-service: $(FRONTEND_DEPS)
 		-o bin/agent-overflow-headless .; \
 	echo "==> Verifying binary with __service-preflight"; \
 	./bin/agent-overflow-headless __service-preflight; \
-	dest="$(SERVICE_BIN)"; \
+	dest="$$SERVICE_BIN"; \
 	dest_dir=$$(dirname -- "$$dest"); \
 	mkdir -p "$$dest_dir"; \
 	tmp=$$(mktemp "$$dest_dir/.agent-overflow.tmp.XXXXXX"); \

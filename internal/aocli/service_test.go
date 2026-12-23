@@ -641,16 +641,26 @@ func newFakeReleaseServer(t *testing.T, releases []fakeRelease) *httptest.Server
 }
 
 func injectReleaseServer(env *serviceEnv, srv *httptest.Server) {
-	env.releaseSource = func(platform, arch string) (*appupdate.ReleaseSource, error) {
+	env.releaseSource = func(platform, arch, currentVersion string) (*appupdate.ReleaseSource, error) {
 		return appupdate.NewReleaseSource(appupdate.Config{
-			Platform:      platform,
-			Arch:          arch,
-			Repository:    "test-owner/agent-overflow",
-			ChecksumAsset: "SHASUMS256",
-			BaseURL:       srv.URL,
-			HTTPClient:    srv.Client(),
+			CurrentVersion: currentVersion,
+			Platform:       platform,
+			Arch:           arch,
+			Repository:     "test-owner/agent-overflow",
+			ChecksumAsset:  "SHASUMS256",
+			BaseURL:        srv.URL,
+			HTTPClient:     srv.Client(),
 		})
 	}
+}
+
+func installServiceUnit(t *testing.T, env serviceEnv, runner *recordingRunner) {
+	t.Helper()
+	code, _, stderr := runService(t, env, "install")
+	if code != exitOK {
+		t.Fatalf("install unit: exit = %d (stderr: %s)", code, stderr)
+	}
+	runner.calls = nil
 }
 
 func buildMacOSBundleZIP(t *testing.T, binaryBytes []byte) []byte {
@@ -729,11 +739,15 @@ func TestServiceUpdateLatestLinuxHeadlessAndDesktopVariants(t *testing.T) {
 			env := testServiceEnv(t, runner)
 			env.headless = tc.headless
 			writeFakeBinary(t, env.executable, "0.1.0")
+			installServiceUnit(t, env, runner)
 			injectReleaseServer(&env, srv)
 
 			code, stdout, stderr := runService(t, env, "update", "--latest")
 			if code != exitOK {
 				t.Fatalf("exit = %d, stderr = %s", code, stderr)
+			}
+			if !strings.Contains(stderr, "Downloading v0.2.0...") {
+				t.Errorf("stderr = %q, want Downloading v0.2.0... status line", stderr)
 			}
 			if !strings.Contains(stdout, "version 0.2.0") || !strings.Contains(stdout, tc.wantAsset) {
 				t.Errorf("stdout = %q, want version 0.2.0 and %s", stdout, tc.wantAsset)
@@ -802,6 +816,7 @@ func TestServiceUpdateVersionSelectsExactTagWithOrWithoutV(t *testing.T) {
 			}
 			env := testServiceEnv(t, runner)
 			writeFakeBinary(t, env.executable, "0.2.0")
+			installServiceUnit(t, env, runner)
 			injectReleaseServer(&env, srv)
 
 			code, stdout, stderr := runService(t, env, "update", "--version", flagArg)
@@ -849,6 +864,7 @@ func TestServiceUpdateReleaseFailureLeavesServiceAndFilesUntouched(t *testing.T)
 			}
 			env := testServiceEnv(t, runner)
 			writeFakeBinary(t, env.executable, "0.1.0")
+			installServiceUnit(t, env, runner)
 			origExec, err := os.ReadFile(env.executable)
 			if err != nil {
 				t.Fatal(err)
@@ -905,6 +921,7 @@ func TestServiceUpdateReleaseRefusesUnwritableExecutableBeforeStopping(t *testin
 	blocker := filepath.Join(env.home, "not-a-dir")
 	mockexec.WriteFile(t, blocker, []byte("file"), 0o600)
 	env.executable = filepath.Join(blocker, "agent-overflow")
+	installServiceUnit(t, env, runner)
 	injectReleaseServer(&env, srv)
 
 	code, _, stderr := runService(t, env, "update", "--latest")
@@ -914,8 +931,10 @@ func TestServiceUpdateReleaseRefusesUnwritableExecutableBeforeStopping(t *testin
 	if !strings.Contains(stderr, "writable") && !strings.Contains(stderr, "cannot replace") {
 		t.Errorf("stderr = %q, want actionable writability error", stderr)
 	}
-	if len(runner.calls) != 0 {
-		t.Fatalf("service commands ran despite unwritable executable: %v", runner.calls)
+	for _, call := range runner.calls {
+		if strings.Contains(call, " stop ") || strings.Contains(call, " start ") {
+			t.Fatalf("service stop/start ran despite unwritable executable: %v", runner.calls)
+		}
 	}
 }
 
@@ -990,6 +1009,7 @@ func TestServiceUpdateLatestMacOSBundle(t *testing.T) {
 	bundlePath := filepath.Join(env.home, "Applications", "agent-overflow.app")
 	env.executable = filepath.Join(bundlePath, "Contents", "MacOS", "agent-overflow")
 	writeFakeBinary(t, env.executable, "0.1.0")
+	installServiceUnit(t, env, runner)
 	injectReleaseServer(&env, srv)
 
 	var swapped bool
@@ -1050,6 +1070,7 @@ func TestServiceUpdateMacOSRejectsStandaloneExecutableBeforeStopping(t *testing.
 	env.headless = false
 	env.uid = "501"
 	writeFakeBinary(t, env.executable, "0.1.0")
+	installServiceUnit(t, env, runner)
 	injectReleaseServer(&env, srv)
 
 	code, _, stderr := runService(t, env, "update", "--latest")
@@ -1059,7 +1080,342 @@ func TestServiceUpdateMacOSRejectsStandaloneExecutableBeforeStopping(t *testing.
 	if !strings.Contains(stderr, ".app bundle") {
 		t.Errorf("stderr = %q, want .app bundle explanation", stderr)
 	}
-	if len(runner.calls) != 0 {
-		t.Fatalf("service commands ran for standalone macOS binary: %v", runner.calls)
+	for _, call := range runner.calls {
+		if strings.Contains(call, " stop ") || strings.Contains(call, " start ") {
+			t.Fatalf("service stop/start ran for standalone macOS binary: %v", runner.calls)
+		}
+	}
+}
+
+func TestServiceUpdateLatestSkipsWhenAlreadyCurrentOrAhead(t *testing.T) {
+	downloads := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/downloads/") {
+			downloads++
+			http.Error(w, "should not download", http.StatusInternalServerError)
+			return
+		}
+		if r.URL.Path == "/repos/test-owner/agent-overflow/releases" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name":     "v0.2.0",
+					"name":         "v0.2.0",
+					"prerelease":   false,
+					"draft":        false,
+					"published_at": time.Unix(1_700_000_000, 0).UTC().Format(time.RFC3339),
+					"assets": []map[string]any{
+						{"name": "agent-overflow-headless-linux-amd64", "size": 10, "url": srv.URL + "/downloads/bin"},
+						{"name": "SHASUMS256", "size": 10, "url": srv.URL + "/downloads/sums"},
+					},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct {
+		name          string
+		activeVersion string
+		wantStdout    string
+	}{
+		{"already current", "0.2.0", "already on the latest version (0.2.0)"},
+		{"ahead dev build", "0.2.1-dev.gabc1234", "ahead of the latest published release (v0.2.0)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			downloads = 0
+			runner := &recordingRunner{}
+			env := testServiceEnv(t, runner)
+			writeFakeBinary(t, env.executable, tc.activeVersion)
+			installServiceUnit(t, env, runner)
+			layout, err := supervise.NewLayout(env.configRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err := supervise.Adopt(tc.activeVersion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := supervise.SaveState(layout, state); err != nil {
+				t.Fatal(err)
+			}
+			injectReleaseServer(&env, srv)
+
+			code, stdout, stderr := runService(t, env, "update", "--latest")
+			if code != exitOK {
+				t.Fatalf("exit = %d, stderr = %s", code, stderr)
+			}
+			if !strings.Contains(stdout, tc.wantStdout) {
+				t.Errorf("stdout = %q, want %q", stdout, tc.wantStdout)
+			}
+			if downloads != 0 {
+				t.Errorf("downloads = %d, want 0", downloads)
+			}
+			for _, call := range runner.calls {
+				if strings.Contains(call, " stop ") || strings.Contains(call, " start ") {
+					t.Fatalf("service was stopped/started when no update was needed: %v", runner.calls)
+				}
+			}
+		})
+	}
+}
+
+func TestServiceUpdateVersionAllowsExplicitDowngradeFromDevBuild(t *testing.T) {
+	v2Bytes := []byte("headless-0.2.0")
+	srv := newFakeReleaseServer(t, []fakeRelease{
+		{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-headless-linux-amd64": v2Bytes}},
+	})
+	runner := &recordingRunner{
+		preflight: func(string) (string, int, error) {
+			return `{"protocolVersion":1,"version":"0.2.0"}`, 0, nil
+		},
+	}
+	env := testServiceEnv(t, runner)
+	writeFakeBinary(t, env.executable, "0.2.1-dev.gabc1234")
+	installServiceUnit(t, env, runner)
+	layout, err := supervise.NewLayout(env.configRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := supervise.Adopt("0.2.1-dev.gabc1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := supervise.SaveState(layout, state); err != nil {
+		t.Fatal(err)
+	}
+	injectReleaseServer(&env, srv)
+
+	code, _, stderr := runService(t, env, "update", "--version", "0.2.0")
+	if code != exitOK {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	after, found, err := supervise.LoadState(layout)
+	if err != nil || !found || after.ActiveVersion != "0.2.0" {
+		t.Fatalf("state = (%+v, found=%t, err=%v), want 0.2.0", after, found, err)
+	}
+}
+
+func TestServiceUpdateReleaseRequiresInstalledMatchingUnit(t *testing.T) {
+	srv := newFakeReleaseServer(t, []fakeRelease{
+		{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-headless-linux-amd64": []byte("bin")}},
+	})
+
+	t.Run("missing unit", func(t *testing.T) {
+		runner := &recordingRunner{}
+		env := testServiceEnv(t, runner)
+		writeFakeBinary(t, env.executable, "0.1.0")
+		injectReleaseServer(&env, srv)
+
+		code, _, stderr := runService(t, env, "update", "--latest")
+		if code != exitError {
+			t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitError, stderr)
+		}
+		if !strings.Contains(stderr, "service install") {
+			t.Errorf("stderr = %q, want service install guidance", stderr)
+		}
+	})
+
+	t.Run("mismatched executable", func(t *testing.T) {
+		runner := &recordingRunner{}
+		env := testServiceEnv(t, runner)
+		otherExec := filepath.Join(env.home, "other", "agent-overflow")
+		writeFakeBinary(t, otherExec, "0.1.0")
+		writeFakeBinary(t, env.executable, "0.1.0")
+		// Install the unit pointing at otherExec, then invoke update from env.executable.
+		code, _, stderr := runService(t, env, "install", "--binary", otherExec)
+		if code != exitOK {
+			t.Fatalf("install: %s", stderr)
+		}
+		runner.calls = nil
+		injectReleaseServer(&env, srv)
+
+		code, _, stderr = runService(t, env, "update", "--latest")
+		if code != exitError {
+			t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitError, stderr)
+		}
+		if !strings.Contains(stderr, otherExec) {
+			t.Errorf("stderr = %q, want installed executable path %q", stderr, otherExec)
+		}
+		for _, call := range runner.calls {
+			if strings.Contains(call, " stop ") || strings.Contains(call, " start ") {
+				t.Fatalf("service was touched for mismatched executable: %v", runner.calls)
+			}
+		}
+	})
+}
+
+func TestServiceUpdateReleasePostStopFailuresReportServiceStopped(t *testing.T) {
+	t.Run("start failure", func(t *testing.T) {
+		srv := newFakeReleaseServer(t, []fakeRelease{
+			{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-headless-linux-amd64": []byte("new-0.2.0")}},
+		})
+		runner := &recordingRunner{
+			preflight: func(string) (string, int, error) {
+				return `{"protocolVersion":1,"version":"0.2.0"}`, 0, nil
+			},
+		}
+		env := testServiceEnv(t, runner)
+		writeFakeBinary(t, env.executable, "0.1.0")
+		installServiceUnit(t, env, runner)
+		runner.answer("systemctl --user start agent-overflow.service", "unit failed to start", 1)
+		injectReleaseServer(&env, srv)
+
+		code, _, stderr := runService(t, env, "update", "--latest")
+		if code != exitError {
+			t.Fatalf("exit = %d, want %d", code, exitError)
+		}
+		if !strings.Contains(stderr, "the service is stopped") || !strings.Contains(stderr, "unit failed to start") {
+			t.Errorf("stderr = %q, want stopped notice + start failure", stderr)
+		}
+	})
+
+	t.Run("publish failure preserves state file", func(t *testing.T) {
+		zipBytes := buildMacOSBundleZIP(t, []byte("new-macos"))
+		srv := newFakeReleaseServer(t, []fakeRelease{
+			{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-darwin-arm64.zip": zipBytes}},
+		})
+		runner := &recordingRunner{
+			preflight: func(string) (string, int, error) {
+				return `{"protocolVersion":1,"version":"0.2.0"}`, 0, nil
+			},
+		}
+		runner.answer("launchctl print gui/501/com.agentoverflow.serve", "state = not running", 0)
+		env := testServiceEnv(t, runner)
+		env.goos = "darwin"
+		env.goarch = "arm64"
+		env.headless = false
+		env.uid = "501"
+		bundlePath := filepath.Join(env.home, "Applications", "agent-overflow.app")
+		env.executable = filepath.Join(bundlePath, "Contents", "MacOS", "agent-overflow")
+		writeFakeBinary(t, env.executable, "0.1.0")
+		installServiceUnit(t, env, runner)
+
+		layout, err := supervise.NewLayout(env.configRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origState, err := supervise.Adopt("0.1.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := supervise.SaveState(layout, origState); err != nil {
+			t.Fatal(err)
+		}
+
+		df := supervise.DesktopFiles{
+			Replace: func(string, string, string) error { return os.ErrPermission },
+			InUse:   func(context.Context, string) (bool, error) { return false, nil },
+		}
+		env.desktopFiles = &df
+		injectReleaseServer(&env, srv)
+
+		code, _, stderr := runService(t, env, "update", "--latest")
+		if code != exitError {
+			t.Fatalf("exit = %d, want %d", code, exitError)
+		}
+		if !strings.Contains(stderr, "the service is stopped") {
+			t.Errorf("stderr = %q, want stopped notice", stderr)
+		}
+		afterState, found, err := supervise.LoadState(layout)
+		if err != nil || !found || afterState.ActiveVersion != "0.1.0" {
+			t.Fatalf("state changed after Publish failure: %+v, %t, %v", afterState, found, err)
+		}
+	})
+
+	t.Run("stage failure preserves executable and cleans staged temp", func(t *testing.T) {
+		zipBytes := buildMacOSBundleZIP(t, []byte("different-macos-build"))
+		srv := newFakeReleaseServer(t, []fakeRelease{
+			{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-darwin-arm64.zip": zipBytes}},
+		})
+		runner := &recordingRunner{
+			preflight: func(string) (string, int, error) {
+				return `{"protocolVersion":1,"version":"0.2.0"}`, 0, nil
+			},
+		}
+		runner.answer("launchctl print gui/501/com.agentoverflow.serve", "state = not running", 0)
+		env := testServiceEnv(t, runner)
+		env.goos = "darwin"
+		env.goarch = "arm64"
+		env.headless = false
+		env.uid = "501"
+		appsDir := filepath.Join(env.home, "Applications")
+		bundlePath := filepath.Join(appsDir, "agent-overflow.app")
+		env.executable = filepath.Join(bundlePath, "Contents", "MacOS", "agent-overflow")
+		writeFakeBinary(t, env.executable, "0.1.0")
+		installServiceUnit(t, env, runner)
+
+		// Pre-populate versions/0.2.0 with a conflicting digest so Stage fails.
+		layout, err := supervise.NewLayout(env.configRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vDir, err := layout.VersionDir("0.2.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(vDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mockexec.WriteFile(t, filepath.Join(vDir, "artifact.sha256"), []byte(strings.Repeat("a", 64)), 0o600)
+		injectReleaseServer(&env, srv)
+
+		code, _, stderr := runService(t, env, "update", "--latest")
+		if code != exitError {
+			t.Fatalf("exit = %d, want %d", code, exitError)
+		}
+		if !strings.Contains(stderr, "the service is stopped") {
+			t.Errorf("stderr = %q, want stopped notice", stderr)
+		}
+		gotExec, _ := os.ReadFile(env.executable)
+		if !strings.Contains(string(gotExec), "0.1.0") {
+			t.Fatalf("executable changed despite Stage failure: %q", gotExec)
+		}
+		leftovers, _ := filepath.Glob(filepath.Join(appsDir, ".agent-overflow.app.previous.*"))
+		if len(leftovers) != 0 {
+			t.Fatalf("Stage failure left staged bundle behind: %v", leftovers)
+		}
+	})
+}
+
+func TestServiceUpdateReleaseRefusesUnsupportedPlatformAndWindows(t *testing.T) {
+	t.Run("darwin nogui", func(t *testing.T) {
+		env := testServiceEnv(t, &recordingRunner{})
+		env.goos = "darwin"
+		env.goarch = "arm64"
+		env.headless = true
+		env.uid = "501"
+		code, _, stderr := runService(t, env, "update", "--latest")
+		if code != exitError || !strings.Contains(stderr, "no release artifact is published") {
+			t.Fatalf("darwin nogui = (%d, %q)", code, stderr)
+		}
+	})
+
+	t.Run("windows", func(t *testing.T) {
+		env := testServiceEnv(t, &recordingRunner{})
+		env.goos = "windows"
+		code, _, stderr := runService(t, env, "update", "--latest")
+		if code != exitFindings || !strings.Contains(stderr, "WSL") {
+			t.Fatalf("windows update --latest = (%d, %q), want exitFindings naming WSL", code, stderr)
+		}
+	})
+}
+
+func TestServiceUpdateAllowsLatestFalseWithBinary(t *testing.T) {
+	runner := &recordingRunner{}
+	env := testServiceEnv(t, runner)
+	other := filepath.Join(env.home, "other", "agent-overflow")
+	writeFakeBinary(t, other, "3.0.0")
+	runner.answer(other+" "+supervise.PreflightSubcommand, `{"protocolVersion":1,"version":"3.0.0"}`, 0)
+
+	code, stdout, stderr := runService(t, env, "update", "--latest=false", "--binary", other)
+	if code != exitOK {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "version 3.0.0") {
+		t.Errorf("stdout = %q, want version 3.0.0", stdout)
 	}
 }
