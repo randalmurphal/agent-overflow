@@ -115,7 +115,7 @@ func (p *wkPage) capture(ctx context.Context, fullDocument bool) ([]byte, int, i
 		return nil, 0, 0, err
 	}
 	var document struct{ Width, Height int }
-	if err := p.evalInto(ctx, wkDocumentSizeScript, &document); err != nil {
+	if err := p.readInto(ctx, wkDocumentSizeScript, &document); err != nil {
 		return nil, 0, 0, err
 	}
 	target := clampDocumentCapture(document.Width, document.Height, width, height)

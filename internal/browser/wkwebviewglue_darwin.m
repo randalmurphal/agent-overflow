@@ -834,6 +834,20 @@ static void ao_attach_download(WKWebView *view, WKDownload *download) {
   [download setDelegate:ao_download_delegate()];
 }
 
+// ao_response_is_attachment is whether the server asked for the response to be
+// saved rather than shown. WebKit leaves that to the app, and would show one it
+// can render, such as an image or a PDF.
+static BOOL ao_response_is_attachment(NSURLResponse *response) {
+  if (![response isKindOfClass:[NSHTTPURLResponse class]]) {
+    return NO;
+  }
+  NSString *disposition =
+      [(NSHTTPURLResponse *)response valueForHTTPHeaderField:@"Content-Disposition"];
+  NSString *kind = [[[disposition componentsSeparatedByString:@";"] firstObject]
+      stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+  return kind != nil && [kind caseInsensitiveCompare:@"attachment"] == NSOrderedSame;
+}
+
 @implementation AOWebViewDelegate
 
 // ---- navigation authority ----
@@ -866,7 +880,8 @@ static void ao_attach_download(WKWebView *view, WKDownload *download) {
 - (void)webView:(WKWebView *)webView
     decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse
                       decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
-  if (![navigationResponse canShowMIMEType]) {
+  if (![navigationResponse canShowMIMEType] ||
+      ao_response_is_attachment([navigationResponse response])) {
     decisionHandler(WKNavigationResponsePolicyDownload);
     return;
   }

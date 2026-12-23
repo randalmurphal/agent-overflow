@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -77,6 +79,55 @@ type nativePageOps struct {
 
 	activityMu   sync.Mutex
 	lastActivity time.Time
+
+	// scripts are the evaluations running, each ended by its function
+	// (documentReplaced); scriptsMu guards it.
+	scriptsMu sync.Mutex
+	scripts   map[*scriptRun]struct{}
+	// documents counts the documents that committed (documentReplaced).
+	documents atomic.Uint64
+}
+
+// scriptRun is one evaluation running in the page.
+type scriptRun struct{ end context.CancelCauseFunc }
+
+// errDocumentReplaced ends a script whose page went to another document.
+var errDocumentReplaced = errors.New("browser: the page went to another document before the script finished")
+
+// replacedScriptGrace is how long after a new document commits a script
+// started before it may still answer: one sent as the document changed can
+// have reached the new one.
+const replacedScriptGrace = 250 * time.Millisecond
+
+// documentReplaced ends the scripts running in the document the page leaves.
+// WebKit answers for one only once its promise is collected, which may be
+// never. The engine calls it on the UI thread as a document commits.
+func (o *nativePageOps) documentReplaced() {
+	o.documents.Add(1)
+	o.scriptsMu.Lock()
+	defer o.scriptsMu.Unlock()
+	for run := range o.scripts {
+		time.AfterFunc(replacedScriptGrace, func() { run.end(errDocumentReplaced) })
+	}
+}
+
+// runScript is a context for one evaluation, which the document's end ends
+// with errDocumentReplaced as its cause.
+func (o *nativePageOps) runScript(ctx context.Context) (context.Context, func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	run := &scriptRun{end: end}
+	o.scriptsMu.Lock()
+	if o.scripts == nil {
+		o.scripts = make(map[*scriptRun]struct{})
+	}
+	o.scripts[run] = struct{}{}
+	o.scriptsMu.Unlock()
+	return ctx, func() {
+		o.scriptsMu.Lock()
+		delete(o.scripts, run)
+		o.scriptsMu.Unlock()
+		end(nil)
+	}
 }
 
 // bind ties one operation to BOTH the caller's bound context and the page's
@@ -97,8 +148,13 @@ func (o *nativePageOps) evalBody(ctx context.Context, body string) (json.RawMess
 func (o *nativePageOps) evalIn(ctx context.Context, world, body string) (json.RawMessage, error) {
 	opCtx, cancel := o.bind(ctx)
 	defer cancel()
+	opCtx, done := o.runScript(opCtx)
+	defer done()
 	raw, err := o.view.evaluate(opCtx, world, body)
 	if err != nil {
+		if errors.Is(context.Cause(opCtx), errDocumentReplaced) {
+			return nil, errDocumentReplaced
+		}
 		return nil, err
 	}
 	if raw == "" || raw == "null" {
@@ -107,14 +163,32 @@ func (o *nativePageOps) evalIn(ctx context.Context, world, body string) (json.Ra
 	return json.RawMessage(raw), nil
 }
 
-// evalInto runs a body and decodes its result into out.
+// readBody is evalBody for a body that only reads the page. One the page left
+// before it answered is read again from the document that replaced it.
+func (o *nativePageOps) readBody(ctx context.Context, body string) (json.RawMessage, error) {
+	for {
+		raw, err := o.evalBody(ctx, body)
+		if !errors.Is(err, errDocumentReplaced) || ctx.Err() != nil {
+			return raw, err
+		}
+	}
+}
+
+// readInto is readBody with its result decoded into out.
+func (o *nativePageOps) readInto(ctx context.Context, body string, out any) error {
+	raw, err := o.readBody(ctx, body)
+	return decodeResult(raw, err, out)
+}
+
+// evalInto runs a body once and decodes its result into out.
 func (o *nativePageOps) evalInto(ctx context.Context, body string, out any) error {
 	raw, err := o.evalBody(ctx, body)
-	if err != nil {
+	return decodeResult(raw, err, out)
+}
+
+func decodeResult(raw json.RawMessage, err error, out any) error {
+	if err != nil || len(raw) == 0 {
 		return err
-	}
-	if len(raw) == 0 {
-		return nil
 	}
 	return json.Unmarshal(raw, out)
 }
@@ -130,7 +204,7 @@ func (o *nativePageOps) noteLoad() {
 
 func (o *nativePageOps) Info(ctx context.Context) (string, string, error) {
 	var probe struct{ URL, Title string }
-	if err := o.evalInto(ctx, webkitInfoScript, &probe); err != nil {
+	if err := o.readInto(ctx, webkitInfoScript, &probe); err != nil {
 		return "", "", fmt.Errorf("browser: read page state: %w", err)
 	}
 	return probe.URL, probe.Title, nil
@@ -215,7 +289,7 @@ func (o *nativePageOps) awaitLoad(ctx context.Context) error {
 
 func (o *nativePageOps) PageStatus(ctx context.Context) (pageStatus, error) {
 	var probe struct{ URL, Ready string }
-	if err := o.evalInto(ctx, webkitPageStatusScript, &probe); err != nil {
+	if err := o.readInto(ctx, webkitPageStatusScript, &probe); err != nil {
 		return pageStatus{}, err
 	}
 	loading, err := o.view.isLoading()
@@ -230,7 +304,7 @@ func (o *nativePageOps) PageStatus(ctx context.Context) (pageStatus, error) {
 
 func (o *nativePageOps) NavigationMark(ctx context.Context) (navigationMark, error) {
 	var mark navigationMark
-	if err := o.evalInto(ctx, webkitNavigationMarkScript, &mark); err != nil {
+	if err := o.readInto(ctx, webkitNavigationMarkScript, &mark); err != nil {
 		return navigationMark{}, err
 	}
 	return mark, nil
@@ -238,7 +312,7 @@ func (o *nativePageOps) NavigationMark(ctx context.Context) (navigationMark, err
 
 func (o *nativePageOps) Snapshot(ctx context.Context) (Snapshot, error) {
 	var snapshot Snapshot
-	if err := o.evalInto(ctx, "return "+snapshotExpression()+";", &snapshot); err != nil {
+	if err := o.readInto(ctx, "return "+snapshotExpression()+";", &snapshot); err != nil {
 		return Snapshot{}, fmt.Errorf("browser: snapshot: %w", err)
 	}
 	return snapshot, nil
@@ -250,7 +324,7 @@ func (o *nativePageOps) Evaluate(ctx context.Context, source string, _ bool) (js
 }
 
 func (o *nativePageOps) ResolveLocator(ctx context.Context, locator Locator, attribute string) ([]LocatorMatch, error) {
-	raw, err := o.evalBody(ctx, webkitLocatorResolveScript(locator, attribute))
+	raw, err := o.readBody(ctx, webkitLocatorResolveScript(locator, attribute))
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +413,7 @@ func (o *nativePageOps) TypeText(ctx context.Context, text string) error {
 
 func (o *nativePageOps) SelectionText(ctx context.Context) (string, error) {
 	var selected string
-	if err := o.evalInto(ctx, webkitSelectionTextScript, &selected); err != nil {
+	if err := o.readInto(ctx, webkitSelectionTextScript, &selected); err != nil {
 		return "", fmt.Errorf("browser: read the page's selection: %w", err)
 	}
 	return selected, nil
@@ -361,7 +435,7 @@ func (o *nativePageOps) Pointer(ctx context.Context, opts PointerOptions) error 
 
 func (o *nativePageOps) AssetInventory(ctx context.Context) (pageAssets, error) {
 	var raw pageAssets
-	if err := o.evalInto(ctx, "return "+assetInventoryExpression()+";", &raw); err != nil {
+	if err := o.readInto(ctx, "return "+assetInventoryExpression()+";", &raw); err != nil {
 		return pageAssets{}, fmt.Errorf("browser: list page assets: %w", err)
 	}
 	return raw, nil
@@ -369,9 +443,15 @@ func (o *nativePageOps) AssetInventory(ctx context.Context) (pageAssets, error) 
 
 // AssetFetcher reads assets THROUGH the page, which is what makes the page's
 // own cookies and origin apply. WebKit has no out-of-band resource stream, so
-// each asset crosses as base64 in one bounded read rather than as a stream.
+// each asset crosses as base64 in one bounded read rather than as a stream. The
+// page's own fetch runs each read, so the fetcher ends with its document: the
+// next one may belong to another site, which would see the addresses.
 func (o *nativePageOps) AssetFetcher(ctx context.Context) (assetFetcher, error) {
+	document := o.documents.Load()
 	return func(url string) (assetStream, error) {
+		if o.documents.Load() != document {
+			return assetStream{}, errDocumentReplaced
+		}
 		var payload struct {
 			ContentType string `json:"contentType"`
 			Base64      string `json:"base64"`

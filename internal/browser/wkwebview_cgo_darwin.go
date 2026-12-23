@@ -251,7 +251,11 @@ func aoWKVPageLoading(pageID C.uint64_t, loading C.int) {
 //export aoWKVDocumentCommitted
 func aoWKVDocumentCommitted(pageID C.uint64_t) {
 	page := wkLookupPage(uint64(pageID))
-	if page == nil || page.hooks.DocumentCommitted == nil {
+	if page == nil {
+		return
+	}
+	page.documentReplaced()
+	if page.hooks.DocumentCommitted == nil {
 		return
 	}
 	// The commit's order is stamped here, on the main thread, before any

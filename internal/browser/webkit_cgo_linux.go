@@ -230,7 +230,11 @@ func aoWebKitPageLoading(pageID C.uint64_t, loading C.int) {
 //export aoWebKitDocumentCommitted
 func aoWebKitDocumentCommitted(pageID C.uint64_t) {
 	page := webkitLookupPage(uint64(pageID))
-	if page == nil || page.hooks.DocumentCommitted == nil {
+	if page == nil {
+		return
+	}
+	page.documentReplaced()
+	if page.hooks.DocumentCommitted == nil {
 		return
 	}
 	// The commit's order is stamped here, on the GTK thread, before any later

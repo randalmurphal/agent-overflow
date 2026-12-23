@@ -198,13 +198,14 @@ func assertNativeEvalBridge(ctx context.Context, t *testing.T, manager *Manager,
 	}
 }
 
-// Exercise the native document policy independently of the gateway's CSP.
+// A page another computer serves loads its own files through AO's route to that
+// computer, and other sites directly, as in any browser.
 // The parent load event waits for both frame navigation decisions.
 func TestNativeEngineRealCarriedPreview(t *testing.T) {
 	window := smokeWindow(t)
-	var escaped, sibling atomic.Bool
+	var elsewhere, sibling atomic.Bool
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		escaped.Store(true)
+		elsewhere.Store(true)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer other.Close()
@@ -282,7 +283,7 @@ func TestNativeEngineRealCarriedPreview(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("preview never finished loading")
 	}
-	if escaped.Load() || !sibling.Load() {
-		t.Fatalf("other origin loaded = %v, sibling loaded = %v", escaped.Load(), sibling.Load())
+	if !elsewhere.Load() || !sibling.Load() {
+		t.Fatalf("other site loaded = %v, sibling loaded = %v", elsewhere.Load(), sibling.Load())
 	}
 }
