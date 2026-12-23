@@ -16,6 +16,7 @@ import (
 type Tab struct {
 	entry
 	directory string
+	mode      transport.PreviewMode
 }
 
 // OpenTab serves file's site, or answers nil when the page shows as well from
@@ -24,11 +25,9 @@ type Tab struct {
 // The site is the page's own folder, or the nearest one above it that its
 // addresses are written against; never more than the workspace, or .evidence
 // for a page in it. known, when set, is the site a page was served from before,
-// used while it still holds file: a page reached by a link does not say it.
-//
-// The site may load from the network, so this is for a page the person opened.
-// The caller authorized file, and the paths are canonical.
-func OpenTab(file, workspace, known string) (_ *Tab, err error) {
+// used while it still holds file: a page reached by a link does not say it. mode
+// is whether the site may load from the network. The caller authorized file, and the paths are canonical.
+func OpenTab(file, workspace, known string, mode transport.PreviewMode) (_ *Tab, err error) {
 	bounds, _, err := resolve(file, workspace)
 	if err != nil {
 		return nil, err
@@ -63,7 +62,7 @@ func OpenTab(file, workspace, known string) (_ *Tab, err error) {
 			return nil, nil
 		}
 	}
-	tab := &Tab{entry: entry{files: files{root: root, dir: dir}}, directory: filepath.Join(workspace, filepath.FromSlash(dir))}
+	tab := &Tab{mode: mode, entry: entry{files: files{root: root, dir: dir}}, directory: filepath.Join(workspace, filepath.FromSlash(dir))}
 	tab.gateway, tab.port, err = transport.NewContentPreview(transport.PreviewGatewayConfig{UntilClosed: true}, tab.files, true)
 	if err != nil {
 		return nil, err
@@ -101,7 +100,7 @@ func (t *Tab) URL(name string) (string, error) {
 	if err := t.check(name); err != nil {
 		return "", err
 	}
-	return t.gateway.MintURL(transport.PreviewDirect, "", t.port, previewPath(name))
+	return t.gateway.MintURL(t.mode, "", t.port, previewPath(name))
 }
 
 func (t *Tab) Close() { t.close() }

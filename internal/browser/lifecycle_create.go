@@ -29,7 +29,7 @@ type tabClaim struct {
 	index    int
 	// site is the folder the tab's address was served from
 	// (pageLocation.site).
-	site string
+	site Site
 	// reopen is set for a reopen, whose closed tab is closed; taken once the
 	// hold that added the tab took closed off the history.
 	reopen bool

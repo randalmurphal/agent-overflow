@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/browser"
 	"agent-overflow/internal/filepreview"
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/transport"
 )
 
 // TestHeadlessChromiumRealBuiltPage opens a built web app from a workspace in
@@ -54,8 +55,12 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 
 	manager := browser.NewManager(t.TempDir(), browser.Config{Enabled: true}, browser.ManagerOptions{
 		HeadlessChromium: &browser.HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
-		ServePage: func(file, workspace, site string) (browser.ServedPage, error) {
-			tab, err := filepreview.OpenTab(file, workspace, site)
+		ServePage: func(file, workspace string, site browser.Site) (browser.ServedPage, error) {
+			mode := transport.PreviewDirect
+			if site.Offered {
+				mode = transport.PreviewOffered
+			}
+			tab, err := filepreview.OpenTab(file, workspace, site.Directory, mode)
 			if tab == nil || err != nil {
 				return nil, err
 			}
@@ -119,6 +124,16 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran(access, page, "the app after going back", showsApp)
+
+	// The same build opened by an agent runs, and reaches only its own site.
+	agents, err := manager.OpenFile(t.Context(), access, index, browser.OpenOptions{})
+	if err != nil || agents.URL != "file://"+index {
+		t.Fatalf("an agent's open shows %q, %v", agents.URL, err)
+	}
+	const refused = `new Promise((done) => { document.addEventListener("securitypolicyviolation", () => done(true)); fetch("http://127.0.0.1:9/").catch(() => setTimeout(() => done(false), 500)) })`
+	ran(access, browser.PageID(agents.ID), "the app an agent opened", showsApp)
+	ran(access, browser.PageID(agents.ID), "its request to another server being refused", refused)
+	ran(access, page, "the person's page being free to make it", refused+`.then((stopped) => !stopped)`)
 
 	neighbor := manager.Bind(browser.Caller{ThreadID: "neighbor", Workspace: other, ProjectRoot: project, ProjectID: "p"})
 	for _, a := range []browser.Access{neighbor, access} {

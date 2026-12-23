@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/transport"
 )
 
 // SetBrowserNativeWindow hands the browser manager the desktop window an
@@ -64,12 +65,19 @@ func (a *App) newBrowserManager(dbDir string, current settings.Settings) *appbro
 
 // servePage serves the pages of a workspace that need an origin to the
 // browser's own tabs.
-func servePage(file, workspace, site string) (appbrowser.ServedPage, error) {
-	tab, err := filepreview.OpenTab(file, workspace, site)
+func servePage(file, workspace string, site appbrowser.Site) (appbrowser.ServedPage, error) {
+	tab, err := filepreview.OpenTab(file, workspace, site.Directory, previewMode(site))
 	if tab == nil || err != nil {
 		return nil, err
 	}
 	return tab, nil
+}
+
+func previewMode(site appbrowser.Site) transport.PreviewMode {
+	if site.Offered {
+		return transport.PreviewOffered
+	}
+	return transport.PreviewDirect
 }
 
 func browserConfigFromSettings(current settings.Settings) appbrowser.Config {

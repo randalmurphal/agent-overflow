@@ -30,7 +30,7 @@ type closedTab struct {
 	// index is the tab's position when it closed.
 	index int
 	// site is the folder it was served from (pageLocation.site).
-	site string
+	site Site
 }
 
 // closedTabs is one thread lifetime's closed-tab history, most recent

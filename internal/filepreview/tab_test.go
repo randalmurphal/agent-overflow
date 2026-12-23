@@ -63,7 +63,7 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 			for _, name := range tt.files {
 				writePage(t, workspace, name, "x")
 			}
-			tab, err := OpenTab(file, workspace, "")
+			tab, err := OpenTab(file, workspace, "", transport.PreviewDirect)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestSiteFollowsTheBase(t *testing.T) {
 		workspace := t.TempDir()
 		file := writePage(t, workspace, tt.page, `<base href="`+tt.base+`"><script type="module" src="main.js"></script>`)
 		writePage(t, workspace, tt.module, "ran")
-		tab, err := OpenTab(file, workspace, "")
+		tab, err := OpenTab(file, workspace, "", transport.PreviewDirect)
 		if err != nil || tab == nil {
 			t.Fatalf("OpenTab = %v, %v", tab, err)
 		}
@@ -122,7 +122,7 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tab, err := OpenTab(index, workspace, "")
+	tab, err := OpenTab(index, workspace, "", transport.PreviewDirect)
 	if err != nil || tab == nil {
 		t.Fatalf("OpenTab = %v, %v", tab, err)
 	}
@@ -151,7 +151,19 @@ func TestTabServesItsSiteUntilClosed(t *testing.T) {
 	}
 	res, _ := get(client, address)
 	if policy := res.Header.Get("Content-Security-Policy"); policy != "frame-ancestors 'self'" {
-		t.Errorf("a person's page has the policy %q", policy)
+		t.Errorf("a direct page has the policy %q", policy)
+	}
+	offered, err := OpenTab(index, workspace, "", transport.PreviewOffered)
+	if err != nil || offered == nil {
+		t.Fatalf("OpenTab = %v, %v", offered, err)
+	}
+	t.Cleanup(offered.Close)
+	if address, err = offered.URL("index.html"); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := get(client, address)
+	if policy := strings.Join(kept.Header.Values("Content-Security-Policy"), "; "); !strings.Contains(policy, "connect-src 'self'") || !strings.Contains(policy, "frame-ancestors 'self'") {
+		t.Errorf("an offered page has the policy %q", policy)
 	}
 	origin := (&url.URL{Scheme: "http", Host: res.Request.URL.Host}).String()
 	for name, want := range map[string]int{
@@ -208,7 +220,7 @@ func TestOpenTabKeepsAKnownSite(t *testing.T) {
 		at("dist/doc"):          at("dist/docs"),
 		filepath.Dir(workspace): at("dist/docs"),
 	} {
-		tab, err := OpenTab(page, workspace, known)
+		tab, err := OpenTab(page, workspace, known, transport.PreviewDirect)
 		if err != nil || tab == nil {
 			t.Fatalf("OpenTab = %v, %v", tab, err)
 		}
@@ -226,7 +238,7 @@ func TestEvidenceStaysOneSite(t *testing.T) {
 	file := writePage(t, workspace, ".evidence/pages/report.html", `<script type="module" src="./report.js"></script>`)
 	writePage(t, workspace, ".evidence/data.json", "the bundle's")
 	writePage(t, workspace, ".evidence/pages/data.json", "the page's")
-	tab, err := OpenTab(file, workspace, "")
+	tab, err := OpenTab(file, workspace, "", transport.PreviewDirect)
 	if err != nil || tab == nil {
 		t.Fatalf("OpenTab = %v, %v", tab, err)
 	}

@@ -137,14 +137,14 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 			return PageInfo{}, err
 		}
 	}
-	targetURL, site := m.served.file(targetURL, p.access.Workspace)
-	if opts.tab != nil && opts.tab.claim != nil {
+	targetURL, directory := m.served.file(targetURL, p.access.Workspace)
+	_, person := ctx.Value(userNavigationKey{}).(*userNavigation)
+	site := Site{Directory: directory, Offered: !person}
+	if opts.tab != nil && opts.tab.claim != nil && opts.tab.claim.site != (Site{}) {
+		// A duplicate or a reopened tab is the one it came from.
 		site = opts.tab.claim.site
 	}
-	if _, person := ctx.Value(userNavigationKey{}).(*userNavigation); person {
-		targetURL = m.servedAddress(opCtx, p, targetURL, site)
-	}
-	if err := p.driver.Navigate(opCtx, targetURL); err != nil {
+	if err := p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, targetURL, site)); err != nil {
 		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
 			err = fmt.Errorf("browser: could not load the preview on %s. Reopen the preview from the conversation", p.previewOrigin.Load().Host)
 		}
