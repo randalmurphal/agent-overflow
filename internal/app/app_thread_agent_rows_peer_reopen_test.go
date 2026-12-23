@@ -104,6 +104,9 @@ func TestARemoteSendToARestedWorkerIsOneRow(t *testing.T) {
 	if len(listing.Rows) != 1 || listing.Rows[0].Token != send.Token || listing.Rows[0].ThreadID != child {
 		t.Fatalf("rows %+v; want the send's row alone for the worker", listing.Rows)
 	}
+	if got := listing.Rows[0].Worker; got != workerRunning {
+		t.Fatalf("active remote worker state = %q, want %q", got, workerRunning)
+	}
 	if got := listing.Rows[0].Placement; got != store.PlacementOwned {
 		t.Fatalf("the send's row placement %q; want its worker's there, owned", got)
 	}
