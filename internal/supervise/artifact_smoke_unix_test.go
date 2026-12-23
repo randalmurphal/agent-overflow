@@ -9,26 +9,32 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/kerneltest"
 	"agent-overflow/internal/localcontrol"
+	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/supervise"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 
 	_ "modernc.org/sqlite"
 )
@@ -48,7 +54,7 @@ func TestProductionServiceArtifact(t *testing.T) {
 	isolation := kerneltest.IsolateSpawns(t)
 	// No inherited developer PATH, provider homes, agents, tokens or proxy.
 	guardBin := t.TempDir()
-	for _, name := range []string{"claude", "codex"} {
+	for _, name := range []string{"claude", "codex", "agy"} {
 		if err := os.Symlink(isolation.PoisonedBinary, filepath.Join(guardBin, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -70,14 +76,16 @@ func TestProductionServiceArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	providerSettings := kerneltest.ProviderBinarySettings(isolation.PoisonedBinary)
-	// Production boot probes Claude discovery and the Codex model catalog.
-	// Mock those explicit boundaries; PATH remains poisoned for lost settings.
+	// Production boot probes Claude discovery, the Codex model catalog, and
+	// Antigravity availability. Mock or disable those explicit boundaries; PATH
+	// remains poisoned for lost settings.
 	providerSettings["claudeBinaryPath"] = testutil.WriteMockClaudeInit(t, t.TempDir(), "")
 	providerSettings["codexBinaryPath"] = testutil.WriteMockCodexSession(t, t.TempDir(), map[string]string{
 		"initialize": `{"jsonrpc":"2.0","id":%d,"result":{}}`,
 		"model/list": `{"jsonrpc":"2.0","id":%d,"result":{"data":[]}}`,
 		"":           `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"not a startup probe"}}`,
 	})
+	providerSettings["agyBinaryPath"] = filepath.Join(t.TempDir(), "no-agy")
 	settings, err := json.Marshal(providerSettings)
 	if err != nil {
 		t.Fatal(err)
@@ -121,20 +129,26 @@ func TestProductionServiceArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := supervise.Config{DataDir: data, SelfExecutable: oldBinary, SelfVersion: oldVersion,
-		ChildArgs: []string{"serve", "--data-dir", dataRoot, "--listen", address}, Env: env,
-		Stdout: log, Stderr: log, LegacyTrialBudget: 30 * time.Second, StopTimeout: 10 * time.Second,
-		// The transitions, including which judge each trial had.
-		Log: t.Logf}
-	start := func(wantVersion string) (string, func()) {
+	newBinary, err := layout.VersionBinary(newVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startSupervisor := func(supervisorBinary, wantVersion string) (string, func()) {
 		t.Helper()
-		supervisor, err := supervise.New(config)
-		if err != nil {
-			t.Fatal(err)
+		cmd := exec.Command(supervisorBinary, "supervise", "--data-dir", dataRoot, "--listen", address)
+		cmd.Env = env
+		cmd.Stdout = log
+		cmd.Stderr = log
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start %s supervise: %v", supervisorBinary, err)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- supervisor.Run(ctx) }()
+		exited := make(chan struct{})
+		var exitErr error
+		go func() {
+			exitErr = cmd.Wait()
+			close(exited)
+		}()
 		stopped := false
 		stop := func() {
 			t.Helper()
@@ -142,25 +156,34 @@ func TestProductionServiceArtifact(t *testing.T) {
 				return
 			}
 			stopped = true
-			cancel()
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				t.Errorf("signal supervisor %s: %v", supervisorBinary, err)
+			}
 			select {
-			case err := <-done:
-				if err != nil && !errors.Is(err, context.Canceled) {
-					t.Errorf("supervisor: %v", err)
+			case <-exited:
+				if exitErr != nil {
+					t.Errorf("supervisor %s exited with error: %v", supervisorBinary, exitErr)
 				}
 			case <-time.After(15 * time.Second):
-				t.Error("supervisor did not stop its child")
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				<-exited
+				t.Errorf("supervisor %s did not stop its child", supervisorBinary)
 			}
 		}
 		t.Cleanup(stop)
-		identity, err := awaitProductionBackend(address, data, wantVersion, time.Now().Add(productionArtifactWait))
+		identity, err := awaitProductionProcess(address, data, wantVersion, time.Now().Add(productionArtifactWait), exited, &exitErr)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return identity, stop
 	}
-	identity, stop := start(oldVersion)
+
+	// 1. Run the real shipped baseline supervisor on the fresh root. It adopts
+	// the staged baseline, writes service-state.json, and serves baseline.
+	identity, stop := startSupervisor(oldBinary, oldVersion)
+	verifyProductionBridge(t, address, data, oldVersion, identity)
 	stop()
+
 	// A real SQLite row proves the update preserves existing data; the
 	// backend identity above independently proves the install is retained.
 	database := filepath.Join(data, "agent-overflow.db")
@@ -179,6 +202,9 @@ func TestProductionServiceArtifact(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("baseline state: found=%v, err=%v", found, err)
 	}
+	if state.ActiveVersion != oldVersion {
+		t.Fatalf("baseline state active version = %q, want %q", state.ActiveVersion, oldVersion)
+	}
 	state, err = state.Begin("production-artifact-smoke", newVersion, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -186,14 +212,27 @@ func TestProductionServiceArtifact(t *testing.T) {
 	if err := supervise.SaveState(layout, state); err != nil {
 		t.Fatal(err)
 	}
-	updatedIdentity, stop := start(newVersion)
+
+	// 2. Run the real baseline supervisor again with the pending update: it
+	// snapshots SQLite, starts the candidate as a trial over the real IPC
+	// channel, commits service-state.json, deletes the snapshot, and keeps
+	// serving the candidate.
+	updatedIdentity, stop := startSupervisor(oldBinary, newVersion)
 	waitfor.Within(t, productionArtifactWait, "durable trial commit", func() bool {
 		state, found, err := supervise.LoadState(layout)
 		return err == nil && found && state.Update != nil && state.Update.State == supervise.UpdateCommitted
 	})
+	if _, err := os.Stat(layout.SnapshotDir()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot directory after commit: err=%v, want not exist", err)
+	}
+	verifyProductionBridge(t, address, data, newVersion, updatedIdentity)
 	stop()
-	restartedIdentity, stop := start(newVersion)
+
+	// 3. Restart under the candidate's own supervisor binary on the committed state.
+	restartedIdentity, stop := startSupervisor(newBinary, newVersion)
+	verifyProductionBridge(t, address, data, newVersion, restartedIdentity)
 	stop()
+
 	if updatedIdentity != identity || restartedIdentity != identity {
 		t.Fatal("updating or restarting changed the backend identity")
 	}
@@ -214,7 +253,7 @@ func TestProductionServiceArtifact(t *testing.T) {
 	if err := db.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 		t.Fatalf("database integrity after update: %q, %v", integrity, err)
 	}
-	t.Logf("production artifacts: %s → %s; trial committed, restart retained identity and SQLite data", oldVersion, newVersion)
+	t.Logf("production artifacts: %s → %s; real baseline supervisor committed trial, candidate supervisor restart retained identity and SQLite data", oldVersion, newVersion)
 }
 
 func stageProductionArtifact(t *testing.T, layout supervise.Layout, source string) string {
@@ -260,6 +299,10 @@ const (
 // backend process that pushes nothing, and its own test drives it from a
 // goroutine, where waitfor cannot fail the test.
 func awaitProductionBackend(address, data, wantVersion string, deadline time.Time) (string, error) {
+	return awaitProductionProcess(address, data, wantVersion, deadline, nil, nil)
+}
+
+func awaitProductionProcess(address, data, wantVersion string, deadline time.Time, exited <-chan struct{}, exitErr *error) (string, error) {
 	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
 	defer client.CloseIdleConnections()
 	last := errors.New("no answer yet")
@@ -269,9 +312,124 @@ func awaitProductionBackend(address, data, wantVersion string, deadline time.Tim
 			return identity, nil
 		}
 		last = err
-		time.Sleep(productionArtifactPoll)
+		if exited != nil {
+			select {
+			case <-exited:
+				if exitErr != nil && *exitErr != nil {
+					return "", fmt.Errorf("supervisor exited before %s became ready: %w", wantVersion, *exitErr)
+				}
+				return "", fmt.Errorf("supervisor exited cleanly before %s became ready", wantVersion)
+			case <-time.After(productionArtifactPoll):
+			}
+		} else {
+			time.Sleep(productionArtifactPoll)
+		}
 	}
 	return "", errors.New("timed out waiting for a ready production backend " + wantVersion + ": " + last.Error())
+}
+
+// verifyProductionBridge proves a running production backend speaks the HTTP
+// /healthz, WebSocket hello, and numeric bridge RPC dialect that the
+// candidate's internal/transport contract expects.
+func verifyProductionBridge(t *testing.T, address, data, wantVersion, wantIdentity string) {
+	t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	defer client.CloseIdleConnections()
+
+	var health transport.Health
+	if err := productionGet(client, "http://"+address+transport.HealthPath, "", &health); err != nil {
+		t.Fatalf("GET %s: %v", transport.HealthPath, err)
+	}
+	if health.Version != wantVersion || health.BackendID != wantIdentity {
+		t.Fatalf("GET %s = {Version:%q BackendID:%q}, want {%q %q}",
+			transport.HealthPath, health.Version, health.BackendID, wantVersion, wantIdentity)
+	}
+	if proto := transport.NormalizeProtocolVersion(health.ProtocolVersion); proto < 1 {
+		t.Fatalf("GET %s protocolVersion = %d (raw %d), want >= 1", transport.HealthPath, proto, health.ProtocolVersion)
+	}
+
+	endpoint, err := localcontrol.Read(data)
+	if err != nil {
+		t.Fatalf("read local control endpoint: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	header := http.Header{"Authorization": []string{"Bearer " + endpoint.Token}}
+	conn, _, err := websocket.Dial(ctx, "ws://"+endpoint.Address+transport.WSPath, &websocket.DialOptions{
+		HTTPHeader: header,
+		HTTPClient: client,
+	})
+	if err != nil {
+		t.Fatalf("dial %s: %v", transport.WSPath, err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(transport.DefaultReadLimit)
+
+	var hello rpcclient.Hello
+	if err := wsjson.Read(ctx, conn, &hello); err != nil {
+		t.Fatalf("read websocket hello frame: %v", err)
+	}
+	if hello.Type != "hello" {
+		t.Fatalf("first websocket frame type = %q, want %q", hello.Type, "hello")
+	}
+	if hello.BackendID != wantIdentity {
+		t.Fatalf("hello backendId = %q, want %q", hello.BackendID, wantIdentity)
+	}
+	if hello.LaunchID == "" {
+		t.Fatal("hello launchId is empty")
+	}
+	if proto := transport.NormalizeProtocolVersion(hello.ProtocolVersion); proto < 1 {
+		t.Fatalf("hello protocolVersion = %d (raw %d), want >= 1", proto, hello.ProtocolVersion)
+	}
+
+	var statusMethod transport.MethodMeta
+	var found bool
+	for _, meta := range transport.GeneratedMethods {
+		if meta.Name == "GetServiceUpdateStatus" {
+			statusMethod = meta
+			found = true
+			break
+		}
+	}
+	if !found || !statusMethod.Bridge {
+		t.Fatalf("GetServiceUpdateStatus missing or not marked Bridge in transport.GeneratedMethods: found=%v meta=%+v", found, statusMethod)
+	}
+
+	const callID = "smoke-bridge-status"
+	req := transport.ClientFrame{Type: "rpc", ID: callID, MethodID: statusMethod.ID}
+	if err := wsjson.Write(ctx, conn, req); err != nil {
+		t.Fatalf("write GetServiceUpdateStatus bridge frame: %v", err)
+	}
+	for {
+		var frame transport.ServerFrame
+		if err := wsjson.Read(ctx, conn, &frame); err != nil {
+			t.Fatalf("read GetServiceUpdateStatus bridge response: %v", err)
+		}
+		if frame.Type != "rpc" || frame.ID != callID {
+			continue
+		}
+		if frame.Error != nil {
+			t.Fatalf("GetServiceUpdateStatus bridge error: %+v", frame.Error)
+		}
+		var status struct {
+			Supervised     bool   `json:"supervised"`
+			CurrentVersion string `json:"currentVersion"`
+			Phase          string `json:"phase"`
+		}
+		if err := json.Unmarshal(frame.Result, &status); err != nil {
+			t.Fatalf("decode GetServiceUpdateStatus result %s: %v", string(frame.Result), err)
+		}
+		if !status.Supervised {
+			t.Fatalf("GetServiceUpdateStatus.supervised = false, want true (backend=%s)", wantVersion)
+		}
+		if status.CurrentVersion != wantVersion {
+			t.Fatalf("GetServiceUpdateStatus.currentVersion = %q, want %q", status.CurrentVersion, wantVersion)
+		}
+		if status.Phase == "" {
+			t.Fatalf("GetServiceUpdateStatus.phase is empty (backend=%s)", wantVersion)
+		}
+		return
+	}
 }
 
 func productionBackendReady(client *http.Client, address, data, wantVersion string) (string, error) {

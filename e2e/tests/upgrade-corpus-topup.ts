@@ -6,7 +6,7 @@
 // per library scenario in topUpScenarios, driven through the mock provider
 // the way a user's turn runs, then the sidebar and workflow operations.
 import { execFileSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
 import * as path from 'node:path';
@@ -95,7 +95,7 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
   // version bump).
   const project = await step('project', () => ensureTopUpProject(harness, version));
   const unverified = await step('unverifiedProject', () => ensureUnverifiedProject(harness, version));
-  const { projectId } = project;
+  const { projectId, projectPath } = project;
   const nonce = randomBytes(3).toString('hex');
 
   const scenarioThreads: Record<string, string> = {};
@@ -375,6 +375,11 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     const stepped = await startWorkflow(harness, projectId, 'topup-flow', `Top-up cancelled run v${version}`, undefined, true);
     await harness.rpc('WorkflowCancelItem', stepped.id);
     await awaitWorkflowState(harness, 'cancelled run', stepped.id, 'cancelled');
+
+    const fanOutDone = [{ steps: [{ emit: { lines: [doneResult({ report: 'ok' })] } }] }];
+    await setClaudeScenario(harness, 'topup-fanout', fanOutDone);
+    const fanOut = await startWorkflow(harness, projectId, 'topup-fanout', `Top-up fan-out run v${version}`);
+    await awaitWorkflowState(harness, 'fan-out run', fanOut.id, 'done');
     return item.id;
   });
 
@@ -387,7 +392,9 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     return archived.projectId;
   });
 
-  await step('trackers', () => connectTrackers(harness, projectId));
+  threadIds.push(await step('importSession', () => importSyntheticSession(harness, projectPath, version, nonce)));
+
+  await step('trackers', () => connectTrackers(harness, projectId, scenarioThreads['streaming-text']));
 
   threadIds.push(...await step('threadRequests', () => writeThreadRequests(harness, version, nonce)));
   threadIds.push(...(await step('peerSpawns', () => writePeerSpawns(harness, version, nonce))).threadIds);
@@ -432,16 +439,41 @@ async function recordActivity(harness: HarnessApp, threadId: string, threadIds: 
 
 /**
  * The fake Jira's connection, checked and with its token's expiry, the
- * Tempo connection under it, a renamed Linear connection that is off, and
- * the fake Jira's two boards listed on the version's project, the first
- * opening first. One site and
+ * Tempo connection under it, a renamed Linear connection that is off,
+ * the fake Jira's two boards listed on the version's project, the scrum
+ * board read into the mirror (including an assigned issue under an epic
+ * parent), one top-up thread linked to that ticket, and its ticket body
+ * opened into the cache before the subscription is released. One site and
  * account holds one connection, so a run after an earlier one reuses the
  * connections it made.
  */
-async function connectTrackers(harness: HarnessApp, projectId: string): Promise<void> {
+async function connectTrackers(harness: HarnessApp, projectId: string, linkedThreadId: string): Promise<void> {
+  const resolvedAt = new Date(Date.now() - 24 * 3600_000).toISOString();
   await seedFakeJira(harness, {
     projects: [],
     boards: [{ id: 2, name: 'WEB kanban', type: 'kanban', project: 'WEB', columns: [{ name: 'To Do', statuses: ['10000'] }] }],
+    issues: [
+      { id: '10104', key: 'WEB-4', project: 'WEB', type: '10000', status: '10001', summary: 'Top-up epic' },
+      {
+        id: '10105',
+        key: 'WEB-5',
+        project: 'WEB',
+        type: '10001',
+        status: '10002',
+        summary: 'Assigned story under epic',
+        sprints: [1],
+        assignee: 'acc-user1',
+        parent: '10104',
+        priority: '2',
+        labels: ['topup'],
+        resolved: resolvedAt,
+        description: {
+          type: 'doc',
+          version: 1,
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Top-up ticket body.' }] }],
+        },
+      },
+    ],
   });
   const connections = await harness.rpc<TrackerConnection[]>('TrackerConnections');
   // A connection's site is the https origin the app made of the one given.
@@ -485,12 +517,115 @@ async function connectTrackers(harness: HarnessApp, projectId: string): Promise<
   if (view.sync.failure !== undefined || (view.sync.read_at ?? 0) < asked) {
     throw new Error(`the fake Jira's board was not read: its sync state is ${JSON.stringify(view.sync)}`);
   }
-  if (view.name !== 'WEB board' || keys(view.sections[0]).join() !== 'WEB-1,WEB-2') {
+  if (view.name !== 'WEB board' || keys(view.sections[0]).join() !== 'WEB-1,WEB-2,WEB-5') {
     throw new Error(`the fake Jira's board read as ${view.name} with sprint rows ${keys(view.sections[0]).join()}`);
   }
   const backlog = await harness.rpc<Rows>('TrackerSectionRows', sub.id, { kind: 'backlog' }, null);
   if (keys(backlog).join() !== 'WEB-3') throw new Error(`the fake Jira's backlog read as ${keys(backlog).join()}`);
   await harness.rpc('ReleaseTrackerSubscription', sub.id);
+
+  // Link a top-up thread to WEB-5 and open its ticket body into the cache,
+  // then release the subscription so no transient open-ticket row stays live.
+  await harness.rpc('SetThreadTicket', linkedThreadId, { kind: 'jira', site: verified.site, issueId: '10105' });
+  const ticketSub = await harness.rpc<{ id: string; seq: number }>('SubscribeTrackerTicket', jira.id, '10105', true);
+  await harness.rpc('RefreshTrackerSubscription', ticketSub.id);
+  const ticket = await harness.rpc<{ loaded: boolean; detail?: { card: { key: string } } }>('TrackerTicket', ticketSub.id);
+  if (!ticket.loaded || ticket.detail?.card.key !== 'WEB-5') {
+    throw new Error(`the fake Jira ticket WEB-5 did not load: ${JSON.stringify(ticket)}`);
+  }
+  await harness.rpc('ReleaseTrackerSubscription', ticketSub.id);
+}
+
+/**
+ * Stages a tiny synthetic Claude session transcript inside the harness's
+ * disposable home directory and imports it into `projectPath` through the
+ * real session import flow.
+ */
+async function importSyntheticSession(harness: HarnessApp, projectPath: string, version: string, nonce: string): Promise<string> {
+  const home = harness.bootstrap.homeDir;
+  if (!home) throw new Error('top-up: harness carries no homeDir for synthetic session import');
+  const sessionId = randomUUID();
+  const dir = path.join(home, '.claude', 'projects', `-topup-import-${nonce}`);
+  await mkdir(dir, { recursive: true });
+  const at = (offset: number) => new Date(1_700_000_000_000 + offset).toISOString();
+  const prompt = `Top-up v${version}: inspect imported session (${nonce})`;
+  const toolUseId = `toolu_topup_${nonce}`;
+  const rows = [
+    {
+      type: 'user',
+      uuid: `imp-u1-${nonce}`,
+      parentUuid: null,
+      isSidechain: false,
+      timestamp: at(0),
+      cwd: projectPath,
+      gitBranch: 'main',
+      message: { role: 'user', content: prompt },
+    },
+    {
+      type: 'assistant',
+      uuid: `imp-a1-${nonce}`,
+      parentUuid: `imp-u1-${nonce}`,
+      isSidechain: false,
+      timestamp: at(1_000),
+      cwd: projectPath,
+      message: {
+        role: 'assistant',
+        id: `msg-imp-1-${nonce}`,
+        model: 'claude-sonnet-4-5',
+        content: [
+          { type: 'thinking', thinking: 'Checking the synthetic README.' },
+          { type: 'tool_use', id: toolUseId, name: 'Read', input: { file_path: path.join(projectPath, 'README.md') } },
+        ],
+        usage: { input_tokens: 12, output_tokens: 8, cache_read_input_tokens: 4, cache_creation_input_tokens: 3 },
+      },
+    },
+    {
+      type: 'user',
+      uuid: `imp-u2-${nonce}`,
+      parentUuid: `imp-a1-${nonce}`,
+      isSidechain: false,
+      timestamp: at(2_000),
+      cwd: projectPath,
+      gitBranch: 'main',
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: toolUseId, content: `# Top-up v${version}\nSynthetic imported content.\n` }],
+      },
+    },
+    {
+      type: 'assistant',
+      uuid: `imp-a2-${nonce}`,
+      parentUuid: `imp-u2-${nonce}`,
+      isSidechain: false,
+      timestamp: at(3_000),
+      cwd: projectPath,
+      message: {
+        role: 'assistant',
+        id: `msg-imp-2-${nonce}`,
+        model: 'claude-sonnet-4-5',
+        content: [{ type: 'text', text: `Checked the top-up v${version} README.` }],
+        usage: { input_tokens: 20, output_tokens: 6 },
+      },
+    },
+    { type: 'last-prompt', leafUuid: `imp-a2-${nonce}`, lastPrompt: prompt },
+  ];
+  await writeFile(path.join(dir, `${sessionId}.jsonl`), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+
+  const scan = await harness.rpc<{ rows: Array<{ id: string; sessionId: string }> }>('ListImportableSessions', { forceRefresh: true });
+  const entry = scan.rows.find((candidate) => candidate.sessionId === sessionId);
+  if (!entry) throw new Error(`top-up: ListImportableSessions did not find synthetic session ${sessionId}`);
+  const run = await harness.rpc<{ importId: string }>('ImportSessions', { ids: [entry.id] });
+  const done = await harness.waitForEvent<{ importId: string; done?: boolean; error?: string }>(
+    'session-import:progress', (frame) => frame.importId === run.importId && frame.done === true, TURN_TIMEOUT_MS);
+  if (done.error) throw new Error(`top-up: ImportSessions failed: ${done.error}`);
+
+  const { dbPath } = await harness.rpc<{ dbPath: string }>('HarnessInfo');
+  const imported = await dbQuery<{ id: string }>(
+    dbPath,
+    `SELECT id FROM threads WHERE session_ref = '${sessionId.replaceAll("'", "''")}' AND import_source <> '' LIMIT 1`,
+  );
+  if (imported.length !== 1) throw new Error(`top-up: imported thread for ${sessionId} was not persisted`);
+  return imported[0].id;
 }
 
 /** The chat-bar settings the top-up's draft threads carry, one thread each. */
@@ -524,23 +659,86 @@ async function ensureUnverifiedProject(harness: HarnessApp, version: string): Pr
   return { created: true };
 }
 
-async function ensureTopUpProject(harness: HarnessApp, version: string): Promise<{ projectId: string; created: boolean }> {
+const TOPUP_FANOUT_YAML = `id: topup-fanout
+name: topup-fanout
+inputs:
+  goal:
+    schema:
+      type: string
+phases:
+  - id: fanout
+    name: Fan out
+    shape: fan-out
+    outputs:
+      report:
+        schema:
+          type: string
+    fan_out:
+      - id: alpha
+        provider: claude
+        model: claude-opus-4-7
+        prompt: topup-fanout-alpha.md
+        access: write
+        outputs:
+          report:
+            schema:
+              type: string
+      - id: beta
+        provider: claude
+        model: claude-opus-4-7
+        prompt: topup-fanout-beta.md
+        access: write
+        outputs:
+          report:
+            schema:
+              type: string
+    join:
+      id: merge
+      provider: claude
+      model: claude-opus-4-7
+      prompt: topup-fanout-merge.md
+      access: read-only
+    gate:
+      routes:
+        - to: done
+cleanup: manual
+`;
+
+const TOPUP_FANOUT_PROMPTS: Record<string, string> = {
+  'topup-fanout-alpha.md': 'Complete the alpha fan-out unit and return the envelope.',
+  'topup-fanout-beta.md': 'Complete the beta fan-out unit and return the envelope.',
+  'topup-fanout-merge.md': 'Consolidate {{units}} and return the envelope.',
+};
+
+async function ensureTopUpProject(harness: HarnessApp, version: string): Promise<{ projectId: string; projectPath: string; created: boolean }> {
   const name = `topup-v${version}`;
-  const rows = (await harness.rpc<Array<{ project: { id: string; path: string } }> | null>('ListProjects')) ?? [];
+  const rows = (await harness.rpc<Array<{ project: { id: string; path: string; slug: string } }> | null>('ListProjects')) ?? [];
   const existing = rows.find((row) => path.basename(row.project.path) === name);
-  if (existing) return { projectId: existing.project.id, created: false };
+  if (existing) {
+    // A reused project from an earlier release or PR at the same version may
+    // predate newly added top-up workflow definitions (such as topup-fanout).
+    const configDir = path.join(harness.bootstrap.dataDir, 'projects', existing.project.slug);
+    const workflowDir = path.join(configDir, 'workflows');
+    await mkdir(workflowDir, { recursive: true });
+    await writeFile(path.join(workflowDir, 'topup-fanout.yaml'), TOPUP_FANOUT_YAML, { mode: 0o600 });
+    for (const [file, body] of Object.entries(TOPUP_FANOUT_PROMPTS)) {
+      await writeFile(path.join(workflowDir, file), body, { mode: 0o600 });
+    }
+    return { projectId: existing.project.id, projectPath: existing.project.path, created: false };
+  }
   const seeded = await seedWorkflowProject(
     harness,
     name,
     [
       { name: 'topup-flow', yaml: singlePhaseWorkflow('topup-flow', '        - to: done', 'write') },
       { name: 'topup-gate', yaml: humanGateWorkflow('topup-gate') },
+      { name: 'topup-fanout', yaml: TOPUP_FANOUT_YAML, prompts: TOPUP_FANOUT_PROMPTS },
     ],
     [],
-    '',
+    'base_branch: main\n',
     { 'README.md': `# Top-up v${version}\n` },
   );
-  return { projectId: seeded.projectId, created: true };
+  return { projectId: seeded.projectId, projectPath: seeded.path, created: true };
 }
 
 async function uploadAttachment(harness: HarnessApp, threadId: string, name: string, mime: string, bytes: Buffer): Promise<string> {

@@ -55,6 +55,8 @@ export interface ExtraJira {
     id: string; key: string; project: string; type: string; status: string; summary: string; sprints?: number[]; assignee?: string;
     /** The parent issue's ID. */
     parent?: string;
+    priority?: string;
+    labels?: string[];
     /** When it was made and resolved, as ISO strings; made two days ago
      * when left out. */
     created?: string;

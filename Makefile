@@ -1164,6 +1164,7 @@ script-tests: netns-tool
 	"$(NETNS)" sh scripts/test-install-download.sh
 	"$(NETNS)" sh scripts/test-ci-change.sh
 	"$(NETNS)" sh scripts/test-playwright-browsers.sh
+	"$(NETNS)" sh scripts/test-release-service-smoke.sh
 
 check: $(FRONTEND_DEPS)
 	$(MAKE) go-build

@@ -3,7 +3,10 @@
 `Release build` has two separate paths. A manual run builds all desktop/server
 artifacts and the signed Android APK, runs the
 [release upgrade check](release-upgrade-check.md) with the Linux headless
-candidate against the newest release's published corpus, packages the
+candidate against the newest release's published corpus, runs the supervised
+service artifact smoke (`scripts/release-service-smoke.sh`, which drives
+`make service-artifact-smoke`) from the newest published release to the
+candidate on both Linux (`upgrade-check`) and macOS (`macos`), packages the
 artifacts with installation assets and the migrated corpus
 (`upgrade-corpus.tar.zst`), and uploads `agent-overflow-release-<version>`.
 It creates no tag or release. Download that artifact from the successful

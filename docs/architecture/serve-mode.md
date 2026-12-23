@@ -764,14 +764,23 @@ AO_SERVICE_SMOKE_CANDIDATE=/absolute/path/to/candidate-artifact \
 make service-artifact-smoke
 ```
 
-This manual gate copies the artifacts, runs preflight and staging, boots a
-baseline against disposable state, commits the candidate's trial, and restarts
-it again. A boot counts as up once `/bootstrap.json` answers 200; `/healthz`
-answers through the migrations, so it is not a readiness signal. Backend
-identity and SQLite data must survive. Provider discovery uses
-a mock; provider homes are empty, external HTTP is blocked, and no service is
-installed. Inputs and live installations remain untouched. The regular Go gate
-compiles this test but skips the real boots when its variables are absent.
+This gate runs automatically on manual release candidates in
+`.github/workflows/release-build.yml` via `scripts/release-service-smoke.sh`
+for both Linux (`agent-overflow-headless-linux-amd64`) and macOS
+(`agent-overflow-darwin-arm64.zip`), and can be run locally against any two
+builds. It copies the artifacts, runs preflight and staging, starts the real
+staged baseline binary as `<baseline> supervise` against disposable state,
+checks `/healthz`, the WebSocket `hello` frame and the numeric
+`GetServiceUpdateStatus` bridge RPC under the candidate's transport contract,
+writes a SQLite marker row, lets the real baseline supervisor snapshot the
+database and trial/commit the candidate, checks the bridge again, and restarts
+under `<candidate> supervise`. A boot counts as up once `/bootstrap.json`
+answers 200; `/healthz` answers through the migrations, so it is not a
+readiness signal. Backend identity and SQLite data must survive. Provider
+discovery uses a mock; provider homes are empty, external HTTP is blocked, and
+no service is installed. Inputs and live installations remain untouched. The
+regular Go gate compiles this test but skips the real boots when its variables
+are absent.
 
 The fixture writes settings under `<data-root>/agent-overflow`, because
 `--data-dir` selects the config root. It also replaces provider commands on

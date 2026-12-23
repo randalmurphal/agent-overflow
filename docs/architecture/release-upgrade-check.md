@@ -70,16 +70,18 @@ session death, a Codex revert), then forks, a side chat, a draft with image
 and file attachments, pins, a group, an archive, a rename, a favorite,
 assistants (a handoff, loops and watches, home files a Codex thread
 still owes), threads at every chat-bar setting, a worktree, project settings and an
-archived project, workflow runs (finished, gated, questioned, cancelled),
+archived project, workflow runs (finished, gated, questioned, cancelled, and a
+two-unit fan-out with join), a synthetic imported Claude session transcript,
 review drafts in every side, scope and status (one claimed by the message
 that sent it, some owned by a pull request with no thread), agent
 `thread_send` and `thread_remind` requests (one wake carrying two answers),
 the open pull request a worktree thread tracks
 (`upgrade-corpus-topup-records.ts`), and tracker connections to the fake
 trackers (a checked Jira connection with its Tempo, a Linear one turned
-off) with two boards listed on the version's project, and the scrum
-board read into the mirror through a board subscription and a refresh,
-which returns once its read ran. Those rows are written by the candidate's own code
+off) with two boards listed on the version's project, the scrum
+board read into the mirror (including an assigned issue under an epic parent)
+through a board subscription and a refresh, one thread linked to that ticket,
+and its ticket body opened into the cache before releasing the subscription. Those rows are written by the candidate's own code
 paths at its own schema, which is what a corpus handed to the next release
 needs: rows of every feature that existed when they were written. Because
 they are written after the candidate's migrations ran, a top-up step proves
@@ -108,8 +110,8 @@ scenario that is neither a top-up turn nor excluded with a reason. A
 schema or scenario change therefore lands with the top-up step or the
 config entry that keeps the corpus representative; the failure names which.
 
-Merged pull request cleanup, requests to connected computers, transfers,
-imports and paired devices stay allowlisted; a real
+Merged pull request cleanup, requests to connected computers, transfers
+and paired devices beyond the top-up's paired computer stay allowlisted; a real
 database covers those, locally:
 
 ```sh
