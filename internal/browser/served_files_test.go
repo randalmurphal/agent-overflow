@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // stubSite serves the folder of one file at its own origin.
@@ -40,6 +41,9 @@ type stubServer struct {
 	err    error
 	direct bool
 	sites  []*stubSite
+	// meet, when set, holds an open until another is running, or for a moment.
+	meet chan struct{}
+	mu   sync.Mutex
 	// disk numbers the checkout at the path, which a new one replaces.
 	disk int
 }
@@ -48,6 +52,15 @@ func (s *stubServer) open(file, _, site string) (ServedPage, error) {
 	if s.err != nil || s.direct {
 		return nil, s.err
 	}
+	if s.meet != nil {
+		select {
+		case s.meet <- struct{}{}:
+		case <-s.meet:
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	dir := filepath.Dir(file)
 	if site != "" {
 		dir = site
@@ -205,12 +218,12 @@ func TestARecreatedCheckoutIsServedItself(t *testing.T) {
 	}
 }
 
-// A site opened by several tabs at once has one origin.
+// A site opened by two tabs at once has one origin.
 func TestASiteOpenedTwiceAtOnceIsOne(t *testing.T) {
-	server := &stubServer{}
+	server := &stubServer{meet: make(chan struct{})}
 	manager, _, access, workspace := servedManager(t, server)
 	index := writeSmokeFile(t, workspace, "index.html", "")
-	pages := make([]PageID, 6)
+	pages := make([]PageID, 2)
 	for i := range pages {
 		info, err := manager.NewPage(t.Context(), access)
 		if err != nil {
