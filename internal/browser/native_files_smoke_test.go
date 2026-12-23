@@ -119,11 +119,11 @@ func TestNativeEngineRealFiles(t *testing.T) {
 	// A script still running as its page goes to another document ends then, not
 	// at the operation's timeout.
 	t.Run("a script its page leaves", func(t *testing.T) {
-		next := writeSmokeFile(t, workspace, "next.html", `<body>next page</body>`)
+		writeSmokeFile(t, workspace, "next.html", `<body>next page</body>`)
 		id := agent(t, writeSmokeFile(t, workspace, "first.html", `<body>first page</body>`))
 		began := time.Now()
-		_, _, err := manager.Evaluate(ctx, access, PageID(id), fmt.Sprintf(
-			`new Promise((done) => { setTimeout(() => { location.href = %q }, 200); setTimeout(done, 20000) })`, smokeFileURL(next)), nil)
+		_, _, err := manager.Evaluate(ctx, access, PageID(id),
+			`new Promise((done) => { setTimeout(() => { location.href = "next.html" }, 200); setTimeout(done, 20000) })`, nil)
 		if !errors.Is(err, errDocumentReplaced) || time.Since(began) > 10*time.Second {
 			t.Errorf("the script = %v after %v", err, time.Since(began))
 		}
