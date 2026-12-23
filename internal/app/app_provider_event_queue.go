@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -62,10 +63,11 @@ const (
 	// A drain waits for every event read before it while the worker keeps
 	// handling them, however long the backlog takes: a Stop of many agents
 	// reads a kill frame for each agent and shell, and each one must be
-	// recorded. It matches the settle drain and SQLite busy_timeout (5 s):
-	// a worker that handles nothing for that long is stuck behind
-	// something no amount of waiting fixes, and the stop must still
-	// complete.
+	// recorded. It matches the settle drain and SQLite busy_timeout (5 s).
+	// One slow write can hold a healthy worker past it, so it says only
+	// that the stop goes on without the events, not that they are lost. A
+	// live caller, which needs the events handled, waits as long as its own
+	// call lasts instead (drainContext).
 	providerEventDrainStall = 5 * time.Second
 
 	// providerEventIdleRing is the ring capacity an idle queue keeps, so a
@@ -186,21 +188,27 @@ func (q *providerEventQueue) offer(item queuedProviderEvent) (start, queued bool
 // the stall bound first; the events stay queued and are still handled, in
 // order, after drain returns.
 func (qs *providerEventQueues) drain(threadID string) error {
-	return qs.drainUnless(nil, threadID)
-}
-
-// errDrainLeft is the drain of a waiter that left before the events it
-// waited for were handled (drainUnless).
-var errDrainLeft = errors.New("the waiter left before the provider events were handled")
-
-// drainUnless is drain for a waiter that can leave: it returns errDrainLeft
-// once left closes. A nil left never closes.
-func (qs *providerEventQueues) drainUnless(left <-chan struct{}, threadID string) error {
 	q := qs.lookup(threadID)
 	if q == nil {
 		return nil
 	}
-	return q.waitHandled(left, qs.drainStallBound())
+	return q.waitHandled(qs.drainStallBound())
+}
+
+// drainContext is drain for a live call, which ends with ctx and not at the
+// stall bound: one event can take longer to handle than a stop would wait,
+// and the call still needs it handled. It returns ctx's cause once ctx has
+// ended, even when every event was handled by then, so a caller that left
+// never acts. ctx is all that bounds the wait, so one that can never end is
+// refused; a caller takes its context from liveCallContext.
+func (qs *providerEventQueues) drainContext(ctx context.Context, threadID string) error {
+	if ctx.Done() == nil {
+		return fmt.Errorf("wait for the provider events of thread %s: the context can never end", threadID)
+	}
+	if q := qs.lookup(threadID); q != nil {
+		q.waitHandledUntil(ctx.Done())
+	}
+	return context.Cause(ctx)
 }
 
 // drainAll drains every thread's queue and reports the threads whose
@@ -217,7 +225,7 @@ func (qs *providerEventQueues) drainAll() error {
 	errs := make([]error, len(queues))
 	var wg sync.WaitGroup
 	for i, q := range queues {
-		wg.Go(func() { errs[i] = q.waitHandled(nil, stall) })
+		wg.Go(func() { errs[i] = q.waitHandled(stall) })
 	}
 	wg.Wait()
 	return errors.Join(errs...)
@@ -311,33 +319,62 @@ func (qs *providerEventQueues) retireIfIdle(q *providerEventQueue) {
 	q.retired = true
 }
 
+// lastEnqueued is the sequence number of the newest event queued: what a
+// wait that starts now waits for.
+func (q *providerEventQueue) lastEnqueued() uint64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.enqueued
+}
+
+// unhandled is how many of the events up to target are not handled yet and,
+// while any are, a channel that closes at the queue's next change.
+func (q *providerEventQueue) unhandled(target uint64) (pending uint64, changed <-chan struct{}) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.handled >= target {
+		return 0, nil
+	}
+	return target - q.handled, q.waitLocked()
+}
+
 // waitHandled waits until every event enqueued before the call has been
 // handled, failing when the worker handles none for stall.
-func (q *providerEventQueue) waitHandled(left <-chan struct{}, stall time.Duration) error {
-	q.mu.Lock()
-	target, progress := q.enqueued, q.handled
-	q.mu.Unlock()
+func (q *providerEventQueue) waitHandled(stall time.Duration) error {
+	target := q.lastEnqueued()
 	timer := time.NewTimer(stall)
 	defer timer.Stop()
+	var last uint64
 	for {
-		q.mu.Lock()
-		if q.handled >= target {
-			q.mu.Unlock()
+		pending, changed := q.unhandled(target)
+		if pending == 0 {
 			return nil
 		}
-		if q.handled != progress {
-			progress = q.handled
+		if pending != last {
+			last = pending
 			timer.Reset(stall)
 		}
-		pending := target - q.handled
-		wait := q.waitLocked()
-		q.mu.Unlock()
 		select {
-		case <-wait:
-		case <-left:
-			return errDrainLeft
+		case <-changed:
 		case <-timer.C:
 			return fmt.Errorf("%d provider event(s) for thread %s not handled: none handled for %s", pending, q.threadID, stall)
+		}
+	}
+}
+
+// waitHandledUntil waits until every event enqueued before the call has
+// been handled or done closes.
+func (q *providerEventQueue) waitHandledUntil(done <-chan struct{}) {
+	target := q.lastEnqueued()
+	for {
+		pending, changed := q.unhandled(target)
+		if pending == 0 {
+			return
+		}
+		select {
+		case <-changed:
+		case <-done:
+			return
 		}
 	}
 }

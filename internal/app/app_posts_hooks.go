@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -265,29 +266,43 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 	}
 	// The provider runs the check after the events that lead to it, so it
 	// is decided after every event of the thread the app received before
-	// it, the turn's start included. A hook that gave up waiting is gone:
-	// the wait ends with it, and a reminder counted now would never reach
-	// the provider.
-	err = a.providerEvents.drainUnless(r.Context().Done(), session.threadID)
+	// it, the turn's start included, however long one takes to handle. The
+	// wait ends with the hook's request, at the hook's own limit, or at
+	// shutdown. A hook that gave up waiting is gone: a reminder counted now
+	// would never reach the provider.
+	ctx, cancel := a.liveCallContext(r.Context(), postshook.RequestTimeout)
+	defer cancel()
+	err = a.providerEvents.drainContext(ctx, session.threadID)
 	if r.Context().Err() != nil {
 		return
 	}
 	if err != nil {
-		log.Printf("posts: the turn-end check of %s: %v", session.threadID, err)
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		refuseTurnEndCheck(w, session.threadID, err)
 		return
 	}
 	pause, err := a.turnEndPause(session.threadID, end.Pending)
+	a.answerTurnEnd(ctx, w, r, grant, session, end.Caller, pause, err)
+}
+
+// answerTurnEnd decides and answers the check r of session once its
+// thread's rows are read: pause, or readErr when they could not be. ctx is
+// the check's own context (liveCallContext). A failed read is reported
+// whether or not either context ended meanwhile. A check whose hook left or
+// whose ctx ended is not decided, so it spends no reminder.
+func (a *App) answerTurnEnd(ctx context.Context, w http.ResponseWriter, r *http.Request, grant *turnEndGrant, session turnEndSession, caller *provider.ToolCaller, pause triage.TurnEndPause, readErr error) {
+	if readErr != nil {
+		refuseTurnEndCheck(w, session.threadID, readErr)
+		return
+	}
 	if r.Context().Err() != nil {
 		return
 	}
-	if err != nil {
-		log.Printf("posts: the turn-end check of %s: %v", session.threadID, err)
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+	if cause := context.Cause(ctx); cause != nil {
+		refuseTurnEndCheck(w, session.threadID, cause)
 		return
 	}
 	router := a.triageRouter()
-	if router == nil || !router.DecideTurnEnd(session.threadID, session.token, end.Caller, pause) {
+	if router == nil || !router.DecideTurnEnd(session.threadID, session.token, caller, pause) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -301,6 +316,13 @@ func (a *App) serveTurnEnd(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(answer); err != nil {
 		log.Printf("posts: send the turn-end reminder for %s: %v", session.threadID, err)
 	}
+}
+
+// refuseTurnEndCheck answers a check of threadID the app could not decide
+// because of cause, which the hook reads as letting the turn end.
+func refuseTurnEndCheck(w http.ResponseWriter, threadID string, cause error) {
+	log.Printf("posts: the turn-end check of %s: %v", threadID, cause)
+	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 }
 
 // turnEndPause is how the main agent's end the check is for waits on

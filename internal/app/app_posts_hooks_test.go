@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/codexmodels"
@@ -508,47 +509,6 @@ func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
 	}
 }
 
-// A check whose hook gives up while it waits for the thread's queued
-// events stops waiting with it: the handler returns while the worker is
-// still held, not once the backlog is handled or the drain stalls.
-func TestACheckStopsWaitingWhenItsHookGivesUp(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	// Set before any drain runs: only the request's end, never the stall
-	// bound, can end this test's wait.
-	f.app.providerEvents.drainStall = time.Hour
-	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
-	target, _ := f.assistantTarget(t, "Reviewer.")
-	grant := grantOf(t, f.app, target.ID, stopCommand(t, startHeldTurn(t, f.app, target, argv)))
-
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
-	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) { <-release })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, threadmcp.HooksPath+grant.id,
-		strings.NewReader(claudeStopInput))
-	req.Header.Set(postshook.SecretHeader, grant.secret)
-	returned := make(chan struct{})
-	go func() {
-		f.app.serveTurnEnd(httptest.NewRecorder(), req)
-		close(returned)
-	}()
-	waitfor.Until(t, "the check to wait for the queued events", func() bool { return eventQueueHasWaiter(f.app, target.ID) })
-	cancel()
-	waitfor.Until(t, "the check to stop waiting while the worker is held", func() bool {
-		select {
-		case <-returned:
-			return true
-		default:
-			return false
-		}
-	})
-}
-
 // An agy process's grant routes each of its posts sessions' conversations
 // to its own registration: retiring one leaves the other routed.
 func TestAnAgyGrantRoutesEachConversationToItsRegistration(t *testing.T) {
@@ -858,36 +818,285 @@ func requirePostsRegistration(t *testing.T, a *App, threadID, meta string, want 
 	}
 }
 
-// A check whose thread's worker stalls past the drain bound answers 503:
-// the hook lets the turn end, unreminded, and the router counted nothing
-// for it, so the turn it ends is the one the flag covers
-// (triage TestACheckThatLandsOnTheReplacedTurnLeavesTheSuccessorFlagged).
-func TestACheckWhoseWorkerStallsLetsTheTurnEndUnreminded(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	f.app.providerEvents.drainStall = 100 * time.Millisecond
-	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
-	target, _ := f.assistantTarget(t, "Reviewer.")
-	grant := grantOf(t, f.app, target.ID, stopCommand(t, startHeldTurn(t, f.app, target, argv)))
+// heldCheck is a Claude posts thread with an open turn and its turn-end
+// grant, whose provider events a test holds.
+//
+// Its app's own workers run outside any synctest bubble, so a test that
+// runs its checks in one keeps the store out of it, and takes the app's
+// lifetimes from newLife.
+type heldCheck struct {
+	app    *App
+	thread store.Thread
+	token  string
+	grant  *turnEndGrant
+}
 
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
-	f.app.providerEvents.enqueue(target.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) { <-release })
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, threadmcp.HooksPath+grant.id,
-		strings.NewReader(claudeStopInput))
-	req.Header.Set(postshook.SecretHeader, grant.secret)
-	recorder := httptest.NewRecorder()
-	f.app.serveTurnEnd(recorder, req)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("a stalled worker's check answered %d %q, want 503", recorder.Code, recorder.Body.String())
+func newHeldCheck(t *testing.T) heldCheck {
+	t.Helper()
+	app, _, _ := newMCPTestApp(t)
+	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
+	thread, token, _ := postsToolsThread(t, app)
+	hook, err := app.sessionTurnEndHook(thread.ID, token, claude.TurnEndReminder, claude.TurnEndCaller)
+	if err != nil {
+		t.Fatal(err)
 	}
-	unblock()
-	waitProviderEvents(t, f.app, target.ID)
-	if !f.app.triageRouter().DecideTurnEnd(target.ID, grant.session.token, nil, triage.NoPause) {
-		t.Fatal("the stalled check spent the turn's one reminder")
+	return heldCheck{app: app, thread: thread, token: token, grant: grantOf(t, app, thread.ID, hook.Command)}
+}
+
+// holdForAStop holds the thread's event worker (holdProviderEvent) and
+// makes the stall bound short, for outlastAStopsDrain.
+func (h heldCheck) holdForAStop(t *testing.T) (release func()) {
+	t.Helper()
+	h.app.providerEvents.drainStall = 20 * time.Millisecond
+	release = holdProviderEvent(&h.app.providerEvents, h.thread.ID)
+	t.Cleanup(release)
+	return release
+}
+
+// outlastAStopsDrain returns once a call waits for the held event and two
+// stops' drains, one after the other, have since given up on it.
+func (h heldCheck) outlastAStopsDrain(t *testing.T) {
+	t.Helper()
+	waitfor.Until(t, "the call to wait for the held event", func() bool { return eventQueueHasWaiter(h.app, h.thread.ID) })
+	for range 2 {
+		if err := h.app.providerEvents.drain(h.thread.ID); err == nil {
+			t.Fatal("a stop's drain waited out the held event")
+		}
+	}
+}
+
+// newLife is an app lifetime and what ends it. Its Done channel is made
+// here, outside any bubble, since the app's own workers read it.
+func newLife(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	life, end := context.WithCancel(t.Context())
+	t.Cleanup(end)
+	life.Done()
+	return life, end
+}
+
+// check runs the main agent's check with the request context ctx, and
+// returns its answer once the handler returns.
+func (h heldCheck) check(ctx context.Context) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, threadmcp.HooksPath+h.grant.id, strings.NewReader(claudeStopInput))
+	req.Header.Set(postshook.SecretHeader, h.grant.secret)
+	rec := httptest.NewRecorder()
+	h.app.serveTurnEnd(rec, req)
+	return rec
+}
+
+// handle queues the frames of Claude's lines, handled by the router in
+// order.
+func (h heldCheck) handle(t *testing.T, lines ...string) {
+	t.Helper()
+	for _, evt := range claudeWireFrames(t, h.thread.ID, lines...) {
+		evt.ThreadID, evt.SessionToken, evt.Timestamp = h.thread.ID, h.token, time.Now()
+		h.app.providerEvents.enqueue(h.thread.ID, evt, func(evt provider.ProviderEvent) {
+			if err := h.app.triageRouter().Handle(evt); err != nil {
+				t.Errorf("handle %s: %v", evt.Kind, err)
+			}
+		})
+	}
+}
+
+const (
+	// ordinaryResultLine is the result of a turn the model ended itself: the
+	// only end that warns of a missing check or flags an unposted turn.
+	ordinaryResultLine = `{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn"}`
+	claudeReminder     = `{"decision":"block","reason":"` + postsReminder + `"}`
+	// serverEnded is what a check the app gave up on answers.
+	serverEnded = http.StatusServiceUnavailable
+)
+
+// One event that takes longer to handle than a stop would wait does not
+// cost a turn its check: the check waits for it and is decided. A turn
+// that posted ends with no warning that its check never arrived and no
+// flag, though its result comes later; one that did not is reminded once.
+func TestACheckWaitsOutOneSlowEvent(t *testing.T) {
+	t.Parallel()
+	for name, posted := range map[string]bool{"posted": true, "unposted": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHeldCheck(t)
+			if posted {
+				result, err := h.app.triageRouter().PublishPost(t.Context(), h.thread.ID, h.token,
+					triage.Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."})
+				if err != nil || result.Refusal != triage.PostTaken {
+					t.Fatalf("post: %+v, %v", result, err)
+				}
+			}
+			release := h.holdForAStop(t)
+			h.handle(t, softCloseLine)
+			answered := make(chan *httptest.ResponseRecorder, 1)
+			go func() { answered <- h.check(t.Context()) }()
+			h.outlastAStopsDrain(t)
+			select {
+			case rec := <-answered:
+				t.Fatalf("the check was answered %d %q while the event was held", rec.Code, rec.Body.String())
+			default:
+			}
+			release()
+			want := claudeReminder
+			if posted {
+				want = ""
+			}
+			if rec := <-answered; rec.Code != http.StatusOK || rec.Body.String() != want {
+				t.Fatalf("the check was answered %d %q, want 200 %q", rec.Code, rec.Body.String(), want)
+			}
+			if !posted {
+				if rec := h.check(t.Context()); rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+					t.Fatalf("the reminded turn was answered %d %q", rec.Code, rec.Body.String())
+				}
+			}
+			h.handle(t, ordinaryResultLine)
+			if err := h.app.providerEvents.drainContext(t.Context(), h.thread.ID); err != nil {
+				t.Fatal(err)
+			}
+			if warnings := turnEndCheckWarnings(t, h.app, h.thread.ID); len(warnings) != 0 {
+				t.Fatalf("a check that was decided was reported missing: %q", warnings)
+			}
+			thread, err := h.app.store.GetThread(h.thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flagged := thread.Attention != nil; flagged == posted {
+				t.Fatalf("flag %+v on a turn that posted %v", thread.Attention, posted)
+			}
+		})
+	}
+}
+
+// A check still waiting when its hook leaves, at the hook's own limit, or
+// at shutdown stops waiting while the event is still held and spends no
+// reminder: the next check gets it. A hook that left is answered nothing.
+func TestAHeldCheckThatEndsSpendsNoReminder(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		end  func(leave, shutDown context.CancelFunc)
+		want int
+		took time.Duration
+	}{
+		"the hook leaves": {end: func(leave, _ context.CancelFunc) { leave() }, want: http.StatusOK},
+		"shutdown":        {end: func(_, shutDown context.CancelFunc) { shutDown() }, want: serverEnded},
+		"the hook's limit": {end: func(_, _ context.CancelFunc) {}, want: serverEnded,
+			took: postshook.RequestTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHeldCheck(t)
+			life, shutDown := newLife(t)
+			nextLife, endNextLife := newLife(t)
+			h.app.setLifeCtx(life, shutDown)
+			synctest.Test(t, func(t *testing.T) {
+				request, leave := context.WithCancel(t.Context())
+				defer leave()
+				release := holdProviderEvent(&h.app.providerEvents, h.thread.ID)
+				defer release()
+				start := time.Now()
+				answered := make(chan *httptest.ResponseRecorder, 1)
+				go func() { answered <- h.check(request) }()
+				synctest.Wait()
+				tc.end(leave, shutDown)
+				rec := <-answered
+				if rec.Code != tc.want || strings.Contains(rec.Body.String(), "decision") {
+					t.Fatalf("answered %d %q, want %d and no decision", rec.Code, rec.Body.String(), tc.want)
+				}
+				if tc.want == http.StatusOK && rec.Body.Len() != 0 {
+					t.Fatalf("a hook that left was answered %q", rec.Body.String())
+				}
+				if took := time.Since(start); took != tc.took {
+					t.Fatalf("the check waited %s, want %s", took, tc.took)
+				}
+				release()
+				h.app.setLifeCtx(nextLife, endNextLife)
+				if rec := h.check(t.Context()); rec.Code != http.StatusOK || rec.Body.String() != claudeReminder {
+					t.Fatalf("the next check was answered %d %q, want the reminder", rec.Code, rec.Body.String())
+				}
+			})
+		})
+	}
+}
+
+// A check that ends while its thread's rows are read is not decided and
+// spends no reminder: a hook that left is answered nothing, and a check at
+// its limit or at shutdown is refused. A failed read is reported whatever
+// ended meanwhile. Serial: it reads the process's log.
+func TestACheckThatEndsDuringItsReadSpendsNoReminder(t *testing.T) {
+	readErr := errors.New("the rows could not be read")
+	for name, tc := range map[string]struct {
+		leaves, shutDown bool
+		limit            time.Duration
+		readErr          error
+		want             int
+		logged           string
+	}{
+		"the hook left":                        {leaves: true, limit: time.Hour, want: http.StatusOK},
+		"the limit":                            {limit: 0, want: serverEnded, logged: context.DeadlineExceeded.Error()},
+		"shutdown":                             {shutDown: true, limit: time.Hour, want: serverEnded, logged: ErrShuttingDown.Error()},
+		"a failed read whose hook left":        {leaves: true, limit: time.Hour, readErr: readErr, want: serverEnded, logged: readErr.Error()},
+		"a failed read at the limit":           {limit: 0, readErr: readErr, want: serverEnded, logged: readErr.Error()},
+		"a failed read at shutdown":            {shutDown: true, limit: time.Hour, readErr: readErr, want: serverEnded, logged: readErr.Error()},
+		"a failed read with everything intact": {limit: time.Hour, readErr: readErr, want: serverEnded, logged: readErr.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHeldCheck(t)
+			life, shutDown := newLife(t)
+			h.app.setLifeCtx(life, shutDown)
+			request, leave := context.WithCancel(t.Context())
+			defer leave()
+			if tc.leaves {
+				leave()
+			}
+			if tc.shutDown {
+				shutDown()
+			}
+			ctx, cancel := h.app.liveCallContext(request, tc.limit)
+			defer cancel()
+			logged := captureDefaultLog(t)
+			rec := httptest.NewRecorder()
+			h.app.answerTurnEnd(ctx, rec, httptest.NewRequestWithContext(request, http.MethodPost, threadmcp.HooksPath+h.grant.id, nil),
+				h.grant, h.grant.session, nil, triage.NoPause, tc.readErr)
+			if rec.Code != tc.want || (tc.want == http.StatusOK && rec.Body.Len() != 0) || strings.Contains(rec.Body.String(), "decision") {
+				t.Fatalf("answered %d %q, want %d and no decision", rec.Code, rec.Body.String(), tc.want)
+			}
+			line := "posts: the turn-end check of " + h.thread.ID + ": "
+			if got := logged(); strings.Contains(got, line) != (tc.logged != "") || !strings.Contains(got, tc.logged) {
+				t.Fatalf("logged %q, want the cause %q", got, tc.logged)
+			}
+			h.app.setLifeCtx(newLife(t))
+			if rec := h.check(t.Context()); rec.Code != http.StatusOK || rec.Body.String() != claudeReminder {
+				t.Fatalf("the next check was answered %d %q, want the reminder", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// A check or an output call that arrives after the shutdown began ends at
+// once, though no event is queued and it would otherwise be decided.
+func TestALiveCallAfterTheShutdownBeganEndsAtOnce(t *testing.T) {
+	t.Parallel()
+	h := newHeldCheck(t)
+	life, shutDown := newLife(t)
+	shutDown()
+	h.app.setLifeCtx(life, shutDown)
+	ctx, cancel := h.app.liveCallContext(t.Context(), time.Hour)
+	defer cancel()
+	if cause := context.Cause(ctx); !errors.Is(cause, ErrShuttingDown) {
+		t.Fatalf("the context's cause is %v, want %v", cause, ErrShuttingDown)
+	}
+	if err := h.app.providerEvents.drainContext(ctx, h.thread.ID); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("the wait on an idle queue: %v, want %v", err, ErrShuttingDown)
+	}
+	for tool, call := range postsCalls(h.app, h.thread.ID, h.token, "toolu_main") {
+		if err := call(t.Context()); !errors.Is(err, ErrShuttingDown) {
+			t.Fatalf("%s: %v, want %v", tool, err, ErrShuttingDown)
+		}
+	}
+	if rec := h.check(t.Context()); rec.Code != serverEnded {
+		t.Fatalf("the check was answered %d %q, want %d", rec.Code, rec.Body.String(), serverEnded)
+	}
+	if !h.app.triageRouter().DecideTurnEnd(h.thread.ID, h.token, nil, triage.NoPause) {
+		t.Fatal("a call after the shutdown began resolved the turn's output or spent its reminder")
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/notify"
@@ -471,6 +472,100 @@ func TestAnAbandonedOutputCallIsNotAdmitted(t *testing.T) {
 	}
 	if app.triageRouter().DecideTurnEnd(thread.ID, token, nil, triage.NoPause) != true {
 		t.Fatal("the turn resolved its output from an abandoned call")
+	}
+}
+
+// postsCalls is each posts tool as the main agent, or toolUse, calls it.
+func postsCalls(app *App, threadID, token, toolUse string) map[string]func(context.Context) error {
+	meta, _ := json.Marshal(claudeCallMeta(toolUse))
+	caller := threadtools.Caller{ThreadID: threadID, Session: token, Posts: true, Meta: meta}
+	tools := app.threadTools()
+	return map[string]func(context.Context) error{
+		threadtools.ToolPost:  func(ctx context.Context) error { return tools.Post(ctx, caller, threadtools.PostCall{Text: "Done."}) },
+		threadtools.ToolQuiet: func(ctx context.Context) error { return tools.EndTurnQuiet(ctx, caller) },
+	}
+}
+
+// One event that takes longer to handle than a stop would wait does not
+// fail a post or a quiet end: the call waits for it and is taken.
+func TestAnOutputCallWaitsOutOneSlowEvent(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{threadtools.ToolPost, threadtools.ToolQuiet} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			h := newHeldCheck(t)
+			call := postsCalls(h.app, h.thread.ID, h.token, "toolu_main")[tool]
+			release := h.holdForAStop(t)
+			answered := make(chan error, 1)
+			go func() { answered <- call(t.Context()) }()
+			h.outlastAStopsDrain(t)
+			select {
+			case err := <-answered:
+				t.Fatalf("the call was answered while the event was held: %v", err)
+			default:
+			}
+			release()
+			if err := <-answered; err != nil {
+				t.Fatal(err)
+			}
+			if h.app.triageRouter().DecideTurnEnd(h.thread.ID, h.token, nil, triage.NoPause) {
+				t.Fatal("the turn's output was not taken")
+			}
+		})
+	}
+}
+
+// A post or quiet end still waiting when its provider abandons it, at the
+// call ceiling, or at shutdown ends there with that cause and is not
+// taken, both while an event before it is held and while the stream has
+// not placed it.
+func TestAWaitingOutputCallEndsWithItsCall(t *testing.T) {
+	t.Parallel()
+	ends := map[string]struct {
+		end  func(abandon, shutDown context.CancelFunc)
+		want error
+		took time.Duration
+	}{
+		"abandoned":   {func(abandon, _ context.CancelFunc) { abandon() }, context.Canceled, 0},
+		"shutdown":    {func(_, shutDown context.CancelFunc) { shutDown() }, ErrShuttingDown, 0},
+		"the ceiling": {func(_, _ context.CancelFunc) {}, context.DeadlineExceeded, threadMCPCallCeiling},
+	}
+	for _, tool := range []string{threadtools.ToolPost, threadtools.ToolQuiet} {
+		for waiting, toolUse := range map[string]string{"for a held event": "toolu_main", "to be placed": "toolu_unplaced"} {
+			for name, tc := range ends {
+				t.Run(tool+" "+waiting+" "+name, func(t *testing.T) {
+					t.Parallel()
+					h := newHeldCheck(t)
+					call := postsCalls(h.app, h.thread.ID, h.token, toolUse)[tool]
+					life, shutDown := newLife(t)
+					h.app.setLifeCtx(life, shutDown)
+					synctest.Test(t, func(t *testing.T) {
+						ctx, abandon := context.WithCancel(t.Context())
+						defer abandon()
+						if toolUse == "toolu_main" {
+							defer holdProviderEvent(&h.app.providerEvents, h.thread.ID)()
+						}
+						start := time.Now()
+						answered := make(chan error, 1)
+						go func() { answered <- call(ctx) }()
+						synctest.Wait()
+						tc.end(abandon, shutDown)
+						if err := <-answered; !errors.Is(err, tc.want) {
+							t.Fatalf("answered %v, want %v", err, tc.want)
+						}
+						if took := time.Since(start); took != tc.took {
+							t.Fatalf("the call waited %s, want %s", took, tc.took)
+						}
+						if !h.app.triageRouter().DecideTurnEnd(h.thread.ID, h.token, nil, triage.NoPause) {
+							t.Fatal("a call that ended resolved the turn's output")
+						}
+					})
+					if posts := postsOf(t, h.app, h.thread.ID); len(posts) != 0 {
+						t.Fatalf("posts %+v, want none", posts)
+					}
+				})
+			}
+		}
 	}
 }
 
