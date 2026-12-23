@@ -12,6 +12,7 @@ import (
 // facts the session-options abstraction doesn't carry); the rest derives from
 // SessionOptions via ConfigFromOptions.
 type Config struct {
+	ContextEnv map[string]string
 	// Binary is the resolved `claude` executable path (app-provided, same
 	// source as the headless provider's binary).
 	Binary string
@@ -199,6 +200,7 @@ func ConfigFromOptions(opts provider.SessionOptions) Config {
 	base := claude.ConfigFromOptions(opts)
 	return Config{
 		Model:           base.Model,
+		ContextEnv:      claude.ContextEnv(base),
 		WorkDir:         base.WorkDir,
 		Resume:          base.Resume,
 		ReasoningEffort: base.ReasoningEffort,

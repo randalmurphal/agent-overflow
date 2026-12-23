@@ -61,7 +61,7 @@ test('phone usage popover meters, attachments, workspace and command details rem
   // Tapping the compact context ring opens its own breakdown popover and closes on second tap.
   const contextRing = toolbar.getByTestId('composer-context-meter').getByRole('button');
   await contextRing.tap();
-  const contextTooltip = page.getByRole('tooltip');
+  const contextTooltip = page.getByRole('dialog', { name: 'Context window' });
   await expect(contextTooltip).toBeVisible();
   await contextRing.tap();
   await expect(contextTooltip).toHaveCount(0);

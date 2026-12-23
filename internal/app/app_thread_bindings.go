@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
 	"agent-overflow/internal/threadmode"
@@ -30,24 +31,25 @@ import (
 // entirely — the new thread reuses the existing worktree and the supplied
 // Branch verbatim, with no git lookups.
 type CreateThreadOptions struct {
-	ProjectID                  string `json:"projectId"`
-	GroupID                    string `json:"groupId,omitempty"`
-	Title                      string `json:"title,omitempty"`                      // empty = "New Thread"
-	Provider                   string `json:"provider,omitempty"`                   // empty = latest chat profile provider
-	Model                      string `json:"model,omitempty"`                      // empty = latest provider/model profile
-	Mode                       string `json:"mode,omitempty"`                       // defaults to chat
-	ReasoningEffort            string `json:"reasoningEffort,omitempty"`            // empty = latest model profile effort
-	FastMode                   *bool  `json:"fastMode,omitempty"`                   // nil = latest model profile fast-mode
-	ContextWindow              int    `json:"contextWindow,omitempty"`              // 0 = latest model profile context
-	AutoCompactStandardPercent *int   `json:"autoCompactStandardPercent,omitempty"` // nil = no per-thread compact override
-	AutoCompactExtendedPercent *int   `json:"autoCompactExtendedPercent,omitempty"` // nil = no per-thread compact override
-	RuntimeMode                string `json:"runtimeMode,omitempty"`                // empty = latest model profile runtime mode
-	WorktreeBranch             string `json:"worktreeBranch,omitempty"`             // empty = no worktree
-	WorktreeBase               string `json:"worktreeBase,omitempty"`               // empty = the project's current branch; only with WorktreeBranch
-	WorktreeBaseLocal          bool   `json:"worktreeBaseLocal,omitempty"`          // true = local head of WorktreeBase, no fetch
-	WorkspaceOverride          string `json:"workspaceOverride,omitempty"`          // empty = project.path
-	WorktreePath               string `json:"worktreePath,omitempty"`               // non-empty = inherit existing worktree, skip git ops
-	Branch                     string `json:"branch,omitempty"`                     // non-empty = use directly, skip currentGitBranch lookup
+	ProjectID                  string                    `json:"projectId"`
+	GroupID                    string                    `json:"groupId,omitempty"`
+	Title                      string                    `json:"title,omitempty"`           // empty = "New Thread"
+	Provider                   string                    `json:"provider,omitempty"`        // empty = latest chat profile provider
+	Model                      string                    `json:"model,omitempty"`           // empty = latest provider/model profile
+	Mode                       string                    `json:"mode,omitempty"`            // defaults to chat
+	ReasoningEffort            string                    `json:"reasoningEffort,omitempty"` // empty = latest model profile effort
+	FastMode                   *bool                     `json:"fastMode,omitempty"`        // nil = latest model profile fast-mode
+	ContextOverride            *contextpolicy.Preference `json:"contextOverride,omitempty"`
+	ContextWindow              int                       `json:"contextWindow,omitempty"`              // 0 = latest model profile context
+	AutoCompactStandardPercent *int                      `json:"autoCompactStandardPercent,omitempty"` // nil = no per-thread compact override
+	AutoCompactExtendedPercent *int                      `json:"autoCompactExtendedPercent,omitempty"` // nil = no per-thread compact override
+	RuntimeMode                string                    `json:"runtimeMode,omitempty"`                // empty = latest model profile runtime mode
+	WorktreeBranch             string                    `json:"worktreeBranch,omitempty"`             // empty = no worktree
+	WorktreeBase               string                    `json:"worktreeBase,omitempty"`               // empty = the project's current branch; only with WorktreeBranch
+	WorktreeBaseLocal          bool                      `json:"worktreeBaseLocal,omitempty"`          // true = local head of WorktreeBase, no fetch
+	WorkspaceOverride          string                    `json:"workspaceOverride,omitempty"`          // empty = project.path
+	WorktreePath               string                    `json:"worktreePath,omitempty"`               // non-empty = inherit existing worktree, skip git ops
+	Branch                     string                    `json:"branch,omitempty"`                     // non-empty = use directly, skip currentGitBranch lookup
 	// home and helperOfAgentID place the thread outside every project
 	// (threadapp.CreateOptions.Home, HelperOfAgentID): an assistant's
 	// thread or helper. Never set from the wire.
@@ -80,15 +82,16 @@ type StartTerminalOptions struct {
 // is already normalized; reasoning effort is already coerced to a
 // supported value for (provider, model).
 type ThreadDefaults struct {
-	Provider         string `json:"provider"`
-	Model            string `json:"model"`
-	ReasoningEffort  string `json:"reasoningEffort"`
-	FastMode         bool   `json:"fastMode"`
-	ContextWindow    int    `json:"contextWindow"`
-	RuntimeMode      string `json:"runtimeMode"`
-	Branch           string `json:"branch"`
-	WorkspacePath    string `json:"workspacePath"`
-	DefaultsRevision uint64 `json:"defaultsRevision,omitempty"`
+	ContextOverride  *contextpolicy.Preference `json:"contextOverride,omitempty"`
+	Provider         string                    `json:"provider"`
+	Model            string                    `json:"model"`
+	ReasoningEffort  string                    `json:"reasoningEffort"`
+	FastMode         bool                      `json:"fastMode"`
+	ContextWindow    int                       `json:"contextWindow"`
+	RuntimeMode      string                    `json:"runtimeMode"`
+	Branch           string                    `json:"branch"`
+	WorkspacePath    string                    `json:"workspacePath"`
+	DefaultsRevision uint64                    `json:"defaultsRevision,omitempty"`
 }
 
 // ThreadModeChangedEvent is emitted whenever a thread's mode is updated
@@ -222,6 +225,7 @@ func (a *App) createThreadRowCutting(
 		ReasoningEffort:            opts.ReasoningEffort,
 		FastMode:                   opts.FastMode,
 		ContextWindow:              opts.ContextWindow,
+		ContextOverride:            opts.ContextOverride,
 		AutoCompactStandardPercent: opts.AutoCompactStandardPercent,
 		AutoCompactExtendedPercent: opts.AutoCompactExtendedPercent,
 		RuntimeMode:                opts.RuntimeMode,
@@ -792,20 +796,7 @@ func (a *App) UpdateThreadBranch(workspacePath, branch string) ([]store.Thread, 
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) UpdateThreadContextWindow(id string, tokens int) (store.Thread, error) {
-	if a.store == nil {
-		return store.Thread{}, fmt.Errorf("update context window: store unavailable")
-	}
-	thread, err := a.store.GetThread(id)
-	if err != nil {
-		return store.Thread{}, err
-	}
-	return a.updateThreadContextSettings(id, ContextSettingsUpdate{
-		Provider:                   thread.Provider,
-		Model:                      thread.Model,
-		ContextWindow:              tokens,
-		AutoCompactStandardPercent: thread.AutoCompactStandardPercent,
-		AutoCompactExtendedPercent: thread.AutoCompactExtendedPercent,
-	})
+	return a.updateWindowChoice(id, tokens)
 }
 
 // UpdateThreadRuntimeMode persists the runtime mode and reconciles a live

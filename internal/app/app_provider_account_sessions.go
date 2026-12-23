@@ -6,6 +6,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccountapp"
+	"agent-overflow/internal/providerstatus"
 	"agent-overflow/internal/store"
 )
 
@@ -214,7 +215,8 @@ func (a *App) emitProviderSessionAccount(threadID string) {
 
 func (a *App) emitProviderSessionDisconnected(threadID, providerName string) {
 	a.providerBinaries.forgetStale(threadID)
-	a.withdrawPromptStaleForEndedSession(threadID)
+	a.promptStale.ended(a, threadID, providerstatus.KindPromptStale)
+	a.contextPending.ended(a, threadID, providerstatus.KindContextPending)
 	a.emit(providerSessionAccountChannel.With(ProviderSessionAccountEvent{
 		ThreadID:  threadID,
 		Provider:  providerName,

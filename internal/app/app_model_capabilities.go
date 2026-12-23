@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"log"
+	"slices"
 	"strings"
 
 	"agent-overflow/internal/chatmodel"
@@ -175,8 +176,13 @@ func (m modelScope) sanitizeThreadModelSettings(thread store.Thread) store.Threa
 	return thread
 }
 
-// contextWindowOptionsForModel resolves known windows without provider I/O.
+// contextWindowOptionsForModel reads local catalog evidence without launching a CLI.
 func (m modelScope) contextWindowOptionsForModel(providerName, model string) []provider.ContextWindowOption {
+	if provider.CapabilitiesForProvider(providerName).ContextControl == provider.ModelCapacity && m.app != nil {
+		if options := m.app.codexWindowOptions(store.Thread{})[provider.NormalizeModelSlug(providerName, model)]; len(options) > 0 {
+			return slices.Clone(options)
+		}
+	}
 	candidate, found := m.modelInfoForProvider(providerName, model)
 	if found && len(candidate.ContextWindows) > 0 {
 		return candidate.ContextWindows

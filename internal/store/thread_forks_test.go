@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/itemmeta"
+	"agent-overflow/internal/provider/contextpolicy"
 )
 
 // mustPointerFork creates dst as a pointer fork of src cut at cut, settling
@@ -446,6 +447,7 @@ func TestBuildForkedThreadCopiesEverythingButSessionState(t *testing.T) {
 		ReasoningEffort:            "xhigh",
 		FastMode:                   true,
 		ContextWindow:              1000000,
+		ContextOverride:            contextpolicy.Preference{Window: "tokens", Size: 1000000, Compact: "percent", Threshold: 47},
 		AutoCompactStandardPercent: 80,
 		AutoCompactExtendedPercent: 70,
 		RuntimeMode:                "full-access",
@@ -480,7 +482,7 @@ func TestBuildForkedThreadCopiesEverythingButSessionState(t *testing.T) {
 	if fork.Mode != source.Mode || fork.RuntimeMode != source.RuntimeMode {
 		t.Errorf("mode fields not copied: %+v", fork)
 	}
-	if fork.ReasoningEffort != source.ReasoningEffort || fork.FastMode != source.FastMode || fork.ContextWindow != source.ContextWindow {
+	if fork.ReasoningEffort != source.ReasoningEffort || fork.FastMode != source.FastMode || fork.ContextWindow != source.ContextWindow || fork.ContextOverride != source.ContextOverride {
 		t.Errorf("model-config fields not copied: %+v", fork)
 	}
 	if fork.SessionRef != "" || fork.PendingForkRef != "" {

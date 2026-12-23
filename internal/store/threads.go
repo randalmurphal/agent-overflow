@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/threadmode"
 )
 
@@ -76,7 +77,7 @@ var threadRowColumns = `id, COALESCE(project_id, ''),
     pending_fork_resume_at, fork_preparing,
     CASE WHEN deleting = 1 THEN 2 WHEN delete_claim <> '' THEN 1 ELSE 0 END,
     mode, reasoning_effort, fast_mode, context_window,
-    auto_compact_standard_percent, auto_compact_extended_percent, runtime_mode,
+    auto_compact_standard_percent, auto_compact_extended_percent, context_override, runtime_mode,
     COALESCE(forked_from_thread_id, ''), last_token_usage,
     created_at, updated_at,
     (SELECT MAX(completed_at) FROM turns
@@ -265,7 +266,7 @@ func scanThread(scanner interface{ Scan(...any) error }) (Thread, error) {
 		&t.SessionRef, &t.PendingForkRef,
 		&t.PendingForkResumeAt, &t.ForkPreparing, &t.Delete,
 		&t.Mode, &t.ReasoningEffort, &fastMode, &t.ContextWindow,
-		&t.AutoCompactStandardPercent, &t.AutoCompactExtendedPercent, &t.RuntimeMode,
+		&t.AutoCompactStandardPercent, &t.AutoCompactExtendedPercent, &t.ContextOverride, &t.RuntimeMode,
 		&t.ForkedFromThreadID, &t.LastTokenUsage,
 		&t.CreatedAt, &t.UpdatedAt, &latestTurnCompletedAt, &archived, &lastReadAt, &pinnedAt, &pinGroup,
 		&t.GroupID, &t.Placement,
@@ -350,7 +351,7 @@ func scanThreads(rows *sql.Rows, initialCap int, scanErrPrefix string) ([]Thread
 		&t.SessionRef, &t.PendingForkRef,
 		&t.PendingForkResumeAt, &t.ForkPreparing, &t.Delete,
 		&t.Mode, &t.ReasoningEffort, &fastMode, &t.ContextWindow,
-		&t.AutoCompactStandardPercent, &t.AutoCompactExtendedPercent, &t.RuntimeMode,
+		&t.AutoCompactStandardPercent, &t.AutoCompactExtendedPercent, &t.ContextOverride, &t.RuntimeMode,
 		&t.ForkedFromThreadID, &t.LastTokenUsage,
 		&t.CreatedAt, &t.UpdatedAt, &latestTurnCompletedAt, &archived, &lastReadAt, &pinnedAt, &pinGroup,
 		&t.GroupID, &t.Placement,
@@ -489,6 +490,11 @@ func prepareThreadForCreate(t Thread) (Thread, any, error) {
 	if t.ContextWindow == 0 {
 		t.ContextWindow = 1000000
 	}
+	if t.ContextOverride != (contextpolicy.Preference{}) {
+		if err := t.ContextOverride.Validate(t.Provider); err != nil {
+			return Thread{}, nil, err
+		}
+	}
 	if !validContextWindow(t.ContextWindow) {
 		return Thread{}, nil, fmt.Errorf("%w: %d", ErrInvalidContextWindow, t.ContextWindow)
 	}
@@ -512,14 +518,14 @@ const threadInsertColumns = `id, project_id, title, provider, model,
 		    workspace_path, worktree_path, branch, session_ref, pending_fork_session_ref,
 		    pending_fork_resume_at, fork_preparing,
 		    mode, reasoning_effort, fast_mode, context_window,
-		    auto_compact_standard_percent, auto_compact_extended_percent, runtime_mode,
+		    auto_compact_standard_percent, auto_compact_extended_percent, context_override, runtime_mode,
 		    forked_from_thread_id, last_token_usage,
 		    created_at, updated_at, archived, last_read_at, import_source,
 		    created_by_device, created_branch, created_remote_url, created_head_commit,
 		    group_id, placement, spawn_instructions, spawn_level`
 
 const threadInsertSQL = `INSERT INTO threads (` + threadInsertColumns + `)
-		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		 WHERE ? = '' OR EXISTS (SELECT 1 FROM thread_groups WHERE id = ? AND project_id = ?)`
 
 // ErrHelperInProject refuses a helper in a project: a helper lives under
@@ -579,7 +585,7 @@ func writeThread(tx *sql.Tx, t Thread, lastReadAtArg any, conflict string) error
 		nilIfEmpty(t.SessionRef), nilIfEmpty(t.PendingForkRef),
 		t.PendingForkResumeAt, boolToInt(t.ForkPreparing),
 		t.Mode, t.ReasoningEffort, boolToInt(t.FastMode), t.ContextWindow,
-		t.AutoCompactStandardPercent, t.AutoCompactExtendedPercent, t.RuntimeMode,
+		t.AutoCompactStandardPercent, t.AutoCompactExtendedPercent, t.ContextOverride, t.RuntimeMode,
 		nilIfEmpty(t.ForkedFromThreadID), t.LastTokenUsage,
 		t.CreatedAt, t.UpdatedAt, boolToInt(t.Archived), lastReadAtArg, t.ImportSource,
 		// The write-once creation facts. They appear here and in
@@ -965,7 +971,7 @@ func (s *Store) ListBlockedThreadWorkspaceRefs() ([]ThreadWorkspaceRef, error) {
 const updateThreadSetSQL = `UPDATE threads SET project_id=?, title=?, provider=?, model=?,
     workspace_path=?, worktree_path=?, branch=?, session_ref=?,
     mode=?, reasoning_effort=?, fast_mode=?, context_window=?,
-    auto_compact_standard_percent=?, auto_compact_extended_percent=?, runtime_mode=?,
+    auto_compact_standard_percent=?, auto_compact_extended_percent=?, context_override=?, runtime_mode=?,
     forked_from_thread_id=?, last_token_usage=?`
 
 func normalizeThreadForUpdate(t Thread) (Thread, error) {
@@ -996,7 +1002,7 @@ func updateThreadArgs(t Thread) []any {
 		t.WorkspacePath, nilIfEmpty(t.WorktreePath), nilIfEmpty(t.Branch),
 		nilIfEmpty(t.SessionRef),
 		t.Mode, t.ReasoningEffort, boolToInt(t.FastMode), t.ContextWindow,
-		t.AutoCompactStandardPercent, t.AutoCompactExtendedPercent, t.RuntimeMode,
+		t.AutoCompactStandardPercent, t.AutoCompactExtendedPercent, t.ContextOverride, t.RuntimeMode,
 		nilIfEmpty(t.ForkedFromThreadID), t.LastTokenUsage,
 	}
 }
@@ -1091,7 +1097,7 @@ func (s *Store) UpdateThreadModelSettings(threadID, previousProvider string, set
 	}
 	settings = normalized.ModelSettings()
 	query := `UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
-	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, runtime_mode = ?`
+	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, context_override = CASE WHEN model = ? AND provider = ? THEN context_override ELSE '' END, runtime_mode = ?`
 	guard := ` WHERE id = ? AND provider = ?`
 	if settings.Provider != previousProvider {
 		query += `, session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = ''`
@@ -1099,7 +1105,7 @@ func (s *Store) UpdateThreadModelSettings(threadID, previousProvider string, set
 	}
 	result, err := s.db.Exec(query+guard,
 		settings.Provider, settings.Model, settings.ReasoningEffort, boolToInt(settings.FastMode), settings.ContextWindow,
-		settings.AutoCompactStandardPercent, settings.AutoCompactExtendedPercent, settings.RuntimeMode,
+		settings.AutoCompactStandardPercent, settings.AutoCompactExtendedPercent, settings.Model, settings.Provider, settings.RuntimeMode,
 		threadID, previousProvider)
 	if err != nil {
 		return fmt.Errorf("store: update the model settings of thread %s: %w", threadID, err)
@@ -1808,7 +1814,7 @@ func (s *Store) UpdateModelAndContextWindow(threadID, model string, tokens int) 
 		return fmt.Errorf("%w: %d", ErrInvalidContextWindow, tokens)
 	}
 	result, err := s.db.Exec(
-		`UPDATE threads SET model = ?, context_window = ? WHERE id = ?`,
+		`UPDATE threads SET model = ?, context_window = ?, context_override = '' WHERE id = ?`,
 		model, tokens, threadID,
 	)
 	if err != nil {

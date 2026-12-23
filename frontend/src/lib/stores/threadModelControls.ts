@@ -126,7 +126,7 @@ export async function applyThreadContextWindow(
   tokens: number,
 ): Promise<ThreadControlResult> {
   if (!pane.thread) return { ok: false, error: 'Open a thread first' };
-  if (tokens === (pane.thread.contextWindow ?? 0)) return OK;
+  if (tokens === pane.thread.contextWindow && pane.thread.contextOverride?.window) return OK;
   try {
     if (isEmptyDraftCleanupPending(pane.threadId)) await settleEmptyDraftCleanup(pane.threadId);
     if (pane.hasDraftPlaceholder) {

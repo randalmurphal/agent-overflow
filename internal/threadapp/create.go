@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/entityid"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 )
@@ -38,6 +39,7 @@ type CreateOptions struct {
 	Mode                       string
 	ReasoningEffort            string
 	FastMode                   *bool
+	ContextOverride            *contextpolicy.Preference
 	ContextWindow              int
 	AutoCompactStandardPercent *int
 	AutoCompactExtendedPercent *int
@@ -224,7 +226,20 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 		}
 	}
 	contextOptions := models.ContextWindowOptions(providerName, model)
-	if opts.ContextWindow != 0 && len(contextOptions) > 0 && !chatmodel.ContextWindowSupported(contextOptions, contextWindow) {
+	var contextOverride contextpolicy.Preference
+	if opts.ContextOverride != nil {
+		contextOverride = *opts.ContextOverride
+		if err := contextOverride.Validate(providerName); err != nil {
+			return store.Thread{}, err
+		}
+	} else if opts.ContextWindow != 0 && len(contextOptions) > 1 {
+		choice, err := provider.WindowChoice(providerName, opts.ContextWindow, provider.ContextLimits(contextOptions))
+		if err != nil {
+			return store.Thread{}, fmt.Errorf("create thread: %w", err)
+		}
+		contextOverride = choice
+	}
+	if opts.ContextWindow != 0 && opts.ContextOverride == nil && len(contextOptions) > 0 && !chatmodel.ContextWindowSupported(contextOptions, contextWindow) {
 		return store.Thread{}, fmt.Errorf("create thread: unsupported context window %d for %s/%s", contextWindow, providerName, model)
 	}
 	if len(contextOptions) > 0 && !chatmodel.ContextWindowSupported(contextOptions, contextWindow) {
@@ -318,6 +333,7 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 		ReasoningEffort:            effort,
 		FastMode:                   fastMode,
 		ContextWindow:              contextWindow,
+		ContextOverride:            contextOverride,
 		AutoCompactStandardPercent: autoCompactStandardPercent,
 		AutoCompactExtendedPercent: autoCompactExtendedPercent,
 		RuntimeMode:                runtimeMode,

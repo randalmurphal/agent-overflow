@@ -203,7 +203,7 @@ func PlanLiveUpdate(prev, next provider.SessionOptions) (LiveUpdate, bool) {
 	// CLAUDE_CODE_AUTO_COMPACT_WINDOW env var, rendered only when an
 	// autocompact override is active. With no override on either side the
 	// int is spawn-inert, so a 200k↔1m switch is just a set_model.
-	if prevCfg.AutoCompactPercent == 0 && nextCfg.AutoCompactPercent == 0 {
+	if !prevCfg.ExplicitWindow && !nextCfg.ExplicitWindow && prevCfg.AutoCompactPercent == 0 && nextCfg.AutoCompactPercent == 0 {
 		prevCfg.ContextWindow, nextCfg.ContextWindow = 0, 0
 	}
 
@@ -484,6 +484,8 @@ func CommitLiveUpdate(prev, next provider.SessionOptions, applied LiveApplyOutco
 		// leave behind here.
 		committed.Model = next.Model
 		committed.ContextWindow = next.ContextWindow
+		committed.Context = next.Context
+		committed.ContextLimits = next.ContextLimits
 		if provider.ModelDeclaresNoReasoningEffort(string(provider.Claude), prev.Model) {
 			// The source model had no active tier. If the model write landed
 			// but /effort did not, keep that tier unknown so the retry still

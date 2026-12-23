@@ -3,11 +3,10 @@ import { resetRegistry } from '../../test/resetRegistry';
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/models';
 import {
-  activeAutoCompactPercent,
   clearLiveUsageSnapshot,
   forgetLiveUsageSnapshot,
   liveUsageSnapshotRevision,
-  normalizeContextWindowForThread,
+  normalizeContextWindow,
   recordLiveUsageSnapshot,
   seedContextWindow,
 } from './threadContextWindow';
@@ -25,13 +24,11 @@ describe('threadContextWindow', () => {
     expect(seedContextWindow(null)).toBeNull();
   });
 
-  it('seeds an empty context snapshot from the thread context window', () => {
+  it('keeps the meter available without presenting a saved window as live usage', () => {
     expect(seedContextWindow(makeFixtureThread({ contextWindow: 200000 }))).toEqual({
       usedTokens: 0,
-      maxTokens: 200000,
+      maxTokens: 0,
       usedPercentage: 0,
-      autoCompactPercent: 90,
-      autoCompactTokenLimit: 180000,
     });
   });
 
@@ -47,6 +44,8 @@ describe('threadContextWindow', () => {
         usedTokens: 136000,
         maxTokens: 1050000,
         contextPercent: 12.95,
+        autoCompactPercent: 88,
+        autoCompactTokenLimit: 924000,
       }),
     });
 
@@ -83,19 +82,13 @@ describe('threadContextWindow', () => {
   });
 
   it('normalizes live snapshots and trusts the wire percentage', () => {
-    const thread = makeFixtureThread({
-      contextWindow: 272000,
-      autoCompactStandardPercent: 80,
-      autoCompactExtendedPercent: 88,
-    });
-
-    expect(normalizeContextWindowForThread({
+    expect(normalizeContextWindow({
       usedTokens: 136000,
       maxTokens: 1050000,
       usedPercentage: 12.95,
       autoCompactPercent: 88,
       autoCompactTokenLimit: 924000,
-    }, thread)).toEqual({
+    })).toEqual({
       usedTokens: 136000,
       maxTokens: 1050000,
       usedPercentage: 12.95,
@@ -122,40 +115,19 @@ describe('threadContextWindow', () => {
     const seeded = seedContextWindow(thread);
     expect(seeded?.exceeded).toBe(true);
 
-    const normalized = normalizeContextWindowForThread({
+    const normalized = normalizeContextWindow({
       usedTokens: 200000,
       maxTokens: 200000,
       usedPercentage: 100,
       exceeded: true,
-    }, thread);
+    });
     expect(normalized.exceeded).toBe(true);
   });
 
-  it('prefers thread-specific compact overrides by context tier', () => {
-    const thread = makeFixtureThread({
-      autoCompactStandardPercent: 75,
-      autoCompactExtendedPercent: 85,
-    });
-
-    expect(activeAutoCompactPercent(thread, 272000)).toBe(75);
-    expect(activeAutoCompactPercent(thread, 1050000)).toBe(85);
-  });
-
-  it('disables auto-compact thresholds for providers without autoCompact support', () => {
-    const agyThread = makeFixtureThread({
-      provider: 'agy',
-      model: 'gemini-4-neon',
-      contextWindow: 1048576,
-      autoCompactStandardPercent: 80,
-      autoCompactExtendedPercent: 90,
-    });
-
-    expect(activeAutoCompactPercent(agyThread, 1048576)).toBe(0);
-    expect(seedContextWindow(agyThread)).toEqual({
-      usedTokens: 0,
-      maxTokens: 1048576,
-      usedPercentage: 0,
-    });
+  it('keeps the nominal compact threshold when Codex reports a smaller usable window', () => {
+    const active = { usedTokens: 500, maxTokens: 828400, autoCompactTokenLimit: 261600 };
+    expect(normalizeContextWindow(active))
+      .toMatchObject(active);
   });
 
   it('changes the revision on record/clear and releases entries on forget', () => {

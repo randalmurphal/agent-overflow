@@ -249,8 +249,6 @@ describe('createThreadPane', () => {
       usedTokens: 1200,
       maxTokens: 200000,
       usedPercentage: 0.6,
-      autoCompactPercent: 90,
-      autoCompactTokenLimit: 180000,
     });
   });
 
@@ -371,6 +369,8 @@ describe('createThreadPane', () => {
         usedTokens: 136000,
         maxTokens: 1050000,
         contextPercent: 12.95,
+        autoCompactPercent: 88,
+        autoCompactTokenLimit: 924000,
       }),
     });
     setBindingMock('SwitchThread', async () => ({

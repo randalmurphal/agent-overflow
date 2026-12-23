@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -213,6 +214,9 @@ func (a *App) writeSettingsPatch(ctx context.Context, patch map[string]any) (set
 	if err != nil {
 		return settings.Settings{}, err
 	}
+	if !maps.Equal(prev.ContextPreferences, next.ContextPreferences) || prev.ClaudeAutoCompactStandardPercent != next.ClaudeAutoCompactStandardPercent || prev.ClaudeAutoCompactExtendedPercent != next.ClaudeAutoCompactExtendedPercent || prev.CodexAutoCompactStandardPercent != next.CodexAutoCompactStandardPercent || prev.CodexAutoCompactExtendedPercent != next.CodexAutoCompactExtendedPercent {
+		a.reconcileContextChanges(prev, next)
+	}
 	if patchTouchesLiveClaudeAxis(patch) {
 		// The settings-owned session axes a LIVE session reacts to. They
 		// converge two different ways and each needs its own trigger,
@@ -341,6 +345,9 @@ func (a *App) modelCatalogContext(ctx context.Context, providerName string) (pro
 	catalog, err := a.providerDiscoveryService().ModelsForProvider(ctx, providerName)
 	if err != nil {
 		return catalog, err
+	}
+	if provider.CapabilitiesForProvider(providerName).ContextControl == provider.ModelCapacity {
+		a.enrichCodexWindows(catalog.Models)
 	}
 	a.unreadableModels.report(providerName, catalog.Models)
 	return catalog, nil

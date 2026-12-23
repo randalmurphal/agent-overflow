@@ -1,99 +1,83 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import ProviderContextSettings from './ProviderContextSettings.svelte';
-import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
-import {
-  setBindingMock,
-  getBindingMock,
-} from '../../../test/mocks/bindings-app';
-import type { Settings } from '../../types/settings';
+import { loadSettingsFixture } from '../../../test/helpers/settingsFixture';
+import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { makeSettings } from '../../../test/helpers/settings';
-import { applySettingsSnapshot } from '../../stores/settings.svelte';
 
-const BASE_SETTINGS: Settings = makeSettings({
-  claudeAutoCompactExtendedPercent: 85,
-  codexAutoCompactStandardPercent: 80,
-  codexAutoCompactExtendedPercent: 75,
-});
+const row = {
+  model: 'gpt-6.3-astra', name: 'GPT-6.3 Astra',
+  limits: {base:272000, max:872000, usablePercent:95},
+  preference:{}, native:{window:600000,windowSource:'config.toml'},
+  inherited:{window:600000,tokens:540000,windowSource:'config.toml'},
+  effective:{window:600000,tokens:540000,windowSource:'config.toml'},
+};
 
-async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
-  const merged = { ...BASE_SETTINGS, ...overrides };
-  setBindingMock('GetSettings', async () => merged);
-  setBindingMock('UpdateSettings', async (patch: unknown) => {
-    const p = (patch as Record<string, unknown>) ?? {};
-    return { ...merged, ...p };
-  });
-  await loadSettings();
-  return merged;
-}
-
-describe('<ProviderContextSettings>', () => {
+describe('provider context controls', () => {
   beforeEach(async () => {
-    await seed();
+    const settings = makeSettings({contextPreferences:{'claude':{compact:'percent',value:45}}});
+    setBindingMock('GetSettings', async () => settings);
+    setBindingMock('UpdateSettings', async (patch) => ({ ...settings, ...patch as object }));
+    setBindingMock('GetProviderContext', async () => ({rows:[row], preference:{}}));
+    await loadSettingsFixture();
   });
 
-  it.each([
-    ['claude', '90', '85', '200k'],
-    ['codex', '80', '75', '272k'],
-  ] as const)('renders the two sliders and the standard window for %s', async (provider, standard, extended, size) => {
-    const { getByTestId, getByText } = render(ProviderContextSettings, {
-      props: { provider },
-    });
-    expect(getByTestId(`settings-context-${provider}`)).toBeTruthy();
-    expect((getByTestId(`settings-context-${provider}-standard-slider`) as HTMLInputElement).value).toBe(standard);
-    expect((getByTestId(`settings-context-${provider}-extended-slider`) as HTMLInputElement).value).toBe(extended);
-    expect(getByText(size)).toBeTruthy();
+  it('distinguishes native settings from model defaults and stores the extended intent', async () => {
+    const ui = render(ProviderContextSettings,{props:{provider:'codex'}});
+    const select = await ui.findByLabelText('Context window');
+    expect(ui.getByRole('option',{name:'Use Codex settings · 600k · config.toml'})).toBeTruthy();
+    expect(ui.getByRole('option',{name:'Model default · 272k'})).toBeTruthy();
+    expect(ui.getByRole('option',{name:'Extended · 872k'})).toBeTruthy();
+    await fireEvent.change(select,{target:{value:'max'}});
+    await waitFor(() => expect(getBindingMock('UpdateSettings')).toHaveBeenCalledWith({
+      contextPreferences:{claude:{compact:'percent',value:45},codex:{window:'max'}},
+    }));
   });
 
-  // The 95 row: the native range input clamps to its min/max attributes,
-  // but the onchange handler clamps again as a defence-in-depth pass, so
-  // the persisted value is within bounds even if a synthetic event pushes
-  // outside.
-  it.each([
-    ['claude', 'standard', '70', { claudeAutoCompactStandardPercent: 70 }],
-    ['codex', 'extended', '60', { codexAutoCompactExtendedPercent: 60 }],
-    ['claude', 'standard', '95', { claudeAutoCompactStandardPercent: 90 }],
-  ] as const)('persists the %s %s slider set to %s on commit', async (provider, slider, value, patch) => {
-    const { getByTestId } = render(ProviderContextSettings, {
-      props: { provider },
-    });
-    const input = getByTestId(`settings-context-${provider}-${slider}-slider`) as HTMLInputElement;
-    input.value = value;
-    await fireEvent.change(input);
-
-    const update = getBindingMock('UpdateSettings');
-    expect(update).toBeDefined();
-    expect(update!.mock.calls[0][0]).toEqual(patch);
+  it('edits one model without changing the provider', async () => {
+    const ui = render(ProviderContextSettings,{props:{provider:'codex'}});
+    await fireEvent.click(await ui.findByRole('button',{name:/astra/i}));
+    expect(ui.getByText('570k usable · 95% of the window')).toBeTruthy();
+    await fireEvent.change(ui.getAllByLabelText('Context window')[1],{target:{value:'max'}});
+    await waitFor(() => expect(getBindingMock('UpdateSettings')?.mock.calls[0][0]).toMatchObject({
+      contextPreferences:{'codex/gpt-6.3-astra':{window:'max'}},
+    }));
   });
 
-  // Every save replaces the settings object, so the thumb holds its local
-  // position through a save of another key and follows its own key's.
-  it('keeps a thumb mid-drag through an unrelated save, and follows a saved move of its value', async () => {
-    const { getByTestId, getByText } = render(ProviderContextSettings, {
-      props: { provider: 'claude' },
-    });
-    const input = getByTestId('settings-context-claude-standard-slider') as HTMLInputElement;
-    await fireEvent.input(input, { target: { value: '42' } });
-    expect(getByText('42%')).toBeTruthy();
-
-    applySettingsSnapshot({ ...BASE_SETTINGS, codexAutoCompactStandardPercent: 50 });
-    await tick();
-    expect(input.value).toBe('42');
-    expect(getByText('42%')).toBeTruthy();
-
-    applySettingsSnapshot({ ...BASE_SETTINGS, claudeAutoCompactStandardPercent: 33 });
-    await tick();
-    expect(input.value).toBe('33');
-    expect(getByText('33%')).toBeTruthy();
+  it('offers percentage only for Claude and keeps numeric entries in range', async () => {
+    setBindingMock('GetProviderContext',async()=>({rows:[{...row, native:{percent:35,compactSource:'settings.json'},limits:{base:200000,max:1000000}}],preference:{compact:'percent',value:45}}));
+    const ui = render(ProviderContextSettings,{props:{provider:'claude'}});
+    const input = await ui.findByLabelText('Auto-compact percentage');
+    expect(ui.getByRole('option',{name:'Use Claude settings · 35% · settings.json'})).toBeTruthy();
+    expect(ui.queryByRole('option',{name:'Token count'})).toBeNull();
+    await fireEvent.change(input,{target:{value:'101'}});
+    expect(ui.getByRole('alert')).toBeTruthy();
+    expect(getBindingMock('UpdateSettings')).not.toHaveBeenCalled();
+    await fireEvent.change(input,{target:{value:'55'}});
+    await waitFor(() => expect(getBindingMock('UpdateSettings')?.mock.calls[0][0]).toMatchObject({
+      contextPreferences:{claude:{compact:'percent',value:55}},
+    }));
   });
 
-  it('does not render any model picker, save button, or default toggle', async () => {
-    const { queryByText } = render(ProviderContextSettings, {
-      props: { provider: 'claude' },
-    });
-    expect(queryByText(/configure for/i)).toBeNull();
-    expect(queryByText(/^save$/i)).toBeNull();
-    expect(queryByText(/^default$/i)).toBeNull();
+  it('resets an Antigravity threshold without clearing a model override', async () => {
+    const preference = {compact:'tokens',value:25000};
+    const model = {'agy/gemini-4-hydrogen':{compact:'percent',value:40}};
+    const settings = makeSettings({contextPreferences:{agy:preference,...model}});
+    setBindingMock('GetSettings', async () => settings);
+    setBindingMock('UpdateSettings', async patch => ({...settings,...patch as object}));
+    setBindingMock('GetProviderContext', async () => ({rows:[row], preference}));
+    await loadSettingsFixture();
+    const ui = render(ProviderContextSettings,{props:{provider:'agy'}});
+    await fireEvent.click(await ui.findByRole('button',{name:'Reset to defaults'}));
+    await waitFor(() => expect(getBindingMock('UpdateSettings')).toHaveBeenCalledWith({
+      contextPreferences:model,
+    }));
+  });
+
+  it('keeps fixed windows read-only and hides unsupported overrides', async () => {
+    setBindingMock('GetProviderContext', async () => ({rows:[row], preference:{}, disabled:'Requires Antigravity CLI 1.5.32 or later'}));
+    const ui=render(ProviderContextSettings,{props:{provider:'agy'}});
+    expect(await ui.findByText('Set by the model')).toBeTruthy();
+    expect(ui.queryByRole('combobox')).toBeNull();
   });
 });

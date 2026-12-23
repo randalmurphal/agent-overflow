@@ -440,6 +440,7 @@ export interface DraftPlaceholderDefaults {
   model?: string;
   reasoningEffort?: string;
   fastMode?: boolean;
+  contextOverride?: import('../../../bindings/agent-overflow/internal/provider/contextpolicy/models').Preference | null;
   contextWindow?: number;
   autoCompactStandardPercent?: number;
   autoCompactExtendedPercent?: number;

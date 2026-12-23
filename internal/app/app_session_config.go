@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log"
+	"reflect"
 	"sync"
 	"time"
 
@@ -259,8 +260,9 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 		if update.HasModel {
 			a.clearAppliedModelFallback(threadID, sess.Token, fallbackRevision)
 		}
+	case sess.ClaudeTUI != nil:
+		return reflect.DeepEqual(opts, sess.LaunchOptions)
 	default:
-		// claudetui has no live-update surface; restart is the only path.
 		return false
 	}
 
@@ -414,10 +416,15 @@ func (a *App) clearPendingConfigReconnect(threadID string) {
 // the live-apply check right before restarting: if the session died and a
 // fresh one spawned from the new row (or a newer change became
 // live-appliable), the restart is skipped.
-
 func (a *App) pendingConfigReconnectWatcher(threadID string) {
 	defer a.clearPendingConfigReconnect(threadID)
+	defer a.clearContextPending(threadID)
 	ctx := a.lifeCtx()
+	// A settings write can arrive after spawn read its options and before
+	// registration. Diff the registered session once startup settles.
+	if _, err := a.waitForStartingSessionCtx(ctx, threadID); err != nil {
+		return // Failed starts report their own errors.
+	}
 	ticker := time.NewTicker(a.configReconnectPollInterval())
 	defer ticker.Stop()
 	for {
@@ -442,6 +449,8 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 			if done {
 				return
 			}
+		} else {
+			a.showContextPending(threadID, !a.threadTurnInFlight(threadID))
 		}
 		select {
 		case <-ticker.C:

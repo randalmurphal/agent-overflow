@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 )
 
 // codexEffortFromOption translates AO's stored ReasoningEffort onto Codex's
@@ -233,7 +234,23 @@ func ConfigFromOptions(opts provider.SessionOptions) Config {
 		autoCompactPercent = opts.AutoCompactPercent
 	}
 
+	limit := autoCompactTokenLimit(contextWindow, autoCompactPercent)
+	var inheritedPercent int
+	var limits contextpolicy.Limits
+	if r := opts.Context; r != nil {
+		contextWindow = r.Send.Window
+		limit = r.Send.Tokens
+		if r.Send.Percent > 0 {
+			if contextWindow == 0 {
+				inheritedPercent = r.Send.Percent
+				limits = opts.ContextLimits
+			} else {
+				limit = r.Tokens
+			}
+		}
+	}
 	return Config{
+		AutoCompactPercent: inheritedPercent, ContextLimits: limits,
 		Model:                 model,
 		WorkDir:               opts.WorkDir,
 		ApprovalPolicy:        runtime.ApprovalPolicy,
@@ -245,7 +262,7 @@ func ConfigFromOptions(opts provider.SessionOptions) Config {
 		ReasoningEffort:       codexEffortFromOption(opts.ReasoningEffort),
 		ServiceTier:           codexServiceTier(opts.FastMode, opts.FastModeTierID),
 		ContextWindow:         contextWindow,
-		AutoCompactTokenLimit: autoCompactTokenLimit(contextWindow, autoCompactPercent),
+		AutoCompactTokenLimit: limit,
 	}
 }
 

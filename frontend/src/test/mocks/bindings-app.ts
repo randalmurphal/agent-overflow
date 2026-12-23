@@ -148,6 +148,7 @@ function daysFromTo(from: string, to: string): string[] {
   return out;
 }
 const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
+  GetProviderContext: async () => ({ rows: [], preference: {}, warning: "", disabled: "" }),
   // What a computer's hydration reads again when it reconnects
   // (stores/computerHydration): the shipped shortcuts with no user file
   // (app_keybindings.go), no provider statuses or update checks yet, and a
@@ -509,6 +510,10 @@ export const WatchBackgroundTaskOutput = dispatch('WatchBackgroundTaskOutput');
 export const UnwatchBackgroundTaskOutput = dispatch('UnwatchBackgroundTaskOutput');
 
 // Live-session context breakdown (Claude's canonical /context read).
+export const GetThreadContext = dispatch('GetThreadContext');
+export const GetProviderContext = dispatch('GetProviderContext');
+export const SetThreadContext = dispatch('SetThreadContext');
+export const RestartForContext = dispatch('RestartForContext');
 export const GetThreadContextUsage = dispatch('GetThreadContextUsage');
 
 // Thread-scoped model / workspace / message-search / commit-message bindings

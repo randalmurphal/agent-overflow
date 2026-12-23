@@ -7,6 +7,9 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as contextpolicy$0 from "../provider/contextpolicy/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as windowgeom$0 from "../windowgeom/models.js";
 
 /**
@@ -1049,16 +1052,10 @@ export class Settings {
     "commitMessageStyleCustom": string;
 
     /**
-     * Auto-compact thresholds, percent-of-window. Per provider per tier;
-     * model-agnostic by design (the user picks model + active window via
-     * the composer's pickers, not via Settings). At session start the
-     * resolved threshold is `thread.AutoCompactPercent || settings.<...>`,
-     * so editing the slider applies live to the next turn on existing
-     * threads unless the user has set a per-thread override.
-     * 
-     * Range 1..90; load-time sanitization clamps out-of-range values to
-     * the default (90) rather than rejecting the file.
+     * ContextPreferences is keyed by provider or provider/model. The older
+     * tier percentages apply until the first explicit compaction edit.
      */
+    "contextPreferences": { [_ in string]?: contextpolicy$0.Preference };
     "claudeAutoCompactStandardPercent": number;
     "claudeAutoCompactExtendedPercent": number;
     "codexAutoCompactStandardPercent": number;
@@ -1424,6 +1421,9 @@ export class Settings {
         if (!("commitMessageStyleCustom" in $$source)) {
             this["commitMessageStyleCustom"] = "";
         }
+        if (!("contextPreferences" in $$source)) {
+            this["contextPreferences"] = {};
+        }
         if (!("claudeAutoCompactStandardPercent" in $$source)) {
             this["claudeAutoCompactStandardPercent"] = 0;
         }
@@ -1555,10 +1555,11 @@ export class Settings {
         const $$createField43_0 = $$createType11;
         const $$createField44_0 = $$createType12;
         const $$createField46_0 = $$createType13;
-        const $$createField64_0 = $$createType14;
-        const $$createField65_0 = $$createType15;
-        const $$createField66_0 = $$createType16;
-        const $$createField88_0 = $$createType17;
+        const $$createField53_0 = $$createType15;
+        const $$createField65_0 = $$createType16;
+        const $$createField66_0 = $$createType17;
+        const $$createField67_0 = $$createType18;
+        const $$createField89_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("dictationAPILanguages" in $$parsedSource) {
             $$parsedSource["dictationAPILanguages"] = $$createField9_0($$parsedSource["dictationAPILanguages"]);
@@ -1614,17 +1615,20 @@ export class Settings {
         if ("claudeThinking" in $$parsedSource) {
             $$parsedSource["claudeThinking"] = $$createField46_0($$parsedSource["claudeThinking"]);
         }
+        if ("contextPreferences" in $$parsedSource) {
+            $$parsedSource["contextPreferences"] = $$createField53_0($$parsedSource["contextPreferences"]);
+        }
         if ("network" in $$parsedSource) {
-            $$parsedSource["network"] = $$createField64_0($$parsedSource["network"]);
+            $$parsedSource["network"] = $$createField65_0($$parsedSource["network"]);
         }
         if ("editor" in $$parsedSource) {
-            $$parsedSource["editor"] = $$createField65_0($$parsedSource["editor"]);
+            $$parsedSource["editor"] = $$createField66_0($$parsedSource["editor"]);
         }
         if ("retention" in $$parsedSource) {
-            $$parsedSource["retention"] = $$createField66_0($$parsedSource["retention"]);
+            $$parsedSource["retention"] = $$createField67_0($$parsedSource["retention"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField88_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField89_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -1678,7 +1682,7 @@ export class SyncDeviceResult {
      * Creates a new SyncDeviceResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SyncDeviceResult {
-        const $$createField0_0 = $$createType19;
+        const $$createField0_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("skipped" in $$parsedSource) {
             $$parsedSource["skipped"] = $$createField0_0($$parsedSource["skipped"]);
@@ -1702,9 +1706,11 @@ const $$createType10 = $Create.Array($$createType9);
 const $$createType11 = ClaudeCrossSession.createFrom;
 const $$createType12 = ClaudeSubagentLimits.createFrom;
 const $$createType13 = ClaudeThinking.createFrom;
-const $$createType14 = NetworkSettings.createFrom;
-const $$createType15 = EditorSettings.createFrom;
-const $$createType16 = RetentionSettings.createFrom;
-const $$createType17 = windowgeom$0.Geometry.createFrom;
-const $$createType18 = SkippedDeviceSetting.createFrom;
-const $$createType19 = $Create.Array($$createType18);
+const $$createType14 = contextpolicy$0.Preference.createFrom;
+const $$createType15 = $Create.Map($Create.Any, $$createType14);
+const $$createType16 = NetworkSettings.createFrom;
+const $$createType17 = EditorSettings.createFrom;
+const $$createType18 = RetentionSettings.createFrom;
+const $$createType19 = windowgeom$0.Geometry.createFrom;
+const $$createType20 = SkippedDeviceSetting.createFrom;
+const $$createType21 = $Create.Array($$createType20);

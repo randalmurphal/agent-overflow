@@ -50,6 +50,7 @@ export const BACKEND_SETTINGS_DEFAULTS = {
   textGenerationReasoningEffort: "low",
   commitMessageStyle: "conventional",
   commitMessageStyleCustom: "",
+  contextPreferences: {},
   claudeAutoCompactStandardPercent: 90,
   claudeAutoCompactExtendedPercent: 90,
   codexAutoCompactStandardPercent: 90,

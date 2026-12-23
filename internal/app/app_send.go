@@ -829,6 +829,9 @@ func (a *App) sendMessageLocked(
 			}
 		}
 	}
+	if err := a.applyContextBeforeTurn(ctx, threadID); err != nil {
+		return store.Item{}, err
+	}
 	hasPriorItems, err := a.store.HasItems(threadID)
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: check prior items: %w", err)

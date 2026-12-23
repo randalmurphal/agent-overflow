@@ -1,10 +1,18 @@
+<script lang="ts" module>
+  import { retryingLoad } from '../../utils/retryingLoad';
+  import { errString } from '../../utils/errors';
+
+  const loadEditor = retryingLoad(() => import('../context/ThreadContextEditor.svelte'));
+  const loadBreakdown = retryingLoad(() => import('./ContextBreakdown.svelte'));
+</script>
+
 <script lang="ts">
   import type { ContextWindow } from '../../types/events';
   import type { Thread } from '../../types/models';
   import type { ComposerMeterStyle } from '../../types/settings';
   import { formatTokens } from '../../utils/format';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
-  import { providerHasFeature } from '../../providers/catalog';
+  import { getProviderDefinition, providerHasFeature } from '../../providers/catalog';
   import { providerSettingsSection } from '../../stores/settingsSections';
   import Brain from '@lucide/svelte/icons/brain';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
@@ -13,7 +21,6 @@
   import MeterBar from './MeterBar.svelte';
   import MeterRing, { METER_BUTTON_CLASS } from './MeterRing.svelte';
   import Popover from '../primitives/Popover.svelte';
-  import ContextBreakdown from './ContextBreakdown.svelte';
 
   // `threadId` is the materialized row's id: null while the pane holds a draft
   // placeholder, which has no session to break down.
@@ -41,6 +48,8 @@
   // keeps the exact reading from outliving the moment it was taken (Core
   // Principle 2: no cached copy of provider state). Reopening re-reads.
   const popover = useHoverPopover();
+  const def = $derived(getProviderDefinition(thread?.provider));
+  let edit = $derived.by(() => (void popover.show, false));
   let breakdownOpen = $derived.by(() => (void popover.show, false));
 
   // A provider that reports context as a running token count with no
@@ -120,9 +129,11 @@
 >
   {#snippet children()}
     <div
-      role="tooltip"
+      role="dialog" tabindex="-1" aria-label="Context window"
+      onfocusin={popover.open}
+      onfocusout={(event) => { if (!edit && !event.currentTarget.contains(event.relatedTarget as Node | null)) popover.scheduleClose(); }}
       onmouseenter={popover.open}
-      onmouseleave={popover.scheduleClose}
+      onmouseleave={() => {if (!edit) popover.scheduleClose();}}
       class="relative bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu px-3 py-2 min-w-[190px]"
     >
       {#if thread && providerHasFeature(thread.provider, 'autoCompact')}
@@ -143,16 +154,48 @@
         {:else}
           <p>{displayPct}% used</p>
         {/if}
-        <p>{formatTokens(data.usedTokens)}{maxTokens > 0 ? ` / ${formatTokens(maxTokens)}` : ''} tokens</p>
-        {#if data.autoCompactPercent}
+        {#if maxTokens > 0 || data.usedTokens}
+          <p>{formatTokens(data.usedTokens)}{maxTokens > 0 ? ` / ${formatTokens(maxTokens)}` : ''} tokens</p>
+        {:else}
+          <p>Awaiting provider usage</p>
+        {/if}
+        {#if maxTokens > 0}
+          <MeterBar
+            percentage={data.usedTokens / maxTokens * 100}
+            fillClass="bg-accent"
+            expanded
+            threshold={data.autoCompactTokenLimit ? data.autoCompactTokenLimit / maxTokens * 100 : undefined}
+          />
+        {/if}
+        {#if data.autoCompactTokenLimit || data.autoCompactPercent}
           <p class="text-fg-hint">
-            Compact at {data.autoCompactPercent}%{data.autoCompactTokenLimit ? ` (${formatTokens(data.autoCompactTokenLimit)})` : ''}
+            Compact at {data.autoCompactPercent ? data.autoCompactPercent + '%' : ''}{data.autoCompactTokenLimit ? (data.autoCompactPercent ? ' (' + formatTokens(data.autoCompactTokenLimit) + ')' : formatTokens(data.autoCompactTokenLimit) + ' tokens') : ''}
           </p>
         {/if}
       </div>
+      {#if threadId && def?.features.autoCompact}
+        {#if edit}
+          {#await loadEditor()}
+            <p class="text-xs text-fg-hint">Opening settings…</p>
+          {:then editor}
+            {#key threadId}<editor.default {threadId} {def} />{/key}
+          {:catch err}
+            <p role="alert" class="text-xs text-error">{errString(err)}</p>
+          {/await}
+        {:else}
+          <button type="button" onclick={() => edit = true}
+            class="mt-2 block cursor-pointer text-xs text-accent hover:underline">Edit for this thread</button>
+        {/if}
+      {/if}
       {#if canReadBreakdown && threadId}
         {#if breakdownOpen}
-          <ContextBreakdown {threadId} />
+          {#await loadBreakdown()}
+            <p class="text-xs text-fg-hint">Opening breakdown…</p>
+          {:then breakdown}
+            <breakdown.default {threadId} />
+          {:catch err}
+            <p role="alert" class="text-xs text-error">{errString(err)}</p>
+          {/await}
         {:else}
           <button
             type="button"

@@ -10,11 +10,15 @@
     fillClass,
     showArc = true,
     inner,
+    expanded = false,
+    threshold,
   }: {
     percentage: number;
     /** Semantic Tailwind bg-* class for the fill bar. */
     fillClass: string;
     showArc?: boolean;
+    expanded?: boolean;
+    threshold?: number;
     inner?: { percentage: number; fillClass: string };
   } = $props();
 
@@ -51,7 +55,7 @@
   </span>
 {:else}
   <span
-    class="inline-flex h-[5px] w-6 compact:w-4 shrink-0 overflow-hidden rounded-full bg-text-secondary/20"
+    class="relative inline-flex shrink-0 overflow-hidden rounded-full bg-text-secondary/20 {expanded ? 'my-2 h-1.5 w-full' : 'h-[5px] w-6 compact:w-4'}"
     aria-hidden="true"
     data-meter-bar="single"
   >
@@ -61,6 +65,9 @@
         style:width={`${mainWidth}%`}
         data-meter-bar-fill="main"
       ></span>
+    {/if}
+    {#if threshold !== undefined}
+      <span class="absolute inset-y-0 w-0.5 bg-fg" style:left={Math.min(99, clampPct(threshold)) + '%'}></span>
     {/if}
   </span>
 {/if}

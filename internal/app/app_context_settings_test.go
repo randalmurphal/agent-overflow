@@ -2,11 +2,12 @@ package app
 
 import (
 	"testing"
-	"time"
 
 	"agent-overflow/internal/claudecatalog"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/store"
 )
 
@@ -91,9 +92,7 @@ func TestThreadDefaultsSeedWireOnlyClaudeModelFromCatalogDefault(t *testing.T) {
 	}
 
 	// Per-thread context settings validate against the same merged options.
-	switched, err := app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{
-		ContextWindow: provider.ClaudeStandardContextWindow,
-	})
+	switched, err := app.UpdateThreadContextWindow(thread.ID, provider.ClaudeStandardContextWindow)
 	if err != nil {
 		t.Fatalf("updateThreadContextSettings(claude-fable-5-1 → 200k): %v", err)
 	}
@@ -128,8 +127,8 @@ func TestGetContextSettingsReturnsProviderModelOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetContextSettings(codex/gpt-5.4): %v", err)
 	}
-	if profile.ContextWindow != provider.CodexExtendedContextWindow {
-		t.Fatalf("ContextWindow = %d, want default %d", profile.ContextWindow, provider.CodexExtendedContextWindow)
+	if profile.ContextWindow != provider.CodexStandardContextWindow {
+		t.Fatalf("ContextWindow = %d, want default %d", profile.ContextWindow, provider.CodexStandardContextWindow)
 	}
 	if len(profile.ContextWindows) != 2 {
 		t.Fatalf("ContextWindows len = %d, want 2", len(profile.ContextWindows))
@@ -206,130 +205,68 @@ func TestGetContextSettingsClampsStaleCodexGPT55Profile(t *testing.T) {
 	}
 }
 
-func TestUpdateThreadContextSettingsPersistsAndRemembersProfile(t *testing.T) {
-	t.Parallel()
+func TestContextOverridePreservesActiveUsageAndResetsIndependently(t *testing.T) {
 	app := newTestAppWithStore(t)
-	thread, err := createTestThread(t, app, "codex", "/tmp/context-settings", "gpt-5.4", "")
+	th, err := createTestThread(t, app, "codex", t.TempDir(), "gpt-6.3-astra", "")
 	if err != nil {
-		t.Fatalf("createTestThread: %v", err)
+		t.Fatal(err)
 	}
-
-	updated, err := app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{
-		Provider:                   "ignored",
-		Model:                      "ignored",
-		ContextWindow:              provider.CodexExtendedContextWindow,
-		AutoCompactStandardPercent: 75,
-		AutoCompactExtendedPercent: 88,
-	})
-	if err != nil {
-		t.Fatalf("updateThreadContextSettings: %v", err)
+	usage := `{"usedTokens":123,"maxTokens":258400}`
+	if err := app.store.UpdateLastTokenUsage(th.ID, usage); err != nil {
+		t.Fatal(err)
 	}
-	if updated.ContextWindow != provider.CodexExtendedContextWindow {
-		t.Fatalf("ContextWindow = %d, want %d", updated.ContextWindow, provider.CodexExtendedContextWindow)
-	}
-	if updated.AutoCompactStandardPercent != 75 || updated.AutoCompactExtendedPercent != 88 {
-		t.Fatalf("auto compact = %d/%d, want 75/88", updated.AutoCompactStandardPercent, updated.AutoCompactExtendedPercent)
-	}
-
-	profile, err := app.store.GetChatModelProfile("codex", "gpt-5.4")
-	if err != nil {
-		t.Fatalf("GetChatModelProfile: %v", err)
-	}
-	if profile.ContextWindow != provider.CodexExtendedContextWindow ||
-		profile.AutoCompactStandardPercent != 75 ||
-		profile.AutoCompactExtendedPercent != 88 {
-		t.Fatalf("stored profile = %+v, want extended context and compact 75/88", profile)
+	pref := contextpolicy.Preference{Window: "max", Compact: "percent", Threshold: 30}
+	for _, test := range []struct {
+		pref          contextpolicy.Preference
+		window, limit int
+	}{
+		{pref, 872000, 261600}, {pref, 872000, 261600}, {contextpolicy.Preference{Window: "max"}, 872000, 0}, {contextpolicy.Preference{}, 0, 0},
+	} {
+		got, err := app.SetThreadContext(t.Context(), th.ID, th.Model, test.pref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ContextOverride != test.pref || got.LastTokenUsage != usage {
+			t.Fatalf("unexpected persisted override %+v or usage %s", got.ContextOverride, got.LastTokenUsage)
+		}
+		opts, err := app.buildSessionOptions(app.poolModels(), got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := codex.ConfigFromOptions(opts)
+		if cfg.ContextWindow != test.window || cfg.AutoCompactTokenLimit != test.limit {
+			t.Fatalf("settings %+v produced %d/%d", test.pref, cfg.ContextWindow, cfg.AutoCompactTokenLimit)
+		}
 	}
 }
 
-// TestUpdateThreadContextSettingsClearsLastTokenUsageAndEmitsReset
-// pins Fix 6: changing context settings clears the persisted token-usage
-// snapshot AND emits a `provider:usage` reset so the meter doesn't
-// render stale `usedTokens` against the new max during the brief
-// restart gap.
-func TestUpdateThreadContextSettingsClearsLastTokenUsageAndEmitsReset(t *testing.T) {
-	t.Parallel()
+func TestContextResetKeepsUnknownClaudeResumeTier(t *testing.T) {
 	app := newTestAppWithStore(t)
-	thread, err := createTestThread(t, app, "codex", "/tmp/context-settings-reset", "gpt-5.5", "")
-	if err != nil {
-		t.Fatalf("createTestThread: %v", err)
+	th := testThread("thread-resumed-unlisted")
+	th.Provider, th.Model = "claude", "claude-unlisted"
+	th.WorkspacePath = t.TempDir()
+	th.ContextWindow, th.SessionRef = 1000000, "history"
+	if err := app.store.CreateThread(th); err != nil {
+		t.Fatal(err)
 	}
-	if err := app.store.UpdateLastTokenUsage(thread.ID, `{"usedTokens":180000,"maxTokens":1000000}`); err != nil {
-		t.Fatalf("seed last token usage: %v", err)
-	}
-
-	var (
-		emittedAction   string
-		emittedThreadID string
-	)
-	app.setTestEmitHook(func(name string, data any) {
-		if name != "provider:usage" {
-			return
+	for _, tc := range []struct {
+		p    contextpolicy.Preference
+		want int
+	}{
+		{contextpolicy.Preference{}, 1000000},
+		{contextpolicy.Preference{Window: "tokens", Size: 200000}, 200000},
+		{contextpolicy.Preference{}, 1000000},
+	} {
+		saved, err := app.SetThreadContext(t.Context(), th.ID, th.Model, tc.p)
+		if err != nil {
+			t.Fatal(err)
 		}
-		evt, ok := data.(provider.UsageEvent)
-		if !ok {
-			t.Errorf("usage payload type = %T", data)
-			return
+		opts, err := app.buildSessionOptions(app.poolModels(), saved)
+		if err != nil {
+			t.Fatal(err)
 		}
-		emittedAction = evt.Action
-		emittedThreadID = evt.ThreadID
-	})
-
-	if _, err := app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{
-		Provider:                   "codex",
-		Model:                      "gpt-5.5",
-		ContextWindow:              provider.CodexStandardContextWindow,
-		AutoCompactStandardPercent: 75,
-		AutoCompactExtendedPercent: 80,
-	}); err != nil {
-		t.Fatalf("updateThreadContextSettings: %v", err)
-	}
-
-	if emittedAction != "reset" || emittedThreadID != thread.ID {
-		t.Fatalf("provider:usage reset = (%q, %q), want (reset, %q)", emittedAction, emittedThreadID, thread.ID)
-	}
-	got, err := app.store.GetThread(thread.ID)
-	if err != nil {
-		t.Fatalf("get thread: %v", err)
-	}
-	if got.LastTokenUsage != "" {
-		t.Fatalf("LastTokenUsage = %q, want empty", got.LastTokenUsage)
-	}
-}
-
-func TestUpdateThreadContextSettingsRestartsActiveSession(t *testing.T) {
-	t.Parallel()
-	app := newTestAppWithStore(t)
-	thread, err := createTestThread(t, app, "codex", "/tmp/context-settings-active", "gpt-5.4", "")
-	if err != nil {
-		t.Fatalf("createTestThread: %v", err)
-	}
-	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "active-context-token"})
-
-	started := make(chan string, 1)
-	app.setStartSessionFn(func(threadID string) error {
-		started <- threadID
-		return nil
-	})
-
-	if _, err := app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{
-		Provider:                   "codex",
-		Model:                      "gpt-5.4",
-		ContextWindow:              provider.CodexExtendedContextWindow,
-		AutoCompactStandardPercent: 75,
-		AutoCompactExtendedPercent: 88,
-	}); err != nil {
-		t.Fatalf("updateThreadContextSettings: %v", err)
-	}
-
-	select {
-	case got := <-started:
-		if got != thread.ID {
-			t.Fatalf("restart threadID = %q, want %q", got, thread.ID)
+		if opts.Context.Window != tc.want {
+			t.Fatalf("%+v: got %+v, want %d", tc.p, opts.Context, tc.want)
 		}
-	// The restart runs on the deferred watcher, which re-checks a busy
-	// thread once per poll interval; allow several polls.
-	case <-time.After(5 * defaultConfigReconnectPollInterval):
-		t.Fatal("updateThreadContextSettings did not restart active session")
 	}
 }

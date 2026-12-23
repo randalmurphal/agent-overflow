@@ -123,11 +123,12 @@ var providerHomeSites = map[providerHomeSite]struct {
 	count  int
 	reason string
 }{
-	{"internal/app/app_provider_home.go", "App.userHome", homeKindUserHomeDir}:   {1, "the seam: the user's home is the OS home unless the boot pins one"},
-	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHome}: {1, "the seam: the main home is the user's home, made absolute"},
-	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:  {1, "the seam: the one place a production provider home is built"},
-	{"internal/provider/home.go", "CanonicalHome", homeKindNewHome}:              {1, "the canonical home of a user's home directory"},
-	{"internal/provider/home.go", "UserHome.DedicatedHomeOf", homeKindNewHome}:   {1, "a dedicated account's home inside its provider's main home"},
+	{"internal/app/app_provider_home.go", "App.userHome", homeKindUserHomeDir}:       {1, "the seam: the user's home is the OS home unless the boot pins one"},
+	{"internal/app/app_context_policy.go", "App.contextHome", homeKindCanonicalHome}: {1, "provider settings and model discovery use the selected pool home, thread reads use threadHome"},
+	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindUserHome}:     {1, "the seam: the main home is the user's home, made absolute"},
+	{"internal/app/app_provider_home.go", "App.canonicalHome", homeKindNewHome}:      {1, "the seam: the one place a production provider home is built"},
+	{"internal/provider/home.go", "CanonicalHome", homeKindNewHome}:                  {1, "the canonical home of a user's home directory"},
+	{"internal/provider/home.go", "UserHome.DedicatedHomeOf", homeKindNewHome}:       {1, "a dedicated account's home inside its provider's main home"},
 	{"internal/provideraccounts/dedicated.go", "Credentials.dedicatedUserHome", homeKindNewHome}: {1, "the one place a dedicated account's home is resolved, " +
 		"under the user's home the account credentials run against"},
 	{"internal/provideraccountapp/login.go", "loginAttempt.claudeHome", homeKindNewHome}: {2, "a sign-in's temporary home, for the sign-in " +
@@ -140,7 +141,7 @@ var providerHomeSites = map[providerHomeSite]struct {
 	{"internal/agyconfig/store.go", "PathForHome", homeKindDirLiteral}:                              {1, "Antigravity's MCP config under the user's home; Antigravity has no other home"},
 	{"internal/provider/agy/usage.go", "stagePrintHome", homeKindDirLiteral}:                        {1, "the Antigravity usage probe's temporary home"},
 	{"internal/provider/claude/ratelimits_probe.go", "CredentialPathIn", homeKindDirLiteral}:        {1, "the credential file inside the configuration directory it is handed"},
-	{"internal/provider/claude/retention.go", "ReadCleanupPeriod", homeKindDirLiteral}:              {2, "the workspace's project settings, not a provider home"},
+	{"internal/provider/claude/retention.go", "settingsPaths", homeKindDirLiteral}:                  {2, "the workspace's project settings, not a provider home"},
 	{"internal/claudeconfig/mcpjson.go", "Store.disabledMcpjsonServers", homeKindDirLiteral}:        {2, "the workspace's project settings, not a provider home"},
 	{"internal/claudeconfig/plugins.go", "Store.enabledPlugins", homeKindDirLiteral}:                {2, "the workspace's project settings, not a provider home"},
 	{"internal/claudeconfig/skills.go", "Store.ListSkills", homeKindDirLiteral}:                     {1, "the workspace's project skills, not a provider home"},

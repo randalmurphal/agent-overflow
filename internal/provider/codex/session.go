@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/workgroup"
 )
 
@@ -301,9 +302,11 @@ type sessionRawToolCallState struct {
 // comment), the atomics that exist to stay out of that order, and the
 // registered observers. See Close for which groups are session-scoped.
 type Session struct {
-	ctx      context.Context
-	threadID string // our internal thread ID
-	workDir  string // absolute workspace cwd used for project-scoped config/read
+	nativeContext contextpolicy.Native
+	contextRead   bool
+	ctx           context.Context
+	threadID      string // our internal thread ID
+	workDir       string // absolute workspace cwd used for project-scoped config/read
 	// developerInstructions is the composed thread-level value this
 	// session started with: the cwd's configured instructions plus AO's
 	// appended guide. Guarded by mu; read by ForkAt, which has to carry
@@ -832,6 +835,8 @@ type Config struct {
 	MCPServers                   map[string]any
 	ContextWindow                int
 	AutoCompactTokenLimit        int
+	AutoCompactPercent           int
+	ContextLimits                contextpolicy.Limits
 	// ReasoningEffort is the Codex-native reasoning_effort enum value exposed
 	// by the selected model. Applied to the thread start
 	// handshake under `config.model_reasoning_effort`, and re-applied to

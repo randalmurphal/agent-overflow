@@ -53,8 +53,8 @@ describe('provider catalog', () => {
     // settings order: it has no binary/account settings of its own, and its
     // enable toggle rides inside claude's section instead.
     expect(PROVIDER_MODEL_MENU_ORDER).toEqual(['codex', 'claude', 'claude-tui', 'agy']);
-    expect(PROVIDER_DEFINITIONS.claude.contextLabels.standard).toBe('200k');
-    expect(PROVIDER_DEFINITIONS.codex.contextLabels.standard).toBe('272k');
+    expect(PROVIDER_DEFINITIONS.claude.contextControl).toBe('compactWindow');
+    expect(PROVIDER_DEFINITIONS.codex.contextControl).toBe('capacity');
     expect(PROVIDER_DEFINITIONS.claude.backgroundStop).toBe('claude-task');
     expect(PROVIDER_DEFINITIONS.codex.backgroundStop).toBe('codex-background-terminals');
     expect(PROVIDER_DEFINITIONS['claude-tui'].backgroundStop).toBe('none');
@@ -159,7 +159,7 @@ describe('provider catalog', () => {
     for (const id of PROVIDER_IDS) {
       const def = PROVIDER_DEFINITIONS[id];
       expect(def.features).toBeDefined();
-      if (def.features.autoCompact) {
+      if (def.contextControl !== 'fixed') {
         expect(def.settings.standardCompactKey).toBeDefined();
         expect(def.settings.extendedCompactKey).toBeDefined();
       }

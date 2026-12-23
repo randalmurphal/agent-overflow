@@ -93,6 +93,7 @@ func (a *App) triageRouterConfig(st *store.Store) triage.RouterConfig {
 	highlight := a.highlightService()
 	return a.withTriageQueue(triage.RouterConfig{
 		Store:                st,
+		SessionContext:       a.sessionContext,
 		Emit:                 a.emitWithReplay(),
 		Announcer:            a.threadAnnouncer(),
 		AssistantTextDelta:   highlight.ObserveAssistantTextDelta,
@@ -1063,16 +1064,28 @@ const (
 // the delete's decision (lockFlushDispatch), and a thread a delete committed
 // is sent nothing.
 func (a *App) ensureSessionForFlushLocked(threadID string, items []triage.QueuedFlushItem, generation uint64) flushSession {
-	if _, live := a.sessionManager().get(threadID); live || !flushBatchCarriesInput(items) {
+	if !flushBatchCarriesInput(items) {
 		return flushSessionReady
 	}
-	fenced, err := a.flushStartFenced(threadID)
+	_, live := a.sessionManager().get(threadID)
+	if live && !a.sessionManager().runtime.PendingConfigReconnect(threadID) {
+		return flushSessionReady
+	}
+	var err error
+	var fenced bool
+	if !live {
+		fenced, err = a.flushStartFenced(threadID)
+	}
 	if err == nil && fenced {
 		a.requeueFlushBatch(threadID, items)
 		return flushSessionNone
 	}
 	if err == nil {
-		err = a.startSession(a.lifeCtx(), threadID)
+		if live {
+			err = a.applyContextBeforeTurn(a.lifeCtx(), threadID)
+		} else {
+			err = a.startSession(a.lifeCtx(), threadID)
+		}
 		switch {
 		case err == nil:
 			if _, live := a.sessionManager().get(threadID); live {

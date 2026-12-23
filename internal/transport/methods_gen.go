@@ -254,6 +254,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetPayloadPreview", ID: 4070214921, Scope: "threads:read", Route: "thread"},                                                      // main.App.GetPayloadPreview
 	{Name: "GetProjectNewThreadDefaults", ID: 2990267520, Scope: "threads:operate", Route: "selected"},                                       // main.App.GetProjectNewThreadDefaults
 	{Name: "GetProjectWorktreeSetup", ID: 471350242, Scope: "terminal:operate", Route: "project"},                                            // main.App.GetProjectWorktreeSetup
+	{Name: "GetProviderContext", ID: 503005001, Scope: "settings:read", Route: "home"},                                                       // main.App.GetProviderContext
 	{Name: "GetProviderStatuses", ID: 3829328996, Scope: "access:admin", Route: "home"},                                                      // main.App.GetProviderStatuses
 	{Name: "GetProviderUpdateNotes", ID: 2744542956, Scope: "access:admin", Route: "selected", Budget: 2 * time.Minute},                      // main.App.GetProviderUpdateNotes
 	{Name: "GetProviderUpdates", ID: 563257916, Scope: "access:admin", Route: "selected"},                                                    // main.App.GetProviderUpdates
@@ -272,6 +273,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetThemeFiles", ID: 2000462111, Scope: "settings:read", Route: "home"},                                                           // main.App.GetThemeFiles
 	{Name: "GetThread", ID: 1098302047, Scope: "threads:read", Route: "thread"},                                                              // main.App.GetThread
 	{Name: "GetThreadAgentRows", ID: 2599465033, Scope: "threads:read", Route: "thread"},                                                     // main.App.GetThreadAgentRows
+	{Name: "GetThreadContext", ID: 2143431238, Scope: "threads:read", Route: "thread"},                                                       // main.App.GetThreadContext
 	{Name: "GetThreadContextUsage", ID: 3852033265, Scope: "threads:operate", Route: "thread"},                                               // main.App.GetThreadContextUsage
 	{Name: "GetThreadDefaults", ID: 3362481473, Scope: "threads:operate", Route: "selected"},                                                 // main.App.GetThreadDefaults
 	{Name: "GetThreadItem", ID: 1969869112, Scope: "threads:read", Route: "thread"},                                                          // main.App.GetThreadItem
@@ -519,6 +521,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ResolveForgeFacts", ID: 1279729209, Scope: "git:operate", Route: "workspace"},                                                    // main.App.ResolveForgeFacts
 	{Name: "RespondToApproval", ID: 1919237704, Scope: "approvals:respond", Route: "thread"},                                                 // main.App.RespondToApproval
 	{Name: "RespondToUserInput", ID: 1071592868, Scope: "approvals:respond", Route: "thread"},                                                // main.App.RespondToUserInput
+	{Name: "RestartForContext", ID: 3082839010, Scope: "threads:operate", Route: "thread"},                                                   // main.App.RestartForContext
 	{Name: "RestartToUpdate", ID: 3141913084, Scope: "host", Route: "home"},                                                                  // main.App.RestartToUpdate
 	{Name: "RestoreAccessDevice", ID: 3386497005, Scope: "access:admin", Route: "home", Remote: true},                                        // main.App.RestoreAccessDevice
 	{Name: "ResyncLiveCode", ID: 1113976056, Scope: "files:read", Route: "thread"},                                                           // main.App.ResyncLiveCode
@@ -579,6 +582,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetProviderAccountAutoSwitch", ID: 2230720062, Scope: "access:admin", Route: "home"},                                             // main.App.SetProviderAccountAutoSwitch
 	{Name: "SetProviderCustomEnvVar", ID: 2118904465, Scope: "settings:write", Route: "home"},                                                // main.App.SetProviderCustomEnvVar
 	{Name: "SetPushSenderCredential", ID: 719170063, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                       // main.App.SetPushSenderCredential
+	{Name: "SetThreadContext", ID: 2740159002, Scope: "threads:operate", Route: "thread"},                                                    // main.App.SetThreadContext
 	{Name: "SetThreadGroup", ID: 2514763466, Scope: "threads:operate", Route: "home"},                                                        // main.App.SetThreadGroup
 	{Name: "SetThreadMcpServerEnabled", ID: 1041195811, Scope: "settings:write", Route: "thread"},                                            // main.App.SetThreadMcpServerEnabled
 	{Name: "SetThreadPinGroup", ID: 3112222989, Scope: "threads:operate", Route: "thread"},                                                   // main.App.SetThreadPinGroup

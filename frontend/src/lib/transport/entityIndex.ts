@@ -421,6 +421,7 @@ const SINGLE_ENTITY_BY_METHOD: Readonly<Record<number, 'thread' | 'project'>> = 
   2561521885: 'project', // UnarchiveProject
   3655125512: 'thread', // UnarchiveThread
   3175043037: 'thread', // UnpinThread
+  2740159002: 'thread', // SetThreadContext
   2456875639: 'thread', // UpdateThreadContextWindow
   4175109385: 'thread', // UpdateThreadFastMode
   3609479719: 'thread', // UpdateThreadMode

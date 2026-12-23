@@ -43,7 +43,7 @@ function localDraftDefaults(pane: ThreadPane): DraftPlaceholderDefaults | undefi
     model: thread.model,
     reasoningEffort: thread.reasoningEffort,
     fastMode: thread.fastMode,
-    contextWindow: thread.contextWindow,
+    contextWindow: thread.contextWindow, contextOverride: thread.contextOverride,
     runtimeMode: thread.runtimeMode,
   };
 }
@@ -106,7 +106,7 @@ export async function switchDraftProject(
     const source = pane.thread!;
     const selected: DraftPlaceholderDefaults = {
       provider: source.provider, model: source.model, reasoningEffort: source.reasoningEffort,
-      fastMode: source.fastMode ?? false, contextWindow: source.contextWindow, runtimeMode: source.runtimeMode,
+      fastMode: source.fastMode ?? false, contextWindow: source.contextWindow, contextOverride: source.contextOverride, runtimeMode: source.runtimeMode,
       autoCompactStandardPercent: source.autoCompactStandardPercent,
       autoCompactExtendedPercent: source.autoCompactExtendedPercent,
     };

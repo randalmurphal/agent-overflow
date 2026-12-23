@@ -16,10 +16,8 @@ import (
 // at the current millisecond. The session-state fields
 // (`SessionRef`, `PendingForkRef`) are left empty: the app-side fork
 // saga sets them once the provider-specific resume reference is known.
-// AutoCompactStandard/Extended Percent are intentionally NOT copied, so
-// a fork starts with zero overrides and picks up the live Settings
-// value on the first session start (the same default-resolution path a
-// brand-new thread follows).
+// Preserve the explicit context choice for the inherited history. A fork
+// with no override continues to inherit the model and provider settings.
 //
 // `LastTokenUsage` IS copied so the meter reflects the inherited
 // conversation history from frame 0. The new resumed session emits a
@@ -55,6 +53,7 @@ func BuildForkedThread(source Thread) Thread {
 		ReasoningEffort:    source.ReasoningEffort,
 		FastMode:           source.FastMode,
 		ContextWindow:      source.ContextWindow,
+		ContextOverride:    source.ContextOverride,
 		RuntimeMode:        source.RuntimeMode,
 		LastTokenUsage:     source.LastTokenUsage,
 		GroupID:            source.GroupID,

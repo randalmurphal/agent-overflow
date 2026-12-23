@@ -285,11 +285,12 @@ const KIND_TO_LEGACY_STATUS: Record<NonNullable<ProviderStatusEvent['kind']>, Pr
   version_incompatible: 'version_too_old',
   binary_stale: 'binary_stale',
   prompt_stale: 'prompt_stale',
+  context_pending: 'context_pending',
 };
 
 /** The kinds that live in a pane's per-kind session banner rows. */
 function sessionBannerKind(kind: ProviderStatusEvent['kind']): SessionBannerKind | null {
-  return kind === 'binary_stale' || kind === 'prompt_stale' ? kind : null;
+  return kind === 'binary_stale' || kind === 'prompt_stale' || kind === 'context_pending' ? kind : null;
 }
 
 export function applyProviderStatus(evt: ProviderStatusEvent, backend: BackendKey = HOME_BACKEND): void {

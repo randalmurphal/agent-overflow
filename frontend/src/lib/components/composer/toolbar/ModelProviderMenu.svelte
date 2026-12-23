@@ -15,6 +15,8 @@
 </script>
 
 <script lang="ts">
+  import { getSettings } from '../../../stores/settings.svelte';
+  import { getProviderDefinition } from '../../../providers/catalog';
   import { threadMachine } from '../../../stores/attachedBackends.svelte';
   import type { ThreadPane } from '../../../stores/thread.svelte';
   import type {
@@ -142,7 +144,17 @@
     (pane.thread?.reasoningEffort as Effort | undefined) ?? 'medium',
   );
   let currentFast = $derived(pane.thread?.fastMode === true);
-  let currentContextWindow = $derived(pane.thread?.contextWindow ?? 0);
+  const currentContextWindow = $derived.by(() => {
+    const thread = pane.thread;
+    if (!thread) return 0;
+    const name = getProviderDefinition(thread.provider).dependsOnProvider ?? thread.provider;
+    const prefs = getSettings(backend).contextPreferences;
+    const selected = [thread.contextOverride, prefs?.[name + '/' + requestedModel], prefs?.[name]].find(p => p?.window);
+    if (selected?.window === 'max') return Math.max(0,...contextOptions.map(option => option.tokens));
+    if (selected?.window === 'base') return defaultContextTokens;
+    if (selected?.window === 'tokens') return selected.size ?? 0;
+    return defaultContextTokens;
+  });
 
   let contextOptions = $derived<ContextWindowOption[]>(activeModelInfo?.contextWindows ?? []);
   let reasoningOptions = $derived<ReasoningEffortOption[]>(activeModelInfo?.reasoningEfforts ?? []);

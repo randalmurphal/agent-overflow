@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 )
 
 // session_start.go — the sequence that turns a spawned `codex app-server`
@@ -69,6 +70,24 @@ func (s *Session) startOrResumeThread(ctx context.Context, cfg Config) error {
 
 	// The version comes from the handshake recorded moments ago — the
 	// connected process's own statement of its build.
+	if cfg.AutoCompactPercent > 0 {
+		native, ok := s.LaunchContext()
+		if !ok {
+			var err error
+			native, err = s.ContextSettings(ctx)
+			if err != nil {
+				s.emitNonFatalError(fmt.Sprintf("Could not read the workspace context window. Using the model default for the compact threshold: %v", err))
+			}
+			s.mu.Lock()
+			s.nativeContext, s.contextRead = native, true
+			s.mu.Unlock()
+		}
+		resolved := contextpolicy.Resolve("codex", cfg.ContextLimits, native, contextpolicy.Layers{Provider: contextpolicy.Preference{Compact: "percent", Threshold: cfg.AutoCompactPercent}})
+		cfg.AutoCompactTokenLimit = resolved.Tokens
+		if resolved.Tokens == 0 {
+			s.emitNonFatalError("Codex did not report a context window for this model. Using its native compaction setting.")
+		}
+	}
 	threadParams := buildThreadParams(cfg, s.AppServerVersion())
 	s.mu.Lock()
 	s.rehydrateParams = threadRehydrateParams(threadParams)

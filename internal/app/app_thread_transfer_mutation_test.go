@@ -48,7 +48,7 @@ func TestThreadTransferFencesUserMutationsUntilCopySeals(t *testing.T) {
 		"fast mode":    func() error { return mustErr(a.UpdateThreadFastMode(thread.ID, true)) },
 		"mode":         func() error { return mustErr(a.UpdateThreadMode(thread.ID, "plan")) },
 		"runtime":      func() error { return a.applyRuntimeMode(thread.ID, provider.RuntimeReadOnly) },
-		"context":      func() error { return mustErr(a.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{})) },
+		"context":      func() error { return mustErr(a.UpdateThreadContextWindow(thread.ID, 200000)) },
 		"workspace":    func() error { return a.ensureThreadChangeAllowed(thread.ID) },
 		"fork":         func() error { return mustErr(a.ForkThread(ctx, thread.ID, nil)) },
 		"message fork": func() error { return mustErr(a.ForkThreadFromMessage(ctx, thread.ID, "message")) },

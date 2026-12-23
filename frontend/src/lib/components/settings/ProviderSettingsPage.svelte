@@ -383,8 +383,10 @@
 
   {#if definition.features.autoCompact}
     <section>
-      <SettingsHeader title="Context window" />
-      <ProviderContextSettings {provider} />
+      <SettingsHeader title="Context management">
+        {#snippet badge()}<span class="text-xs text-fg-hint">Applies next turn</span>{/snippet}
+      </SettingsHeader>
+      {#key provider}<ProviderContextSettings {provider} />{/key}
     </section>
   {/if}
 

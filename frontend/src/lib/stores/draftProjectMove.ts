@@ -20,7 +20,7 @@ export function draftThreadOptions(thread: Thread, projectId: string) {
   return {
     projectId, title: thread.title, provider: thread.provider, model: thread.model,
     mode: thread.mode, reasoningEffort: thread.reasoningEffort, fastMode: thread.fastMode ?? false,
-    contextWindow: thread.contextWindow, runtimeMode: thread.runtimeMode,
+    contextWindow: thread.contextWindow, contextOverride: thread.contextOverride ?? {}, runtimeMode: thread.runtimeMode,
     autoCompactStandardPercent: thread.autoCompactStandardPercent,
     autoCompactExtendedPercent: thread.autoCompactExtendedPercent,
   };

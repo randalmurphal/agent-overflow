@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/keyedlock"
+	"agent-overflow/internal/provider/contextpolicy"
 
 	_ "modernc.org/sqlite" // SQLite driver
 )
@@ -653,13 +654,14 @@ type Thread struct {
 	// has grown to by first send. Empty on non-lazy forks and legacy
 	// unpinned forks. Cleared with PendingForkRef by both
 	// session-ref writers.
-	PendingForkResumeAt        string `json:"pendingForkResumeAt,omitempty"`
-	Mode                       string `json:"mode"`
-	ReasoningEffort            string `json:"reasoningEffort"`
-	FastMode                   bool   `json:"fastMode"`
-	ContextWindow              int    `json:"contextWindow"`
-	AutoCompactStandardPercent int    `json:"autoCompactStandardPercent"`
-	AutoCompactExtendedPercent int    `json:"autoCompactExtendedPercent"`
+	PendingForkResumeAt        string                   `json:"pendingForkResumeAt,omitempty"`
+	Mode                       string                   `json:"mode"`
+	ReasoningEffort            string                   `json:"reasoningEffort"`
+	FastMode                   bool                     `json:"fastMode"`
+	ContextOverride            contextpolicy.Preference `json:"contextOverride,omitzero"`
+	ContextWindow              int                      `json:"contextWindow"`
+	AutoCompactStandardPercent int                      `json:"autoCompactStandardPercent"`
+	AutoCompactExtendedPercent int                      `json:"autoCompactExtendedPercent"`
 	// RuntimeMode is one of provider.RuntimeMode's three values. Kept as
 	// a plain string on the struct so store/ doesn't import provider/
 	// (which would create a cycle) — provider.NormalizeRuntimeMode is the

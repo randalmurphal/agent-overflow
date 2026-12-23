@@ -547,15 +547,14 @@ func TestClaudeDefaultContextWindowPerModel(t *testing.T) {
 	}
 }
 
-// TestCodexDefaultContextWindowPerModel: a Codex model that offers 1M starts on
-// it, the rest on their single tier.
+// Extended windows are opt-in.
 func TestCodexDefaultContextWindowPerModel(t *testing.T) {
 	cases := []struct {
 		model string
 		want  int
 	}{
 		{"gpt-5.6-sol", Codex56ContextWindow},
-		{"gpt-5.4", CodexExtendedContextWindow},
+		{"gpt-5.4", CodexStandardContextWindow},
 		{"gpt-5.5", CodexStandardContextWindow},
 		{"gpt-5.3-codex-spark", CodexSparkContextWindow},
 	}

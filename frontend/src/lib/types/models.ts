@@ -88,6 +88,7 @@ export interface Thread {
    * When true, the provider uses its native fast execution tier.
    */
   fastMode?: boolean;
+  contextOverride?: import('../../../bindings/agent-overflow/internal/provider/contextpolicy/models').Preference;
   contextWindow?: number;
   autoCompactStandardPercent?: number;
   autoCompactExtendedPercent?: number;

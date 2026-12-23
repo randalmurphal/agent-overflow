@@ -61,8 +61,9 @@ type ThreadLiveState struct {
 	// provider:status push for refresh/reconnect: the thread's live session
 	// runs a system prompt other than what its next start would use, and
 	// the user has not dismissed this revision. See app_prompt_stale.go.
-	PromptStale         bool `json:"promptStale,omitempty"`
-	PromptStaleRevision int  `json:"promptStaleRevision,omitempty"`
+	ContextPendingRevision int  `json:"contextPendingRevision,omitempty"`
+	PromptStale            bool `json:"promptStale,omitempty"`
+	PromptStaleRevision    int  `json:"promptStaleRevision,omitempty"`
 	// ShellCommandRunID is the id of the composer shell command running in
 	// this thread's workspace, empty when none is. It carries no output: a
 	// client that may read it calls GetThreadShellCommands, and a client
@@ -122,6 +123,7 @@ func (a *App) GetThreadLiveState(threadID string) (ThreadLiveState, error) {
 	state.ProviderAccount = a.providerSessionAccount(threadID)
 	state.Todo = a.threadLiveTodo(threadID)
 	state.SessionCLIVersion, state.InstalledCLIVersion = a.staleProviderBinaryVersions(threadID)
+	_, state.ContextPendingRevision = a.contextPending.shown(a, threadID)
 	state.PromptStale, state.PromptStaleRevision = a.promptStaleRevision(threadID)
 	if a.shellCommands != nil {
 		state.ShellCommandRunID = a.shellCommands.ActiveRunID(threadID)

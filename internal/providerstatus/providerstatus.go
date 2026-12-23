@@ -84,6 +84,8 @@ const KindBinaryStale = "binary_stale"
 // would differ at its next session start. A prompt change never applies to
 // a running session, so the banner offers a restart. Thread-scoped and
 // pinned to the session that earned it.
+const KindContextPending = "context_pending"
+
 const KindPromptStale = "prompt_stale"
 
 // VersionToken extracts the leading dotted-decimal version token from a

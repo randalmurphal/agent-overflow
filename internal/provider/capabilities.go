@@ -1,5 +1,14 @@
 package provider
 
+type ContextControl uint8
+
+const (
+	NoContextControl ContextControl = iota
+	ModelCapacity
+	CompactWindow
+	FixedWindow
+)
+
 type ModelCatalogSource string
 
 const (
@@ -142,7 +151,8 @@ type Capabilities struct {
 	SwitchesSessions bool
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.
-	UsageFamily ProviderKind
+	UsageFamily    ProviderKind
+	ContextControl ContextControl
 	// StandardContextWindow and ExtendedContextWindow are the provider-level
 	// fallback context windows when a model has no explicit window options.
 	StandardContextWindow int
@@ -262,6 +272,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			DedicatedAccounts:          true,
 			SwitchesSessions:           true,
 			UsageFamily:                Codex,
+			ContextControl:             ModelCapacity,
 			StandardContextWindow:      CodexStandardContextWindow,
 			ExtendedContextWindow:      CodexExtendedContextWindow,
 			SupportsAppManagedMCP:      true,
@@ -287,6 +298,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ResumeTranscript:           ClaudeProjectsTranscript,
 			OwnThreadHomes:             CapabilitiesForProvider(string(Claude)).OwnThreadHomes,
 			UsageFamily:                Claude,
+			ContextControl:             CompactWindow,
 			StandardContextWindow:      ClaudeStandardContextWindow,
 			ExtendedContextWindow:      ClaudeExtendedContextWindow,
 			SupportsWorkflowMCP:        true,
@@ -309,6 +321,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SessionProcessHoldsAccount:       true,
 			SwitchesSessions:                 true,
 			UsageFamily:                      Claude,
+			ContextControl:                   CompactWindow,
 			StandardContextWindow:            ClaudeStandardContextWindow,
 			ExtendedContextWindow:            ClaudeExtendedContextWindow,
 			SupportsAppManagedMCP:            true,
@@ -329,6 +342,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ReadOnlyOnOwnProcess:       true,
 			SwitchesSessions:           true,
 			UsageFamily:                Agy,
+			ContextControl:             FixedWindow,
 			StandardContextWindow:      AgyStandardContextWindow,
 			ExtendedContextWindow:      AgyStandardContextWindow,
 			SupportsAppManagedMCP:      true,

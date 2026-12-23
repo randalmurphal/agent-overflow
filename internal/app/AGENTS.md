@@ -96,7 +96,7 @@ applicable. Entity state changes remain broadcasts.
 
 Thread session banners are `provider:status` events owned by their trackers:
 `binary_stale` by `app_provider_binary_watch.go`, `prompt_stale` by
-`app_prompt_stale.go`. Each flag is pinned to the session token that earned
+`app_prompt_stale.go` and `context_pending` by `app_context_restart.go`. Each flag is pinned to the session token that earned
 it, mirrored into `GetThreadLiveState`, dismissed through
 `DismissSessionBanner`, and withdrawn with a `withdrawKind` naming it. The
 contract is in

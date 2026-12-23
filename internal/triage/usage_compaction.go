@@ -218,32 +218,42 @@ func BuildCompactionPayload(itemID, summary string, now int64) *store.Payload {
 }
 
 func (r *Router) persistAndEmitContextWindow(threadID string, window provider.ContextWindow) error {
-	autoCompactPercent := 0
-	providerName := ""
-	if settings, err := r.store.GetThreadContextSettings(threadID); err == nil {
+	var opts provider.SessionOptions
+	if r.sessionContext != nil {
+		opts, _ = r.sessionContext(threadID)
+	}
+	providerName := opts.Provider
+	if plan := opts.Context; plan != nil {
+		if window.MaxTokens <= 0 {
+			window.MaxTokens = plan.Window
+		}
+		window.AutoCompactPercent = plan.Percent
+		window.AutoCompactTokenLimit = plan.Tokens
+		if provider.CapabilitiesForProvider(providerName).ContextControl != provider.ModelCapacity && plan.Percent > 0 && window.MaxTokens > 0 {
+			window.AutoCompactTokenLimit = window.MaxTokens * plan.Percent / 100
+		}
+	} else {
+		settings, err := r.store.GetThreadContextSettings(threadID)
+		if err != nil {
+			return fmt.Errorf("read context settings: %w", err)
+		}
 		providerName = settings.Provider
-		if window.MaxTokens == 0 && settings.ContextWindow > 0 {
+		if window.MaxTokens <= 0 {
 			window.MaxTokens = settings.ContextWindow
 		}
-		autoCompactPercent = provider.AutoCompactPercentForContextTier(
-			provider.ContextTierForModelWindow(settings.Provider, settings.Model, settings.ContextWindow),
-			settings.AutoCompactStandardPercent,
-			settings.AutoCompactExtendedPercent,
-		)
+		if providerName != string(provider.Agy) {
+			window.AutoCompactPercent = provider.AutoCompactPercentForContextTier(
+				provider.ContextTierForModelWindow(settings.Provider, settings.Model, settings.ContextWindow),
+				settings.AutoCompactStandardPercent, settings.AutoCompactExtendedPercent)
+			if window.AutoCompactPercent > 0 {
+				window.AutoCompactTokenLimit = window.MaxTokens * window.AutoCompactPercent / 100
+			}
+		}
 	}
 	// Provider-aware percentage. For Codex this matches its TUI's
 	// "X% context left" indicator (see provider.ComputeContextPercent
 	// for the formula citation). Claude/etc. use the plain ratio.
 	window.UsedPercentage = provider.ComputeContextPercent(provider.ProviderKind(providerName), window.UsedTokens, window.MaxTokens)
-	if providerName == string(provider.Agy) {
-		autoCompactPercent = 0
-	} else if autoCompactPercent == 0 {
-		autoCompactPercent = 90
-	}
-	window.AutoCompactPercent = autoCompactPercent
-	if autoCompactPercent > 0 && window.MaxTokens > 0 {
-		window.AutoCompactTokenLimit = window.MaxTokens * autoCompactPercent / 100
-	}
 	if err := r.store.UpdateLastTokenUsage(threadID, encodeContextWindow(window)); err != nil {
 		return fmt.Errorf("token usage persist: %w", err)
 	}

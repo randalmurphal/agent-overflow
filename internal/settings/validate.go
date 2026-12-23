@@ -64,6 +64,15 @@ func TextGenerationDefaultFamily(providerName string) (string, bool) {
 }
 
 func validateSettings(current Settings) (Settings, error) {
+	for key, pref := range current.ContextPreferences {
+		name, model, scoped := strings.Cut(key, "/")
+		if scoped && strings.TrimSpace(model) == "" {
+			return Settings{}, fmt.Errorf("contextPreferences: empty model")
+		}
+		if err := pref.Validate(name); err != nil {
+			return Settings{}, fmt.Errorf("contextPreferences[%s]: %w", key, err)
+		}
+	}
 	current.ClaudeBinaryPath = normalizeBinaryPath(current.ClaudeBinaryPath, DefaultSettings.ClaudeBinaryPath)
 	current.CodexBinaryPath = normalizeBinaryPath(current.CodexBinaryPath, DefaultSettings.CodexBinaryPath)
 	current.AgyBinaryPath = normalizeBinaryPath(current.AgyBinaryPath, DefaultSettings.AgyBinaryPath)

@@ -7,6 +7,9 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as contextpolicy$0 from "../provider/contextpolicy/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as json$0 from "../../../encoding/json/models.js";
 
 /**
@@ -1961,6 +1964,7 @@ export class Thread {
     "mode": string;
     "reasoningEffort": string;
     "fastMode": boolean;
+    "contextOverride"?: contextpolicy$0.Preference;
     "contextWindow": number;
     "autoCompactStandardPercent": number;
     "autoCompactExtendedPercent": number;
@@ -2307,22 +2311,26 @@ export class Thread {
      * Creates a new Thread instance from a string or object.
      */
     static createFrom($$source: any = {}): Thread {
-        const $$createField28_0 = $$createType30;
-        const $$createField36_0 = $$createType31;
-        const $$createField43_0 = $$createType5;
-        const $$createField53_0 = $$createType33;
+        const $$createField17_0 = $$createType29;
+        const $$createField29_0 = $$createType31;
+        const $$createField37_0 = $$createType32;
+        const $$createField44_0 = $$createType5;
+        const $$createField54_0 = $$createType34;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("contextOverride" in $$parsedSource) {
+            $$parsedSource["contextOverride"] = $$createField17_0($$parsedSource["contextOverride"]);
+        }
         if ("attention" in $$parsedSource) {
-            $$parsedSource["attention"] = $$createField28_0($$parsedSource["attention"]);
+            $$parsedSource["attention"] = $$createField29_0($$parsedSource["attention"]);
         }
         if ("origin" in $$parsedSource) {
-            $$parsedSource["origin"] = $$createField36_0($$parsedSource["origin"]);
+            $$parsedSource["origin"] = $$createField37_0($$parsedSource["origin"]);
         }
         if ("agentProjectIds" in $$parsedSource) {
-            $$parsedSource["agentProjectIds"] = $$createField43_0($$parsedSource["agentProjectIds"]);
+            $$parsedSource["agentProjectIds"] = $$createField44_0($$parsedSource["agentProjectIds"]);
         }
         if ("ticketLink" in $$parsedSource) {
-            $$parsedSource["ticketLink"] = $$createField53_0($$parsedSource["ticketLink"]);
+            $$parsedSource["ticketLink"] = $$createField54_0($$parsedSource["ticketLink"]);
         }
         return new Thread($$parsedSource as Partial<Thread>);
     }
@@ -2422,7 +2430,7 @@ export class ThreadFindAnswer {
      * Creates a new ThreadFindAnswer instance from a string or object.
      */
     static createFrom($$source: any = {}): ThreadFindAnswer {
-        const $$createField0_0 = $$createType34;
+        const $$createField0_0 = $$createType35;
         const $$createField2_0 = $$createType1;
         const $$createField3_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -2524,7 +2532,7 @@ export class ThreadFindSince {
      * Creates a new ThreadFindSince instance from a string or object.
      */
     static createFrom($$source: any = {}): ThreadFindSince {
-        const $$createField2_0 = $$createType35;
+        const $$createField2_0 = $$createType36;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
             $$parsedSource["selection"] = $$createField2_0($$parsedSource["selection"]);
@@ -2906,8 +2914,8 @@ export class TimelineDigestContext {
      * Creates a new TimelineDigestContext instance from a string or object.
      */
     static createFrom($$source: any = {}): TimelineDigestContext {
-        const $$createField0_0 = $$createType36;
-        const $$createField1_0 = $$createType36;
+        const $$createField0_0 = $$createType37;
+        const $$createField1_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("after" in $$parsedSource) {
             $$parsedSource["after"] = $$createField0_0($$parsedSource["after"]);
@@ -2949,7 +2957,7 @@ export class TimelineScopeContext {
         const $$createField0_0 = $$createType0;
         const $$createField1_0 = $$createType0;
         const $$createField2_0 = $$createType19;
-        const $$createField3_0 = $$createType38;
+        const $$createField3_0 = $$createType39;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("root" in $$parsedSource) {
             $$parsedSource["root"] = $$createField0_0($$parsedSource["root"]);
@@ -3541,13 +3549,14 @@ const $$createType25 = $Create.Array($$createType24);
 const $$createType26 = PastThreadsCursor.createFrom;
 const $$createType27 = $Create.Nullable($$createType26);
 const $$createType28 = Project.createFrom;
-const $$createType29 = ThreadAttention.createFrom;
-const $$createType30 = $Create.Nullable($$createType29);
-const $$createType31 = ThreadOrigin.createFrom;
-const $$createType32 = ThreadTicketLink.createFrom;
-const $$createType33 = $Create.Nullable($$createType32);
-const $$createType34 = ThreadFindSince.createFrom;
-const $$createType35 = TimelineSelection.createFrom;
-const $$createType36 = $Create.Nullable($$createType23);
-const $$createType37 = TimelineDigestContext.createFrom;
-const $$createType38 = $Create.Nullable($$createType37);
+const $$createType29 = contextpolicy$0.Preference.createFrom;
+const $$createType30 = ThreadAttention.createFrom;
+const $$createType31 = $Create.Nullable($$createType30);
+const $$createType32 = ThreadOrigin.createFrom;
+const $$createType33 = ThreadTicketLink.createFrom;
+const $$createType34 = $Create.Nullable($$createType33);
+const $$createType35 = ThreadFindSince.createFrom;
+const $$createType36 = TimelineSelection.createFrom;
+const $$createType37 = $Create.Nullable($$createType23);
+const $$createType38 = TimelineDigestContext.createFrom;
+const $$createType39 = $Create.Nullable($$createType38);
