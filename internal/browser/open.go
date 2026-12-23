@@ -142,8 +142,8 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 		site = opts.tab.claim.site
 	}
 	if err := p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, targetURL, site)); err != nil {
-		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
-			err = fmt.Errorf("browser: could not load the preview on %s. Reopen the preview from the conversation", p.previewOrigin.Load().Host)
+		if p.access.ThreadID.IsViewer() && strings.Contains(err.Error(), "ao_preview") {
+			err = errors.New("browser: could not load the preview. Reopen it from the conversation")
 		}
 		return PageInfo{}, m.heldOr(access, opts, err)
 	}

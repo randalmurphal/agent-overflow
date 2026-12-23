@@ -212,11 +212,9 @@ func TestViewerTabsBrowseAndKeepThePreview(t *testing.T) {
 	m.mu.Lock()
 	p, _ := m.livePageLocked(PageID(tabs[0].ID))
 	m.mu.Unlock()
-	// A link leads out of the preview, as in any browser, and Back returns.
-	if err := p.driver.Navigate(t.Context(), "https://other.test/"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := m.readInfo(t.Context(), p, pageListing{}); err != nil {
+	// The tab leads anywhere, as in any browser, and Back returns to a preview
+	// that is still there.
+	if _, err := m.NavigateCompanion(t.Context(), a, p.id, "https://other.test/"); err != nil {
 		t.Fatal(err)
 	}
 	if tab := m.CompanionState(caller).Pages[0]; tab.URL != "https://other.test/" || tab.PrivatePreview {
@@ -227,6 +225,12 @@ func TestViewerTabsBrowseAndKeepThePreview(t *testing.T) {
 	}
 	if tab := m.CompanionState(caller).Pages[0]; tab.URL != page.URL || !tab.PrivatePreview {
 		t.Fatalf("after going back: %+v", tab)
+	}
+	m.mu.Lock()
+	held := a.tb.viewerOrigins["127.0.0.1:51234"]
+	m.mu.Unlock()
+	if held == nil {
+		t.Fatal("the preview ended when the tab left it")
 	}
 	select {
 	case <-closed:
@@ -262,7 +266,7 @@ func TestViewerPreviewOpensTabs(t *testing.T) {
 		t.Fatal(err)
 	}
 	opener := driverHandle(m, a, page.ID)
-	for handle, address := range map[ids.PageHandle]string{"docs": "https://other.test/docs", "detail": "http://127.0.0.1:51234/detail"} {
+	for handle, address := range map[ids.PageHandle]string{"docs": "https://other.test/docs", "detail": "about:blank"} {
 		popup := engine.popup(opener, handle)
 		popup.URL = address
 		m.popupOpened(popup)
@@ -274,10 +278,25 @@ func TestViewerPreviewOpensTabs(t *testing.T) {
 	m.mu.Lock()
 	tabs := a.tb.viewerOrigins["127.0.0.1:51234"].tabs
 	m.mu.Unlock()
-	if tabs != 2 {
-		t.Fatalf("%d tabs hold the preview; want its own two, and not the docs", tabs)
+	if tabs != 3 {
+		t.Fatalf("%d tabs hold the preview; want the opener and both it opened", tabs)
 	}
+	// The opener's script leads its blank tab to the preview.
 	detail := listedPage(t, m, "detail")
+	if err := detail.driver.Navigate(t.Context(), "http://127.0.0.1:51234/detail"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.readInfo(t.Context(), detail, pageListing{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range m.CompanionState(caller).Pages {
+		if tab.PrivatePreview == (tab.ID == string(listedPage(t, m, "docs").id)) {
+			t.Errorf("tab at %s is marked private: %v", tab.URL, tab.PrivatePreview)
+		}
+	}
+	if err := m.CloseCompanionPage(t.Context(), a, listedPage(t, m, "docs").id); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.CloseCompanionPage(t.Context(), a, PageID(page.ID)); err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,9 @@ import (
 type ServedPage interface {
 	Directory() string
 	Has(name string) bool
+	// Same is whether other serves the same folder as it is on disk now: a
+	// checkout moved aside and made again is another at the same path.
+	Same(other ServedPage) bool
 	// URL answers a single-use address for name.
 	URL(name string) (string, error)
 	Close()
@@ -33,6 +36,10 @@ type PageServer func(file, workspace, site string) (ServedPage, error)
 // reopened and offered to other devices, and which outlives the server.
 type servedPages struct {
 	open PageServer
+
+	// opening is held while a site opens and while one closes, so a site opened
+	// twice at once, or again as it closes, has one origin. It is taken before mu.
+	opening sync.Mutex
 
 	mu      sync.Mutex
 	origins map[string]*servedOrigin
@@ -54,6 +61,9 @@ type servedOrigin struct {
 // needs to read its addresses after that. The caller holds p's page lock, or p
 // is not listed yet.
 func (s *servedPages) hold(p *managedPage, host string, origin *servedOrigin) {
+	if held := p.served.Load(); held != nil && (*held)[host] == origin {
+		return
+	}
 	s.mu.Lock()
 	s.origins[host] = origin
 	origin.tabs++
@@ -61,23 +71,15 @@ func (s *servedPages) hold(p *managedPage, host string, origin *servedOrigin) {
 	s.keep(p, host, origin)
 }
 
-// join makes p a tab of the live site at directory, nil when there is none.
-func (s *servedPages) join(p *managedPage, directory string) *servedOrigin {
+// live is the origin of the live site server would serve too, or nil.
+func (s *servedPages) live(server ServedPage) *servedOrigin {
 	s.mu.Lock()
-	for host, origin := range s.origins {
-		if origin.server.Directory() != directory {
-			continue
-		}
-		if held := p.served.Load(); held != nil && (*held)[host] == origin {
-			s.mu.Unlock()
+	defer s.mu.Unlock()
+	for _, origin := range s.origins {
+		if origin.server.Same(server) {
 			return origin
 		}
-		origin.tabs++
-		s.mu.Unlock()
-		s.keep(p, host, origin)
-		return origin
 	}
-	s.mu.Unlock()
 	return nil
 }
 
@@ -94,6 +96,8 @@ func (s *servedPages) keep(p *managedPage, host string, origin *servedOrigin) {
 }
 
 func (s *servedPages) release(host string, origin *servedOrigin) {
+	s.opening.Lock()
+	defer s.opening.Unlock()
 	s.mu.Lock()
 	origin.tabs--
 	last := origin.tabs == 0
@@ -271,6 +275,8 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 		// Its folder may hold files the thread cannot open.
 		return target.String(), nil
 	}
+	m.served.opening.Lock()
+	defer m.served.opening.Unlock()
 	server, err := m.served.open(file, workspace, site)
 	if err != nil {
 		return "", err
@@ -279,7 +285,7 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 		return target.String(), nil
 	}
 	// Tabs of one site share its origin, and so what the site stores there.
-	origin := m.served.join(p, server.Directory())
+	origin := m.served.live(server)
 	if origin != nil {
 		server.Close()
 	} else {
@@ -312,8 +318,8 @@ func (m *Manager) serveFrom(p *managedPage, origin *servedOrigin, file string, t
 			return "", errors.New("the file's address does not end in its path")
 		}
 		origin.base = (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: folder}).String()
-		m.served.hold(p, served.Host, origin)
 	}
+	m.served.hold(p, served.Host, origin)
 	if target.RawQuery != "" {
 		served.RawQuery = target.RawQuery + "&" + served.RawQuery
 	}

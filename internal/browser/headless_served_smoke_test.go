@@ -61,7 +61,7 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 			if tab == nil || err != nil {
 				return nil, err
 			}
-			return tab, nil
+			return servedTab{tab}, nil
 		},
 	})
 	t.Cleanup(func() {
@@ -168,4 +168,11 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	from := open(neighbor, "", otherIndex)
 	ran(neighbor, from, "the neighbor being on the same host", `location.hostname === "127.0.0.1"`)
 	ran(neighbor, from, "the neighbor's fetch being refused", `fetch("`+origin.(string)+`/data.json", {credentials: "include", mode: "no-cors"}).then(() => false, () => true)`)
+}
+
+type servedTab struct{ *filepreview.Tab }
+
+func (t servedTab) Same(other browser.ServedPage) bool {
+	tab, ok := other.(servedTab)
+	return ok && t.Tab.Same(tab.Tab)
 }

@@ -59,6 +59,8 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 		"a fetch in .evidence":        {page: ".evidence/a/index.html", content: `<script>fetch("../data.json")</script>`, want: ".evidence"},
 		"a file address in a script":  {page: "index.html", content: `<script>show("File:///tmp/a.png")</script>`, direct: true},
 		"a hidden file":               {page: "index.html", content: `<img src=".shots/a.png">`, files: []string{".shots/a.png"}, direct: true},
+		"a link to a hidden page":     {page: "index.html", content: `<a href=".evidence/report.html">report</a>`, files: []string{".evidence/report.html"}, direct: true},
+		"a script beside that link":   {page: "index.html", content: `<a href=".evidence/report.html">report</a><script>fetch("a.json")</script>`, files: []string{".evidence/report.html"}, want: "."},
 		"a file above .evidence":      {page: ".evidence/index.html", content: `<img src="../a.png">`, files: []string{"a.png"}, direct: true},
 		"a build naming a file":       {page: "dist/index.html", content: `<script src="/app.js"></script><img src="file:///tmp/a.png">`, files: []string{"dist/app.js"}, want: "dist"},
 	} {
@@ -295,6 +297,51 @@ func TestEvidenceStaysOneSite(t *testing.T) {
 		if err != nil || string(body) != "the bundle's" {
 			t.Errorf("%s answered /data.json with %q, %v", page.Request.URL, body, err)
 		}
+	}
+}
+
+// A known site keeps a page whose own folder has as many of the files it names,
+// and loses it to a folder that has more.
+func TestOpenTabPrefersAKnownSiteOnEqualTerms(t *testing.T) {
+	workspace := t.TempDir()
+	page := writePage(t, workspace, "dist/docs/report.html", `<img src="/logo.svg"><script src="/report.js"></script>`)
+	for _, name := range []string{"dist/logo.svg", "dist/docs/logo.svg"} {
+		writePage(t, workspace, name, "x")
+	}
+	for _, want := range []string{"dist", "dist/docs"} {
+		tab, err := OpenTab(page, workspace, filepath.Join(workspace, "dist"))
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		if got := filepath.Join(workspace, want); tab.Directory() != got {
+			t.Errorf("serves %s, want %s", tab.Directory(), got)
+		}
+		tab.Close()
+		writePage(t, workspace, "dist/docs/report.js", "x")
+	}
+}
+
+// Tabs are of one site only while its checkout is the same one.
+func TestTabSameFollowsTheCheckout(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "checkout")
+	open := func() *Tab {
+		t.Helper()
+		tab, err := OpenTab(writePage(t, workspace, "index.html", ""), workspace, "")
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		t.Cleanup(tab.Close)
+		return tab
+	}
+	first := open()
+	if !first.Same(open()) {
+		t.Error("two tabs of one checkout are two sites")
+	}
+	if err := os.Rename(workspace, workspace+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if first.Same(open()) {
+		t.Error("a checkout made again is the one it replaced")
 	}
 }
 

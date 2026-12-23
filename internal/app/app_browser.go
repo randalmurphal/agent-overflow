@@ -69,7 +69,15 @@ func servePage(file, workspace, site string) (appbrowser.ServedPage, error) {
 	if tab == nil || err != nil {
 		return nil, err
 	}
-	return tab, nil
+	return servedTab{tab}, nil
+}
+
+// servedTab is a filepreview.Tab as the browser sees it.
+type servedTab struct{ *filepreview.Tab }
+
+func (t servedTab) Same(other appbrowser.ServedPage) bool {
+	tab, ok := other.(servedTab)
+	return ok && t.Tab.Same(tab.Tab)
 }
 
 func browserConfigFromSettings(current settings.Settings) appbrowser.Config {

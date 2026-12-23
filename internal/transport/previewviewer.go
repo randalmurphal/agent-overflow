@@ -87,7 +87,6 @@ func OpenViewerPreview(ctx context.Context, target *url.URL, route http.RoundTri
 	query := target.Query()
 	query.Del(previewTicketParam)
 	path := url.URL{Path: target.Path, RawPath: target.RawPath, RawQuery: query.Encode(), Fragment: target.Fragment, RawFragment: target.RawFragment}
-	// The remote grant already carries the direct/offer policy and CSP.
 	raw, err := gate.MintURL("viewer", port, path.String())
 	if err != nil {
 		gate.Close()

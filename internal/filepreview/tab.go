@@ -20,9 +20,10 @@ type Tab struct {
 
 // OpenTab serves file's site. An engine refuses a file:// page its module
 // scripts and fetches, and looks for "/app.js" at the filesystem root. The site
-// is the folder the page's addresses are written against (chooseSite), else
-// known, the site it was served from before, while that still holds it: a page
-// reached by a link does not say its site. Any other page has its workspace, or
+// is known, the site the page was served from before, while that still holds it: a
+// page reached by a link does not say its site. Another folder that holds more of
+// the files it names, or for a page with no known site the one its addresses are
+// written against (chooseSite), comes first. Any other page has its workspace, or
 // .evidence when it is in it. OpenTab answers nil for such a page when it names
 // a file only its file:// address can load (needsFile). The caller authorized
 // file, and the paths are canonical.
@@ -55,9 +56,9 @@ func OpenTab(file, workspace, known string) (_ *Tab, err error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, ok := siteRoot(root, top, page, links)
-	if !ok {
-		dir, ok = knownSite(workspace, known, top, page)
+	dir, ok := knownSite(workspace, known, top, page)
+	if best, found := siteRoot(root, top, page, links); found && (!ok || holds(root, best, links) > holds(root, dir, links)) {
+		dir, ok = best, true
 	}
 	if !ok {
 		dir, ok = chooseSite(root, top, page, top == ".evidence", links)
@@ -94,6 +95,20 @@ func inFolder(dir, name string) bool { return dir == "." || strings.HasPrefix(na
 
 // Directory is the folder at the tab's origin.
 func (t *Tab) Directory() string { return t.directory }
+
+// Same is whether other serves the folder t does, in the same workspace as it is
+// on disk.
+func (t *Tab) Same(other *Tab) bool {
+	if t.directory != other.directory {
+		return false
+	}
+	mine, err := t.root.Stat(".")
+	if err != nil {
+		return false
+	}
+	theirs, err := other.root.Stat(".")
+	return err == nil && os.SameFile(mine, theirs)
+}
 
 // Has reports whether the origin serves a file at name.
 func (t *Tab) Has(name string) bool {

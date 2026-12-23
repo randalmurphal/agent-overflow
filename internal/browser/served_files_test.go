@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -15,11 +16,16 @@ type stubSite struct {
 	dir    string
 	host   string
 	known  string
+	disk   int
 	closed chan struct{}
 }
 
 func (s *stubSite) Directory() string { return s.dir }
 func (s *stubSite) Close()            { close(s.closed) }
+func (s *stubSite) Same(other ServedPage) bool {
+	site, ok := other.(*stubSite)
+	return ok && s.dir == site.dir && s.disk == site.disk
+}
 func (s *stubSite) Has(name string) bool {
 	info, err := os.Stat(filepath.Join(s.dir, name))
 	return err == nil && info.Mode().IsRegular()
@@ -34,6 +40,8 @@ type stubServer struct {
 	err    error
 	direct bool
 	sites  []*stubSite
+	// disk numbers the checkout at the path, which a new one replaces.
+	disk int
 }
 
 func (s *stubServer) open(file, _, site string) (ServedPage, error) {
@@ -44,7 +52,7 @@ func (s *stubServer) open(file, _, site string) (ServedPage, error) {
 	if site != "" {
 		dir = site
 	}
-	served := &stubSite{dir: dir, host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), known: site, closed: make(chan struct{})}
+	served := &stubSite{dir: dir, host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), known: site, disk: s.disk, closed: make(chan struct{})}
 	s.sites = append(s.sites, served)
 	return served, nil
 }
@@ -182,6 +190,48 @@ func TestTabsShareTheirSite(t *testing.T) {
 		}
 	}
 	await(t, server.sites[0].closed, "the site to close")
+}
+
+// A checkout made again at the path of one a tab still shows is another site.
+func TestARecreatedCheckoutIsServedItself(t *testing.T) {
+	server := &stubServer{}
+	manager, engine, access, workspace := servedManager(t, server)
+	index := writeSmokeFile(t, workspace, "index.html", "")
+	personOpens(t, manager, access, "", index)
+	server.disk = 1
+	info := personOpens(t, manager, access, "", index)
+	if got := engineAddress(t, engine); info.URL != smokeFileURL(index) || !strings.HasPrefix(got, "http://127.0.0.1:50002/") {
+		t.Fatalf("the new checkout's page shows %q and loaded %q; want its own server", info.URL, got)
+	}
+}
+
+// A site opened by several tabs at once has one origin.
+func TestASiteOpenedTwiceAtOnceIsOne(t *testing.T) {
+	server := &stubServer{}
+	manager, _, access, workspace := servedManager(t, server)
+	index := writeSmokeFile(t, workspace, "index.html", "")
+	pages := make([]PageID, 6)
+	for i := range pages {
+		info, err := manager.NewPage(t.Context(), access)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages[i] = PageID(info.ID)
+	}
+	var opening sync.WaitGroup
+	for _, page := range pages {
+		opening.Go(func() {
+			if _, err := manager.NavigateCompanion(t.Context(), access, page, index); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	opening.Wait()
+	manager.served.mu.Lock()
+	defer manager.served.mu.Unlock()
+	if len(manager.served.origins) != 1 {
+		t.Fatalf("%d origins; want one", len(manager.served.origins))
+	}
 }
 
 // A tab saved before its page was served is served once it comes back.

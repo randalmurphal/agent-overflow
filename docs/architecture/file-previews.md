@@ -32,8 +32,9 @@ stays in, the whole of `.evidence`, or the workspace.
 
 A page that needs none of that, and names a file only a `file://` page can load,
 loads from its own address: a `file://` address, a hidden file, a full path on
-this computer, or a file above `.evidence`. So does a file outside the workspace,
-whose folder can hold unrelated files.
+this computer, or a file above `.evidence`. A link to one counts when the page
+runs no script. A file outside the workspace, whose folder can hold unrelated
+files, always loads from its own address.
 
 The tab shows and saves the file's own address, so it reopens after a restart,
 and Show in folder, reopening a closed tab and offers to other devices work on

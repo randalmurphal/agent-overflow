@@ -3,7 +3,6 @@ package browser
 import (
 	"fmt"
 	"log"
-	"net/url"
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
@@ -119,9 +118,7 @@ func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 		info := p.cachedInfo()
 		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
 	}
-	if u, err := url.Parse(r.popup.URL); err == nil && p.access.ThreadID.IsViewer() {
-		p.showsPreview(u, m.holdViewerOrigin(p.owner, u, nil))
-	}
+	m.sharePreviews(p, r.opener)
 	m.applyHeldInfo(p, held, hasHeld)
 	if err := m.applyViewport(p); err != nil {
 		return driver, fmt.Errorf("size: %w", err)
