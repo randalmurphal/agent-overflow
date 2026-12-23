@@ -242,6 +242,9 @@ func TestNativePageOpsEndScriptsOfAReplacedDocument(t *testing.T) {
 		if err := <-asset; !errors.Is(err, errDocumentReplaced) {
 			t.Fatalf("the asset = %v", err)
 		}
+		if _, err := fetch("https://example.test/next.png"); !errors.Is(err, errDocumentReplaced) || len(view.started) != 0 {
+			t.Fatalf("the bundle's next asset = %v, with %d scripts sent to the new document", err, len(view.started))
+		}
 
 		crossed := run(script)
 		ops.documentReplaced()

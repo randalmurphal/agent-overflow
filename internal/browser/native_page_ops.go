@@ -11,6 +11,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -83,6 +84,8 @@ type nativePageOps struct {
 	// (documentReplaced); scriptsMu guards it.
 	scriptsMu sync.Mutex
 	scripts   map[*scriptRun]struct{}
+	// documents counts the documents that committed (documentReplaced).
+	documents atomic.Uint64
 }
 
 // scriptRun is one evaluation running in the page.
@@ -100,6 +103,7 @@ const replacedScriptGrace = 250 * time.Millisecond
 // WebKit answers for one only once its promise is collected, which may be
 // never. The engine calls it on the UI thread as a document commits.
 func (o *nativePageOps) documentReplaced() {
+	o.documents.Add(1)
 	o.scriptsMu.Lock()
 	defer o.scriptsMu.Unlock()
 	for run := range o.scripts {
@@ -439,15 +443,19 @@ func (o *nativePageOps) AssetInventory(ctx context.Context) (pageAssets, error) 
 
 // AssetFetcher reads assets THROUGH the page, which is what makes the page's
 // own cookies and origin apply. WebKit has no out-of-band resource stream, so
-// each asset crosses as base64 in one bounded read rather than as a stream.
+// each asset crosses as base64 in one bounded read rather than as a stream. The
+// page's own fetch runs each read, so the fetcher ends with its document: the
+// next one may belong to another site, which would see the addresses.
 func (o *nativePageOps) AssetFetcher(ctx context.Context) (assetFetcher, error) {
+	document := o.documents.Load()
 	return func(url string) (assetStream, error) {
+		if o.documents.Load() != document {
+			return assetStream{}, errDocumentReplaced
+		}
 		var payload struct {
 			ContentType string `json:"contentType"`
 			Base64      string `json:"base64"`
 		}
-		// Once: the page's own fetch runs it, and the document that replaced
-		// this one may belong to another site.
 		if err := o.evalInto(ctx, webkitAssetFetchScript(url, nativeMaxInPageAssetBytes), &payload); err != nil {
 			return assetStream{}, err
 		}
