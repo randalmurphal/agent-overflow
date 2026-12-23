@@ -48,6 +48,8 @@ func TestPRManageValidation(t *testing.T) {
 		{"no label", PRLabelChange{}.Validate(), false},
 
 		{"state close", ValidatePRStateChange(PRStateClose), true},
+		{"state draft", ValidatePRStateChange(PRStateToDraft), true},
+		{"state ready", ValidatePRStateChange(PRStateReady), true},
 		{"state merged", ValidatePRStateChange("merged"), false},
 		{"search", ValidateCandidateSearch(CandidateLabels, "bu"), true},
 		{"search kind", ValidateCandidateSearch("teams", ""), false},
@@ -234,5 +236,50 @@ func TestExplainUnconfirmedWrite(t *testing.T) {
 	whole, _ := errors.AsType[*ForgeActionError](ExplainForgeError(ref, ActionClose, &UnconfirmedWriteError{Err: errors.New("EOF")}))
 	if whole == nil || whole.Kind != ForgeErrorUnconfirmed || !strings.HasPrefix(whole.Message, "GitLab did not confirm the request to close grp/sub/app!2") {
 		t.Fatalf("unconfirmed = %+v", whole)
+	}
+}
+
+// Marking a PR ready is one write whichever control asked for it:
+// SetPRState sends what MarkPRReady does, and an answer that does not say
+// the PR left draft is unconfirmed, while a refusal and a failed read
+// before the write are not.
+func TestGitHubMarkReadyIsOneWrite(t *testing.T) {
+	t.Parallel()
+	ref := githubTestRef(5)
+	for name, ready := range map[string]func(*Core) error{
+		"SetPRState":  func(core *Core) error { return core.SetPRState(t.Context(), ref, PRStateReady) },
+		"MarkPRReady": func(core *Core) error { return core.MarkPRReady(t.Context(), ref) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			core, fake, calls := newGitHubMergeCore(t)
+			fake.set("MarkPRReady", githubData(`{"markPullRequestReadyForReview":{"pullRequest":{"isDraft":false}}}`))
+			if err := ready(core); err != nil {
+				t.Fatal(err)
+			}
+			if sent := calls.all(); !slices.Equal(calls.ops(), []string{"PRMergeTarget", "MarkPRReady"}) || sent[1].Vars["pullRequestID"] != "PR_node" {
+				t.Fatalf("requests = %+v", sent)
+			}
+			for answer, unconfirmed := range map[string]bool{
+				`{"data":{"markPullRequestReadyForReview":{"pullRequest":{"isDraft":true}}}}`:                                        true,
+				`{"data":{"markPullRequestReadyForReview":{"pullRequest":null}}}`:                                                    true,
+				`{"data":{"markPullRequestReadyForReview":null},"errors":[{"type":"FORBIDDEN","message":"no permission to do so"}]}`: false,
+			} {
+				fake.set("MarkPRReady", forgeAPIAnswer{Body: answer})
+				err := ready(core)
+				if _, ok := errors.AsType[*UnconfirmedWriteError](err); err == nil || ok != unconfirmed {
+					t.Fatalf("%s = %v, want unconfirmed %v", answer, err, unconfirmed)
+				}
+			}
+			fake.set("MarkPRReady", forgeAPIAnswer{Status: http.StatusBadGateway})
+			if _, ok := errors.AsType[*UnconfirmedWriteError](ready(core)); !ok {
+				t.Fatal("a lost answer was not unconfirmed")
+			}
+			fake.set("PRMergeTarget", forgeAPIAnswer{Status: http.StatusForbidden, Body: `{"message":"Resource not accessible by personal access token"}`})
+			err := ready(core)
+			if _, ok := errors.AsType[*UnconfirmedWriteError](err); err == nil || ok {
+				t.Fatalf("a refused read before the write = %v, want a refusal", err)
+			}
+		})
 	}
 }

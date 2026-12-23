@@ -96,6 +96,7 @@ export const PR_MANAGE_ACTION_LABEL: Readonly<Record<PRManageActionKind, string>
   close: PR_STATE_LABEL.close,
   reopen: PR_STATE_LABEL.reopen,
   draft: PR_STATE_LABEL.draft,
+  ready: PR_STATE_LABEL.ready,
   rerequest: 'Re-requesting the review',
   dismiss: 'Dismissing the review',
   bypass: 'Bypassing the requested changes',

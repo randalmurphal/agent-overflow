@@ -94,14 +94,15 @@ func (a *App) UpdatePRBranch(ctx context.Context, pr gitops.PRReference, headSHA
 	return a.settlePRAction(ctx, pr, gitops.ActionUpdate, err)
 }
 
+// MarkPRReady is the draft blocker's fix. It holds the PR's management
+// lock, as SetPRState's draft changes do, so the two never overlap.
+//
 //ao:scope git:operate
 //ao:route selected
 func (a *App) MarkPRReady(ctx context.Context, pr gitops.PRReference) (PRActionResult, error) {
-	if err := a.admitPRAction(pr); err != nil {
-		return PRActionResult{}, err
-	}
-	err := a.gitCore().MarkPRReady(forgeapi.WithInteractive(ctx), pr)
-	return a.settlePRAction(ctx, pr, gitops.ActionReady, err)
+	return a.runPRManage(ctx, pr, gitops.ActionReady, func(ctx context.Context) error {
+		return a.gitCore().MarkPRReady(ctx, pr)
+	})
 }
 
 // admitPRAction is the gate every merge action passes before touching a

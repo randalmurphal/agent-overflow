@@ -12,11 +12,11 @@ import (
 )
 
 // Managing a PR: its title and description, reviewers, assignees and
-// labels, closing, reopening and converting it to a draft, re-requesting
-// a review and clearing a review that requested changes (GitHub dismisses
-// it, GitLab bypasses it). The read side rides the detail read
-// (PRDetail.Manage); the writes are ForgeManager, each confirmed by the
-// PR pump's next poll as the merge actions are. See
+// labels, closing, reopening, converting it to a draft and marking it
+// ready, re-requesting a review and clearing a review that requested
+// changes (GitHub dismisses it, GitLab bypasses it). The read side rides
+// the detail read (PRDetail.Manage); the writes are ForgeManager, each
+// confirmed by the PR pump's next poll as the merge actions are. See
 // docs/architecture/forge-transport.md, "Managing a PR".
 
 // Reviewer states, the vocabulary of ReviewVerdict.State and the
@@ -79,7 +79,9 @@ type PRLabel struct {
 // own answer (GitHub viewerCan* and viewerPermission, GitLab
 // userPermissions and user.can_merge) and applies to the PR's current
 // state (Close only while open, Reopen only while closed, ConvertToDraft
-// only on an open PR that is not a draft). Rerequest also needs the
+// only on an open PR that is not a draft, MarkReady only on an open
+// draft, from the permission MergeOptions.ViewerCanMarkReady reads, so
+// the title bar and the draft blocker agree). Rerequest also needs the
 // server's re-review mutation, Bypass GitLab's override (both read from
 // its schema). ReviewerTeams is whether reviewer search can offer teams:
 // GitHub organizations only.
@@ -92,6 +94,7 @@ type PRManageCan struct {
 	Close           bool `json:"close"`
 	Reopen          bool `json:"reopen"`
 	ConvertToDraft  bool `json:"convertToDraft"`
+	MarkReady       bool `json:"markReady"`
 	Rerequest       bool `json:"rerequest"`
 	Dismiss         bool `json:"dismiss"`
 	Bypass          bool `json:"bypass"`
@@ -242,12 +245,13 @@ const (
 	PRStateClose   = "close"
 	PRStateReopen  = "reopen"
 	PRStateToDraft = "draft"
+	PRStateReady   = "ready"
 )
 
 // ValidatePRStateChange checks a SetPRState argument.
 func ValidatePRStateChange(state string) error {
 	switch state {
-	case PRStateClose, PRStateReopen, PRStateToDraft:
+	case PRStateClose, PRStateReopen, PRStateToDraft, PRStateReady:
 		return nil
 	}
 	return fmt.Errorf("unsupported PR state change %q", state)
@@ -437,7 +441,8 @@ type ForgeManager interface {
 	SetPRPeople(ctx context.Context, ref PRReference, reviewers bool, change PRPeopleChange) error
 	// SetPRLabels adds and removes labels.
 	SetPRLabels(ctx context.Context, ref PRReference, change PRLabelChange) error
-	// SetPRState closes, reopens or converts the PR to a draft.
+	// SetPRState closes, reopens, converts the PR to a draft or marks it
+	// ready.
 	SetPRState(ctx context.Context, ref PRReference, state string) error
 	// RerequestReview asks reviewer for a new review.
 	RerequestReview(ctx context.Context, ref PRReference, reviewer PRPerson) error

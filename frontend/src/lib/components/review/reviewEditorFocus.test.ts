@@ -21,6 +21,7 @@ const CAN: PRManageCan = {
   close: false,
   reopen: false,
   convertToDraft: false,
+  markReady: false,
   rerequest: false,
   dismiss: true,
   bypass: false,

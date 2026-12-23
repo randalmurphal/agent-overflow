@@ -5,28 +5,34 @@
   import Popover from '../primitives/Popover.svelte';
   import ReviewIconButton from './ReviewIconButton.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
-  import { PR_MANAGE_ACTION_LABEL, type PRManageView } from '../../stores/prManage.svelte';
-  import { PR_STATE_LABEL, prStateMenuItems } from '../../utils/prManage';
+  import type { PRManageView } from '../../stores/prManage.svelte';
+  import { PR_STATE_LABEL, prStateMenuItems, type PRStateChange } from '../../utils/prManage';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import type { PRDetail } from '../../types/models';
 
   // The title bar's `⋯` at the end of the state line: Close or Reopen,
-  // and Convert to draft on an open PR that is not one, each only when
-  // the forge says the viewer may (manage.can). No confirm step: each is
-  // undone by the item that replaces it. A merged PR has none, so no
-  // menu. Revealed on hover like the other edit affordances, always
-  // shown on compact, and shown while its action is pending.
+  // and on an open PR Convert to draft or, on a draft, Mark ready, each
+  // only when the forge says the viewer may (manage.can). No confirm
+  // step: each is undone by the item that replaces it. A merged PR has
+  // none, so no menu. Revealed on hover like the other edit affordances,
+  // always shown on compact, and shown while its action is pending, the
+  // draft blocker's Mark ready included.
 
   interface Props {
     manage: PRManageView;
     detail: PRDetail;
+    /** The draft blocker's Mark ready is pending. */
+    markingReady?: boolean;
   }
 
-  let { manage, detail }: Props = $props();
+  let { manage, detail, markingReady = false }: Props = $props();
 
   const items = $derived(prStateMenuItems(detail));
-  const pending = $derived(manage.pending);
-  const statePending = $derived(pending !== null && (pending.kind === 'close' || pending.kind === 'reopen' || pending.kind === 'draft'));
+  const pendingState = $derived.by<PRStateChange | null>(() => {
+    const kind = manage.pending?.kind;
+    if (kind === 'close' || kind === 'reopen' || kind === 'draft' || kind === 'ready') return kind;
+    return markingReady ? 'ready' : null;
+  });
   let open = $state(false);
   let trigger: HTMLButtonElement | undefined = $state(undefined);
 
@@ -38,7 +44,7 @@
 
 {#if items.length > 0}
   <span
-    class="ml-auto inline-flex shrink-0 transition-opacity {open || statePending ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/titlebar:opacity-100 compact:opacity-100'}"
+    class="ml-auto inline-flex shrink-0 transition-opacity {open || pendingState ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/titlebar:opacity-100 compact:opacity-100'}"
   >
     <ReviewIconButton
       bind:element={trigger}
@@ -47,10 +53,10 @@
       testid="review-pr-state-menu"
       haspopup="menu"
       expanded={open}
-      pending={statePending}
+      pending={pendingState !== null}
       focusableWhilePending
-      disabled={manage.blockedReason !== null && !statePending}
-      disabledLabel={statePending && pending ? `${PR_MANAGE_ACTION_LABEL[pending.kind]}…` : (manage.blockedReason ?? undefined)}
+      disabled={manage.blockedReason !== null && pendingState === null}
+      disabledLabel={pendingState ? `${PR_STATE_LABEL[pendingState]}…` : (manage.blockedReason ?? undefined)}
       onclick={() => { open = !open; }}
     />
   </span>

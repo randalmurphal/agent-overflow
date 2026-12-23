@@ -320,14 +320,14 @@ func gitlabSetDraft(ctx context.Context, client *forgeapi.Client, ref PRReferenc
 }
 
 // SetPRState closes or reopens with state_event, and converts to a draft
-// with mergeRequestSetDraft.
+// or marks ready with mergeRequestSetDraft.
 func (f *gitlabForge) SetPRState(ctx context.Context, ref PRReference, state string) error {
 	client, err := f.writeClient(ctx, ref)
 	if err != nil {
 		return err
 	}
-	if state == PRStateToDraft {
-		return gitlabSetDraft(ctx, client, ref, true)
+	if state == PRStateToDraft || state == PRStateReady {
+		return gitlabSetDraft(ctx, client, ref, state == PRStateToDraft)
 	}
 	return gitlabPut(ctx, client, ref, map[string]any{"state_event": state})
 }

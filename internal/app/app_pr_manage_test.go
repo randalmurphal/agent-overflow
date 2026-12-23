@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -130,5 +131,101 @@ func TestPRManageRefusesAnEndedContext(t *testing.T) {
 	wrote := false
 	if _, err := app.runPRManage(canceled, testGitLabPR, gitops.ActionEditPR, func(context.Context) error { wrote = true; return nil }); !errors.Is(err, context.Canceled) || wrote {
 		t.Fatalf("a canceled management call = %v, wrote %v", err, wrote)
+	}
+}
+
+// Marking a PR ready, from the title bar's menu (SetPRState) or the draft
+// blocker (MarkPRReady), waits for a conversion to draft still being
+// written, so the later press is what the forge ends on, and a failure
+// names marking ready.
+func TestMarkReadyWaitsForTheDraftWrite(t *testing.T) {
+	t.Parallel()
+	for name, ready := range map[string]func(*App) error{
+		"SetPRState": func(app *App) error {
+			_, err := app.SetPRState(context.Background(), testGitLabPR, gitops.PRStateReady)
+			return err
+		},
+		"MarkPRReady": func(app *App) error {
+			_, err := app.MarkPRReady(context.Background(), testGitLabPR)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var writes []bool
+			lost := false
+			inWrite := make(chan struct{})
+			release := make(chan struct{})
+			sent := func() []bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return slices.Clone(writes)
+			}
+			app := NewApp()
+			isolatedForgeCore(t, app, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/api/v4/metadata") {
+					_, _ = w.Write([]byte(`{"version":"19.6.0-ee"}`))
+					return
+				}
+				var body struct {
+					Variables struct {
+						Draft bool `json:"draft"`
+					} `json:"variables"`
+				}
+				if !strings.HasSuffix(r.URL.Path, "/api/graphql") || json.NewDecoder(r.Body).Decode(&body) != nil {
+					http.NotFound(w, r)
+					return
+				}
+				mu.Lock()
+				writes = append(writes, body.Variables.Draft)
+				first, fail := len(writes) == 1, lost
+				mu.Unlock()
+				if first {
+					close(inWrite)
+					<-release
+				}
+				if fail {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				out, _ := json.Marshal(map[string]any{"data": map[string]any{"mergeRequestSetDraft": map[string]any{"errors": []string{}, "mergeRequest": map[string]any{"draft": body.Variables.Draft}}}})
+				_, _ = w.Write(out)
+			}))
+			let := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(let)
+			drafting := make(chan error, 1)
+			go func() {
+				_, err := app.SetPRState(context.Background(), testGitLabPR, gitops.PRStateToDraft)
+				drafting <- err
+			}()
+			<-inWrite
+			readying := make(chan error, 1)
+			go func() { readying <- ready(app) }()
+			waitfor.Until(t, "marking ready to wait on the draft's lock", func() bool {
+				return len(sent()) > 1 || len(readying) > 0 || app.prManage.Refs(testGitLabPR.Identity()) == 2
+			})
+			if got := sent(); len(got) != 1 {
+				t.Fatalf("writes while the draft was held = %v, want the draft's alone", got)
+			}
+			let()
+			if err := <-drafting; err != nil {
+				t.Fatalf("convert to draft: %v", err)
+			}
+			if err := <-readying; err != nil {
+				t.Fatalf("mark ready: %v", err)
+			}
+			if got := sent(); !slices.Equal(got, []bool{true, false}) {
+				t.Fatalf("draft writes = %v, want true, then false", got)
+			}
+			mu.Lock()
+			lost = true
+			mu.Unlock()
+			explained, isExplained := errors.AsType[*gitops.ForgeActionError](ready(app))
+			if !isExplained || explained.Kind != gitops.ForgeErrorUnconfirmed || !strings.Contains(explained.Message, "mark ready") {
+				t.Fatalf("a lost answer = %+v, want unconfirmed and naming mark ready", explained)
+			}
+		})
 	}
 }

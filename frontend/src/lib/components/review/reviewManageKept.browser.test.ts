@@ -29,7 +29,7 @@ const PR: PRRef = { forge: 'github', host: 'github.com', namespace: 'owner', rep
 
 const CAN: PRManageCan = {
   editTitle: true, editDescription: true, reviewers: true, assignees: true, labels: true, close: true, reopen: false,
-  convertToDraft: true, rerequest: true, dismiss: false, bypass: false, reviewerTeams: false,
+  convertToDraft: true, markReady: false, rerequest: true, dismiss: false, bypass: false, reviewerTeams: false,
 };
 
 function patch(): string {

@@ -28,6 +28,7 @@ const NONE: PRManageCan = {
   close: false,
   reopen: false,
   convertToDraft: false,
+  markReady: false,
   rerequest: false,
   dismiss: false,
   bypass: false,
@@ -45,13 +46,20 @@ describe('prStateMenuItems', () => {
     expect(prStateMenuItems(detail({}))).toEqual([]);
   });
 
+  it('offers Mark ready on a draft, in place of Convert to draft', () => {
+    expect(prStateMenuItems(detail({ close: true, markReady: true }, { draft: true }))).toEqual(['ready', 'close']);
+    expect(prStateMenuItems(detail({ close: true }, { draft: true }))).toEqual(['close']);
+    expect(prStateMenuItems(detail({ close: true, convertToDraft: true, markReady: true }))).toEqual(['draft', 'close']);
+    expect(prStateMenuItems(detail({ close: true, convertToDraft: true, markReady: true }, { draft: true }))).toEqual(['ready', 'close']);
+  });
+
   it('offers Reopen on a closed PR and no Convert to draft on a draft', () => {
     expect(prStateMenuItems(detail({ reopen: true }, { state: 'closed' }))).toEqual(['reopen']);
     expect(prStateMenuItems(detail({ close: true, convertToDraft: true }, { draft: true }))).toEqual(['close']);
   });
 
   it('offers nothing on a merged PR, or from a backend without the flags', () => {
-    expect(prStateMenuItems(detail({ close: true, reopen: true, convertToDraft: true }, { state: 'MERGED' }))).toEqual([]);
+    expect(prStateMenuItems(detail({ close: true, reopen: true, convertToDraft: true, markReady: true }, { state: 'MERGED', draft: true }))).toEqual([]);
     expect(prStateMenuItems(prDetailFixture())).toEqual([]);
   });
 });

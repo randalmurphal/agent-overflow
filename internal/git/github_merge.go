@@ -471,6 +471,7 @@ func (f *githubForge) UpdateBranch(ctx context.Context, ref PRReference, headSHA
 }
 
 // MarkReady takes the PR out of draft and reads back that it is not one.
+// An answer that does not say so leaves the write unconfirmed.
 func (f *githubForge) MarkReady(ctx context.Context, ref PRReference) error {
 	client, target, err := f.prTarget(ctx, ref)
 	if err != nil {
@@ -484,13 +485,13 @@ func (f *githubForge) MarkReady(ctx context.Context, ref PRReference) error {
 		} `json:"markPullRequestReadyForReview"`
 	}
 	if _, err := client.GraphQL(ctx, githubMarkReadyMutation, map[string]any{"pullRequestID": target.ID}, &raw); err != nil {
-		return err
+		return writeOutcome(err)
 	}
 	if raw.Ready == nil || raw.Ready.PullRequest == nil {
-		return fmt.Errorf("GitHub reported no pull request state after marking %s#%d ready", ref.Project(), ref.Number)
+		return &UnconfirmedWriteError{Err: fmt.Errorf("GitHub reported no pull request state after marking %s#%d ready", ref.Project(), ref.Number)}
 	}
 	if raw.Ready.PullRequest.IsDraft {
-		return fmt.Errorf("GitHub still reports %s#%d as a draft after marking it ready", ref.Project(), ref.Number)
+		return &UnconfirmedWriteError{Err: fmt.Errorf("GitHub still reports %s#%d as a draft after marking it ready", ref.Project(), ref.Number)}
 	}
 	return nil
 }

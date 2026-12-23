@@ -4119,6 +4119,10 @@ export function ListWorkspaceMcpServers(providerName: string, workspacePath: str
     });
 }
 
+/**
+ * MarkPRReady is the draft blocker's fix. It holds the PR's management
+ * lock, as SetPRState's draft changes do, so the two never overlap.
+ */
 export function MarkPRReady(pr: git$0.PRReference): $CancellablePromise<app$0.PRActionResult> {
     return $Call.ByID(404041677, pr).then(($result: any) => {
         return $$createType5($result);
@@ -6489,8 +6493,8 @@ export function SetPRReviewers(pr: git$0.PRReference, change: git$0.PRPeopleChan
 }
 
 /**
- * SetPRState closes ("close"), reopens ("reopen") or converts the PR to a
- * draft ("draft").
+ * SetPRState closes ("close"), reopens ("reopen"), converts the PR to a
+ * draft ("draft") or marks it ready ("ready").
  */
 export function SetPRState(pr: git$0.PRReference, state: string): $CancellablePromise<app$0.PRActionResult> {
     return $Call.ByID(3486078714, pr, state).then(($result: any) => {

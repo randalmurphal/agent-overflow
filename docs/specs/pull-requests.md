@@ -157,7 +157,9 @@ base's rulesets (`allowedMergeMethods`).
   turned off maintainer edits, `maintainerCanModify` false, is the
   author's alone) and `viewerCanUpdate`, or the author and those who may
   merge when the read left the management fields out. GitLab: merge
-  rights (`can_merge`), and the author for Mark ready.
+  rights (`can_merge`) for Update branch, and
+  `userPermissions.updateMergeRequest` for Mark ready, or merge rights
+  and the author when the management read failed.
 - A thread's Resolve is disabled, with the reason as its hover text, when
   the forge would refuse it: GitHub `viewerCanResolve` (open) or
   `viewerCanUnresolve` (resolved); GitLab below the Developer role, unless
@@ -776,9 +778,11 @@ permission reads and the refusals are in
   that is not the project's, a host that cannot change the row. The row
   shows the next snapshot either way.
 - The title bar's `⋯` at the end of the state line holds Convert to
-  draft and Close on an open PR, Reopen on a closed one; a merged PR has
-  no menu. No confirm step: each is undone by the item that replaces it.
-  Mark ready stays the draft blocker's fix. A held Enter or Space never
+  draft (Mark ready on a draft) and Close on an open PR, Reopen on a
+  closed one; a merged PR has no menu. No confirm step: each is undone by
+  the item that replaces it. Mark ready is also the draft blocker's fix,
+  offered by the same permission; while either is pending, the other
+  cannot be pressed. A held Enter or Space never
   activates a menu item (`MenuItem` ignores a repeated keydown), so the
   press that opened the menu cannot pick the item focus moved to.
 - The changes-requested blocker row: GitHub offers Dismiss per review in

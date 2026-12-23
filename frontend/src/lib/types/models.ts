@@ -644,6 +644,7 @@ export interface PRManageCan {
   close: boolean;
   reopen: boolean;
   convertToDraft: boolean;
+  markReady: boolean;
   rerequest: boolean;
   dismiss: boolean;
   bypass: boolean;

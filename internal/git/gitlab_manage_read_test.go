@@ -1,7 +1,9 @@
 package git
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -292,6 +294,68 @@ func TestGitLabManageControlsFollowTheCheck(t *testing.T) {
 			}
 			if ops := calls.ops(); slices.Contains(ops, "PRManage") || !slices.Contains(ops, "PRManageChecks") {
 				t.Fatalf("operations = %q, want the checks read alone", ops)
+			}
+		})
+	}
+}
+
+// Converting to a draft and marking ready follow updateMergeRequest in
+// either direction, and the draft blocker's Mark ready follows it with
+// the title bar's: merge rights and authorship decide it only when the
+// Details read failed.
+func TestGitLabMarkReadyFollowsUpdateMergeRequest(t *testing.T) {
+	t.Parallel()
+	const (
+		cannotUpdate = "Only the author and people with write access can mark this merge request ready."
+		cannotMerge  = "Only the author and people with merge access can mark this merge request ready."
+	)
+	for _, tc := range []struct {
+		name, state                        string
+		draft, wip, canMerge, update, fail bool
+		toDraft, ready, viewerCan          bool
+		reason                             string
+	}{
+		{name: "draft, may update but not merge", state: "opened", draft: true, update: true, ready: true, viewerCan: true},
+		{name: "draft, may merge but not update", state: "opened", draft: true, canMerge: true, reason: cannotUpdate},
+		{name: "draft, may do neither", state: "opened", draft: true, reason: cannotUpdate},
+		{name: "work in progress", state: "opened", wip: true, update: true, ready: true, viewerCan: true},
+		{name: "not a draft", state: "opened", update: true, toDraft: true, viewerCan: true},
+		{name: "closed draft", state: "closed", draft: true, canMerge: true, update: true},
+		{name: "read failed, may merge", state: "opened", draft: true, canMerge: true, fail: true, viewerCan: true},
+		{name: "read failed, may not merge", state: "opened", draft: true, fail: true, reason: cannotMerge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			core, _ := gitlabManageReadCore(t, func(call forgeAPICall) (forgeAPIAnswer, bool) {
+				switch {
+				case call.Op == "PRManageChecks" && tc.fail:
+					return forgeAPIAnswer{Status: http.StatusBadGateway}, true
+				case call.Op == "PRManageChecks":
+					return forgeAPIAnswer{Body: strings.Replace(gitlabManageAnswer("UNREVIEWED", ""), `"updateMergeRequest":true`, fmt.Sprintf(`"updateMergeRequest":%v`, tc.update), 1)}, true
+				case call.Path == gitlabTestProject+"/merge_requests/7":
+					var mr map[string]any
+					if err := json.Unmarshal([]byte(gitlabTestMR(7, 0)), &mr); err != nil {
+						t.Errorf("decode the merge request: %v", err)
+					}
+					mr["state"], mr["draft"], mr["work_in_progress"], mr["user"] = tc.state, tc.draft, tc.wip, map[string]any{"can_merge": tc.canMerge}
+					body, err := json.Marshal(mr)
+					if err != nil {
+						t.Errorf("encode the merge request: %v", err)
+					}
+					return forgeAPIAnswer{Body: string(body)}, true
+				}
+				return forgeAPIAnswer{}, false
+			})
+			read, err := core.ReadPR(t.Context(), gitlabTestRef(7), PRReadParts{Detail: true}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			can, merge := read.Detail.Manage.Can, read.Detail.Merge
+			if can.ConvertToDraft != tc.toDraft || can.MarkReady != tc.ready {
+				t.Fatalf("can = %+v, want convert to draft %v, mark ready %v", can, tc.toDraft, tc.ready)
+			}
+			if merge.ViewerCanMarkReady != tc.viewerCan || merge.CannotMarkReadyReason != tc.reason {
+				t.Fatalf("draft blocker: can %v, reason %q; want %v, %q", merge.ViewerCanMarkReady, merge.CannotMarkReadyReason, tc.viewerCan, tc.reason)
 			}
 		})
 	}
