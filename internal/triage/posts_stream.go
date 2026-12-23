@@ -243,6 +243,8 @@ type postsBlock struct {
 	flag, unclosedFlag store.PostAttention
 	// seq is the block's place among the turn's completed blocks.
 	seq int
+	// lost is true for a block the store refused to settle (lostProse).
+	lost bool
 }
 
 // recountLocked reads the turn's output back from its completed blocks.
@@ -438,10 +440,10 @@ func (r *Router) settleProse(job proseSettle, blockMeta json.RawMessage) {
 	block.drop()
 	if lost {
 		block.flag, block.unclosedFlag = raiseOnly(flag), raiseOnly(unclosedFlag)
+		block.lost = true
 		pt.lost = append(pt.lost, lostProse{
-			providerItemID: job.src.providerItemID, rows: job.src.rows, seq: block.seq, flag: raiseOnly(job.flag), err: err, told: told,
+			block: block, providerItemID: job.src.providerItemID, rows: job.src.rows, flag: raiseOnly(job.flag), err: err, told: told,
 		})
-		pt.lostAny = true
 	}
 	pt.recountLocked()
 }
@@ -449,9 +451,9 @@ func (r *Router) settleProse(job proseSettle, blockMeta json.RawMessage) {
 // lostProse is a completed block the store refused to settle, until the
 // turn's settlement has reported it (settleLostProse).
 type lostProse struct {
+	block          *postsBlock
 	providerItemID string
 	rows           []proseRow
-	seq            int
 	// flag is the raise that was refused with the rows.
 	flag store.PostAttention
 	err  error
@@ -459,13 +461,18 @@ type lostProse struct {
 	told bool
 }
 
-// foundProse forgets that an earlier settle of src's block was lost: the
-// provider sent the block again, and it is saved.
+// foundProse forgets an earlier settle of src's block that was lost: the
+// provider sent the block again, and it is saved, so it says what the lost
+// one did.
 func (r *Router) foundProse(src *proseSource) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	src.pt.lost = slices.DeleteFunc(src.pt.lost, func(lost lostProse) bool {
-		return src.providerItemID != "" && lost.providerItemID == src.providerItemID
+		found := src.providerItemID != "" && lost.providerItemID == src.providerItemID
+		if found {
+			lost.block.drop()
+		}
+		return found
 	})
 }
 
@@ -513,7 +520,7 @@ func (r *Router) settleLostProse(threadID string, turnIndex int, at int64) error
 			block.told = err == nil
 			failed = append(failed, err)
 		}
-		failed = append(failed, r.writePostFlag(threadID, pt, block.flag, block.seq, at))
+		failed = append(failed, r.writePostFlag(threadID, pt, block.flag, block.block.seq, at))
 		if err := errors.Join(failed...); err != nil {
 			errs = append(errs, err)
 			kept = append(kept, block)
@@ -530,7 +537,7 @@ func (r *Router) settleLostProse(threadID string, turnIndex int, at int64) error
 // drop makes the block say nothing: its text did not reach the timeline, or
 // the provider discarded it.
 func (b *postsBlock) drop() {
-	b.posts, b.quiet, b.unclosed = 0, false, false
+	b.posts, b.quiet, b.unclosed, b.lost = 0, false, false, false
 	b.flag, b.unclosedFlag = store.PostAttention{}, store.PostAttention{}
 }
 
@@ -725,11 +732,16 @@ func (r *Router) writePostFlag(threadID string, pt *postsTurn, change store.Post
 	return nil
 }
 
+// UnsavedPostFlagSummary is the error row of a turn whose flag change the
+// store refused at its end.
+const UnsavedPostFlagSummary = "The app could not save what a post in this turn asked of the thread's flag, so the sidebar may show the wrong flag."
+
 // completePostsTurn ends turnIndex's output at the turn's clean end: a post
 // its block left unclosed is complete, and the flag changes still waiting
-// are made, the last one standing. They wait on when the write fails, for
-// the turn's next settlement. A turn that lost a block (settleProse) lowers
-// nothing here. Its caller settled the turn's streams.
+// are made, the last one standing. When the write fails, the turn gets an
+// error row, and they wait on for its next settlement. A turn that lost a
+// block (settleProse) lowers nothing here. Its caller settled the turn's
+// streams.
 func (r *Router) completePostsTurn(threadID string, turnIndex int, at int64) error {
 	r.mu.Lock()
 	st := r.threadStateIfPresent(threadID)
@@ -739,8 +751,9 @@ func (r *Router) completePostsTurn(threadID string, turnIndex int, at int64) err
 	}
 	pt := st.postsTurns[turnIndex]
 	var change store.PostAttention
-	seq := 0
+	seq, lost := 0, false
 	for _, block := range pt.blocks {
+		lost = lost || block.lost
 		if block.unclosed {
 			block.unclosed = false
 			block.posts++
@@ -749,14 +762,14 @@ func (r *Router) completePostsTurn(threadID string, turnIndex int, at int64) err
 			change, seq = due, block.seq
 		}
 	}
-	if pt.lostAny {
+	if lost {
 		change = raiseOnly(change)
 	}
 	pt.recountLocked()
 	r.mu.Unlock()
 
 	if err := r.writePostFlag(threadID, pt, change, seq, at); err != nil {
-		return err
+		return errors.Join(err, r.persistProviderErrorItem(threadID, turnIndex, UnsavedPostFlagSummary, nil, "", "", at))
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

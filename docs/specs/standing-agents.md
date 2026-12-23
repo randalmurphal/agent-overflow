@@ -1996,12 +1996,16 @@ count for nothing. At the turn's settlement its rows end as errored with
 the text that streamed, an error row says that a post may be missing or
 incomplete, and the turn's end carries the error (`settleLostProse`). A
 raise that the block's posts asked for is still made, and a lower is not.
-A flag write that fails is made at the turn's next settlement, if it has
-one.
+A block that the provider sends again and the store then saves counts as if
+it had been saved at once. When the flag write at a turn's end fails, that
+turn gets an error row and carries the error, also when a queued message's
+split ended it, and the write is made at the turn's next settlement, if it
+has one.
 
 **Live updates off.** A streaming message's last paragraph then waits for
 the message to end. A post, or a stretch between posts, that the message
-has gone past shows whole at once, so no later post shows before it.
+has gone past shows whole at once, so no later post shows before it, also
+in a window loaded while the message streams.
 
 **Turn-end check.** The provider's Stop hook asks the app whether the turn
 posted or ended quiet (`app_posts_hooks.go`). agy may still hold the last

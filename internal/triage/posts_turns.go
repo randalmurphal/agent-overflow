@@ -128,10 +128,8 @@ type postsTurn struct {
 	blocks  []*postsBlock
 	lastSeq int
 	// lost are the blocks the store refused to settle that the turn's
-	// settlement has yet to report (settleLostProse), and lostAny whether
-	// the turn had one.
-	lost    []lostProse
-	lostAny bool
+	// settlement has yet to report (settleLostProse).
+	lost []lostProse
 	// committed counts the posts of blocks (recountLocked). A post its
 	// block left unclosed is counted at the turn's clean end
 	// (completePostsTurn).

@@ -270,6 +270,48 @@ func TestAPromptWithoutARecordDeliversTheWholeMemory(t *testing.T) {
 	}
 }
 
+// Forgetting a thread's records keeps which of its sessions were sent an
+// assistant's instructions, and nothing else. Deleting them keeps nothing.
+func TestForgottenRecordsKeepThatAnAssistantMustEnd(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	holds := func(want bool) {
+		t.Helper()
+		if got, err := HoldsAssistant(dir); err != nil || got != want {
+			t.Fatalf("HoldsAssistant = %v (%v), want %v", got, err, want)
+		}
+	}
+	assistant := recordName("s1", "agy")
+	for name, state := range map[string]string{
+		assistant:                  `{"provider":{"at":1},"parts":{"user":{}},"named":{"assistant":null,"user":["a.md"]},"pending":[{}]}`,
+		recordName("s2", "agy"):    `{"named":{"user":["a.md"]}}`,
+		recordName("s1", PartUser): `{}`,
+	} {
+		write(t, dir, name, state)
+	}
+	holds(true)
+	if err := ForgetRecords(dir); err != nil {
+		t.Fatal(err)
+	}
+	holds(true)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != assistant {
+		t.Fatalf("kept %v (%v), want the assistant's session alone", entries, err)
+	}
+	var kept stagedState
+	data, err := os.ReadFile(filepath.Join(dir, assistant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &kept); err != nil || kept.Provider != nil || len(kept.Parts) != 0 || len(kept.Named) != 1 || len(kept.Pending) != 0 {
+		t.Fatalf("kept %s (%v), want only that the assistant must end", data, err)
+	}
+	if err := DeleteRecords(dir); err != nil {
+		t.Fatal(err)
+	}
+	holds(false)
+}
+
 // A record that cannot be written is reported, and the change it would
 // have recorded is delivered again at the next prompt rather than lost.
 func TestARecordThatCannotBeWrittenResends(t *testing.T) {

@@ -540,14 +540,26 @@ func TestAnOpenerDoesNotReachTheNextBlock(t *testing.T) {
 // returned func runs.
 func refuseSettles(t *testing.T, raw *sql.DB) (allow func()) {
 	t.Helper()
+	return refuseWrites(t, raw, "refuse_settle", `UPDATE OF status ON items WHEN NEW.status = 'completed' AND NEW.kind = 'assistant_text'`, "refused")
+}
+
+// refuseFlag makes the store refuse to raise a thread's flag until the
+// returned func runs.
+func refuseFlag(t *testing.T, raw *sql.DB) (allow func()) {
+	t.Helper()
+	return refuseWrites(t, raw, "refuse_flag", `UPDATE OF attention_kind ON threads WHEN NEW.attention_kind <> ''`, "no flag")
+}
+
+func refuseWrites(t *testing.T, raw *sql.DB, trigger, when, reason string) (allow func()) {
+	t.Helper()
 	exec := func(statement string) {
 		t.Helper()
 		if _, err := raw.Exec(statement); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exec(`CREATE TRIGGER refuse_settle BEFORE UPDATE OF status ON items WHEN NEW.status = 'completed' AND NEW.kind = 'assistant_text' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-	return func() { t.Helper(); exec(`DROP TRIGGER refuse_settle`) }
+	exec(`CREATE TRIGGER ` + trigger + ` BEFORE ` + when + ` BEGIN SELECT RAISE(ABORT, '` + reason + `'); END`)
+	return func() { t.Helper(); exec(`DROP TRIGGER ` + trigger) }
 }
 
 func refusedProseThread(t *testing.T) (*Router, *store.Store, *sql.DB) {
@@ -667,15 +679,11 @@ func TestARefusedFlagChangeWaitsForTheNextSettlement(t *testing.T) {
 			} else {
 				proseAs(t, r, "b2", "<ao:post needs=\"decision\">\nPick one")
 			}
-			if _, err := raw.Exec(`CREATE TRIGGER refuse_flag BEFORE UPDATE OF attention_kind ON threads WHEN NEW.attention_kind <> '' BEGIN SELECT RAISE(ABORT, 'no flag'); END`); err != nil {
-				t.Fatal(err)
-			}
+			allow := refuseFlag(t, raw)
 			if err := r.Handle(turnEnd("s", ordinaryEnd())); err == nil || !strings.Contains(err.Error(), "no flag") {
 				t.Fatalf("the turn's end = %v, want the refused flag", err)
 			}
-			if _, err := raw.Exec(`DROP TRIGGER refuse_flag`); err != nil {
-				t.Fatal(err)
-			}
+			allow()
 			_ = r.Handle(turnEnd("s", ordinaryEnd()))
 			if got := attentionOf(t, st); got == nil || got.Kind != store.AttentionDecision || got.Reason != "Pick one" {
 				t.Fatalf("attention %+v, want the post's flag", got)
@@ -738,18 +746,60 @@ func TestASplitClosesAnUnclosedPostOnlyWhenItsTurnEndsWhole(t *testing.T) {
 }
 
 // A lost block the provider sends again whole is saved then, and the turn
-// reports no loss.
+// reports no loss: what the block asks of the flag is done as if it had been
+// saved at once, a lower by a post it left unclosed included.
 func TestALostBlockSentAgainIsSaved(t *testing.T) {
+	for name, text := range map[string]string{
+		"a post":                     postText("Hi"),
+		"a post that lowers":         "<ao:post needs=\"none\">\nHi\n</ao:post>\n",
+		"an unclosed post that does": "<ao:post needs=\"none\">\nHi",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, st, raw := refusedProseThread(t)
+			if _, _, err := st.SetThreadAttentionIfNonePending("t1", store.AttentionReview, "Look", time.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			allow := refuseSettles(t, raw)
+			handleAll(t, r, proseDelta("s", "b1", text), proseFinal("s", "b1", text))
+			r.waitThreadSettles("t1")
+			allow()
+			handleAll(t, r, proseFinal("s", "b1", text))
+			endTurnOf(t, r, "t1", "s", ordinaryEnd())
+			wantProse(t, proseRowsOf(t, r, st), "post|Hi")
+			if got := unsavedPostRows(t, st); got != 0 {
+				t.Errorf("%d error rows, want none", got)
+			}
+			if got := attentionOf(t, st); (got == nil) != strings.Contains(text, "none") {
+				t.Errorf("attention %+v", got)
+			}
+		})
+	}
+}
+
+// A flag change the store refuses as a queued message's split ends the turn
+// is on that turn: its row carries the failure, an error row tells the
+// person, and the next turn's own end is clean.
+func TestARefusedFlagChangeAtASplitIsReportedOnItsTurn(t *testing.T) {
 	r, st, raw := refusedProseThread(t)
-	allow := refuseSettles(t, raw)
-	handleAll(t, r, proseDelta("s", "b1", postText("Hi")), proseFinal("s", "b1", postText("Hi")))
-	r.waitThreadSettles("t1")
-	allow()
-	handleAll(t, r, proseFinal("s", "b1", postText("Hi")))
+	proseAs(t, r, "b1", "<ao:post needs=\"decision\">\nPick one")
+	refuseFlag(t, raw)
+	r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+	postAs(t, r, "b2", "Next")
 	endTurnOf(t, r, "t1", "s", ordinaryEnd())
-	wantProse(t, proseRowsOf(t, r, st), "post|Hi")
-	if got := unsavedPostRows(t, st); got != 0 || attentionOf(t, st) != nil {
-		t.Errorf("%d error rows, attention %+v; want neither", got, attentionOf(t, st))
+	for index, failed := range []bool{true, false} {
+		turn, found, err := st.GetTurnByThreadIndex("t1", index)
+		if err != nil || !found || turn.CompletedAt == nil || strings.Contains(turn.ErrorMessage, "no flag") != failed || (turn.ErrorMessage != "") != failed {
+			t.Errorf("turn %d = %+v (%v), want its end to carry the refused flag: %v", index, turn, err, failed)
+		}
+	}
+	var told []int
+	for _, item := range mustListItems(t, st, "t1") {
+		if item.Kind == ItemKindError && item.Summary == UnsavedPostFlagSummary {
+			told = append(told, item.TurnIndex)
+		}
+	}
+	if len(told) != 1 || told[0] != 0 {
+		t.Errorf("error rows on turns %v, want one on turn 0", told)
 	}
 }
 

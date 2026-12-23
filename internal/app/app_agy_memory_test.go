@@ -393,78 +393,91 @@ func TestAgyAssistantInstructionsStayCurrent(t *testing.T) {
 	}
 }
 
-// With shared memory off, a thread that is no longer the assistant's
-// receives no memory, and is still told once that its instructions ended: a
-// notice the conversation lost is sent again, by a new process too, and
-// once the conversation holds it no session of the thread delivers anything.
-func TestAPastAgyAssistantIsToldWithSharedMemoryOff(t *testing.T) {
+// A thread that is no longer the assistant's is told once that its
+// instructions ended, whether or not it still receives memory (shared memory
+// on or off). A session whose hook could not be set up says so, and the
+// next one still tells it, with the whole memory again. A notice the
+// conversation lost is sent again, by a new process too. Once the
+// conversation holds it no session tells it again.
+func TestAPastAgyAssistantIsTold(t *testing.T) {
 	t.Parallel()
-	f := newAgyMemoryFixture(t)
-	writeUserFact(t, f.app, "alpha.md", "Canary fact alpha.")
-	thread := f.thread(t, provider.RuntimeAuto)
-	testAssistant(t, f.app, thread.ID)
-	if _, err := f.app.settings.Update(map[string]any{"sharedMemoryEnabled": false}); err != nil {
-		t.Fatal(err)
-	}
-	messages := func(text string) string {
-		t.Helper()
-		return strings.Join(f.lastCall(t, f.send(t, thread, text)).Messages, "\n")
-	}
-	if first := messages("hello"); !strings.Contains(first, agenthome.BaseInstructions) || !strings.Contains(first, "Canary fact alpha.") {
-		t.Fatalf("the assistant's first prompt got %q", first)
-	}
-	messages("again")
-	successor := f.thread(t, provider.RuntimeAuto)
-	placeInAssistantHome(t, f.app, successor.ID, thread.ID)
-	if _, err := f.app.store.HandOffAssistant(thread.ID, successor.ID, time.Now().UnixMilli()); err != nil {
-		t.Fatal(err)
-	}
-	restart := func() {
-		t.Helper()
-		if err := f.app.StopSession(thread.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	told := func(text string) {
-		t.Helper()
-		if got := messages(text); strings.Count(got, "no longer this assistant") != 1 || strings.Contains(got, "Canary fact alpha.") || strings.Contains(got, agenthome.BaseInstructions) {
-			t.Fatalf("%q got %q, want only that the instructions ended", text, got)
-		}
-	}
-	// A session whose hook could not be set up says so, and what the thread
-	// was told is not forgotten.
-	past, err := f.app.store.GetThread(thread.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planFile, err := memory.PlanFile(f.app.configDir, thread.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(planFile); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(planFile, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	mem, err := f.app.readSessionMemory(past, standingAgentSession{}, true, false)
-	if err != nil || mem.Hook != nil || len(mem.Problems) != 1 || mem.Problems[0].cost != assistantNotEnded {
-		t.Fatalf("memory with no plan file = %+v (%v)", mem, err)
-	}
-	if err := os.Remove(planFile); err != nil {
-		t.Fatal(err)
-	}
-	restart()
-	told("please drop")
-	restart()
-	told("after the hand-off")
-	if again := messages("and again"); again != "" {
-		t.Fatalf("the past thread was told again: %q", again)
-	}
-	restart()
-	session := f.send(t, thread, "after a restart")
-	if routed := f.indexed(t, session); routed != "" {
-		t.Fatalf("a session with nothing left to be told is routed to %q", routed)
+	for name, shared := range map[string]bool{"shared memory on": true, "shared memory off": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAgyMemoryFixture(t)
+			writeUserFact(t, f.app, "alpha.md", "Canary fact alpha.")
+			thread := f.thread(t, provider.RuntimeAuto)
+			testAssistant(t, f.app, thread.ID)
+			if _, err := f.app.settings.Update(map[string]any{"sharedMemoryEnabled": shared}); err != nil {
+				t.Fatal(err)
+			}
+			messages := func(text string) string {
+				t.Helper()
+				return strings.Join(f.lastCall(t, f.send(t, thread, text)).Messages, "\n")
+			}
+			if first := messages("hello"); !strings.Contains(first, agenthome.BaseInstructions) || !strings.Contains(first, "Canary fact alpha.") {
+				t.Fatalf("the assistant's first prompt got %q", first)
+			}
+			messages("again")
+			successor := f.thread(t, provider.RuntimeAuto)
+			placeInAssistantHome(t, f.app, successor.ID, thread.ID)
+			if _, err := f.app.store.HandOffAssistant(thread.ID, successor.ID, time.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			restart := func() {
+				t.Helper()
+				if err := f.app.StopSession(thread.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			told := func(text string) {
+				t.Helper()
+				got := messages(text)
+				if strings.Count(got, "no longer this assistant") != 1 || strings.Contains(got, agenthome.BaseInstructions) || strings.Contains(got, "Canary fact alpha.") != shared {
+					t.Fatalf("%q got %q, want that the instructions ended, and the memory: %v", text, got, shared)
+				}
+			}
+
+			restart()
+			past, err := f.app.store.GetThread(thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			planFile, err := memory.PlanFile(f.app.configDir, thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(planFile); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(planFile, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mem, err := f.app.readSessionMemory(past, standingAgentSession{}, true, false)
+			if err != nil || mem.Hook != nil || len(mem.Problems) != 1 || mem.Problems[0].cost != assistantNotEnded {
+				t.Fatalf("memory with no plan file = %+v (%v)", mem, err)
+			}
+			if err := os.Remove(planFile); err != nil {
+				t.Fatal(err)
+			}
+
+			told("please drop")
+			restart()
+			told("after the hand-off")
+			if again := messages("and again"); again != "" {
+				t.Fatalf("the past thread was told again: %q", again)
+			}
+			restart()
+			session := f.send(t, thread, "after a restart")
+			if routed := f.indexed(t, session); (routed != "") != shared {
+				t.Fatalf("the session with nothing left to be told is routed to %q", routed)
+			}
+			if routed := f.indexed(t, session); routed != "" {
+				if got := f.lastCall(t, session).Messages; len(got) != 0 {
+					t.Fatalf("a session with nothing new got %q", got)
+				}
+			}
+		})
 	}
 }
 

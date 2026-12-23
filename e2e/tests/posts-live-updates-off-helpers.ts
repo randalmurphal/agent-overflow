@@ -1,7 +1,8 @@
 // Shared by the desktop and compact runs of one behavior
 // (posts-live-updates-off.spec.ts, compact-posts-live-updates-off.spec.ts):
 // with live updates off, a post that closed shows whole while its message
-// goes on, and the paragraphs of the next post never show before it.
+// goes on, and the paragraphs of the next post never show before it, live
+// and on a page loaded meanwhile.
 import type { Page } from '@playwright/test';
 
 import { setClientPreferences } from './client-preferences-helpers.js';
@@ -57,12 +58,19 @@ export async function readPostsWithLiveUpdatesOff(
 
   await advanceGate(harness, mockId, 'first-open');
   await awaitGate(harness, 'second-open', home);
-  await expect(timeline.getByText(PARAGRAPH)).toBeVisible();
-  // One read of the page: the paragraph never stands without the post before it.
-  const text = await timeline.evaluate((root) => root.textContent ?? '');
-  expect(text.indexOf(FIRST)).toBeGreaterThanOrEqual(0);
-  expect(text.indexOf(FIRST)).toBeLessThan(text.indexOf(PARAGRAPH));
-  expect(text).not.toContain(HALF);
+  const expectFirstPostWhole = async () => {
+    await expect(timeline.getByText(PARAGRAPH)).toBeVisible();
+    // One read of the page: the paragraph never stands without the post before it.
+    const text = await timeline.evaluate((root) => root.textContent ?? '');
+    expect(text.indexOf(FIRST)).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf(FIRST)).toBeLessThan(text.indexOf(PARAGRAPH));
+    expect(text).not.toContain(HALF);
+  };
+  await expectFirstPostWhole();
+  // A page that loads while the message streams shows the same.
+  await page.reload();
+  await openThread(agent);
+  await expectFirstPostWhole();
 
   await advanceGate(harness, mockId, 'second-open');
   await expect(timeline.getByText(`${HALF} ${REST}`)).toBeVisible();

@@ -277,6 +277,7 @@ export function createThreadStreamingReveal(
   const gate = createRevealGate({
     registry,
     getItemById: options.getItemById,
+    getItemIndex: options.getItemIndex,
     getItems: options.getItems,
     markLiveAppend: options.markLiveAppend,
     heldItemIds: () => promotions.ids(),

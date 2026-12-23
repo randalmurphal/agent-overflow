@@ -332,6 +332,25 @@ describe('assistant streaming reveal integration', () => {
     expect(later.container.textContent).not.toContain('The next');
   });
 
+  // A pane that loads while the message streams opens no streams for its rows.
+  it.each([
+    { name: 'a posts turn', posts: 2, first: true },
+    { name: 'an ordinary turn', posts: 0, first: false },
+  ])('with live updates off, $name: a one-line row loaded before a later row', async ({ posts, first }) => {
+    getSettings().streamingEnabled = false;
+    const thread = makeThread({ id: 'live-updates-off-loaded' });
+    const rows = ['The first post.', 'A committed paragraph.\n\nThe next'].map((summary, itemIndex) => makeItem({
+      id: `loaded-${itemIndex}`, threadId: thread.id, kind: 'assistant_text', role: 'assistant', status: 'streaming',
+      turnIndex: 0, itemIndex, posts, summary, updatedAt: 1,
+    }));
+    const pane = await buildPane(thread, rows, 'live-updates-off-loaded-pane');
+    const [one, two] = rows.map((item) => render(TimelineLeaf, { props: { pane, item } }).container);
+    await tick();
+    expect(one.textContent?.includes('The first post.')).toBe(first);
+    expect(two.textContent).toContain('A committed paragraph.');
+    expect(two.textContent).not.toContain('The next');
+  });
+
   it('renders the full canonical tail before view-only linkification changes', async () => {
     setPageGrantsFromBootstrap(false);
     const { mount, appendAndDrain } = await streamingAnswer();

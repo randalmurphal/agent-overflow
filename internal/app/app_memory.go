@@ -46,9 +46,6 @@ type sessionMemory struct {
 	// undelivered is what the session goes without when its hook cannot
 	// be set up, as a memoryProblem's cost.
 	undelivered string
-	// ending is set for a session that receives no memory and is told that
-	// it is no longer an assistant's (assistantEnding).
-	ending bool
 	// resumed is set for a session that resumes its provider session: it
 	// delivers the whole memory only after a compaction, so its start does
 	// not report the delivery's size.
@@ -68,7 +65,7 @@ const (
 	memoryUnprepared     = "A memory folder of this conversation could not be prepared, so its sessions may not write it"
 	memoryUndelivered    = "This conversation's session started without its memory, because the hook that delivers it could not be set up"
 	assistantUndelivered = "This assistant's session started without its instructions and its memory, because the hook that delivers them could not be set up"
-	assistantNotEnded    = "This conversation could not be told that it is no longer an assistant's, because the hook that says so could not be set up, so it may still follow the assistant's instructions"
+	assistantNotEnded    = "This conversation could not be told that it is no longer an assistant's, and started without any memory it receives, because the hook that delivers both could not be set up, so it may still follow the assistant's instructions"
 	memoryUnconfirmed    = "This conversation's memory reaches agy without confirmation from agy's history, so after a compaction the hook cannot see, the model may hold only part of it"
 	memoryUnrecorded     = "Agent Overflow could not prepare the folder where it records what this conversation's sessions were shown as memory, so a prompt may deliver the whole memory again"
 	memoryUnforgotten    = "Agent Overflow could not forget what earlier sessions of this conversation were shown as memory, so a later prompt may deliver only what changed although the model no longer holds the rest"
@@ -216,7 +213,7 @@ func (a *App) readSessionMemory(thread store.Thread, agent standingAgentSession,
 	if err != nil {
 		return sessionMemory{}, err
 	}
-	if out.Hook == nil && !out.ending {
+	if out.Hook == nil {
 		// A compaction in a session with no hook removes what earlier
 		// sessions were shown, and nothing records that: a later prompt
 		// must not trust their records, whatever kept the hook out.
@@ -237,11 +234,23 @@ func (a *App) sessionMemoryHook(thread store.Thread, agent standingAgentSession,
 		return sessionMemory{}, fmt.Errorf("read the memory of %s: %w", thread.ID, err)
 	}
 	out := sessionMemory{OwnMemoryOff: ownMemoryOff(current, thread.Provider, ok), resumed: resumed}
+	out.undelivered = memoryUndelivered
+	if agent.Block == "" {
+		records, ending, err := a.assistantEnding(thread)
+		if err != nil {
+			return sessionMemory{}, err
+		}
+		if ending {
+			out.undelivered = assistantNotEnded
+			if !ok {
+				a.hookMemory(&out, thread.ID, memory.Plan{Records: records})
+			}
+		}
+	}
 	if !ok {
-		return a.assistantEnding(out, thread)
+		return out, nil
 	}
 	plan.ReadOnly = readOnly
-	out.undelivered = memoryUndelivered
 	if provider.CapabilitiesForProvider(thread.Provider).AssistantBlockInMemoryHook && agent.Block != "" {
 		plan.Assistant = agent.Block
 		out.undelivered = assistantUndelivered
@@ -276,27 +285,23 @@ func (a *App) hookMemory(out *sessionMemory, threadID string, plan memory.Plan) 
 	out.Forget = func() error { return memory.ForgetRecords(plan.Records) }
 }
 
-// assistantEnding is out, the memory of a session of thread that receives
-// none, with the delivery that tells the session it is no longer an
-// assistant's, while one of the thread's sessions holds instructions its
-// provider takes with the memory (memory.HoldsAssistant). The records stay
-// until the session confirmed it.
-func (a *App) assistantEnding(out sessionMemory, thread store.Thread) (sessionMemory, error) {
+// assistantEnding reports whether a session of thread, which starts with no
+// assistant's instructions, must still be told that earlier ones ended:
+// thread's provider takes them with the memory, and one of its sessions
+// holds them in records, the thread's records folder
+// (memory.HoldsAssistant). A plan with nothing but the records delivers
+// that alone, for a thread that receives no memory.
+func (a *App) assistantEnding(thread store.Thread) (records string, ending bool, err error) {
 	if a.configDir == "" || !provider.CapabilitiesForProvider(thread.Provider).AssistantBlockInMemoryHook {
-		return out, nil
+		return "", false, nil
 	}
-	records, err := memory.RecordsDir(a.configDir, thread.ID)
-	if err != nil {
-		return sessionMemory{}, err
+	if records, err = memory.RecordsDir(a.configDir, thread.ID); err != nil {
+		return "", false, err
 	}
-	if out.ending, err = memory.HoldsAssistant(records); err != nil {
-		return sessionMemory{}, fmt.Errorf("read what the sessions of %s hold of an assistant: %w", thread.ID, err)
+	if ending, err = memory.HoldsAssistant(records); err != nil {
+		return "", false, fmt.Errorf("read what the sessions of %s hold of an assistant: %w", thread.ID, err)
 	}
-	if out.ending {
-		out.undelivered = assistantNotEnded
-		a.hookMemory(&out, thread.ID, memory.Plan{Records: records})
-	}
-	return out, nil
+	return records, ending, nil
 }
 
 // memoryHook is the hook that delivers plan to threadID's session by
@@ -336,8 +341,8 @@ func (a *App) memoryHook(threadID string, plan memory.Plan, locate func() (strin
 	return hook, nil
 }
 
-// forgetMemoryRecords deletes the records of what threadID's sessions were
-// shown as memory, so each one's next prompt delivers the whole memory.
+// forgetMemoryRecords forgets what threadID's sessions were shown as memory,
+// so each one's next prompt delivers the whole memory (memory.ForgetRecords).
 func (a *App) forgetMemoryRecords(threadID string) error {
 	if a.configDir == "" {
 		return nil
@@ -360,7 +365,11 @@ func (a *App) deleteMemoryFiles(threadID string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(a.forgetMemoryRecords(threadID), memory.RemovePlan(planFile))
+	records, err := memory.RecordsDir(a.configDir, threadID)
+	if err != nil {
+		return err
+	}
+	return errors.Join(memory.DeleteRecords(records), memory.RemovePlan(planFile))
 }
 
 // forgetMemoryRecordsAfterCut forgets what threadID's sessions were shown as

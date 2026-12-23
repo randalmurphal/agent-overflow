@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -124,10 +123,14 @@ func OpenSession(planFile, session, name string, report *HookReport) (*Session, 
 // then needs a delivery that ends them, whether or not it receives memory. A
 // state that cannot be decoded holds nothing, as OpenSession reads it.
 func HoldsAssistant(dir string) (holds bool, err error) {
-	err = eachSessionFile(dir, func(root *os.Root, name string) error {
-		if holds {
-			return nil
-		}
+	err = eachAssistantState(dir, func(string) { holds = true })
+	return holds, err
+}
+
+// eachAssistantState calls visit with the file of every session state in
+// dir that names an assistant's instructions.
+func eachAssistantState(dir string, visit func(name string)) error {
+	return eachSessionFile(dir, func(root *os.Root, name string) error {
 		data, err := root.ReadFile(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -137,11 +140,12 @@ func HoldsAssistant(dir string) (holds bool, err error) {
 		}
 		var state stagedState
 		if json.Unmarshal(data, &state) == nil {
-			_, holds = state.Named[partAssistant]
+			if _, named := state.Named[partAssistant]; named {
+				visit(name)
+			}
 		}
 		return nil
 	})
-	return holds, err
 }
 
 // eachSessionFile calls visit for every record, state and note of dir, in
@@ -482,12 +486,8 @@ func (s *Session) writeFile(name string, data []byte) (err error) {
 		return fmt.Errorf("open the memory records %s: %w", s.plan.Records, err)
 	}
 	defer closeInto(root, &err)
-	temp := name + "." + rand.Text() + ".tmp"
-	if err := root.WriteFile(temp, data, 0o600); err != nil {
-		return errors.Join(fmt.Errorf("write %s of session %s: %w", name, s.session, err), removeIfThere(root, temp))
-	}
-	if err := root.Rename(temp, name); err != nil {
-		return errors.Join(fmt.Errorf("replace %s of session %s: %w", name, s.session, err), removeIfThere(root, temp))
+	if err := replaceFile(root, name, data); err != nil {
+		return fmt.Errorf("write the memory state of session %s: %w", s.session, err)
 	}
 	return nil
 }

@@ -25,6 +25,8 @@ export interface RevealGateOptions {
   registry: RevealSmootherRegistry;
   /** Current item for an id, or undefined when not loaded. */
   getItemById(itemId: string): Item | undefined;
+  /** An item's place in the window, or undefined when not loaded. */
+  getItemIndex(itemId: string): number | undefined;
   /** The current item window, sorted by (turnIndex, itemIndex). */
   getItems(): Item[];
   markLiveAppend(): void;
@@ -80,8 +82,6 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
   // The thread and each agent advance independently. Between rounds the
   // active turn can disappear while the row is still revealing.
   let revealBoundary: TimelinePosition | null = $state.raw(null);
-  // The last open prose row of a posts turn as of the last pass.
-  let openProse: TimelinePosition | null = $state.raw(null);
 
   // Replacement reconciliation encloses its required commit callback and
   // finalizes this gate even on failure. Field patches commit lifecycle and
@@ -205,25 +205,27 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     });
   }
 
-  /**
-   * The last open prose row of a posts turn. One provider message there is
-   * several rows, split at its post tags and all streaming until the message
-   * ends, but only the last of them still gets text.
-   */
-  function lastOpenPostsProse(): Item | null {
-    let last: Item | null = null;
-    for (const id of itemSmoothers.keys()) {
-      const item = options.getItemById(id);
-      if (!item || item.status !== 'streaming' || item.kind !== 'assistant_text' || !inPostsTurn(item)) continue;
-      if (last === null || compareTimelinePositions(item, last) > 0) last = item;
-    }
-    return last;
+  function isOpenPostsProse(item: Item): boolean {
+    return item.status === 'streaming' && item.kind === 'assistant_text' && inPostsTurn(item);
   }
 
-  /** Whether item is an earlier row of the message whose last row is open. */
+  /**
+   * Whether item's message goes on in a later row. One provider message of a
+   * posts turn is several rows, split at its post tags and all streaming
+   * until the message ends, but only the last of them still gets text. Read
+   * from the installed rows: a loaded window opens no smoothers.
+   */
   function precedesOpenProse(item: Item): boolean {
-    return openProse !== null && item.kind === 'assistant_text' && inPostsTurn(item)
-      && compareTimelinePositions(item, openProse) < 0;
+    if (!isOpenPostsProse(item)) return false;
+    const index = options.getItemIndex(item.id);
+    if (index === undefined) return false;
+    const items = options.getItems();
+    for (let i = index + 1; i < items.length && items[i].turnIndex === item.turnIndex; i++) {
+      // The row's box, which reports a write in place to the reader.
+      const later = options.getItemById(items[i].id);
+      if (later && isOpenPostsProse(later)) return true;
+    }
+    return false;
   }
 
   function isClosedProse(itemId: string): boolean {
@@ -234,9 +236,6 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
 
   function recomputeRevealPass(): void {
     let frontier: Item | null = null;
-    const lastProse = lastOpenPostsProse();
-    const nextOpenProse = lastProse && { turnIndex: lastProse.turnIndex, itemIndex: lastProse.itemIndex };
-    if (!sameBoundary(openProse, nextOpenProse)) openProse = nextOpenProse;
     for (const [id, entry] of itemSmoothers) {
       const item = options.getItemById(id);
       if (!item) continue;
@@ -299,7 +298,6 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     disposeSmoothersForItems,
     clearBoundary() {
       revealBoundary = null;
-      openProse = null;
     },
   };
 }

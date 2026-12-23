@@ -1773,7 +1773,13 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 		}
 	}
 	turnID := r.persistedTurnID(provider.ProviderEvent{ThreadID: threadID}, turnIndex)
-	if err := r.writeTurnEnd(threadID, turnID, completedAt, stopReason, "", "", "", "settle queued-echo predecessor turn "+turnID); err != nil {
+	// The turn's row carries what its settlement failed to write, as
+	// handleTurnComplete's does.
+	errorMessage := ""
+	if persistErr != nil {
+		errorMessage = persistErr.Error()
+	}
+	if err := r.writeTurnEnd(threadID, turnID, completedAt, stopReason, "", "", errorMessage, "settle queued-echo predecessor turn "+turnID); err != nil {
 		persistErr = errors.Join(persistErr, err)
 	} else if persistErr == nil && stopReason != "interrupted" && r.postsTurnShowsNothingNew(threadID, turnIndex) {
 		// A posts turn's split shows the person nothing: a read thread

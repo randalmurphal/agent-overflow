@@ -412,7 +412,9 @@ that those instructions no longer apply. When it receives no memory, as
 with shared memory off, its sessions run the hook with that notice and
 the removal of the memory it held alone, until the history confirms the
 notice (`memory.HoldsAssistant`). When the block or the notice cannot be
-delivered, the thread's warning row says so.
+delivered, the thread's warning row says so. Forgetting what a thread's
+sessions were shown (`memory.ForgetRecords`) keeps that a session still
+needs the notice, so a later session delivers it.
 
 **When the history cannot confirm.** The hook runs without confirmation
 when the input names no history position, the history cannot be read,

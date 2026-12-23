@@ -79,12 +79,56 @@ func PrepareRecords(dir string) error {
 	return nil
 }
 
-// ForgetRecords deletes a thread's records, after something removed memory
-// from its model that the records say it holds: the next prompt of each of
-// its sessions delivers the whole memory.
-func ForgetRecords(dir string) error {
+// ForgetRecords forgets what a thread's records say its model holds, after
+// something removed memory from it: the next prompt of each of its sessions
+// delivers the whole memory. Whether a session was sent an assistant's
+// instructions stays (HoldsAssistant), since only its confirmation of their
+// end settles that.
+func ForgetRecords(dir string) (err error) {
+	kept := map[string]bool{}
+	reduced, encodeErr := json.Marshal(stagedState{Named: map[Part][]string{partAssistant: nil}})
+	errs := []error{encodeErr, eachAssistantState(dir, func(name string) { kept[name] = true })}
+	if len(kept) == 0 {
+		return errors.Join(append(errs, DeleteRecords(dir))...)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open the memory records %s: %w", dir, err)
+	}
+	defer closeInto(root, &err)
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if kept[entry.Name()] {
+			errs = append(errs, replaceFile(root, entry.Name(), reduced))
+			continue
+		}
+		if err := root.RemoveAll(entry.Name()); err != nil {
+			errs = append(errs, fmt.Errorf("delete the memory record file %s: %w", entry.Name(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// DeleteRecords deletes a thread's records with the thread.
+func DeleteRecords(dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("delete the memory records %s: %w", dir, err)
+	}
+	return nil
+}
+
+// replaceFile replaces name in root, a records folder, with data in one
+// step.
+func replaceFile(root *os.Root, name string, data []byte) error {
+	temp := name + "." + rand.Text() + ".tmp"
+	if err := root.WriteFile(temp, data, 0o600); err != nil {
+		return errors.Join(fmt.Errorf("write %s: %w", name, err), removeIfThere(root, temp))
+	}
+	if err := root.Rename(temp, name); err != nil {
+		return errors.Join(fmt.Errorf("replace %s: %w", name, err), removeIfThere(root, temp))
 	}
 	return nil
 }
@@ -296,13 +340,8 @@ func writeRecord(dir, session string, part Part, sections []section, now time.Ti
 		return fmt.Errorf("open the memory records %s: %w", dir, err)
 	}
 	defer closeInto(root, &err)
-	name := recordName(session, part)
-	temp := name + "." + rand.Text() + ".tmp"
-	if err := root.WriteFile(temp, data, 0o600); err != nil {
-		return errors.Join(fmt.Errorf("write the memory record of session %s: %w", session, err), removeIfThere(root, temp))
-	}
-	if err := root.Rename(temp, name); err != nil {
-		return errors.Join(fmt.Errorf("replace the memory record of session %s: %w", session, err), removeIfThere(root, temp))
+	if err := replaceFile(root, recordName(session, part), data); err != nil {
+		return fmt.Errorf("write the memory record of session %s: %w", session, err)
 	}
 	return pruneRecords(root, now)
 }
