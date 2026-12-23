@@ -239,6 +239,10 @@
   // and turns.
   let stoppingTurn = $derived(pane.threadId ? getStoppingTurn(pane.threadId) : null);
   let isTurnActive = $derived(getActiveTurn(pane.threadId) !== null);
+  // A stopped turn stays open until its provider settles it. The backend
+  // queues a send until then, so the plan actions, which need an idle
+  // thread, wait for the same signal.
+  let isTurnOpen = $derived(isTurnActive || stoppingTurn !== null);
   // Send routes through the queue on the wire signal above and on one
   // presentation signal: the pane's reveal frontier is still up (a
   // completed turn's text is still draining). A direct send's row lands
@@ -249,7 +253,7 @@
   // renderable, and the hand-off lands the row when the gate releases it.
   // The backend dispatches an accepted message at once when nothing is
   // running, so the provider sees the same send either way.
-  let routesThroughQueue = $derived(isTurnActive || stoppingTurn !== null || pane.revealBoundary !== null);
+  let routesThroughQueue = $derived(isTurnOpen || pane.revealBoundary !== null);
   let interruptPending = $derived(isThreadInterruptPending(pane.threadId));
   let blockingApprovals = $derived(pane.pendingApprovals);
   let activeApproval = $derived(blockingApprovals[0]);
@@ -345,6 +349,7 @@
     hasDiffReviewSource: Boolean(activeDiffReviewSource),
     hasDraftDiffReviewComments,
     isTurnActive,
+    isTurnStopping: stoppingTurn !== null,
   }));
   let canSend = $derived(sendState.canSend && !sending);
   let sendLabel = $derived(sendState.label);
@@ -906,7 +911,7 @@
   }
 
   async function sendPlanToNewThread() {
-    if (!latestPlanSource || sending || isTurnActive || access.send !== 'granted') return;
+    if (!latestPlanSource || sending || isTurnOpen || access.send !== 'granted') return;
     sending = true;
     try {
       await implementProposedPlanInNewThread(pane, latestPlanSource, {

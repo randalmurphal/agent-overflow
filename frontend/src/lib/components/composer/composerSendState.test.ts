@@ -16,6 +16,7 @@ function input(overrides: Partial<ComposerSendStateInput> = {}): ComposerSendSta
     hasDiffReviewSource: false,
     hasDraftDiffReviewComments: false,
     isTurnActive: false,
+    isTurnStopping: false,
     ...overrides,
   };
 }
@@ -73,6 +74,16 @@ describe('deriveComposerSendState', () => {
       label: undefined,
       hasPlanImplementAction: true,
     });
+  });
+
+  it('holds only implement while a stopped turn is open', () => {
+    const stopping = { hasPlanSource: true, isTurnStopping: true };
+    expect(deriveComposerSendState(input(stopping))).toMatchObject({ canSend: false, action: 'implement' });
+    expect(deriveComposerSendState(input({ ...stopping, hasDraftContent: true })))
+      .toMatchObject({ canSend: true, action: 'refine' });
+    // The comments action carries the opt-out that sends the text alone.
+    expect(deriveComposerSendState(input({ ...stopping, hasDraftContent: true, hasDraftPlanComments: true })))
+      .toMatchObject({ canSend: true, action: 'send-comments' });
   });
 
   it('derives plan refine state when draft content is present', () => {
