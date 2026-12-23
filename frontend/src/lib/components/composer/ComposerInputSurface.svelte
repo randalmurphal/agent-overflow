@@ -602,7 +602,7 @@
         data-composer-input
         rows={1}
         {value}
-        class="field-sizing-content {placeholder === DESKTOP_MESSAGE_HINT ? 'placeholder:whitespace-nowrap placeholder:text-ellipsis' : ''} {short ? 'max-h-[4lh]' : 'max-h-50'} w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg read-only:text-fg-muted read-only:cursor-default read-only:caret-transparent placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
+        class="field-sizing-content {placeholder === DESKTOP_MESSAGE_HINT ? 'placeholder:whitespace-nowrap placeholder:text-ellipsis' : ''} {short ? 'max-h-[4lh]' : 'max-h-50'} w-full resize-none bg-transparent {COMPOSER_TEXT_CLASSES} text-fg read-only:cursor-default read-only:caret-transparent placeholder:text-fg-hint focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
       ></textarea>
       {/key}
     </label>
@@ -649,6 +649,9 @@
 {/if}
 
 <style>
+  textarea[readonly] {
+    color: color-mix(in oklab, var(--color-fg) var(--pending-text-strength, 100%), transparent);
+  }
   .composer-grid::before {
     content: '';
     grid-area: 1 / 1 / 3 / -1;

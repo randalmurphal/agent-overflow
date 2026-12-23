@@ -201,7 +201,7 @@ type Theme = 'light' | 'dark';
 
 /** The computed dimming under the default theme: per mode and row kind,
  * the least that keeps the dimmed text at the 4.5:1 body floor
- * (theme/discardedDim.ts; its browser test measures every built-in). Light
+ * (theme/textDim.ts; its browser test measures every built-in). Light
  * reasoning text is at the floor undimmed, so it is not dimmed. */
 const OPACITY: Record<Theme, { text: string; reasoning: string }> = {
   dark: { text: '0.61', reasoning: '0.87' },
@@ -509,7 +509,7 @@ test('a cold load holds discarded reasoning, its record and the retry as one run
 
 // The dim is solved for the theme on screen, not fixed for the default
 // palette: under Gruvbox dark the default's strength would put text-row prose
-// under the floor (theme/discardedDim.browser.test.ts measures every
+// under the floor (theme/textDim.browser.test.ts measures every
 // built-in). Seeded, so the row is served marked.
 test('the dim is solved for a non-default theme', async ({ harness, page }) => {
   const TEXT_ROW = 'gruvbox-cut-text';

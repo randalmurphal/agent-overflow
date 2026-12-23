@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import tailClampedTextSource from '../components/chat/TailClampedText.svelte?raw';
 import {
-  DISCARDED_TEXT_FLOOR,
+  TEXT_CONTRAST_FLOOR,
   REASONING_TEXT_ALPHA,
   deriveDiscardedDim,
   dimmedContrast,
-  serializeDiscardedDim,
+  pendingTextStrength,
   solveDimOpacity,
-} from './discardedDim';
+} from './textDim';
 
 const rgb = (r: number, g: number, b: number, a = 1) => ({ r, g, b, a });
 
@@ -23,19 +23,19 @@ describe('solveDimOpacity', () => {
     for (const { text, ground } of cases) {
       const opacity = solveDimOpacity(text, ground);
       expect(opacity).toBeLessThan(1);
-      expect(dimmedContrast(text, ground, opacity)).toBeGreaterThanOrEqual(DISCARDED_TEXT_FLOOR);
-      expect(dimmedContrast(text, ground, opacity - 0.01)).toBeLessThan(DISCARDED_TEXT_FLOOR);
+      expect(dimmedContrast(text, ground, opacity)).toBeGreaterThanOrEqual(TEXT_CONTRAST_FLOOR);
+      expect(dimmedContrast(text, ground, opacity - 0.01)).toBeLessThan(TEXT_CONTRAST_FLOOR);
     }
   });
 
   it('does not dim text the theme already paints at or under the floor', () => {
     // #767676 on white is 4.54:1; #777777 is 4.48:1.
     const ground = rgb(255, 255, 255);
-    expect(dimmedContrast(rgb(0x77, 0x77, 0x77), ground, 1)).toBeLessThan(DISCARDED_TEXT_FLOOR);
+    expect(dimmedContrast(rgb(0x77, 0x77, 0x77), ground, 1)).toBeLessThan(TEXT_CONTRAST_FLOOR);
     expect(solveDimOpacity(rgb(0x77, 0x77, 0x77), ground)).toBe(1);
     expect(solveDimOpacity(rgb(0, 0, 0, 0.2), ground)).toBe(1);
     // Just above the floor, the only dim that keeps it is none.
-    expect(dimmedContrast(rgb(0x76, 0x76, 0x76), ground, 1)).toBeGreaterThanOrEqual(DISCARDED_TEXT_FLOOR);
+    expect(dimmedContrast(rgb(0x76, 0x76, 0x76), ground, 1)).toBeGreaterThanOrEqual(TEXT_CONTRAST_FLOOR);
     expect(solveDimOpacity(rgb(0x76, 0x76, 0x76), ground)).toBe(1);
   });
 });
@@ -49,13 +49,20 @@ describe('deriveDiscardedDim', () => {
     expect(dim.reasoning).toBe(solveDimOpacity({ ...fgMuted, a: 0.8 * REASONING_TEXT_ALPHA }, ground));
     // Fainter text takes a gentler dim.
     expect(dim.reasoning).toBeGreaterThan(dim.text);
-    expect(serializeDiscardedDim(dim)).toBe(
-      `:root{--fade-discarded:${dim.text};--fade-discarded-reasoning:${dim.reasoning}}`,
-    );
   });
 
   it('matches the alpha the reasoning row paints its text at', () => {
     // TailClampedText owns the class; the solver must fade by the same amount.
     expect(tailClampedTextSource).toContain(`text-fg-muted/${Math.round(REASONING_TEXT_ALPHA * 100)} `);
   });
+});
+
+it('dims pending text against the card as painted over the window', () => {
+  const white = rgb(255, 255, 255);
+  const black = rgb(0, 0, 0);
+  expect(pendingTextStrength(black, white, black)).toBe(0.65);
+  expect(pendingTextStrength(black, rgb(255, 255, 255, 0.5), black)).toBe(
+    pendingTextStrength(black, rgb(128, 128, 128), white),
+  );
+  expect(pendingTextStrength(black, black, white)).toBe(1);
 });
