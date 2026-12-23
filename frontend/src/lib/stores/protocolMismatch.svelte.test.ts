@@ -204,14 +204,19 @@ describe('getProtocolMismatchBannerFor live sources', () => {
       url: 'https://hello-route.tail.ts.net',
     });
 
-    // 2. When systemStatus has routes, it takes precedence over hello.routes.
+    // 2. When systemStatus has routes, it takes precedence over hello.routes,
+    // and prefers a trusted HTTPS route without a pinned cert fingerprint over
+    // a self-signed pinned HTTPS route.
     setBindingMock('ListBackends', async () => [{
       id: 'laptop',
       backendId: REMOTE_BACKEND_UUID,
       name: 'Laptop',
       nickname: '',
-      endpoint: 'https://system-route.tail.ts.net',
-      routes: [{ endpoint: 'https://system-route.tail.ts.net', kind: 'tailnet', inUse: true }],
+      endpoint: 'https://pinned.local:8443',
+      routes: [
+        { endpoint: 'https://pinned.local:8443', kind: 'lan', certFingerprint: 'aa:bb:cc', inUse: true },
+        { endpoint: 'https://system-route.tail.ts.net', kind: 'tailnet', inUse: false },
+      ],
     }]);
     await loadSystems();
     expect(getProtocolMismatchBannerFor('laptop')?.action).toEqual({

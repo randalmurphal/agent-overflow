@@ -20,7 +20,7 @@ import { backendOfflineLabel } from '../../stores/attachedBackends.svelte';
 import { hasPendingUpdate, getUpdateState } from '../../stores/updates.svelte';
 import { machineUpdateOffer } from '../../stores/serviceUpdate.svelte';
 import { setApkOffer, setApkUpdateDriver, setMainApkCheck, type ApkUpdateActions } from '../../stores/apkUpdate.svelte';
-import { openComputerUpdates } from '../../stores/fleetUpdates';
+import { openComputerUpdates } from '../../stores/settingsOverlay.svelte';
 import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { TransportError } from '../../transport/wsClient';
 import {

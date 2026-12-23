@@ -572,7 +572,7 @@ export function getThreadLiveActivityAt(thread: Pick<Thread, 'id' | 'updatedAt'>
 }
 
 /**
- * Patches local sidebar read state immediately after a MarkThreadRead /
+ * Patches local sidebar read state immediately after a MarkThreadReadShown /
  * MarkThreadUnread request. `hasIncompleteTurn` and `hasFailedTurn` are
  * included because Interrupted and Failed are also unseen read-state;
  * opening the thread clears them before the next catalog read.
@@ -620,10 +620,8 @@ export function markThreadRead(id: string, lastReadAt: number, shownAt: number):
   // a read in flight until the promise settles.
   let write: Promise<void>;
   try {
-    // Pinned to the thread's owner as the route names it now, so a
-    // computer without MarkThreadReadShown gets its MarkThreadRead
-    // fallback, not whichever computer the route names when the refusal
-    // returns. An owner not known yet is left to the route.
+    // Pinned to the thread's owner as the route names it now. An owner not
+    // known yet is left to the route.
     const owner = threadOwner(id);
     const send = () => (owner === undefined
       ? MarkThreadReadShown(id, shownAt)

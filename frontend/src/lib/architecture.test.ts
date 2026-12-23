@@ -2146,6 +2146,10 @@ describe('architecture', () => {
       'lib/stores/versionMismatch.ts',
       'lib/transport/protocol.ts',
     ]);
+    const knownPaths = new Set(sources.map((s) => s.path));
+    for (const expectedPath of mismatchModuleSet) {
+      expect(knownPaths.has(expectedPath), `mismatch guard target ${expectedPath} must exist`).toBe(true);
+    }
     const dynamicOffenders: string[] = [];
     for (const source of sources) {
       for (const parsed of source.imports) {

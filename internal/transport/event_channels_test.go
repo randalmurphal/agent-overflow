@@ -95,7 +95,7 @@ var (
 		"highlight:live",
 		// Wave 8i: an authorize URL is a one-use PKCE challenge and a
 		// device code dies with its flow, so a replayed frame offers a
-		// link that no longer answers. GetProviderLoginState is the
+		// link that no longer answers. ListActiveProviderLogins is the
 		// reconnect path instead.
 		"provider:login",
 		// A sign-in outcome is a toast; the listing holds its result.

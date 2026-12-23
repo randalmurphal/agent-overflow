@@ -1,8 +1,7 @@
 // Settings → Updates as one list: this device, the paired computers this
 // page can update (`updatableMachines`), and a muted row for every other
 // attached computer, under one summary line and Check all. It reads the
-// three update stores and owns only the deep link that opened the page on
-// one computer's card. Settings-only, so it loads with that page.
+// three update stores. Settings-only, so it loads with that page.
 
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { apkBuildAdvertised, apkOffer, apkUpdatePhase, checkMainApk, mainApkCheck, installedApk } from './apkUpdate.svelte';
@@ -14,7 +13,6 @@ import {
   updatableMachines,
 } from './serviceUpdate.svelte';
 import { getUpdateState, isDownloadInFlight, runUpdateCheck } from './updates.svelte';
-import { openSettingsOverlay } from './settingsOverlay.svelte';
 import {
   backendUnreachableSettled,
   getProtocolMismatchFor,
@@ -24,7 +22,6 @@ import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { isTerminalConnectionStatus } from '../transport/connectionRefusal';
 import { hasScope, scopeGrant } from '../transport/scopes';
-import { createStore } from '../utils/store.svelte';
 
 /**
  * Why an attached computer has no card, as its row says it:
@@ -173,25 +170,4 @@ export function fleetSummary(): string {
   }
   if (offline > 0) parts.push(`${offline} offline`);
   return parts.join(' · ');
-}
-
-const store = createStore();
-// The computer a Computers row's update pill asked to see, until the
-// Updates page takes it on mount.
-const requested = store.state<BackendKey | null>(() => null);
-
-/** Opens Settings → Updates on `key`'s card: scrolled into view and ringed. */
-export function openComputerUpdates(key: BackendKey): void {
-  openSettingsOverlay('updates', key);
-  requested.current = key;
-}
-
-/**
- * The computer the page was opened for, taken once, so a later visit
- * (or a computer picked elsewhere in Settings) marks none.
- */
-export function takeRequestedComputerUpdates(): BackendKey | null {
-  const key = requested.current;
-  requested.current = null;
-  return key;
 }

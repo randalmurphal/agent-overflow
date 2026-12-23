@@ -19,8 +19,8 @@
     fleetCheckCount,
     fleetChecking,
     fleetSummary,
-    takeRequestedComputerUpdates,
   } from '../../stores/fleetUpdates';
+  import { takeRequestedComputerUpdates } from '../../stores/settingsOverlay.svelte';
 
   const s = getUpdateState();
   // Taken once on mount: a later visit, or a computer picked on another

@@ -41,8 +41,11 @@
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { backendById, attachedBackendCount } from '../../transport/backends';
   import { isNativeShell } from '../../native/platform';
-  import { openComputerConnectionDetails, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
-  import { openComputerUpdates } from '../../stores/fleetUpdates';
+  import {
+    openComputerConnectionDetails,
+    openComputerUpdates,
+    openSettingsOverlay,
+  } from '../../stores/settingsOverlay.svelte';
   import { handleExternalURL } from '../../stores/externalLinks';
   import { computerConnectionDetailsAvailable } from '../../stores/computerConnectionDetails';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';

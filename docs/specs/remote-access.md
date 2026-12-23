@@ -1947,7 +1947,7 @@ relays the paste-code (Claude) / device-code (Codex) flow; it does not
 proxy the loopback callback, because both CLIs bind that listener
 themselves and complete on it only host-side. A sign-in is a SESSION,
 not a blocking RPC (`internal/provideraccountapp/loginsession.go`):
-`StartProviderLogin` / `GetProviderLoginState` /
+`StartProviderLogin` / `ListActiveProviderLogins` /
 `SubmitProviderLoginCode` / `CancelProviderLogin`, all `access:admin`,
 with every transition pushed on `provider:login`
 (AudienceAny/RetentionEphemeral/ScopeAccessAdmin — a replayed authorize
@@ -2085,13 +2085,17 @@ Prerequisite sweep, valuable standalone:
     levels: `wsClient.test.ts` and `e2e/tests/transport-forward-tolerance.spec.ts`.
     A breaking change (removing or retyping a method/field, or changing the
     meaning of an existing request/frame) increments `ProtocolVersion`.
-  - **No pre-0.1.0 wire shims**: `hello` advertises only the three live
-    deployment capabilities (`browser`, `conversation.transfer.v1`,
-    `preview.files.v1`), `UpdateSettings` fails closed with `unknown_setting`
-    on retired keys (while `SyncDeviceSettings` skips unknown/invalid keys per
-    computer), and mismatch-handling UI (`protocolMismatchBanner.ts`) is
-    statically bundled into startup so a held served tab never hits a 404 chunk
-    after an upgrade.
+  - **No pre-0.1.0 wire shims (explicit v0.1.0 compatibility reset)**:
+    `hello` advertises only the three live deployment capabilities (`browser`,
+    `conversation.transfer.v1`, `preview.files.v1`), `UpdateSettings` fails
+    closed with `unknown_setting` on retired keys (while `SyncDeviceSettings`
+    skips unknown/invalid keys per computer), and dead pre-0.1.0 compat RPCs
+    are deleted rather than carried across the 0.0.x to 0.1.0 boundary. Only
+    on-disk migrations and the `//ao:bridge` update path span v0.0.22 to
+    v0.1.0; a v0.0.22 page held open against a v0.1.0 backend is unsupported
+    until reloaded (nothing forces the reload). Mismatch-handling
+    UI (`protocolMismatchBanner.ts`) is statically bundled into startup so a
+    held served tab never hits a 404 chunk after an upgrade.
 - **The phone app is the same app.** Capacitor shell around the
   existing SPA: same Svelte code, same TS transport client and
   generated bindings, same IndexedDB replica. No Swift/Kotlin

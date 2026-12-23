@@ -74,8 +74,7 @@ Paging keeps its four positional arguments: `TimelinePageOptions` carries the
 existing flat shape fields plus `selection`. The message nav rail loads
 compact run-length-encoded coordinates and edge item ids via
 `GetTimelineNavTicks` and hydrates the full id list once on first preview
-activation or unresolved click via `GetTimelineUserMessageTicks`
-(`GetThreadUserMessageTicks` remains for direct callers).
+activation or unresolved click via `GetTimelineUserMessageTicks`.
 
 Selection is independent of `PageShape`. An empty selection reads the main
 thread's top-level rows. A scoped selection reads direct children of its

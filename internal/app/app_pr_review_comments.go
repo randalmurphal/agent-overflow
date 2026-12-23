@@ -14,11 +14,8 @@ import (
 // review pane writes on a PR opened with no thread
 // (store.PRReviewOwner, keyed by the computer-neutral PRReference.Key).
 // They are pr scope, never a thread's, so a thread's transfer, fork and
-// deletion never see them. SubmitPRReview posts them and marks them sent
-// (a client that posts them itself settles them with
-// PR-owned drafts are marked sent when submitted via SubmitPRReview;
-// SendPRDiffReviewComments hands them to a thread.
-// thread instead.
+// deletion never see them. SubmitPRReview posts them to the forge and marks
+// them sent; SendPRDiffReviewComments hands them to a thread instead.
 
 // ListPRDiffReviewComments lists pr's drafts for one source.
 //

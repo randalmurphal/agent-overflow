@@ -1557,7 +1557,7 @@ Mechanics, as built:
 - `MarkThreadsRead(ids)` (`threads:operate`, route home, sent to the
   agent's or group's computer) stamps up to 500 distinct threads
   (`store.MarkThreadsReadLimit`; the client splits a larger set) with
-  `MarkThreadRead`'s clamp in one transaction of four statements
+  `MarkThreadReadShown`'s clamp in one transaction of four statements
   (`Store.MarkThreadsReadNow`): the ids whose attention flag is
   pending, one conditional `UPDATE` over the ids, which skips a thread
   this computer may not change, the changed rows read back, and the ids
@@ -1565,8 +1565,8 @@ Mechanics, as built:
   returns them, withdraws the attention notification of each pending
   flag it covered ([Attention](#attention)), and names the refused ids
   in its error; the client reconciles the rows through `threadReplyRow`.
-  `MarkThreadRead` and `MarkThreadReadShown` are the batch of one, so
-  all three refuse the same threads: a holder, a fork still being
+  `MarkThreadReadShown` is the single-thread form, so
+  both refuse the same threads: a holder, a fork still being
   prepared, and one whose transfer state refuses it
   (`threadTransferReadableExpr`). A provider session's native transfer
   governs execution, not read state, and refuses none of them. A refusal is `store.ErrThreadReadRefused`.
@@ -2036,7 +2036,7 @@ the same kind and reason again included, and replaces the one before.
 The notification has an identifier of its own, `attention:<thread>`,
 beside the thread's rest notification, and two things withdraw it: a
 post with `needs` `none`, and a read that covers the flag (opening the
-thread, `MarkThreadRead` or `MarkThreadsRead`, from any device), each on
+thread, `MarkThreadReadShown` or `MarkThreadsRead`, from any device), each on
 every presenter that can withdraw a delivered notification. A
 withdrawal never takes the card while a flag is pending, which a raise
 after the lower or the read put there. No turn's start or end touches

@@ -158,13 +158,24 @@ function canStepUpFor(backend: BackendKey): boolean {
   return biometricStepUpUsable(backend) && getBiometricStepUpSigner() !== null;
 }
 
+function pickBrowserHttpsUrl(
+  routes: ReadonlyArray<{ endpoint: string; certFingerprint?: string }> | undefined,
+): string | null {
+  if (!routes || routes.length === 0) return null;
+  // Prefer routes without a pinned self-signed cert fingerprint so opening in
+  // an external browser avoids a certificate warning when a trusted HTTPS route
+  // (e.g. Tailscale Serve) is also advertised.
+  const trusted = routes.find((r) => r.endpoint.startsWith('https://') && !r.certFingerprint);
+  if (trusted) return trusted.endpoint;
+  const pinned = routes.find((r) => r.endpoint.startsWith('https://'));
+  return pinned ? pinned.endpoint : null;
+}
+
 function browserUrlFor(backend: BackendKey): string | null {
-  const systemRoutes = systemStatus(backend)?.routes;
-  const fromSystem = systemRoutes?.find((r) => r.endpoint.startsWith('https://'));
-  if (fromSystem) return fromSystem.endpoint;
-  const helloRoutes = getTransportHelloFor(backend)?.routes;
-  const fromHello = helloRoutes?.find((r) => r.endpoint.startsWith('https://'));
-  if (fromHello) return fromHello.endpoint;
+  const fromSystem = pickBrowserHttpsUrl(systemStatus(backend)?.routes);
+  if (fromSystem) return fromSystem;
+  const fromHello = pickBrowserHttpsUrl(getTransportHelloFor(backend)?.routes);
+  if (fromHello) return fromHello;
   const stored = storedBackendEndpoint(backend);
   if (stored.startsWith('https://')) return stored;
   return null;

@@ -534,8 +534,8 @@ func (a *App) MarkThreadsRead(ids []string) ([]store.Thread, error) {
 	return rows, nil
 }
 
-// markThreadsRead is every read stamp a person asks for (MarkThreadRead,
-// MarkThreadsRead), with the deadline MarkThreadRead gives it. It takes no
+// markThreadsRead is every read stamp a person asks for (MarkThreadReadShown,
+// MarkThreadsRead), with markThreadReadTimeout. It takes no
 // thread lock: the stamp's statement itself refuses a thread this computer
 // may not change (store.MarkThreadsReadNow), which it returns as refused.
 // It announces each row that moved and withdraws the attention notification

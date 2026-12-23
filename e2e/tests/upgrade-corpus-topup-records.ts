@@ -9,7 +9,7 @@ import path from 'node:path';
 import { expect } from '@playwright/test';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import type { SeedResult } from './fixtures.js';
-import { publishBranch, type ForgeRepo } from './forge-helpers.js';
+import { publishBranch, seedForge, type ForgeRepo } from './forge-helpers.js';
 import { pairOwnDevice } from './headless-pairing-helpers.js';
 import { trackedRow } from './merge-cleanup-helpers.js';
 import { FOOTER_TOKEN_PATTERN, THREAD_TOOLS_SERVER, awaitToolAnswer, awaitTurnCompleted, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
@@ -27,8 +27,9 @@ export interface PeerSpawnHolds {
 /**
  * Review drafts on `threadId`, a thread whose session takes more turns: a
  * range on each half and on a context line, a file comment and a held reply,
- * one in each scope; one sent in a message that claims it, one marked sent
- * and then resolved; and drafts a PR owns with no thread, one of them sent.
+ * one in each scope; one sent in a message that claims it, one sent and then
+ * resolved; and drafts a PR owns with no thread, one of them posted to the
+ * forge through SubmitPRReview.
  */
 export async function writeReviewDrafts(harness: HarnessApp, threadId: string, version: string, nonce: string): Promise<void> {
   const source = `topup-${nonce}`;
@@ -59,13 +60,38 @@ export async function writeReviewDrafts(harness: HarnessApp, threadId: string, v
 
   // The Pull requests page's drafts on a PR it opened with no thread.
   const pr = { Forge: 'github', Host: 'github.com', Namespace: 'ao-corpus', Repo: `topup-v${version}`, Number: 7 };
+  const prSource = `pr:github:ao-corpus/topup-v${version}:7`;
+  const replyThreadId = `PRRT_topup_pr_${nonce}`;
+  const headSha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+  await seedForge(harness, [{
+    forge: 'github',
+    project: `ao-corpus/topup-v${version}`,
+    pulls: [{
+      number: 7,
+      title: `Top-up v${version} PR review`,
+      headSha,
+      threads: [{
+        id: replyThreadId,
+        path: 'README.md',
+        line: 1,
+        comments: [{ id: 99, author: 'reviewer', body: 'Check this line.' }],
+      }],
+    }],
+  }]);
   const createForPR = (input: Record<string, unknown>) =>
-    harness.rpc<{ id: string }>('CreatePRDiffReviewComment', pr, { scope: 'pr', sourceKey: source, selectedText: '', ...input });
+    harness.rpc<{ id: string }>('CreatePRDiffReviewComment', pr, { scope: 'pr', sourceKey: prSource, selectedText: '', ...input });
   await createForPR({ filePath: 'README.md', side: 'new', newLine: 1, body: body("a PR's own draft") });
-  const posted = await createForPR({ filePath: '', side: 'reply', replyThreadId: `PRRT_topup_pr_${nonce}`, replyRootId: 99, body: body("a PR's reply, posted") });
-  const postedTurn = harness.waitForEvent<{ threadId?: string }>('provider:turn_completed', (ev) => ev.threadId === threadId, TURN_TIMEOUT_MS);
-  await harness.rpc('SendPRDiffReviewComments', pr, threadId, 'pr', source, [posted.id], {});
-  await postedTurn;
+  const posted = await createForPR({ filePath: '', side: 'reply', replyThreadId, replyRootId: 99, body: body("a PR's reply, posted") });
+  const submitted = await harness.rpc<{ posted: boolean; postedReplies: number }>('SubmitPRReview', pr, {
+    verdict: 'COMMENT',
+    body: '',
+    headSha,
+    comments: [],
+    drafts: { ids: [posted.id] },
+  });
+  if (!submitted.posted || submitted.postedReplies !== 1) {
+    throw new Error(`top-up: SubmitPRReview did not post the PR reply: ${JSON.stringify(submitted)}`);
+  }
 }
 
 /**

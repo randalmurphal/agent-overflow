@@ -160,8 +160,8 @@ export interface Thread {
    * Unix-ms timestamp of when the user last viewed the thread. New rows
    * start with a creation-time baseline; undefined means "never tracked"
    * for legacy rows and is treated as read so sidebar pills don't flood
-   * on first deploy. Written by MarkThreadRead; explicit MarkThreadUnread
-   * persists 0.
+   * on first deploy. Written by MarkThreadReadShown / MarkThreadsRead;
+   * explicit MarkThreadUnread persists 0.
    */
   lastReadAt?: number;
   /**

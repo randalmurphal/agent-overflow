@@ -60,8 +60,9 @@ inside an agent, `navigateToThreadItem` follows its launch trail and
 opens that scope. Check the thread, backend and switch generation again
 after each lookup.
 
-`SearchThreadItems` selects candidates in document order, using
-`SearchTimelineItems` for an agent scope. A candidate may have no match.
+`SearchTimelineItems` (backed by `Store.SearchThreadItems`) selects candidates
+in document order for both the main thread and agent scopes. A candidate may
+have no match.
 The store must include every row whose rendered text can match. Check
 [candidate fixtures](../../frontend/src/test/fixtures/findCandidateVectors.json)
 and the [row projection](../../frontend/src/lib/components/chat/AGENTS.md#markdown)

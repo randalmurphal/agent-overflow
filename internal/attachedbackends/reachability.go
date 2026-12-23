@@ -293,12 +293,9 @@ func (c *carrier) runProbeLoop(ctx context.Context, gen uint64) {
 			return
 		}
 		if err == nil || errors.Is(err, deviceclient.ErrPeerStarting) {
-			// Update protocol compatibility only from a verified /healthz
-			// observation (never when the peer is still starting with empty
-			// backendId and no refreshed LastHealth).
-			if err == nil {
-				_ = c.recordHealthFromClient()
-			}
+			// Record protocol compatibility if Probe populated LastHealth;
+			// ErrPeerStarting clears LastHealth so this is a no-op while booting.
+			_ = c.recordHealthFromClient()
 			// Advance probeDelay before marking reachable so a flapping peer
 			// that answers /healthz but immediately fails real traffic resumes
 			// at the next backoff rung rather than looping at probeRetryMin.

@@ -13,7 +13,7 @@ import {
   noteBundleDownloading,
   noteBundleReady,
 } from '../../stores/bundleNotice.svelte';
-import { takeRequestedComputerUpdates } from '../../stores/fleetUpdates';
+import { takeRequestedComputerUpdates } from '../../stores/settingsOverlay.svelte';
 import { initServiceUpdates, stopServiceUpdates } from '../../stores/serviceUpdate.svelte';
 import { closeSettingsOverlay, getSettingsSection } from '../../stores/settingsOverlay.svelte';
 import { __setBackendStatusForTest, UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';

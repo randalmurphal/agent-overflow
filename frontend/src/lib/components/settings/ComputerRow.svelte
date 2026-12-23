@@ -31,7 +31,7 @@
   import { canSetUpComputer, openComputerSetup } from '../../stores/computerSetup.svelte';
   import { getSettingsComputer, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { machineUpdate, machineUpdateOffer } from '../../stores/serviceUpdate.svelte';
-  import { openComputerUpdates } from '../../stores/fleetUpdates';
+  import { openComputerUpdates } from '../../stores/settingsOverlay.svelte';
   import { getUpdateState } from '../../stores/updates.svelte';
   import type { SystemStatus } from '../../stores/systems.svelte';
   import { StartSSHComputer } from '../../stores/bindings';
