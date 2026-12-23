@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -70,21 +71,6 @@ func proseSegmentID(baseID string, index int) string {
 		return baseID
 	}
 	return fmt.Sprintf("%s:s%d", baseID, index)
-}
-
-// proseSegments joins the texts of each segment of a whole block.
-func proseSegments(block string) ([]posttags.Text, posttags.Output) {
-	texts, output := posttags.Split(block)
-	var segments []posttags.Text
-	for _, text := range texts {
-		if n := len(segments); n > 0 && segments[n-1].Segment.Index == text.Segment.Index {
-			segments[n-1].Text += text.Text
-			segments[n-1].Segment.Closed = text.Segment.Closed
-			continue
-		}
-		segments = append(segments, text)
-	}
-	return segments, output
 }
 
 // segmentPosts is the posts value of segment's row.
@@ -195,21 +181,14 @@ func (st *threadState) openProseSourceLocked(turn int, pt *postsTurn, providerIt
 func (r *Router) writeProseLocked(st *threadState, src *proseSource, threadID, content string) []proseChunk {
 	src.raw.WriteString(content)
 	var chunks []proseChunk
-	last := -1
 	for _, text := range src.scanner.Write(content) {
-		if text.Segment.Index == last {
-			chunk := &chunks[len(chunks)-1]
-			chunk.text += text.Text
-			src.rows[last].streamed += int64(len(text.Text))
-			continue
-		}
-		last = text.Segment.Index
-		first := last == len(src.rows)
+		index := text.Segment.Index
+		first := index == len(src.rows)
 		if first {
 			r.addProseRowLocked(st, src, threadID, segmentPosts(text.Segment))
 		}
-		chunks = append(chunks, proseChunk{proseRow: src.rows[last], text: text.Text, first: first})
-		src.rows[last].streamed += int64(len(text.Text))
+		chunks = append(chunks, proseChunk{proseRow: src.rows[index], text: text.Text, first: first})
+		src.rows[index].streamed += int64(len(text.Text))
 	}
 	return chunks
 }
@@ -281,6 +260,10 @@ type proseSettle struct {
 	block    *postsBlock
 	evt      provider.ProviderEvent
 	segments []posttags.Text
+	// grows is true when the final text holds segments no row streamed for.
+	// Their rows take their places in the turn as they are written, so the
+	// thread's next event waits for this settle.
+	grows bool
 	// stale are rows streamed for segments the final text does not hold.
 	stale []string
 	// flag is the block's flag change when it is written with the rows: the
@@ -309,7 +292,11 @@ func (r *Router) completePostsProse(evt provider.ProviderEvent, stop blockStopMe
 		}
 		job := r.sealProseLocked(st, src, evt, text, stop.Accepted || evt.ContentPresent || !src.identified)
 		r.mu.Unlock()
-		r.goSettle(evt.ThreadID, func() { r.settleProse(job, blockDeliveryMeta(stop.Delivery)) })
+		if settle := func() { r.settleProse(job, blockDeliveryMeta(stop.Delivery)) }; job.grows {
+			settle()
+		} else {
+			r.goSettle(evt.ThreadID, settle)
+		}
 		return true, nil
 	}
 	r.mu.Unlock()
@@ -334,7 +321,7 @@ func (r *Router) recordCompletePostsProse(evt provider.ProviderEvent, turn int, 
 		if err != nil {
 			return err
 		}
-		segments, _ := proseSegments(evt.Content)
+		segments, _ := posttags.Split(evt.Content)
 		same := len(items) == len(segments)
 		for i, item := range items {
 			switch item.Status {
@@ -396,7 +383,8 @@ func (st *threadState) proseSourceLocked(turn int, providerItemID string) *prose
 // change then waits for the turn's clean end.
 func (r *Router) sealProseLocked(st *threadState, src *proseSource, evt provider.ProviderEvent, text string, accepted bool) proseSettle {
 	delete(st.proseSources, makeStreamBlockKey(src.turnIndex, "", src.providerItemID))
-	segments, output := proseSegments(text)
+	segments, output := posttags.Split(text)
+	grows := len(segments) > len(src.rows)
 	block := &postsBlock{identity: src.identity, identified: src.identified, posts: output.Posts, quiet: output.Quiet, unclosed: output.Unclosed}
 	for i, segment := range segments {
 		posts := segmentPosts(segment.Segment)
@@ -412,7 +400,7 @@ func (r *Router) sealProseLocked(st *threadState, src *proseSource, evt provider
 			}
 		}
 	}
-	job := proseSettle{src: src, block: block, evt: evt, segments: segments}
+	job := proseSettle{src: src, block: block, evt: evt, segments: segments, grows: grows}
 	if accepted {
 		job.flag, block.flag = block.flag, store.PostAttention{}
 	}
@@ -428,23 +416,115 @@ func (r *Router) sealProseLocked(st *threadState, src *proseSource, evt provider
 
 // settleProse writes a completed block's rows, and its flag change when it
 // is due, then sends the client the result. A block whose write fails
-// counts for nothing: its posts are not the turn's output. So does one
-// another write ended first, a Stop's flip of the turn's rows.
+// counts for nothing: its posts are not the turn's output, and the turn's
+// settlement reports it (settleLostProse). One another write ended first, a
+// Stop's flip of the turn's rows, counts for nothing too, with nothing to
+// report.
 func (r *Router) settleProse(job proseSettle, blockMeta json.RawMessage) {
 	threadID := job.evt.ThreadID
 	defer r.finishProse(job.src)
 	written, err := r.writeProse(job, blockMeta)
 	if err == nil {
+		r.foundProse(job.src)
 		r.emitSettledProse(job, written)
 		return
 	}
+	lost := !errors.Is(err, store.ErrItemSettled)
+	told := lost && r.providerWriteFailed(threadID, fmt.Sprintf("settle prose %s/%s", threadID, job.src.count.itemID), err)
 	r.mu.Lock()
-	job.block.drop()
-	job.src.pt.recountLocked()
-	r.mu.Unlock()
-	if !errors.Is(err, store.ErrItemSettled) {
-		r.providerWriteFailed(threadID, fmt.Sprintf("settle prose %s/%s", threadID, job.src.count.itemID), err)
+	defer r.mu.Unlock()
+	pt, block := job.src.pt, job.block
+	flag, unclosedFlag := block.flag, block.unclosedFlag
+	block.drop()
+	if lost {
+		block.flag, block.unclosedFlag = raiseOnly(flag), raiseOnly(unclosedFlag)
+		pt.lost = append(pt.lost, lostProse{
+			providerItemID: job.src.providerItemID, rows: job.src.rows, seq: block.seq, flag: raiseOnly(job.flag), err: err, told: told,
+		})
+		pt.lostAny = true
 	}
+	pt.recountLocked()
+}
+
+// lostProse is a completed block the store refused to settle, until the
+// turn's settlement has reported it (settleLostProse).
+type lostProse struct {
+	providerItemID string
+	rows           []proseRow
+	seq            int
+	// flag is the raise that was refused with the rows.
+	flag store.PostAttention
+	err  error
+	// told is true once the person was told of err.
+	told bool
+}
+
+// foundProse forgets that an earlier settle of src's block was lost: the
+// provider sent the block again, and it is saved.
+func (r *Router) foundProse(src *proseSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	src.pt.lost = slices.DeleteFunc(src.pt.lost, func(lost lostProse) bool {
+		return src.providerItemID != "" && lost.providerItemID == src.providerItemID
+	})
+}
+
+// raiseOnly is change when it raises the flag. A post the person may not
+// see whole can still call for them, but lowers nothing.
+func raiseOnly(change store.PostAttention) store.PostAttention {
+	if change.Lower {
+		return store.PostAttention{}
+	}
+	return change
+}
+
+// UnsavedPostSummary is the error row of a turn with a prose block the
+// store refused to settle.
+const UnsavedPostSummary = "The app could not save all of the assistant's text in this turn, so a post may be missing or incomplete."
+
+// settleLostProse ends what turnIndex's refused blocks left (settleProse):
+// it settles their rows as errored with the text that streamed, puts an
+// error row on the turn, and makes the raises refused with them. A block
+// any of that fails for stays for the turn's next settlement. The caller
+// settled the turn's streams, and the error it returns is the turn's.
+func (r *Router) settleLostProse(threadID string, turnIndex int, at int64) error {
+	r.mu.Lock()
+	var pt *postsTurn
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		pt = st.postsTurns[turnIndex]
+	}
+	if pt == nil {
+		r.mu.Unlock()
+		return nil
+	}
+	lost := pt.lost
+	pt.lost = nil
+	r.mu.Unlock()
+
+	var errs, kept = []error(nil), []lostProse(nil)
+	for _, block := range lost {
+		errs = append(errs, block.err)
+		var failed []error
+		for _, row := range block.rows {
+			failed = append(failed, r.settleStreamingTextRow(threadID, row.itemID, statusErrored, func(text string) string { return text }, "", false, nil))
+		}
+		if !block.told {
+			err := r.persistProviderErrorItem(threadID, turnIndex, UnsavedPostSummary, nil, "", "", at)
+			block.told = err == nil
+			failed = append(failed, err)
+		}
+		failed = append(failed, r.writePostFlag(threadID, pt, block.flag, block.seq, at))
+		if err := errors.Join(failed...); err != nil {
+			errs = append(errs, err)
+			kept = append(kept, block)
+		}
+	}
+	if len(kept) > 0 {
+		r.mu.Lock()
+		pt.lost = append(kept, pt.lost...)
+		r.mu.Unlock()
+	}
+	return errors.Join(errs...)
 }
 
 // drop makes the block say nothing: its text did not reach the timeline, or
@@ -628,9 +708,28 @@ func (r *Router) flagWritten(threadID string, pt *postsTurn, change store.PostAt
 	}
 }
 
+// writePostFlag makes change, a flag change of the turn's block seq, unless
+// a later block's stands.
+func (r *Router) writePostFlag(threadID string, pt *postsTurn, change store.PostAttention, seq int, at int64) error {
+	pt.flagMu.Lock()
+	defer pt.flagMu.Unlock()
+	change = pt.dueFlag(change, seq, at)
+	if change == (store.PostAttention{}) {
+		return nil
+	}
+	thread, changed, err := r.store.SetPostAttention(threadID, change)
+	if err != nil {
+		return fmt.Errorf("triage: set the flag of %s for a post: %w", threadID, err)
+	}
+	r.flagWritten(threadID, pt, change, seq, thread, changed)
+	return nil
+}
+
 // completePostsTurn ends turnIndex's output at the turn's clean end: a post
 // its block left unclosed is complete, and the flag changes still waiting
-// are made, the last one standing. Its caller settled the turn's streams.
+// are made, the last one standing. They wait on when the write fails, for
+// the turn's next settlement. A turn that lost a block (settleProse) lowers
+// nothing here. Its caller settled the turn's streams.
 func (r *Router) completePostsTurn(threadID string, turnIndex int, at int64) error {
 	r.mu.Lock()
 	st := r.threadStateIfPresent(threadID)
@@ -649,39 +748,43 @@ func (r *Router) completePostsTurn(threadID string, turnIndex int, at int64) err
 		if due := cmp.Or(block.unclosedFlag, block.flag); due != (store.PostAttention{}) {
 			change, seq = due, block.seq
 		}
-		block.flag, block.unclosedFlag = store.PostAttention{}, store.PostAttention{}
+	}
+	if pt.lostAny {
+		change = raiseOnly(change)
 	}
 	pt.recountLocked()
 	r.mu.Unlock()
 
-	pt.flagMu.Lock()
-	defer pt.flagMu.Unlock()
-	change = pt.dueFlag(change, seq, at)
-	if change == (store.PostAttention{}) {
-		return nil
+	if err := r.writePostFlag(threadID, pt, change, seq, at); err != nil {
+		return err
 	}
-	thread, changed, err := r.store.SetPostAttention(threadID, change)
-	if err != nil {
-		return fmt.Errorf("triage: flag %s for the post of turn %d: %w", threadID, turnIndex, err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, block := range pt.blocks {
+		block.flag, block.unclosedFlag = store.PostAttention{}, store.PostAttention{}
 	}
-	r.flagWritten(threadID, pt, change, seq, thread, changed)
 	return nil
 }
 
 // cleanPostsEnd reports whether evt ends turnIndex, a posts turn, cleanly:
-// an ordinary end of the model's (OrdinaryModelEnd) that no Stop covers and
-// that is not a pause for background agents.
+// an ordinary end of the model's (OrdinaryModelEnd) that postsTurnEndsWhole
+// allows.
 func (r *Router) cleanPostsEnd(evt provider.ProviderEvent, turnIndex int) bool {
 	end, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta)
-	if !ok || !end.OrdinaryModelEnd {
-		return false
-	}
+	return ok && end.OrdinaryModelEnd && r.postsTurnEndsWhole(evt.ThreadID, evt.SessionToken, turnIndex)
+}
+
+// postsTurnEndsWhole reports whether turnIndex, a posts turn of
+// sessionToken's session whose model ended its text, ends as the model left
+// it: no Stop covers it, one accepted and not yet sent included, and the end
+// is not a pause for background agents.
+func (r *Router) postsTurnEndsWhole(threadID, sessionToken string, turnIndex int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
+	if r.frameRetiredLocked(threadID, sessionToken) {
 		return false
 	}
-	st := r.threadStateIfPresent(evt.ThreadID)
+	st := r.threadStateIfPresent(threadID)
 	if st == nil {
 		return false
 	}
@@ -764,7 +867,8 @@ func (r *Router) dropProseSourcesLocked(threadID string, st *threadState, turnIn
 // endPostsProseBeforeTool ends the root prose block still open when evt, a
 // root tool start, arrives: tags never join text across a tool call. It is
 // for a provider whose tool start follows its text's end on the wire, which
-// a missing block end would leave open.
+// a missing block end would leave open. It settles the block before it
+// returns, so no row the settle adds lands after the tool's.
 func (r *Router) endPostsProseBeforeTool(evt provider.ProviderEvent) {
 	turn, posts, err := r.postsProseTurn(evt)
 	if err != nil || !posts {
@@ -774,10 +878,8 @@ func (r *Router) endPostsProseBeforeTool(evt provider.ProviderEvent) {
 		return
 	}
 	for _, settle := range r.settleProseSources(evt.ThreadID, turn, statusCompleted) {
-		r.goSettle(evt.ThreadID, func() {
-			if err := settle(); err != nil {
-				r.providerWriteFailed(evt.ThreadID, "end prose before tool start", err)
-			}
-		})
+		if err := settle(); err != nil {
+			r.providerWriteFailed(evt.ThreadID, "end prose before tool start", err)
+		}
 	}
 }

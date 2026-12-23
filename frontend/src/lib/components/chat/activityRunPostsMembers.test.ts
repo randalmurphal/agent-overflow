@@ -57,6 +57,7 @@ describe('a narration row that settles as folded prose', () => {
       decorations: timelineRowDecorations(revealed, 1),
       activeTurnKey: 1,
       turnKeyOf: itemTurnIndexKey,
+      discarded: new Set(),
     });
     expect(plan(row)).toBeNull();
     // The same row in an ordinary turn leaves the run, which is presented.

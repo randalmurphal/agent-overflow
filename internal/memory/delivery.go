@@ -133,6 +133,9 @@ const (
 // part over Limit.
 func readDelivery(plan Plan, now time.Time, part Part) *delivery {
 	d := &delivery{assistant: plan.Home != "", day: readDayOf(now), parts: plan.Parts(), plan: plan}
+	if len(d.parts) == 0 {
+		return d
+	}
 	d.noun = headingNoun(plan.HeadingOf(d.parts[0]))
 	reads := func(p Part) bool { return part == "" || part == PartWarnings || part == p }
 	if reads(PartInstructions) && d.assistant {

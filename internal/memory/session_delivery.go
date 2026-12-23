@@ -97,7 +97,7 @@ func OpenSession(planFile, session, name string, report *HookReport) (*Session, 
 	if err != nil {
 		return nil, err
 	}
-	if err := plan.validateFor(AtPrompt, PartUser); err != nil {
+	if err := plan.validateRecorded(); err != nil {
 		return nil, err
 	}
 	s := &Session{plan: plan, session: session, name: name, report: report}
@@ -116,6 +116,62 @@ func OpenSession(planFile, session, name string, report *HookReport) (*Session, 
 		s.state.Named = map[Part][]string{}
 	}
 	return s, nil
+}
+
+// HoldsAssistant reports whether a session with records in the folder dir
+// was sent an assistant's instructions (Plan.Assistant) and has not
+// confirmed that they ended. A thread that is no assistant's current thread
+// then needs a delivery that ends them, whether or not it receives memory. A
+// state that cannot be decoded holds nothing, as OpenSession reads it.
+func HoldsAssistant(dir string) (holds bool, err error) {
+	err = eachSessionFile(dir, func(root *os.Root, name string) error {
+		if holds {
+			return nil
+		}
+		data, err := root.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the memory delivery state %s: %w", name, err)
+		}
+		var state stagedState
+		if json.Unmarshal(data, &state) == nil {
+			_, holds = state.Named[partAssistant]
+		}
+		return nil
+	})
+	return holds, err
+}
+
+// eachSessionFile calls visit for every record, state and note of dir, in
+// name order, and joins its errors. A folder that is not there has none.
+func eachSessionFile(dir string, visit func(root *os.Root, name string) error) (err error) {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open the memory records %s: %w", dir, err)
+	}
+	defer closeInto(root, &err)
+	folder, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	defer closeInto(folder, &err)
+	names, err := folder.Readdirnames(-1)
+	if err != nil {
+		return fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	slices.Sort(names)
+	var errs []error
+	for _, name := range names {
+		if match := recordFile.FindStringSubmatch(name); match != nil && match[2] == "" {
+			errs = append(errs, visit(root, name))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ProviderState is the provider's state the last run saved, nil for none.
@@ -367,46 +423,25 @@ const maxNoteBytes = 4 << 10
 // TakeNotes reads and removes every session's note of name in the records
 // folder dir, in name order; none when the folder or the notes are not
 // there.
-func TakeNotes(dir, name string) (_ [][]byte, err error) {
-	root, err := os.OpenRoot(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open the memory records %s: %w", dir, err)
-	}
-	defer closeInto(root, &err)
-	folder, err := root.Open(".")
-	if err != nil {
-		return nil, fmt.Errorf("list the memory records %s: %w", dir, err)
-	}
-	defer closeInto(folder, &err)
-	names, err := folder.Readdirnames(-1)
-	if err != nil {
-		return nil, fmt.Errorf("list the memory records %s: %w", dir, err)
-	}
-	slices.Sort(names)
-	var notes [][]byte
-	var errs []error
-	for _, file := range names {
-		match := recordFile.FindStringSubmatch(file)
-		if match == nil || match[2] != "" || file != match[1]+"-"+name+".json" {
-			continue
+func TakeNotes(dir, name string) (notes [][]byte, err error) {
+	err = eachSessionFile(dir, func(root *os.Root, file string) error {
+		if !strings.HasSuffix(file, "-"+name+".json") {
+			return nil
 		}
 		data, err := root.ReadFile(file)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			continue
+			return nil
 		case err != nil:
-			errs = append(errs, fmt.Errorf("read the memory note %s: %w", file, err))
+			err = fmt.Errorf("read the memory note %s: %w", file, err)
 		case len(data) > maxNoteBytes:
-			errs = append(errs, fmt.Errorf("the memory note %s is over %d bytes", file, maxNoteBytes))
+			err = fmt.Errorf("the memory note %s is over %d bytes", file, maxNoteBytes)
 		default:
 			notes = append(notes, data)
 		}
-		errs = append(errs, removeIfThere(root, file))
-	}
-	return notes, errors.Join(errs...)
+		return errors.Join(err, removeIfThere(root, file))
+	})
+	return notes, err
 }
 
 // readState is the session's state file, nil when there is none.

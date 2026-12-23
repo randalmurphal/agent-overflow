@@ -170,7 +170,9 @@ export function createTimelineRowProjection(
     // held structure: a withheld tail must not hand the pill to the last
     // assistant text that happens to be revealed. `revealedNodes` already
     // derives from it, so this adds no invalidation source.
-    return timelineRowDecorations(revealedNodes, activeTurnKey, turns.keyOf, groupedNodes);
+    return timelineRowDecorations(
+      revealedNodes, activeTurnKey, turns.keyOf, groupedNodes, options.getPane().discardedItemIds,
+    );
   });
 
   function responsePillDuration(node: TimelineNode): string {

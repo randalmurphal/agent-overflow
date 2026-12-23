@@ -17,6 +17,7 @@ import TimelineLeaf from './TimelineLeaf.svelte';
 afterEach(() => {
   __setSmoothingClockForTest(undefined);
   setPageGrantsFromBootstrap(false);
+  getSettings().streamingEnabled = true;
 });
 
 // Position-distinguishable filler. Identical repeats made a divergence
@@ -290,6 +291,45 @@ describe('assistant streaming reveal integration', () => {
     await tick();
 
     expect(view.container.textContent).toContain('first words paint directly');
+  });
+
+  // With live updates off a message's last block waits for the message to end.
+  // A posts turn's message goes on in a later row, so an earlier row is whole
+  // before that and shows whole, never after the row that follows it.
+  it.each([
+    { name: 'a posts turn', posts: 2, first: true, second: true },
+    { name: 'an ordinary turn', posts: 0, first: false, second: false },
+  ])('with live updates off, $name: a one-line row before a later row', async ({ posts, first, second }) => {
+    getSettings().streamingEnabled = false;
+    const clock = new FakeSmoothingClock();
+    __setSmoothingClockForTest(clock);
+    const thread = makeThread({ id: 'live-updates-off' });
+    const rows = ['one', 'two'].map((id, itemIndex) => makeItem({
+      id, threadId: thread.id, kind: 'assistant_text', role: 'assistant', status: 'streaming',
+      turnIndex: 0, itemIndex, posts, summary: '', updatedAt: 1,
+    }));
+    const pane = await buildPane(thread, [rows[0]], 'live-updates-off-pane');
+    const view = render(TimelineLeaf, { props: { pane, item: rows[0] } });
+    const say = async (itemId: string, delta: string) => {
+      pane.applyItemDelta({ threadId: thread.id, itemId, kind: 'assistant_text', delta, updatedAt: 2 });
+      clock.advanceFrames(10);
+      await tick();
+    };
+    const secondIsShown = () => pane.revealBoundary === null || pane.revealBoundary.itemIndex >= 1;
+
+    await say('one', 'The first post.');
+    expect(view.container.textContent).not.toContain('The first post.');
+    expect(secondIsShown()).toBe(false);
+
+    pane.upsertItem(rows[1]);
+    await say('two', 'A committed paragraph.\n\nThe next');
+    expect(view.container.textContent?.includes('The first post.')).toBe(first);
+    expect(view.queryByTestId('assistant-message-meta') !== null).toBe(first);
+    expect(secondIsShown()).toBe(second);
+
+    const later = render(TimelineLeaf, { props: { pane, item: pane.getItemById('two')! } });
+    await tick();
+    expect(later.container.textContent).not.toContain('The next');
   });
 
   it('renders the full canonical tail before view-only linkification changes', async () => {

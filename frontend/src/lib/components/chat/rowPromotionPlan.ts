@@ -42,6 +42,8 @@ export interface RowPromotionPlanInput {
   decorations: TimelineRowDecorationSets;
   activeTurnKey: number | null;
   turnKeyOf: (item: Item) => number;
+  /** The window's discarded rows (`ThreadPane.discardedItemIds`). */
+  discarded: ReadonlySet<string>;
 }
 
 /**
@@ -71,7 +73,7 @@ export function planRowPromotion(input: RowPromotionPlanInput): RowPromotionPlan
   const structureAfter = input.structure.map(
     (entry) => entry.kind === 'leaf' && entry.item.id === itemId ? node : entry,
   );
-  const sets = timelineRowDecorations(after, input.activeTurnKey, input.turnKeyOf, structureAfter);
+  const sets = timelineRowDecorations(after, input.activeTurnKey, input.turnKeyOf, structureAfter, input.discarded);
   const index = after.length - 1;
   return {
     itemId,

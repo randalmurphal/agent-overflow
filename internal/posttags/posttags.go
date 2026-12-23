@@ -14,11 +14,14 @@
 // The opening and quiet lines are controls outside a post, and the closing
 // line inside one. Any other line is text of the segment it is in, and so is
 // every line inside a fenced code block. The package knows nothing of
-// providers, rows or turns: live triage and history reconstruction feed it
-// the same text and get the same segments.
+// providers, rows or turns. Live triage is its only caller, and the rows it
+// writes keep the segments. An import never reads tags: a session an
+// assistant wrote that the app does not know as its own, from another
+// installation or a fork made outside the app, shows them as text.
 package posttags
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -95,8 +98,7 @@ func (o Output) Any() bool { return o.Posts > 0 || o.Unclosed || o.Quiet }
 // Scanner splits one block's prose as it streams. It holds back only what
 // the next bytes can still make part of a control: a line's start that
 // begins one, the line break before it, and a segment's leading blank text.
-// The zero value is ready. A Scanner is a value: a copy scans on from the
-// same place without changing the original.
+// The zero value is ready.
 type Scanner struct {
 	// current is the open segment; its Index counts only once shown.
 	current Segment
@@ -114,41 +116,55 @@ type Scanner struct {
 	// begin one, not yet text: it goes with the line when that is a
 	// control.
 	lineBreak string
-	// blank is the open segment's leading blank text.
-	blank string
+	// blank is the open segment's leading blank text, and cut the start of
+	// a character cut short at its end, "" for none.
+	blank []byte
+	cut   string
 
 	fence fence
 }
 
-// Write reads the next chunk and returns the text it settles, in order.
+// Write reads the next chunk and returns the text it settles, in order, one
+// Text per segment.
 func (s *Scanner) Write(chunk string) []Text {
-	var out []Text
-	for chunk != "" {
-		if s.midLine {
-			chunk = s.scanLine(chunk, &out)
-		} else {
-			chunk = s.scanLineStart(chunk, &out)
-		}
-	}
-	return out
+	var out pieces
+	s.write(chunk, &out)
+	return out.joined()
 }
 
-// End reads the end of the block and returns the text it settles. A held
+func (s *Scanner) write(chunk string, out *pieces) {
+	for chunk != "" {
+		if s.midLine {
+			chunk = s.scanLine(chunk, out)
+		} else {
+			chunk = s.scanLineStart(chunk, out)
+		}
+	}
+}
+
+// End reads the end of the block and returns the text it settles, as Write
+// does. A held
 // line that is a whole control is one; anything shorter is text. A post left
 // open stays unclosed.
 func (s *Scanner) End() []Text {
-	var out []Text
+	var out pieces
+	s.end(&out)
+	return out.joined()
+}
+
+func (s *Scanner) end(out *pieces) {
 	if !s.midLine && s.held != "" && !s.control(s.held) {
-		s.text(s.lineBreak+s.held, &out)
+		s.text(s.lineBreak+s.held, out)
 	} else if s.held == "" {
-		s.text(s.lineBreak, &out)
+		s.text(s.lineBreak, out)
 	}
-	s.held, s.lineBreak, s.blank = "", "", ""
-	return out
+	s.held, s.lineBreak, s.blank, s.cut = "", "", nil, ""
 }
 
 // Output is what the block says if it ends here. It changes nothing.
 func (s Scanner) Output() Output {
+	// The copy ends the block on blank text of its own.
+	s.blank = slices.Clip(s.blank)
 	s.End()
 	return Output{Posts: s.posts, Unclosed: s.current.Post && s.shown, Quiet: s.quiet}
 }
@@ -156,15 +172,10 @@ func (s Scanner) Output() Output {
 // Split is every segment of a whole block with its text.
 func Split(block string) ([]Text, Output) {
 	var s Scanner
-	var out []Text
-	for _, piece := range append(s.Write(block), s.End()...) {
-		if last := len(out) - 1; last >= 0 && out[last].Segment.Index == piece.Segment.Index {
-			out[last].Text += piece.Text
-			continue
-		}
-		out = append(out, piece)
-	}
-	output := s.Output()
+	var read pieces
+	s.write(block, &read)
+	s.end(&read)
+	out, output := read.joined(), s.Output()
 	for i := range out {
 		// Only the block's last post can lack its closing line.
 		if out[i].Segment.Post {
@@ -175,7 +186,7 @@ func Split(block string) ([]Text, Output) {
 }
 
 // scanLineStart reads a line's start from chunk and returns the rest.
-func (s *Scanner) scanLineStart(chunk string, out *[]Text) string {
+func (s *Scanner) scanLineStart(chunk string, out *pieces) string {
 	if s.fence.open() {
 		s.midLine = true
 		return chunk
@@ -184,6 +195,7 @@ func (s *Scanner) scanLineStart(chunk string, out *[]Text) string {
 	if s.current.Post {
 		controls = insideControls
 	}
+	before := s.held
 	for i := 0; i < len(chunk); i++ {
 		line := s.held + chunk[i:i+1]
 		if whole, ended := strings.CutSuffix(line, "\n"); ended {
@@ -196,9 +208,8 @@ func (s *Scanner) scanLineStart(chunk string, out *[]Text) string {
 			continue
 		}
 		// The line is text: what was held goes back to be read as such.
-		rest := s.held + chunk[i:]
 		s.held, s.midLine = "", true
-		return rest
+		return before + chunk
 	}
 	return ""
 }
@@ -242,12 +253,12 @@ func (s *Scanner) control(line string) bool {
 }
 
 func (s *Scanner) begin(segment Segment) {
-	s.current, s.shown, s.blank = segment, false, ""
+	s.current, s.shown, s.blank, s.cut = segment, false, nil, ""
 }
 
 // scanLine reads the rest of a text line from chunk, its line break
 // included, and returns what follows.
-func (s *Scanner) scanLine(chunk string, out *[]Text) string {
+func (s *Scanner) scanLine(chunk string, out *pieces) string {
 	if s.lineBreak != "" && s.lineBreak != "\r" {
 		// The break before a line that turned out to be text.
 		s.text(s.lineBreak, out)
@@ -289,39 +300,66 @@ func (s *Scanner) endLine(lineBreak, rest string) string {
 
 // text adds text to the open segment, which shows once it holds more than
 // blank text.
-func (s *Scanner) text(text string, out *[]Text) {
+func (s *Scanner) text(text string, out *pieces) {
 	if text == "" {
 		return
 	}
 	if !s.shown {
-		text = s.blank + text
-		if isBlank(text) {
-			s.blank = text
+		var blank bool
+		if s.cut, blank = readBlank(s.cut + text); blank {
+			s.blank = append(s.blank, text...)
 			return
 		}
-		s.blank, s.shown = "", true
+		s.shown = true
 		s.current.Index = s.next
 		s.next++
+		out.add(s.current, string(s.blank))
+		s.blank = nil
 	}
-	if last := len(*out) - 1; last >= 0 && (*out)[last].Segment.Index == s.current.Index {
-		(*out)[last].Text += text
-		return
-	}
-	*out = append(*out, Text{Segment: s.current, Text: text})
+	out.add(s.current, text)
 }
 
-// isBlank reports whether text is white space alone. A character cut short
-// at the end counts as blank until the rest of it arrives.
-func isBlank(text string) bool {
+// readBlank reports whether text is white space alone. A character cut
+// short at the end counts as blank until the rest of it arrives, and is
+// returned.
+func readBlank(text string) (cut string, blank bool) {
 	for i, r := range text {
 		if r == utf8.RuneError && !utf8.FullRuneInString(text[i:]) {
-			return true
+			return text[i:], true
 		}
 		if !unicode.IsSpace(r) {
-			return false
+			return "", false
 		}
 	}
-	return true
+	return "", true
+}
+
+// pieces joins the text one read settles into one Text per segment.
+type pieces struct {
+	texts []Text
+	// text is the text of the last of texts so far.
+	text strings.Builder
+}
+
+func (p *pieces) add(segment Segment, text string) {
+	if last := len(p.texts) - 1; last < 0 || p.texts[last].Segment.Index != segment.Index {
+		p.finish()
+		p.texts = append(p.texts, Text{Segment: segment})
+	}
+	p.text.WriteString(text)
+}
+
+func (p *pieces) finish() {
+	if last := len(p.texts) - 1; last >= 0 {
+		p.texts[last].Text = p.text.String()
+		p.text.Reset()
+	}
+}
+
+// joined is every piece added, one per segment in order.
+func (p *pieces) joined() []Text {
+	p.finish()
+	return p.texts
 }
 
 // fence tracks fenced code blocks line by line: up to three spaces, then

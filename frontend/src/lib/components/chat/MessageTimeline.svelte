@@ -235,6 +235,7 @@
         decorations: rows.rowDecorations,
         activeTurnKey: turns.activeKey,
         turnKeyOf: turns.keyOf,
+        discarded: presentingPane.discardedItemIds,
       });
       if (plan === null || findRowPromotionElements(scrollEl, plan) === null) return false;
       promotionPlans.set(itemId, plan);

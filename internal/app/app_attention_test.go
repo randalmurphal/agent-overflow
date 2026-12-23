@@ -83,6 +83,25 @@ func TestARaisedFlagIsSaidAtTheRaise(t *testing.T) {
 	}
 }
 
+// A raise that another replaces before it is said is not said as the later
+// one: the person hears the flag that stands, once.
+func TestAReplacedRaiseIsNotSaidTwice(t *testing.T) {
+	t.Parallel()
+	app, recorder := newNotificationMappingApp(t)
+	raised := make(chan struct{})
+	app.queueNotification(func() (notify.Notification, bool) {
+		<-raised
+		return notify.Notification{}, false
+	})
+	raiseFlag(t, app, store.AttentionReview)
+	raiseFlag(t, app, store.AttentionDecision)
+	close(raised)
+	sends := settled(t, app, recorder, quietTurnCompleted(app, true))
+	if len(sends) != 1 || sends[0].Body != "Needs your decision" {
+		t.Fatalf("sends = %#v, want the standing flag once", sends)
+	}
+}
+
 // While a flag is pending and unread, no later turn's start withdraws its
 // notification and no later clean end says anything; a failure says Failed
 // beside it, under the rest id, neither withdrawing nor replacing it.

@@ -577,10 +577,11 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 				}
 			}
 			lateErr = errors.Join(lateErr, r.settleTurnStreaming(evt.ThreadID, turnIndex, lateStatus, agentScopes))
+			lostErr := r.settleLostProse(evt.ThreadID, turnIndex, now)
 			if lateErr == nil && !lateStopOwed && r.cleanPostsEnd(evt, turnIndex) {
 				lateErr = r.completePostsTurn(evt.ThreadID, turnIndex, now)
 			}
-			lateErr = errors.Join(lateErr, r.forceCloseOrphanToolCalls(evt.ThreadID, turnIndex, now))
+			lateErr = errors.Join(lateErr, lostErr, r.forceCloseOrphanToolCalls(evt.ThreadID, turnIndex, now))
 			// A round of its own announced this completion time, which a
 			// client reads as the thread's newest activity; the row
 			// follows so a read clears it everywhere.
@@ -604,7 +605,10 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			return false, lateErr
 		}
 	}
-	var persistErr error
+	// lostErr is a prose block the store refused. It is reported and its
+	// rows settled here, so it fails the turn without holding back the rest
+	// of the settlement, as persistErr does.
+	var persistErr, lostErr error
 	// A held Stop the turn's end proves was delivered settles the turn as
 	// stopped: its rows flip errored with the " — stopped" suffix.
 	truncated := turnCompleteIsTruncated(meta) || stopOwed
@@ -659,6 +663,9 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 				persistErr = err
 			}
 		}
+		// After the truncation flip, which ends a lost block's rows with
+		// the turn's suffix.
+		lostErr = r.settleLostProse(evt.ThreadID, turnIndex, now)
 		// The turn's posts are all counted here, before its end is
 		// classified below.
 		if persistErr == nil && !truncated && !cut && r.cleanPostsEnd(evt, turnIndex) {
@@ -718,11 +725,11 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 	if hasRound {
 		preds = r.takeRoundPredecessors(evt.ThreadID)
 	}
-	quiet = err == nil && persistErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta) && !r.postsUnreported(preds)
+	quiet = err == nil && persistErr == nil && lostErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta) && !r.postsUnreported(preds)
 	_, _, committed := r.postsQuiet(evt.ThreadID, turnIndex)
 	// The turn's posts were shown, and its end can be flagged, once its
 	// row's end is written; the usage ledger has no say in either.
-	ended, settleErr := r.settleTurnRow(evt, turnIndex, now, meta, persistErr, quiet)
+	ended, settleErr := r.settleTurnRow(evt, turnIndex, now, meta, errors.Join(persistErr, lostErr), quiet)
 	if ended && persistErr == nil && err == nil {
 		r.markPostsReported(evt.ThreadID, turnIndex, committed, now)
 		r.markPredecessorsReported(evt.ThreadID, preds, now)
@@ -734,7 +741,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			persistErr = errors.Join(persistErr, flagErr)
 		}
 	}
-	persistErr = errors.Join(persistErr, settleErr, scopeErr, stopErr)
+	persistErr = errors.Join(persistErr, lostErr, settleErr, scopeErr, stopErr)
 
 	// A failed opening can end without replaying the input, including
 	// when a provider rejects the prompt after writing its RPC reply.
@@ -1749,14 +1756,16 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 		log.Printf("triage: settle queued-echo predecessor streaming %s/%d: %v", threadID, turnIndex, err)
 		persistErr = errors.Join(persistErr, err)
 	}
+	lostErr := r.settleLostProse(threadID, turnIndex, completedAt)
 	// The model's message ended whole before the next turn took the round,
 	// so a post it left unclosed is complete.
-	if stopReason != "interrupted" && !stopOwed {
+	if persistErr == nil && stopReason != "interrupted" && !stopOwed && r.postsTurnEndsWhole(threadID, sessionToken, turnIndex) {
 		if err := r.completePostsTurn(threadID, turnIndex, completedAt); err != nil {
 			log.Printf("triage: complete the posts of queued-echo predecessor %s/%d: %v", threadID, turnIndex, err)
 			persistErr = errors.Join(persistErr, err)
 		}
 	}
+	persistErr = errors.Join(persistErr, lostErr)
 	if stopOwed {
 		if _, err := r.writeStopRow(threadID, turnIndex, heldStop.summary, completedAt); err != nil {
 			log.Printf("triage: write held stop of queued-echo predecessor %s/%d: %v", threadID, turnIndex, err)

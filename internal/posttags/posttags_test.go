@@ -2,6 +2,7 @@ package posttags
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -201,6 +202,60 @@ func TestOutputLeavesTheScannerOpen(t *testing.T) {
 	}
 	if s.Output().Quiet {
 		t.Error("a line that went on still reads as quiet")
+	}
+}
+
+// Reading the output while a post's blank start is held changes neither what
+// is held nor what follows it.
+func TestOutputKeepsTheHeldBlankText(t *testing.T) {
+	var s Scanner
+	s.Write("<ao:post>\n")
+	for range 20 {
+		s.Write(" \n")
+		if s.Output().Any() {
+			t.Fatal("a blank post reads as output")
+		}
+		s.Write("\t")
+	}
+	got := s.Write("x")
+	if want := strings.Repeat(" \n\t", 20) + "x"; len(got) != 1 || got[0].Text != want {
+		t.Errorf("the post = %+v, want %q", got, want)
+	}
+}
+
+// Reading a block allocates in proportion to its size, whole or in deltas,
+// however many lines it has and whatever they start with.
+func TestReadingGrowsWithTheBlock(t *testing.T) {
+	stream := func(block string) {
+		var s Scanner
+		for chunk := range slices.Chunk([]byte(block), 16) {
+			s.Write(string(chunk))
+		}
+		s.End()
+	}
+	whole := func(block string) { Split(block) }
+	allocated := func(read func(string), block string) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		read(block)
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for name, tc := range map[string]struct {
+		read  func(string)
+		block string
+	}{
+		"text lines":                   {whole, "a line of text\n"},
+		"lines that start as a tag":    {whole, "<b>bold</b>\n"},
+		"blank lines":                  {whole, " \t \n"},
+		"blank lines in deltas":        {stream, " \t \n"},
+		"text lines in deltas":         {stream, "a line of text\n"},
+		"a blank post's lines in tags": {whole, "<ao:post>\n \n</ao:post>\n"},
+	} {
+		small := allocated(tc.read, strings.Repeat(tc.block, 1000))
+		if large := allocated(tc.read, strings.Repeat(tc.block, 16000)); large > 32*small {
+			t.Errorf("%s: 16 times the block allocates %d bytes, %d for one", name, large, small)
+		}
 	}
 }
 

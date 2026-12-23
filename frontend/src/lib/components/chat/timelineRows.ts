@@ -13,13 +13,15 @@ export interface TimelineRowDecorationSets {
   responsePillIndexes: ReadonlySet<number>;
 }
 
+const NONE_DISCARDED: ReadonlySet<string> = new Set();
+
 /**
  * A row that answers the person: the assistant's output (`isOutputRow`,
- * which leaves out a posts turn's folded prose and question cards) or a
- * command agent's result.
+ * which leaves out a posts turn's folded prose, question cards and discarded
+ * posts) or a command agent's result.
  */
-function isResponseRow(item: Item): boolean {
-  return isOutputRow(item) || isCommandAgentResult(item);
+function isResponseRow(item: Item, discarded: ReadonlySet<string>): boolean {
+  return isOutputRow(item, discarded) || isCommandAgentResult(item);
 }
 
 /**
@@ -46,14 +48,18 @@ function isResponseRow(item: Item): boolean {
  * intermediate one. Deciding on the screen rows put the pill there and
  * moved it when the tail revealed. Decided on the structure, the pill
  * waits for its row.
+ *
+ * `discarded` holds the ids of the window's discarded rows
+ * (`ThreadPane.discardedItemIds`).
  */
 export function timelineRowDecorations(
   nodes: readonly TimelineNode[],
   activeTurnKey: number | null,
   turnKeyOf: (item: Item) => number = itemTurnIndexKey,
   structure: readonly TimelineNode[] = nodes,
+  discarded: ReadonlySet<string> = NONE_DISCARDED,
 ): TimelineRowDecorationSets {
-  const finalResponseIds = finalResponseIdsByTurn(structure, activeTurnKey, turnKeyOf);
+  const finalResponseIds = finalResponseIdsByTurn(structure, activeTurnKey, turnKeyOf, discarded);
   const toolTextBoundaryIndexes = new Set<number>();
   const responseDividerIndexes = new Set<number>();
   const responsePillIndexes = new Set<number>();
@@ -65,7 +71,7 @@ export function timelineRowDecorations(
       toolTextBoundaryIndexes.add(index);
     }
 
-    if (node.kind !== 'leaf' || !isResponseRow(node.item)) continue;
+    if (node.kind !== 'leaf' || !isResponseRow(node.item, discarded)) continue;
     const final = finalResponseIds.has(node.item.id);
     const responseDivider = nodes[index - 1]?.kind === 'activity_run'
       || (final && isPostRow(node.item));
@@ -88,10 +94,11 @@ function finalResponseIdsByTurn(
   nodes: readonly TimelineNode[],
   activeTurnKey: number | null,
   turnKeyOf: (item: Item) => number,
+  discarded: ReadonlySet<string>,
 ): Set<string> {
   const lastByTurn = new Map<number, string>();
   for (const node of nodes) {
-    if (node.kind !== 'leaf' || !isResponseRow(node.item)) continue;
+    if (node.kind !== 'leaf' || !isResponseRow(node.item, discarded)) continue;
     lastByTurn.set(turnKeyOf(node.item), node.item.id);
   }
   if (activeTurnKey !== null) lastByTurn.delete(activeTurnKey);

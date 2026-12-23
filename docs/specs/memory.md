@@ -408,8 +408,11 @@ position on.
 part here, under its own heading, "Agent Overflow assistant
 instructions", which says it is not memory and replaces earlier ones.
 A thread that stops being its assistant's current thread is told once
-that those instructions no longer apply, when it still receives memory.
-When the block cannot be delivered, the thread's warning row says so.
+that those instructions no longer apply. When it receives no memory, as
+with shared memory off, its sessions run the hook with that notice and
+the removal of the memory it held alone, until the history confirms the
+notice (`memory.HoldsAssistant`). When the block or the notice cannot be
+delivered, the thread's warning row says so.
 
 **When the history cannot confirm.** The hook runs without confirmation
 when the input names no history position, the history cannot be read,

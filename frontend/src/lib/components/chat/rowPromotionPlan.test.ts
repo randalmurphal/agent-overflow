@@ -49,6 +49,7 @@ function plan(revealed: TimelineNode[], structure: TimelineNode[], activeTurnKey
     decorations: timelineRowDecorations(revealed, activeTurnKey, itemTurnIndexKey, structure),
     activeTurnKey,
     turnKeyOf: itemTurnIndexKey,
+    discarded: new Set(),
   });
 }
 

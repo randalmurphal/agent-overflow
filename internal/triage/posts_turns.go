@@ -127,6 +127,11 @@ type postsTurn struct {
 	// each says about its output (posts_stream.go). lastSeq numbers them.
 	blocks  []*postsBlock
 	lastSeq int
+	// lost are the blocks the store refused to settle that the turn's
+	// settlement has yet to report (settleLostProse), and lostAny whether
+	// the turn had one.
+	lost    []lostProse
+	lostAny bool
 	// committed counts the posts of blocks (recountLocked). A post its
 	// block left unclosed is counted at the turn's clean end
 	// (completePostsTurn).

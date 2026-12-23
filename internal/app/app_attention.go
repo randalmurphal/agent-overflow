@@ -21,8 +21,14 @@ func (a *App) sayPostFlag(threadID string, thread store.Thread) {
 		a.withdrawAttention(threadID)
 		return
 	}
+	raised := thread.Attention.Kind
 	a.queueNotification(func() (notify.Notification, bool) {
-		return notify.MapAttentionRaised(notify.AttentionRaised{Thread: a.notificationThreadRef(threadID)})
+		ref := a.notificationThreadRef(threadID)
+		if ref.Attention != raised {
+			// A later change replaced the flag, and says its own.
+			return notify.Notification{}, false
+		}
+		return notify.MapAttentionRaised(notify.AttentionRaised{Thread: ref})
 	})
 }
 

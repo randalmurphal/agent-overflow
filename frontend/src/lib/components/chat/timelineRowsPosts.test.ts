@@ -69,6 +69,16 @@ describe('the response pill in a posts turn', () => {
     expect(timelineRowDecorations(revealed, null, itemTurnIndexKey, structure).responsePillIndexes).toEqual(new Set());
   });
 
+  it('stays on the post Claude kept when it discarded a later one', () => {
+    const lead = run([tool('t1', 1), folded('a1', 2)]);
+    const live = timelineRowDecorations([lead, posted('p1', 3), posted('p2', 4)], null, itemTurnIndexKey, undefined, new Set(['p2']));
+    const served = timelineRowDecorations([lead, posted('p1', 3), leaf('p2', 4, { kind: 'assistant_text', posts: 2, discardedBy: 'record' })], null);
+    for (const decorations of [live, served]) {
+      expect(decorations.responsePillIndexes).toEqual(new Set([1]));
+      expect(decorations.responseDividerIndexes).toEqual(new Set([1]));
+    }
+  });
+
   it('leaves an ordinary turn’s prose after prose without a pill, as today', () => {
     const plain = (id: string, index: number) => leaf(id, index, { kind: 'assistant_text' });
     const decorations = timelineRowDecorations([run([leaf('t1', 1, { kind: 'tool_call' })]), plain('a1', 2), plain('a2', 3)], null);
@@ -85,5 +95,17 @@ describe('the nav rail preview of a posts turn', () => {
       item('a1', 2, { kind: 'assistant_text', posts: 1, summary: 'Cleaning up.' }),
     ];
     expect(turnPreview(items, 'u0', () => undefined).assistantText).toBe('Here it is.');
+  });
+
+  it('shows the post Claude kept, not a later one it discarded', () => {
+    const kept = [
+      item('u0', 0, { kind: 'user_text', role: 'user', summary: 'draw it' }),
+      item('p1', 1, { kind: 'assistant_text', posts: 2, summary: 'Here it is.' }),
+    ];
+    const record = item('n1', 3, { kind: 'notification', role: 'system', meta: JSON.stringify({ kind: 'abandoned_blocks', item_ids: ['p2'] }) });
+    const later = item('p2', 2, { kind: 'assistant_text', posts: 2, summary: 'Half an ans' });
+    for (const items of [[...kept, later, record], [...kept, { ...later, discardedBy: 'n1' }]]) {
+      expect(turnPreview(items, 'u0', () => undefined).assistantText).toBe('Here it is.');
+    }
   });
 });

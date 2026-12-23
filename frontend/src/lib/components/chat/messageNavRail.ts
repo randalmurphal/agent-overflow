@@ -7,6 +7,7 @@ import type { TimelineNode } from '../../utils/subagentGrouping';
 import { inTimelineScope } from '../../utils/timelineSelection';
 import { isReaderAuthoredUserText, stripAttachmentImages } from '../../utils/userMessageMeta';
 import { truncateEnd } from '../../utils/truncate';
+import { discardedItemIds } from '../../utils/discardedItems';
 import { isOutputRow } from '../../utils/postsRows';
 
 /**
@@ -488,6 +489,7 @@ export function turnPreview(
   const scopeRootId = items[start].parentId;
   const userText = compactPreview((resolve(userItemId) ?? items[start]).summary);
   const replies: Item[] = [];
+  const discarded = discardedItemIds(items);
   for (let i = start + 1; i < items.length; i++) {
     const it = items[i];
     if (!inTimelineScope(it, scopeRootId)) continue;
@@ -495,7 +497,7 @@ export function turnPreview(
       if (isReaderAuthoredUserText(it, scopeRootId)) break;
       continue;
     }
-    if (isOutputRow(it)) replies.push(it);
+    if (isOutputRow(it, discarded)) replies.push(it);
   }
   // The newest reply with text wins, read through the resolver: the array
   // copy a reactive scope holds can trail a streamed delta, and a reply row

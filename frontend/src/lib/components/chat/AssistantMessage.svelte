@@ -99,6 +99,12 @@
   const streaming = $derived(
     item.status === 'streaming' || (pane?.isItemSmoothing(item.id) ?? false),
   );
+  // Whether the row shows its last block while it streams. With live updates
+  // off that block waits for its message's end, except on a row whose text is
+  // whole already because the message went on in a later row.
+  const showTail = $derived(
+    getSettings().streamingEnabled || (pane?.isClosedProse(item.id) ?? false),
+  );
   const time = $derived(formatTimeOfDay(item.createdAt));
   const isoTime = $derived(new Date(item.createdAt).toISOString());
 
@@ -137,7 +143,7 @@
     // Settled rows and live-streaming rows reveal as soon as any
     // non-whitespace arrives; only the streaming-disabled path withholds
     // the tail and needs a committed block before anything is on screen.
-    if (!streaming || getSettings().streamingEnabled) return true;
+    if (!streaming || showTail) return true;
     return /\S/.test(splitAtBoundary(item.summary).prefix);
   }
   let bodyShown = false;
@@ -180,7 +186,7 @@
   let cachedParserRenderContext: StreamingAssistantRenderContext | undefined;
   const parserRenderContext = $derived.by(() => {
     const nextStreaming = streaming;
-    const nextVolatileTailVisible = !nextStreaming || getSettings().streamingEnabled;
+    const nextVolatileTailVisible = !nextStreaming || showTail;
     // The same per-machine question ChatMarkdown asks for its own path
     // links, so the two decisions cannot disagree on one row.
     const nextPathLinksInert = scopeGrant('files:read', threadMachine(threadId, null)) !== 'granted';
@@ -493,6 +499,7 @@
     <ChatMarkdown
       source={markdownSource}
       {streaming}
+      {showTail}
       {workspacePath}
       {imageWorkspacePath}
       {pathRefs}

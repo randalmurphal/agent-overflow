@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -535,25 +536,270 @@ func TestAnOpenerDoesNotReachTheNextBlock(t *testing.T) {
 	}
 }
 
-// A block whose rows the store refuses is not the turn's output: the
-// person never got it, so the turn ends flagged.
-func TestAPostTheStoreRefusedIsNotOutput(t *testing.T) {
+// refuseSettles makes the store refuse to complete any prose row until the
+// returned func runs.
+func refuseSettles(t *testing.T, raw *sql.DB) (allow func()) {
+	t.Helper()
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := raw.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TRIGGER refuse_settle BEFORE UPDATE OF status ON items WHEN NEW.status = 'completed' AND NEW.kind = 'assistant_text' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	return func() { t.Helper(); exec(`DROP TRIGGER refuse_settle`) }
+}
+
+func refusedProseThread(t *testing.T) (*Router, *store.Store, *sql.DB) {
+	t.Helper()
 	r, st, raw, _, _ := newUnsavedRowRouter(t)
 	r.MarkThreadActive("t1", "s")
 	r.AdmitPostsSession("t1", "s")
 	startTurnOf(t, r, "t1", "s", 0)
-	handleAll(t, r, proseDelta("s", "b1", postText("Done.")))
-	if _, err := raw.Exec(`CREATE TRIGGER refuse_settle BEFORE UPDATE OF status ON items WHEN NEW.status = 'completed' AND NEW.kind = 'assistant_text' BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
-		t.Fatal(err)
+	return r, st, raw
+}
+
+func turnEnd(token string, meta provider.TurnCompleteMeta) provider.ProviderEvent {
+	return provider.ProviderEvent{Kind: provider.EventTurnComplete, ThreadID: "t1", SessionToken: token, TurnComplete: meta, Timestamp: time.Now()}
+}
+
+func unsavedPostRows(t *testing.T, st *store.Store) int {
+	t.Helper()
+	n := 0
+	for _, item := range mustListItems(t, st, "t1") {
+		if item.Kind == ItemKindError && item.Summary == UnsavedPostSummary {
+			n++
+		}
 	}
-	handleAll(t, r, proseStop("s", "b1"))
+	return n
+}
+
+// A block whose rows the store refuses fails its turn, whatever the turn
+// posted before it: the turn's settlement returns the failure and records it
+// on the turn, the person gets an error row, no row is left streaming, and
+// what the lost post asked of the flag is raised. A lost post lowers
+// nothing. The turn's other cleanup still runs.
+func TestAPostTheStoreRefusedIsReported(t *testing.T) {
+	post := func(needs string) string { return fmt.Sprintf("<ao:post needs=%q>\nPick one\n</ao:post>\n", needs) }
+	pending := func(kind string) string { return kind + ": Look" }
+	for name, tc := range map[string]struct {
+		first, second string
+		// open leaves the second block for the turn's end to settle.
+		open    bool
+		pending bool
+		end     provider.TurnCompleteMeta
+		want    string // the flag
+	}{
+		"after a saved post":              {first: postText("Hi"), second: post("decision"), want: "decision: Pick one"},
+		"left open by the provider":       {first: postText("Hi"), second: post("decision"), open: true, want: "decision: Pick one"},
+		"an unclosed post":                {first: postText("Hi"), second: "<ao:post needs=\"decision\">\nPick one", want: "decision: Pick one"},
+		"a post that lowers the flag":     {first: postText("Hi"), second: post("none"), pending: true, want: pending("review")},
+		"a lost block, an unclosed none":  {first: "<ao:post needs=\"none\">\nHi", second: postText("Lost"), pending: true, want: pending("review")},
+		"the turn's only post":            {second: postText("Hi"), want: "problem: " + UnpostedTurnReason},
+		"a turn the provider interrupted": {first: postText("Hi"), second: postText("Lost"), end: &provider.WireTurnCompleteMeta{StopReason: "interrupted"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, st, raw := refusedProseThread(t)
+			if tc.pending {
+				if _, _, err := st.SetThreadAttentionIfNonePending("t1", store.AttentionReview, "Look", time.Now().UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handleAll(t, r, provider.ProviderEvent{Kind: provider.EventToolStart, ThreadID: "t1", SessionToken: "s", ItemID: "toolu_1", ItemType: "Bash",
+				Meta: json.RawMessage(`{"toolName":"Bash","input":{"command":"ls"}}`), Timestamp: time.Now()})
+			if tc.first != "" {
+				proseAs(t, r, "b1", tc.first)
+				r.waitThreadSettles("t1")
+			}
+			allow := refuseSettles(t, raw)
+			handleAll(t, r, proseDelta("s", "b2", tc.second))
+			if !tc.open {
+				handleAll(t, r, proseStop("s", "b2"))
+				r.waitThreadSettles("t1")
+				allow()
+			}
+			end := tc.end
+			if end == nil {
+				end = ordinaryEnd()
+			}
+			if err := r.Handle(turnEnd("s", end)); err == nil || !strings.Contains(err.Error(), "refused") {
+				t.Fatalf("the turn's end = %v, want the refused write", err)
+			}
+			if turn, found, err := st.GetTurnByThreadIndex("t1", 0); err != nil || !found || turn.CompletedAt == nil || !strings.Contains(turn.ErrorMessage, "refused") {
+				t.Errorf("turn = %+v (%v), want it ended with the refused write", turn, err)
+			}
+			if got := unsavedPostRows(t, st); got != 1 {
+				t.Errorf("%d error rows, want 1", got)
+			}
+			for _, item := range mustListItems(t, st, "t1") {
+				if item.Status == statusStreaming || item.Status == statusRunning {
+					t.Errorf("%s row %s is still %s", item.Kind, item.ID, item.Status)
+				}
+			}
+			rows := proseRowsOf(t, r, st)
+			if last := rows[len(rows)-1]; last.Status != statusErrored || last.Summary == "" {
+				t.Errorf("the lost post's row = %s %q, want its streamed text errored", last.Status, last.Summary)
+			}
+			flag := ""
+			if got := attentionOf(t, st); got != nil {
+				flag = got.Kind + ": " + got.Reason
+			}
+			if flag != tc.want {
+				t.Errorf("flag %q, want %q", flag, tc.want)
+			}
+		})
+	}
+}
+
+// A flag change the store refuses fails the turn's settlement and waits for
+// the turn's next one, whether its post's rows were saved or lost.
+func TestARefusedFlagChangeWaitsForTheNextSettlement(t *testing.T) {
+	for name, lost := range map[string]bool{"a saved unclosed post": false, "a lost post": true} {
+		t.Run(name, func(t *testing.T) {
+			r, st, raw := refusedProseThread(t)
+			postAs(t, r, "b1", "Hi")
+			r.waitThreadSettles("t1")
+			if lost {
+				allow := refuseSettles(t, raw)
+				proseAs(t, r, "b2", "<ao:post needs=\"decision\">\nPick one\n</ao:post>\n")
+				r.waitThreadSettles("t1")
+				allow()
+			} else {
+				proseAs(t, r, "b2", "<ao:post needs=\"decision\">\nPick one")
+			}
+			if _, err := raw.Exec(`CREATE TRIGGER refuse_flag BEFORE UPDATE OF attention_kind ON threads WHEN NEW.attention_kind <> '' BEGIN SELECT RAISE(ABORT, 'no flag'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Handle(turnEnd("s", ordinaryEnd())); err == nil || !strings.Contains(err.Error(), "no flag") {
+				t.Fatalf("the turn's end = %v, want the refused flag", err)
+			}
+			if _, err := raw.Exec(`DROP TRIGGER refuse_flag`); err != nil {
+				t.Fatal(err)
+			}
+			_ = r.Handle(turnEnd("s", ordinaryEnd()))
+			if got := attentionOf(t, st); got == nil || got.Kind != store.AttentionDecision || got.Reason != "Pick one" {
+				t.Fatalf("attention %+v, want the post's flag", got)
+			}
+			if got := unsavedPostRows(t, st); (got == 1) != lost {
+				t.Errorf("%d error rows", got)
+			}
+		})
+	}
+}
+
+// A queued message's split ends its predecessor cleanly, so a post left
+// unclosed counts and moves the flag, unless a Stop covers the turn, one
+// accepted and not yet sent included, the main agent paused it for its
+// background agents, or a write of its settlement failed: then the pending
+// flag stands.
+func TestASplitClosesAnUnclosedPostOnlyWhenItsTurnEndsWhole(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before  func(t *testing.T, r *Router, raw *sql.DB)
+		cleared bool
+	}{
+		"clean": {cleared: true},
+		"a stop accepted, not yet sent": {before: func(t *testing.T, r *Router, _ *sql.DB) {
+			if r.AcceptStop("t1", "s", 0) == nil {
+				t.Fatal("the stop was not accepted")
+			}
+		}},
+		"a stop of the next turn": {cleared: true, before: func(t *testing.T, r *Router, _ *sql.DB) {
+			if r.AcceptStop("t1", "s", 1) == nil {
+				t.Fatal("the stop was not accepted")
+			}
+		}},
+		"paused": {before: func(_ *testing.T, r *Router, _ *sql.DB) { r.DecideTurnEnd("t1", "s", nil, PauseEndsTurn) }},
+		"the post was lost": {before: func(t *testing.T, r *Router, raw *sql.DB) {
+			refuseSettles(t, raw)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, st, raw := refusedProseThread(t)
+			if _, _, err := st.SetThreadAttentionIfNonePending("t1", store.AttentionDecision, "Pick", time.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			handleAll(t, r, proseDelta("s", "b1", "<ao:post needs=\"none\">\nAll done"))
+			if tc.before != nil {
+				tc.before(t, r, raw)
+			}
+			handleAll(t, r, proseStop("s", "b1"))
+			r.openQueuedEchoTurn("t1", 1, time.Now().UnixMilli(), -1, "s")
+			if got := attentionOf(t, st); (got == nil) != tc.cleared {
+				t.Fatalf("attention %+v, want it cleared: %v", got, tc.cleared)
+			}
+			r.mu.Lock()
+			committed := r.state("t1").postsTurns[0].committed
+			r.mu.Unlock()
+			if (committed == 1) != tc.cleared {
+				t.Errorf("counted %d posts", committed)
+			}
+		})
+	}
+}
+
+// A lost block the provider sends again whole is saved then, and the turn
+// reports no loss.
+func TestALostBlockSentAgainIsSaved(t *testing.T) {
+	r, st, raw := refusedProseThread(t)
+	allow := refuseSettles(t, raw)
+	handleAll(t, r, proseDelta("s", "b1", postText("Hi")), proseFinal("s", "b1", postText("Hi")))
 	r.waitThreadSettles("t1")
-	if _, err := raw.Exec(`DROP TRIGGER refuse_settle`); err != nil {
-		t.Fatal(err)
-	}
+	allow()
+	handleAll(t, r, proseFinal("s", "b1", postText("Hi")))
 	endTurnOf(t, r, "t1", "s", ordinaryEnd())
-	if got := attentionOf(t, st); got == nil || got.Reason != UnpostedTurnReason {
-		t.Fatalf("attention %+v, want the unposted flag", got)
+	wantProse(t, proseRowsOf(t, r, st), "post|Hi")
+	if got := unsavedPostRows(t, st); got != 0 || attentionOf(t, st) != nil {
+		t.Errorf("%d error rows, attention %+v; want neither", got, attentionOf(t, st))
+	}
+}
+
+// Rows a block's final text adds take their places before the thread's next
+// event: a block streamed right after it, and a tool that ended a block with
+// no end of its own, come after them.
+func TestAddedRowsComeBeforeTheNextBlock(t *testing.T) {
+	tool := provider.ProviderEvent{Kind: provider.EventToolStart, ThreadID: "t1", SessionToken: "s", ItemID: "toolu_1", ItemType: "Bash",
+		Meta: json.RawMessage(`{"toolName":"Bash","input":{"command":"ls"}}`), Timestamp: time.Now()}
+	for name, tc := range map[string]struct {
+		streamed string
+		next     []provider.ProviderEvent
+		want     []string
+		answer   string
+	}{
+		"a block after a longer final text": {"note\n",
+			append([]provider.ProviderEvent{proseFinal("s", "a", "note\n"+postText("A2"))}, proseEvents("s", "b", postText("B"))...),
+			[]string{"assistant_text|note", "assistant_text|A2", "assistant_text|B"}, "B"},
+		"a tool after a held line": {"note\n<ao:post>\nA2\n</ao:post>\n<ao:quie", []provider.ProviderEvent{tool},
+			[]string{"assistant_text|note", "assistant_text|A2", "assistant_text|<ao:quie", "tool_call|"}, "A2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, st, _ := postsDeferralThread(t, "s", true)
+			handleAll(t, r, proseDelta("s", "a", tc.streamed))
+			handled := make(chan struct{})
+			r.assistantTextEnd = func(threadID, _, _ string) {
+				// A settle beside the event worker is held until the next
+				// events were handled.
+				if r.identity(threadID).settles.Members() > 0 {
+					<-handled
+				}
+			}
+			handleAll(t, r, tc.next...)
+			close(handled)
+			r.waitThreadSettles("t1")
+			var got []string
+			for _, item := range mustListItems(t, st, "t1") {
+				text := item.Summary
+				if item.Kind == itemKindToolCall {
+					text = ""
+				}
+				got = append(got, item.Kind+"|"+text)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("rows %q, want %q", got, tc.want)
+			}
+			if answer, found, err := st.LastOutputItem("t1"); err != nil || !found || answer.Summary != tc.answer {
+				t.Errorf("last answer = %q (%v), want %q", answer.Summary, err, tc.answer)
+			}
+		})
 	}
 }
 

@@ -28,10 +28,13 @@ export function isPostRow(item: Item): boolean {
 
 /**
  * The assistant's answer: an assistant_text row that is not a posts turn's
- * folded row. Every ordinary assistant_text row is one.
+ * folded row, nor a post Claude discarded. Every ordinary assistant_text row
+ * is one. `discarded` is the window's live set (utils/discardedItems.ts),
+ * which covers a post until it is served marked.
  */
-export function isOutputRow(item: Item): boolean {
-  return item.kind === 'assistant_text' && item.posts !== POSTS_TURN;
+export function isOutputRow(item: Item, discarded: ReadonlySet<string>): boolean {
+  if (item.kind !== 'assistant_text' || item.posts === POSTS_TURN) return false;
+  return item.posts !== POSTS_POST || (!item.discardedBy && !discarded.has(item.id));
 }
 
 /** What a posts-turn row's meta says about its place in the run. */

@@ -46,6 +46,9 @@ type sessionMemory struct {
 	// undelivered is what the session goes without when its hook cannot
 	// be set up, as a memoryProblem's cost.
 	undelivered string
+	// ending is set for a session that receives no memory and is told that
+	// it is no longer an assistant's (assistantEnding).
+	ending bool
 	// resumed is set for a session that resumes its provider session: it
 	// delivers the whole memory only after a compaction, so its start does
 	// not report the delivery's size.
@@ -65,6 +68,7 @@ const (
 	memoryUnprepared     = "A memory folder of this conversation could not be prepared, so its sessions may not write it"
 	memoryUndelivered    = "This conversation's session started without its memory, because the hook that delivers it could not be set up"
 	assistantUndelivered = "This assistant's session started without its instructions and its memory, because the hook that delivers them could not be set up"
+	assistantNotEnded    = "This conversation could not be told that it is no longer an assistant's, because the hook that says so could not be set up, so it may still follow the assistant's instructions"
 	memoryUnconfirmed    = "This conversation's memory reaches agy without confirmation from agy's history, so after a compaction the hook cannot see, the model may hold only part of it"
 	memoryUnrecorded     = "Agent Overflow could not prepare the folder where it records what this conversation's sessions were shown as memory, so a prompt may deliver the whole memory again"
 	memoryUnforgotten    = "Agent Overflow could not forget what earlier sessions of this conversation were shown as memory, so a later prompt may deliver only what changed although the model no longer holds the rest"
@@ -212,7 +216,7 @@ func (a *App) readSessionMemory(thread store.Thread, agent standingAgentSession,
 	if err != nil {
 		return sessionMemory{}, err
 	}
-	if out.Hook == nil {
+	if out.Hook == nil && !out.ending {
 		// A compaction in a session with no hook removes what earlier
 		// sessions were shown, and nothing records that: a later prompt
 		// must not trust their records, whatever kept the hook out.
@@ -234,7 +238,7 @@ func (a *App) sessionMemoryHook(thread store.Thread, agent standingAgentSession,
 	}
 	out := sessionMemory{OwnMemoryOff: ownMemoryOff(current, thread.Provider, ok), resumed: resumed}
 	if !ok {
-		return out, nil
+		return a.assistantEnding(out, thread)
 	}
 	plan.ReadOnly = readOnly
 	out.undelivered = memoryUndelivered
@@ -255,14 +259,43 @@ func (a *App) sessionMemoryHook(thread store.Thread, agent standingAgentSession,
 	if err := memory.PrepareRecords(plan.Records); err != nil {
 		out.Problems = append(out.Problems, memoryProblem{memoryUnrecorded, err})
 	}
-	hook, err := a.memoryHook(thread.ID, plan, os.Executable)
+	a.hookMemory(&out, thread.ID, plan)
+	return out, nil
+}
+
+// hookMemory sets out's hook to deliver plan to threadID's session, or adds
+// why it cannot to out's problems.
+func (a *App) hookMemory(out *sessionMemory, threadID string, plan memory.Plan) {
+	hook, err := a.memoryHook(threadID, plan, os.Executable)
 	if err != nil {
 		out.Problems = append(out.Problems, memoryProblem{out.undelivered, err})
-		return out, nil
+		return
 	}
 	out.Plan = &plan
 	out.Hook = hook
 	out.Forget = func() error { return memory.ForgetRecords(plan.Records) }
+}
+
+// assistantEnding is out, the memory of a session of thread that receives
+// none, with the delivery that tells the session it is no longer an
+// assistant's, while one of the thread's sessions holds instructions its
+// provider takes with the memory (memory.HoldsAssistant). The records stay
+// until the session confirmed it.
+func (a *App) assistantEnding(out sessionMemory, thread store.Thread) (sessionMemory, error) {
+	if a.configDir == "" || !provider.CapabilitiesForProvider(thread.Provider).AssistantBlockInMemoryHook {
+		return out, nil
+	}
+	records, err := memory.RecordsDir(a.configDir, thread.ID)
+	if err != nil {
+		return sessionMemory{}, err
+	}
+	if out.ending, err = memory.HoldsAssistant(records); err != nil {
+		return sessionMemory{}, fmt.Errorf("read what the sessions of %s hold of an assistant: %w", thread.ID, err)
+	}
+	if out.ending {
+		out.undelivered = assistantNotEnded
+		a.hookMemory(&out, thread.ID, memory.Plan{Records: records})
+	}
 	return out, nil
 }
 

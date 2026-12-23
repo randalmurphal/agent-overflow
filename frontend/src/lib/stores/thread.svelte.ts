@@ -1349,6 +1349,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     isItemSmoothing(itemId: string): boolean {
       return streamingReveal.isSmoothing(itemId);
     },
+    isClosedProse: streamingReveal.isClosedProse,
 
     get assistantRevealRegistrationGeneration() {
       return streamingReveal.assistantRevealRegistrationGeneration;

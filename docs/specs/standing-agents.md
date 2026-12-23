@@ -1982,13 +1982,26 @@ until the block ends, and settle in one write; the browser never reads a
 tag. A subagent's text is never read for tags.
 
 **Ends.** A post still open when its message ends counts once the turn
-ends normally. A turn that is stopped, fails or loses its session keeps
+ends normally, or once a queued message takes over the round, unless a
+Stop covers the turn, even one accepted and not yet sent. A turn that is stopped, fails or loses its session keeps
 the text it streamed and applies no `needs` from a message that had not
 ended. A post in a message Claude discards stays on screen marked as
 discarded, and counts as neither the turn's output, its answer nor
 something to read. When the text Codex reports as a message completes
 differs from what streamed, it replaces that message's rows and no
-others.
+others, and rows it adds take their place before the next message's.
+
+**Failed writes.** When the store refuses to settle a block, its posts
+count for nothing. At the turn's settlement its rows end as errored with
+the text that streamed, an error row says that a post may be missing or
+incomplete, and the turn's end carries the error (`settleLostProse`). A
+raise that the block's posts asked for is still made, and a lower is not.
+A flag write that fails is made at the turn's next settlement, if it has
+one.
+
+**Live updates off.** A streaming message's last paragraph then waits for
+the message to end. A post, or a stretch between posts, that the message
+has gone past shows whole at once, so no later post shows before it.
 
 **Turn-end check.** The provider's Stop hook asks the app whether the turn
 posted or ended quiet (`app_posts_hooks.go`). agy may still hold the last
@@ -1996,9 +2009,11 @@ text it received, so the app takes that in before it answers. A turn with
 neither is reminded once and continues; if it then ends the same way, the
 thread is flagged ([Attention](#attention)).
 
-Imported history is never read for tags: an import never holds a
-conversation the app ran, and a batch that holds a posts turn's row is
-refused.
+Imported history is never read for tags, and a batch that holds a posts
+turn's row is refused. An import leaves out the provider sessions this
+app's threads hold, but not every session an assistant wrote: one from
+another installation, or a fork of one made outside the app, imports as
+an ordinary thread and shows its tags as text.
 
 ### Attention
 

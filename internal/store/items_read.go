@@ -244,15 +244,16 @@ func (s *Store) HasTopLevelAgyPromptBefore(live LiveSession, beforeTurn, beforeI
 	return found, nil
 }
 
-// ListItems returns every logical row of the thread. It reads the whole
-// history, so it takes a history read slot.
+// ListItems returns every logical row of the thread, the rows Claude
+// discarded marked (Item.DiscardedBy). It reads the whole history, so it
+// takes a history read slot.
 func (s *Store) ListItems(threadID string) ([]Item, error) {
 	return historyReadSnapshot(context.Background(), s, "list items", func(q sqlQueryer) ([]Item, error) {
 		items, err := queryHydratedTimelineItems(q, threadID, fixedIDSelection(`SELECT id FROM timeline_items WHERE thread_id = ?`, threadID))
 		if err != nil {
 			return nil, fmt.Errorf("store: list items for thread %s: %w", threadID, err)
 		}
-		return items, nil
+		return s.decorateDiscardedRows(q, threadID, items)
 	})
 }
 

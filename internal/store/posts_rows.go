@@ -57,14 +57,17 @@ func discardedPostSQL(row string) string {
 
 // outputRowSQL is the main timeline's output predicate over posts, one of
 // the placeholders above: an assistant_text row that is not a posts turn's
-// folded row.
+// folded row, nor a post Claude discarded (armPostsByRowIDLocal reads one as
+// folded).
 func outputRowSQL(posts string) string {
 	return `items.kind = 'assistant_text' AND ` + posts + ` <> 1`
 }
 
-// IsOutputRow is outputRowSQL for a loaded top-level row.
+// IsOutputRow is outputRowSQL for a loaded top-level row, whose read marked
+// it when Claude discarded it (Item.DiscardedBy).
 func IsOutputRow(item Item) bool {
-	return item.Kind == "assistant_text" && item.Posts != PostsTurn
+	discardedPost := item.Posts == PostsPost && item.DiscardedBy != ""
+	return item.Kind == "assistant_text" && item.Posts != PostsTurn && !discardedPost
 }
 
 // postsScanSQL is a run scan row's posts state for a row whose posts

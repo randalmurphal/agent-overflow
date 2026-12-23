@@ -150,6 +150,8 @@ export interface TimelineSource {
   readonly getItemById: (itemId: string) => Item | undefined;
   /** The same rows, also republished on an in-place grouping change. */
   readonly structuralItems: readonly Item[];
+  /** Ids of the rows the loaded abandonment records discard. */
+  readonly discardedItemIds: ReadonlySet<string>;
   readonly timelineRevision: number;
   readonly historyRevision: number;
   /** Advances when loaded rows' text may have changed; read only by find. */
@@ -287,6 +289,8 @@ export interface RevealRead {
   readonly liveThinkingTailForItem: (itemId: string) => string | null;
   readonly liveThinkingWindowForItem: (itemId: string) => TextWindow | null;
   readonly isItemSmoothing: (itemId: string) => boolean;
+  /** The row's text is whole and shown while its message streams on. */
+  readonly isClosedProse: (itemId: string) => boolean;
   /**
    * Held rows a timeline is presenting: the pane still holds the row each
    * replaces (threadRowPromotions.svelte.ts).

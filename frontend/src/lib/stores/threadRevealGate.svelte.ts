@@ -48,6 +48,12 @@ export interface RevealGateOptions {
 export interface RevealGate {
   /** Reveal gate position; null = render everything. */
   readonly revealBoundary: TimelinePosition | null;
+  /**
+   * Whether the row's text is whole and shown though its message still
+   * streams: a later row of the same posts-turn message took over, and the
+   * gate moved past this one. Reactive.
+   */
+  isClosedProse(itemId: string): boolean;
   recomputeReveal(): void;
   /**
    * A smoother mutation and its gate derivation are one operation. Cleanup
@@ -74,6 +80,8 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
   // The thread and each agent advance independently. Between rounds the
   // active turn can disappear while the row is still revealing.
   let revealBoundary: TimelinePosition | null = $state.raw(null);
+  // The last open prose row of a posts turn as of the last pass.
+  let openProse: TimelinePosition | null = $state.raw(null);
 
   // Replacement reconciliation encloses its required commit callback and
   // finalizes this gate even on failure. Field patches commit lifecycle and
@@ -212,18 +220,30 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     return last;
   }
 
+  /** Whether item is an earlier row of the message whose last row is open. */
+  function precedesOpenProse(item: Item): boolean {
+    return openProse !== null && item.kind === 'assistant_text' && inPostsTurn(item)
+      && compareTimelinePositions(item, openProse) < 0;
+  }
+
+  function isClosedProse(itemId: string): boolean {
+    const item = options.getItemById(itemId);
+    return item !== undefined && precedesOpenProse(item)
+      && (revealBoundary === null || compareTimelinePositions(item, revealBoundary) < 0);
+  }
+
   function recomputeRevealPass(): void {
     let frontier: Item | null = null;
-    const openProse = lastOpenPostsProse();
+    const lastProse = lastOpenPostsProse();
+    const nextOpenProse = lastProse && { turnIndex: lastProse.turnIndex, itemIndex: lastProse.itemIndex };
+    if (!sameBoundary(openProse, nextOpenProse)) openProse = nextOpenProse;
     for (const [id, entry] of itemSmoothers) {
       const item = options.getItemById(id);
       if (!item) continue;
       if (entry.smoother.isCaughtUp()) {
         // An empty buffer is only a pause until this specific message ends,
         // or until a later row of the message takes over its text.
-        if (item.status !== 'streaming') continue;
-        if (openProse !== null && item.kind === 'assistant_text' && inPostsTurn(item)
-          && compareTimelinePositions(item, openProse) < 0) continue;
+        if (item.status !== 'streaming' || precedesOpenProse(item)) continue;
       }
       frontier = earlierItem(frontier, item);
     }
@@ -272,12 +292,14 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     get revealBoundary() {
       return revealBoundary;
     },
+    isClosedProse,
     recomputeReveal,
     mutateSmoothersAndRecompute,
     disposeSmootherFor,
     disposeSmoothersForItems,
     clearBoundary() {
       revealBoundary = null;
+      openProse = null;
     },
   };
 }

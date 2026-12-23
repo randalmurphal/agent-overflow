@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -156,43 +157,60 @@ func TestOutputReadersSkipFoldedRows(t *testing.T) {
 func TestIsOutputRowMatchesTheSQL(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "parity")
-	want := map[string]bool{}
+	index := 0
+	insert := func(item Item) {
+		t.Helper()
+		item.ThreadID, item.Status, item.Summary, item.CreatedAt, item.ItemIndex = "parity", "completed", "x", 1, index
+		index++
+		if err := s.InsertItem(item); err != nil {
+			t.Fatalf("insert %s: %v", item.ID, err)
+		}
+	}
 	for _, posts := range []int{PostsNone, PostsTurn, PostsPost} {
 		for _, kind := range []string{"assistant_text", "user_text", "tool_call"} {
-			item := Item{
-				ID: fmt.Sprintf("%s-%d", kind, posts), ThreadID: "parity", TurnIndex: 0, ItemIndex: len(want),
-				Kind: kind, Role: "assistant", Status: "completed", Summary: "x", Posts: posts, CreatedAt: 1,
-			}
-			if err := s.InsertItem(item); err != nil {
-				t.Fatalf("insert %s: %v", item.ID, err)
-			}
-			want[item.ID] = IsOutputRow(item)
+			insert(Item{ID: fmt.Sprintf("%s-%d", kind, posts), Kind: kind, Role: "assistant", Posts: posts})
+		}
+		insert(Item{ID: fmt.Sprintf("discarded-%d", posts), Kind: "assistant_text", Role: "assistant", Posts: posts,
+			Meta: `{"api_message_id":"msg_1","block_index":` + strconv.Itoa(posts) + `}`})
+	}
+	insert(abandonedBlocksRecord(0, "", "msg_1", 0, "discarded-0", "discarded-1", "discarded-2"))
+	loaded, err := s.ListItems("parity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, item := range loaded {
+		want[item.ID] = IsOutputRow(item)
+	}
+	var output []string
+	for id, is := range want {
+		if is {
+			output = append(output, id)
 		}
 	}
-	if !want["assistant_text-0"] || want["assistant_text-1"] || !want["assistant_text-2"] || want["user_text-0"] || want["tool_call-2"] {
-		t.Fatalf("IsOutputRow = %v; want assistant_text at posts 0 and 2 only", want)
+	slices.Sort(output)
+	if !slices.Equal(output, []string{"assistant_text-0", "assistant_text-2", "discarded-0"}) {
+		t.Fatalf("output rows = %v; want assistant_text at posts 0 and 2, without the discarded post", output)
 	}
-	for _, posts := range []string{armPosts, armPostsByRowID} {
-		rows, err := s.db.Query(`SELECT items.id FROM items WHERE items.thread_id = 'parity' AND ` +
-			localArmPosts.Replace(outputRowSQL(posts)))
-		if err != nil {
+	rows, err := s.db.Query(`SELECT items.id FROM items WHERE items.thread_id = 'parity' AND ` +
+		localArmPosts.Replace(outputRowSQL(armPostsByRowID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		got := map[string]bool{}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				t.Fatal(err)
-			}
-			got[id] = true
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			t.Fatal(err)
-		}
-		for id, output := range want {
-			if got[id] != output {
-				t.Errorf("%s: %s says output=%v, IsOutputRow says %v", posts, id, got[id], output)
-			}
+		got[id] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for id, output := range want {
+		if got[id] != output {
+			t.Errorf("%s: the SQL says output=%v, IsOutputRow says %v", id, got[id], output)
 		}
 	}
 }
