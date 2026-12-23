@@ -353,9 +353,11 @@ func TestReleaseWorkflowRunsServiceArtifactSmoke(t *testing.T) {
 	var workflow struct {
 		Jobs map[string]struct {
 			Steps []struct {
-				Name string
-				Uses string
-				Run  string
+				Name            string
+				If              string
+				ContinueOnError any `yaml:"continue-on-error"`
+				Uses            string
+				Run             string
 			}
 		}
 	}
@@ -380,6 +382,12 @@ func TestReleaseWorkflowRunsServiceArtifactSmoke(t *testing.T) {
 			if strings.Contains(step.Run, "scripts/release-service-smoke.sh") &&
 				strings.Contains(step.Run, want.asset) {
 				smokeIdx = i
+				if step.If != "" {
+					t.Errorf("job %q smoke step must not carry an if condition (%q)", want.job, step.If)
+				}
+				if step.ContinueOnError == true || step.ContinueOnError == "true" {
+					t.Errorf("job %q smoke step must not set continue-on-error", want.job)
+				}
 			}
 			if strings.HasPrefix(step.Uses, want.uploadUse) && !strings.Contains(step.Name, "failure") {
 				uploadIdx = i

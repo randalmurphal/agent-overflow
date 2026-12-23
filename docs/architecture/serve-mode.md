@@ -767,8 +767,11 @@ make service-artifact-smoke
 This gate runs automatically on manual release candidates in
 `.github/workflows/release-build.yml` via `scripts/release-service-smoke.sh`
 for both Linux (`agent-overflow-headless-linux-amd64`) and macOS
-(`agent-overflow-darwin-arm64.zip`), and can be run locally against any two
-builds. It copies the artifacts, runs preflight and staging, starts the real
+(`agent-overflow-darwin-arm64.zip`), skipping cleanly only when no previous
+release exists, the previous release matches the candidate version, or its
+`SHASUMS256` does not publish that asset (and failing on GitHub API, download,
+or checksum errors); it can also be run locally against any two builds. It
+copies the artifacts, runs preflight and staging, starts the real
 staged baseline binary as `<baseline> supervise` against disposable state,
 checks `/healthz`, the WebSocket `hello` frame and the numeric
 `GetServiceUpdateStatus` bridge RPC under the candidate's transport contract,

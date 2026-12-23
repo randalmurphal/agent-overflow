@@ -6,10 +6,10 @@
 #   scripts/release-service-smoke.sh --version VERSION --asset ASSET \
 #       --candidate PATH [--previous TAG] [--cache-dir DIR]
 #
-# Skips cleanly (exit 0 with a notice) when no previous release exists, when
-# the previous release matches VERSION, or when its SHASUMS256 does not publish
-# ASSET. Fails non-zero on missing arguments, checksum mismatch, or a failing
-# smoke run.
+# Skips cleanly (exit 0 with a notice) only when the repository has no releases
+# yet ("release not found"), when the previous release matches VERSION, or when
+# its SHASUMS256 does not publish ASSET. Fails non-zero on missing arguments,
+# GitHub API/download errors, checksum mismatch, or a failing smoke run.
 set -eu
 
 ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -45,16 +45,53 @@ case "$candidate" in
 *) candidate="$(CDPATH='' cd -- "$(dirname -- "$candidate")" && pwd)/$(basename -- "$candidate")" ;;
 esac
 
+skip_notice() {
+	msg=$1
+	if [ -n "${GITHUB_ACTIONS:-}" ]; then
+		echo "::warning::service-artifact-smoke skipped: $msg"
+	fi
+	echo "==> skipping service-artifact-smoke: $msg"
+}
+
+hash_file() {
+	file=$1
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$file" | awk '{ print $1 }'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$file" | awk '{ print $1 }'
+	else
+		echo "release-service-smoke: neither sha256sum nor shasum is installed" >&2
+		exit 1
+	fi
+}
+
 repo=${GH_REPO:-}
 if [ -z "$repo" ]; then
 	repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 fi
 if [ -z "$previous" ]; then
-	previous=$(gh release view -R "$repo" --json tagName --jq .tagName 2>/dev/null || true)
+	err_file=$(mktemp "${TMPDIR:-/tmp}/ao-release-smoke-gh.XXXXXX")
+	status=0
+	previous=$(gh release view -R "$repo" --json tagName --jq .tagName 2>"$err_file") || status=$?
+	err_text=$(cat "$err_file")
+	rm -f "$err_file"
+	if [ "$status" -ne 0 ]; then
+		case "$err_text" in
+		*"release not found"*)
+			skip_notice "$repo has no previous release"
+			exit 0
+			;;
+		*)
+			printf '%s\n' "$err_text" >&2
+			echo "release-service-smoke: failed to resolve previous release for $repo (exit $status)" >&2
+			exit "$status"
+			;;
+		esac
+	fi
 fi
 if [ -z "$previous" ]; then
-	echo "==> skipping service-artifact-smoke: $repo has no previous release"
-	exit 0
+	echo "release-service-smoke: gh release view returned an empty tag for $repo" >&2
+	exit 1
 fi
 
 prev_version=${previous#v}
@@ -71,9 +108,9 @@ if [ ! -f "$dir/SHASUMS256" ]; then
 	gh release download "$previous" -R "$repo" -D "$dir" -p SHASUMS256
 fi
 
-sum_line=$(awk -v asset="$asset" '$2 == asset || $2 == ("./" asset) { print; exit }' "$dir/SHASUMS256")
-if [ -z "$sum_line" ]; then
-	echo "==> skipping service-artifact-smoke: $previous does not publish $asset"
+expected=$(awk -v asset="$asset" '($2 == asset || $2 == ("./" asset)) { print $1; exit }' "$dir/SHASUMS256")
+if [ -z "$expected" ]; then
+	skip_notice "$previous does not publish $asset"
 	exit 0
 fi
 
@@ -83,20 +120,10 @@ if [ ! -f "$baseline" ]; then
 	gh release download "$previous" -R "$repo" -D "$dir" -p "$asset"
 fi
 
-verify_sha256() {
-	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum -c -
-	elif command -v shasum >/dev/null 2>&1; then
-		shasum -a 256 -c -
-	else
-		echo "release-service-smoke: neither sha256sum nor shasum is installed" >&2
-		return 1
-	fi
-}
-
-if ! (cd "$dir" && printf '%s\n' "$sum_line" | verify_sha256); then
+actual=$(hash_file "$baseline")
+if [ "$actual" != "$expected" ]; then
 	rm -f "$baseline"
-	echo "release-service-smoke: SHA-256 verification failed for $asset of $previous" >&2
+	echo "release-service-smoke: SHA-256 verification failed for $asset of $previous (got $actual, want $expected)" >&2
 	exit 1
 fi
 

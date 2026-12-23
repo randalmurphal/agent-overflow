@@ -466,6 +466,7 @@ async function connectTrackers(harness: HarnessApp, projectId: string, linkedThr
         parent: '10104',
         priority: '2',
         labels: ['topup'],
+        updated: resolvedAt,
         resolved: resolvedAt,
         description: {
           type: 'doc',
@@ -717,8 +718,7 @@ async function ensureTopUpProject(harness: HarnessApp, version: string): Promise
   if (existing) {
     // A reused project from an earlier release or PR at the same version may
     // predate newly added top-up workflow definitions (such as topup-fanout).
-    const configDir = path.join(harness.bootstrap.dataDir, 'projects', existing.project.slug);
-    const workflowDir = path.join(configDir, 'workflows');
+    const workflowDir = path.join(harness.bootstrap.dataDir, 'projects', existing.project.slug, 'workflows');
     await mkdir(workflowDir, { recursive: true });
     await writeFile(path.join(workflowDir, 'topup-fanout.yaml'), TOPUP_FANOUT_YAML, { mode: 0o600 });
     for (const [file, body] of Object.entries(TOPUP_FANOUT_PROMPTS)) {
@@ -735,7 +735,7 @@ async function ensureTopUpProject(harness: HarnessApp, version: string): Promise
       { name: 'topup-fanout', yaml: TOPUP_FANOUT_YAML, prompts: TOPUP_FANOUT_PROMPTS },
     ],
     [],
-    'base_branch: main\n',
+    '',
     { 'README.md': `# Top-up v${version}\n` },
   );
   return { projectId: seeded.projectId, projectPath: seeded.path, created: true };

@@ -5,7 +5,9 @@ artifacts and the signed Android APK, runs the
 [release upgrade check](release-upgrade-check.md) with the Linux headless
 candidate against the newest release's published corpus, runs the supervised
 service artifact smoke (`scripts/release-service-smoke.sh`, which drives
-`make service-artifact-smoke`) from the newest published release to the
+`make service-artifact-smoke`, skipping cleanly only when no previous release
+exists, the previous release matches the candidate version, or its `SHASUMS256`
+omits that platform asset) from the newest published release to the
 candidate on both Linux (`upgrade-check`) and macOS (`macos`), packages the
 artifacts with installation assets and the migrated corpus
 (`upgrade-corpus.tar.zst`), and uploads `agent-overflow-release-<version>`.
