@@ -15,6 +15,7 @@ import (
 	"time"
 
 	appbrowser "agent-overflow/internal/browser"
+	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
@@ -785,6 +786,7 @@ func TestAgySessionFollowsTheToolsItsThreadGets(t *testing.T) {
 // so its jobs stay inspectable, and loses them to the thread's own switch.
 func TestAgyRemoteToolsOutliveTheOptOutOnly(t *testing.T) {
 	t.Parallel()
+	remotetest.Require(t)
 	f := newAgyMCPFixture(t)
 	peer := remoteToolsPeer(t, f.app, t.TempDir())
 	f.app.startRemoteMCPRefresh()
