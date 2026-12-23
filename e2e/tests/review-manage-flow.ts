@@ -13,8 +13,8 @@
 // forge's reviewers (GitHub refuses the request; on GitLab the person
 // left the project); a settled review is
 // re-requested; the title bar's menu closes and reopens the PR and
-// converts it to a draft, and the draft blocker's Mark ready makes it
-// ready again; a refused Dismiss (GitHub) or Bypass (GitLab) shows its
+// converts it to a draft, and its Mark ready, then the draft blocker's,
+// makes it ready again; a refused Dismiss (GitHub) or Bypass (GitLab) shows its
 // sentence on the changes-requested row with focus back on its button,
 // and the retry dismisses with the reason kept (GitHub) or bypasses
 // (GitLab), the blocker clears and focus lands on the Merge header;
@@ -42,11 +42,11 @@
 // stays edited when the snapshot drops Squash (the editor names Merge
 // and says the message goes with the merge commit), then Merge (Rebase
 // makes no commit: the editor stays, and the merge sends no message).
-// Screenshots (dark): the title bar's menu, the Details section
-// collapsed and expanded, a picker with results, the description editor
-// and its preview, the blocker row with Dismiss and its reason (GitHub)
-// or Bypass (GitLab), and the commit message editor, plain and with
-// each fallback's notice.
+// Screenshots (dark): the title bar's menu, open and on a draft, the
+// Details section collapsed and expanded, a picker with results, the
+// description editor and its preview, the blocker row with Dismiss
+// and its reason (GitHub) or Bypass (GitLab), and the commit message
+// editor, plain and with each fallback's notice.
 
 import { randomBytes } from 'node:crypto';
 import type { Locator, Page, TestInfo } from '@playwright/test';
@@ -431,8 +431,8 @@ export function reviewManageFlow({ compact }: ManageSurface): void {
       await press(reviewer('rmurphy').getByTestId('review-details-rerequest'));
       await expect(reviewer('rmurphy')).toHaveAttribute('data-state', 'PENDING');
 
-      // The title bar's menu: close, reopen, convert to draft; the draft
-      // blocker's Mark ready.
+      // The title bar's menu: close, reopen, convert to draft and mark
+      // ready; then the draft blocker's Mark ready.
       const stateMenu = header.getByTestId('review-pr-state-menu');
       const stateItems = page.getByTestId('review-pr-state-items');
       // A held Enter opens the menu, and its repeats never activate the
@@ -460,6 +460,19 @@ export function reviewManageFlow({ compact }: ManageSurface): void {
       await expect(statePill).toHaveText('open');
       await reveal(header);
       await press(stateMenu);
+      await press(stateItems.getByTestId('review-pr-state-draft'));
+      await expect(statePill).toHaveText('draft');
+      await reveal(header);
+      await press(stateMenu);
+      await expect(stateItems.getByRole('menuitem')).toHaveText(['Mark ready', 'Close']);
+      await shot(page, 'state-menu-draft');
+      const beforeReady = await lastSeq(harness);
+      await press(stateItems.getByTestId('review-pr-state-ready'));
+      await expect(statePill).toHaveText('open');
+      expect(await writes(harness, forge === 'gitlab' ? ['glab graphql PRSetDraft'] : ['gh graphql MarkPRReady'], beforeReady)).toHaveLength(1);
+      await reveal(header);
+      await press(stateMenu);
+      await expect(stateItems.getByRole('menuitem')).toHaveText(['Convert to draft', 'Close']);
       await press(stateItems.getByTestId('review-pr-state-draft'));
       await expect(statePill).toHaveText('draft');
       const merge = await expandReviewSection(page, 'review-pr-merge');

@@ -129,8 +129,8 @@ type MergeOptions struct {
 	// GitLab can_merge); ViewerCanUnapprove whether it would withdraw the
 	// login's standing approval (GitHub dismisses it, which needs write
 	// access); ViewerCanMarkReady whether it would mark the draft ready
-	// (GitHub viewerCanUpdate). Each Cannot*Reason says why not, where
-	// the control would show.
+	// (GitHub viewerCanUpdate, GitLab updateMergeRequest). Each
+	// Cannot*Reason says why not, where the control would show.
 	ViewerCanUpdateBranch    bool   `json:"viewerCanUpdateBranch"`
 	CannotUpdateBranchReason string `json:"cannotUpdateBranchReason,omitempty"`
 	ViewerCanUnapprove       bool   `json:"viewerCanUnapprove"`

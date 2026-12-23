@@ -560,9 +560,10 @@ func gitlabMergeOptions(mr gitlabMRRaw, approvals gitlabApprovalsRaw, settings g
 		ViewerCanMerge:   mr.User.CanMerge,
 		ViewerCanApprove: approvals.UserCanApprove,
 		ViewerApproved:   approvals.UserHasApproved,
-		// GitLab answers no rebase or draft permission of its own: a rebase
-		// is offered with merge rights, the draft toggle to them and the
-		// author, and an approver may always withdraw their approval.
+		// GitLab answers no rebase permission of its own: a rebase is
+		// offered with merge rights, and an approver may always withdraw
+		// their approval. Mark ready to them and the author stands only
+		// without the Details read's permission (gitlabManage.apply).
 		ViewerCanUpdateBranch: open && mr.User.CanMerge,
 		ViewerCanUnapprove:    open && approvals.UserHasApproved,
 		ViewerCanMarkReady:    open && (mr.User.CanMerge || author),

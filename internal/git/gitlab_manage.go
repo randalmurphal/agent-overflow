@@ -89,6 +89,9 @@ type gitlabManage struct {
 	// bypassed is the merge request's requested-changes check passing
 	// while a reviewer still requests changes.
 	bypassed bool
+	// mayUpdate is userPermissions.updateMergeRequest, which GitLab's
+	// draft toggle takes in either direction.
+	mayUpdate bool
 }
 
 // readManage is the Details read of mr (see the file comment).
@@ -132,7 +135,7 @@ func (f *gitlabForge) readManage(ctx context.Context, client *forgeapi.Client, r
 	// The requested-changes check says whether they block; without it,
 	// the detailed status.
 	blocked := strings.EqualFold(mr.DetailedMergeStatus, "requested_changes")
-	out := gitlabManage{}
+	out := gitlabManage{mayUpdate: update}
 	for _, check := range node.MergeabilityChecks {
 		if check.Identifier != "REQUESTED_CHANGES" {
 			continue
@@ -151,6 +154,7 @@ func (f *gitlabForge) readManage(ctx context.Context, client *forgeapi.Client, r
 		Close:           open && update,
 		Reopen:          state == "closed" && update,
 		ConvertToDraft:  open && update && !mr.Draft && !mr.WorkInProgress,
+		MarkReady:       open && update && (mr.Draft || mr.WorkInProgress),
 	}
 	out.manage = manage
 	return out, nil
@@ -165,10 +169,20 @@ func unavailableManage(ref PRReference, err error) gitlabManage {
 }
 
 // apply puts the Details read on the detail: the changes-requested
-// blocker says whether the viewer may bypass it, and requested changes
-// GitLab reports overridden read as a settled row.
+// blocker says whether the viewer may bypass it, requested changes
+// GitLab reports overridden read as a settled row, and the draft
+// blocker's Mark ready follows the permission the title bar's does. A
+// failed read leaves gitlabMergeOptions' own answer to that.
 func (m gitlabManage) apply(detail *PRDetail) {
 	detail.Manage = m.manage
+	if m.manage.Unavailable == "" {
+		open := detail.State == "open"
+		detail.Merge.ViewerCanMarkReady = open && m.mayUpdate
+		detail.Merge.CannotMarkReadyReason = ""
+		if open && !m.mayUpdate {
+			detail.Merge.CannotMarkReadyReason = "Only the author and people with write access can mark this merge request ready."
+		}
+	}
 	for i := range detail.Readiness.Blockers {
 		if detail.Readiness.Blockers[i].Kind == BlockerChangesRequested {
 			detail.Readiness.Blockers[i].Bypassable = m.manage.Can.Bypass

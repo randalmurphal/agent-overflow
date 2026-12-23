@@ -19,6 +19,7 @@ const NONE: PRManageCan = {
   close: false,
   reopen: false,
   convertToDraft: false,
+  markReady: false,
   rerequest: false,
   dismiss: false,
   bypass: false,
@@ -133,6 +134,55 @@ describe('which management controls show', () => {
     await fireEvent.click(view.getByTestId('review-pr-state-menu'));
     const items = await waitFor(() => view.getByTestId('review-pr-state-items'));
     expect(within(items).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Convert to draft', 'Close']);
+  });
+
+  describe('Mark ready on a draft', () => {
+    const draft = () => detail({ close: true, markReady: true }, {
+      draft: true,
+      readiness: { state: 'draft', blockers: [{ kind: 'draft', text: 'Still a draft' }], settled: [] },
+    });
+    const ready = () => detail({ close: true, convertToDraft: true }, { readiness: { state: 'ready', blockers: [], settled: [] } });
+
+    async function openMenu(view: ReviewPaneView): Promise<HTMLElement> {
+      await fireEvent.click(view.getByTestId('review-pr-state-menu'));
+      return waitFor(() => view.getByTestId('review-pr-state-items'));
+    }
+
+    it('is in the menu, and holds the menu and the draft blocker until its answer is on screen', async () => {
+      const setState = setBindingMock('SetPRState', async () => ({ seq: 2 }));
+      const markReady = setBindingMock('MarkPRReady', async () => ({ seq: 2 }));
+      const view = await mountReviewPanePR(draft());
+      await fireEvent.click(view.getByTestId('review-pr-readiness'));
+      const row = await waitFor(() => view.getByTestId('review-merge-row-ready'));
+      expect(row).toBeEnabled();
+      const items = await openMenu(view);
+      expect(within(items).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Mark ready', 'Close']);
+      await fireEvent.click(within(items).getByTestId('review-pr-state-ready'));
+      await waitFor(() => expect(setState).toHaveBeenCalledWith(expect.objectContaining({ Number: 5 }), 'ready'));
+      const menu = view.getByTestId('review-pr-state-menu');
+      await waitFor(() => expect(menu).toHaveAttribute('data-pending'));
+      expect(menu).toHaveAttribute('title', 'Mark ready…');
+      expect(view.getByTestId('review-merge-row-ready')).toBeDisabled();
+      frame(ready(), 2);
+      await waitFor(() => expect(menu).not.toHaveAttribute('data-pending'));
+      expect(view.queryByTestId('review-merge-row-ready')).toBeNull();
+      expect(within(await openMenu(view)).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['Convert to draft', 'Close']);
+      expect(markReady).not.toHaveBeenCalled();
+    });
+
+    it("holds the menu while the draft blocker's Mark ready is pending", async () => {
+      setBindingMock('MarkPRReady', async () => ({ seq: 2 }));
+      const view = await mountReviewPanePR(draft());
+      await fireEvent.click(view.getByTestId('review-pr-readiness'));
+      await fireEvent.click(await waitFor(() => view.getByTestId('review-merge-row-ready')));
+      const menu = view.getByTestId('review-pr-state-menu');
+      await waitFor(() => expect(menu).toHaveAttribute('data-pending'));
+      expect(menu).toHaveAttribute('title', 'Mark ready…');
+      await fireEvent.click(menu);
+      expect(view.queryByTestId('review-pr-state-items')).toBeNull();
+      frame(ready(), 2);
+      await waitFor(() => expect(menu).not.toHaveAttribute('data-pending'));
+    });
   });
 
   it('opens Details collapsed, summing the rows up in its header, and shows a failed read as its sentence', async () => {

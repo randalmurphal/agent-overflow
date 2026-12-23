@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -207,4 +208,57 @@ func anyStringsOf(v any) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// Each state change is one write: close and reopen a state_event, draft
+// and ready mergeRequestSetDraft in either direction, whose answer must
+// show the state asked for.
+func TestGitLabSetPRStateWrites(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		state, event string
+		draft        bool
+	}{
+		{state: PRStateClose, event: "close"},
+		{state: PRStateReopen, event: "reopen"},
+		{state: PRStateToDraft, draft: true},
+		{state: PRStateReady, draft: false},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			t.Parallel()
+			var answered atomic.Bool
+			answered.Store(tc.draft)
+			core, calls := gitlabMergeForge(t, func(call forgeAPICall) (forgeAPIAnswer, bool) {
+				switch {
+				case call.Op == "PRSetDraft":
+					return forgeAPIAnswer{Body: fmt.Sprintf(`{"data":{"mergeRequestSetDraft":{"errors":[],"mergeRequest":{"draft":%v}}}}`, answered.Load())}, true
+				case call.Method == http.MethodPut && call.Path == gitlabTestProject+"/merge_requests/7":
+					return forgeAPIAnswer{Body: `{"iid":7}`}, true
+				}
+				return gitlabManageExtras(call)
+			})
+			ref := gitlabTestRef(7)
+			if err := core.SetPRState(t.Context(), ref, tc.state); err != nil {
+				t.Fatal(err)
+			}
+			sent := calls.all()
+			write := sent[len(sent)-1]
+			if len(sent) != 2 {
+				t.Fatalf("requests = %q, want the release read and one write", gitlabPaths(calls))
+			}
+			if tc.event != "" {
+				if body := jsonBody(t, write); write.Method != http.MethodPut || body["state_event"] != tc.event {
+					t.Fatalf("write = %s %s %v, want state_event %s", write.Method, write.Path, body, tc.event)
+				}
+				return
+			}
+			if write.Op != "PRSetDraft" || write.Vars["draft"] != tc.draft {
+				t.Fatalf("write = %s %v, want PRSetDraft draft %v", write.Op, write.Vars, tc.draft)
+			}
+			answered.Store(!tc.draft)
+			if _, ok := errors.AsType[*UnconfirmedWriteError](core.SetPRState(t.Context(), ref, tc.state)); !ok {
+				t.Fatal("an answer showing the old state was not unconfirmed")
+			}
+		})
+	}
 }

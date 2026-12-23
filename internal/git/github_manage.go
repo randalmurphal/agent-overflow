@@ -175,6 +175,7 @@ func (in githubMergeInputs) manage() PRManage {
 		Close:           open && pull.ViewerCanClose,
 		Reopen:          closed && pull.ViewerCanReopen,
 		ConvertToDraft:  open && !pull.IsDraft && pull.ViewerCanUpdate,
+		MarkReady:       open && pull.IsDraft && pull.ViewerCanUpdate,
 		Rerequest:       open && request,
 		Dismiss:         open && write,
 		ReviewerTeams:   repo.Owner != nil && repo.Owner.Typename == "Organization",
@@ -463,8 +464,11 @@ var githubConvertToDraftMutation = forgeapi.NewDocument(forgeapi.ForgeGitHub, `m
 }`)
 
 // SetPRState closes, reopens or converts the PR to a draft by its node
-// id and reads the new state back.
+// id and reads the new state back; marking it ready is MarkReady.
 func (f *githubForge) SetPRState(ctx context.Context, ref PRReference, state string) error {
+	if state == PRStateReady {
+		return f.MarkReady(ctx, ref)
+	}
 	client, target, err := f.prTarget(ctx, ref)
 	if err != nil {
 		return err

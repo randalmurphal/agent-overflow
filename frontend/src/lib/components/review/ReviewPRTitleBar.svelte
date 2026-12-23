@@ -222,7 +222,7 @@
     </span>
     <span class="inline-flex items-center rounded-full px-2 py-px text-[0.6875rem] {statePillClass}" data-testid="review-pr-state">{stateLabel}</span>
     {#if manage}
-      <ReviewPRStateMenu {manage} {detail} />
+      <ReviewPRStateMenu {manage} {detail} markingReady={review?.mergeAction === 'mark_ready'} />
     {/if}
   </div>
 

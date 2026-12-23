@@ -1237,8 +1237,8 @@ export class MergeOptions {
      * GitLab can_merge); ViewerCanUnapprove whether it would withdraw the
      * login's standing approval (GitHub dismisses it, which needs write
      * access); ViewerCanMarkReady whether it would mark the draft ready
-     * (GitHub viewerCanUpdate). Each Cannot*Reason says why not, where
-     * the control would show.
+     * (GitHub viewerCanUpdate, GitLab updateMergeRequest). Each
+     * Cannot*Reason says why not, where the control would show.
      */
     "viewerCanUpdateBranch": boolean;
     "cannotUpdateBranchReason"?: string;
@@ -1944,7 +1944,9 @@ export class PRManage {
  * own answer (GitHub viewerCan* and viewerPermission, GitLab
  * userPermissions and user.can_merge) and applies to the PR's current
  * state (Close only while open, Reopen only while closed, ConvertToDraft
- * only on an open PR that is not a draft). Rerequest also needs the
+ * only on an open PR that is not a draft, MarkReady only on an open
+ * draft, from the permission MergeOptions.ViewerCanMarkReady reads, so
+ * the title bar and the draft blocker agree). Rerequest also needs the
  * server's re-review mutation, Bypass GitLab's override (both read from
  * its schema). ReviewerTeams is whether reviewer search can offer teams:
  * GitHub organizations only.
@@ -1958,6 +1960,7 @@ export class PRManageCan {
     "close": boolean;
     "reopen": boolean;
     "convertToDraft": boolean;
+    "markReady": boolean;
     "rerequest": boolean;
     "dismiss": boolean;
     "bypass": boolean;
@@ -1988,6 +1991,9 @@ export class PRManageCan {
         }
         if (!("convertToDraft" in $$source)) {
             this["convertToDraft"] = false;
+        }
+        if (!("markReady" in $$source)) {
+            this["markReady"] = false;
         }
         if (!("rerequest" in $$source)) {
             this["rerequest"] = false;

@@ -1132,15 +1132,16 @@ who or what was not applied, and why when the project takes one; one
 the list cannot show (it has a next page) may have applied; some applied
 and some not is a partial change naming both, also as the first write.
 
-GitHub's capability flags come from its viewer fields: edit and convert to
-draft from `viewerCanUpdate`, close from `viewerCanClose`, reopen from
-`viewerCanReopen`, labels from `viewerCanLabel`, assignees from
+GitHub's capability flags come from its viewer fields: edit, convert to
+draft and mark ready from `viewerCanUpdate`, close from `viewerCanClose`,
+reopen from `viewerCanReopen`, labels from `viewerCanLabel`, assignees from
 `viewerCanAssign`. Requesting and re-requesting reviews follow triage
 access or the viewer's authorship of the PR (`viewerDidAuthor`; GitHub's
 review requests reference: "Pull request authors and repository owners
 and collaborators can request a pull request review"), and dismissing
 write access, which have no viewer field; team
-reviewers need an organization owner. GitLab's: edit, close, reopen, draft and re-request from
+reviewers need an organization owner. GitLab's: edit, close,
+reopen, draft, mark ready and re-request from
 `userPermissions.updateMergeRequest`; reviewers, assignees and labels from
 `adminMergeRequest`; bypass from the REST
 `user.can_merge` and requested changes blocking the merge.

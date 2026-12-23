@@ -218,6 +218,8 @@
     run: () => void;
     /** Reads as a merge action (disabled while one is in flight). */
     merge?: boolean;
+    /** The same write is pending from the title bar's menu. */
+    held?: boolean;
   }
 
   // Each blocker kind's fix, when this viewer has one.
@@ -245,7 +247,7 @@
         if (merge?.viewerCanUpdateBranch) return { label: 'Update branch', testid: 'review-merge-row-rebase', run: () => { void review.updatePRBranch(); }, merge: true };
         return null;
       case 'draft':
-        if (merge?.viewerCanMarkReady) return { label: 'Mark ready', testid: 'review-merge-row-ready', run: () => { void review.markPRReady(); }, merge: true };
+        if (merge?.viewerCanMarkReady) return { label: 'Mark ready', testid: 'review-merge-row-ready', run: () => { void review.markPRReady(); }, merge: true, held: manage.pending?.kind === 'ready' };
         return null;
       default:
         return blocker.url ? { label: 'Open', testid: 'review-merge-row-open', run: () => { void openURL(blocker.url); } } : null;
@@ -424,7 +426,7 @@
             <span class="min-w-0 text-[0.6875rem] text-fg-subtle" data-testid={reason.testid}>{reason.text}</span>
           {/if}
           {#if action}
-            <Button variant="ghost" size="xs" class={actionClass} testId={action.testid} disabled={action.merge ? busy : false} onclick={action.run}>{action.label}</Button>
+            <Button variant="ghost" size="xs" class={actionClass} testId={action.testid} disabled={action.held || (action.merge ? busy : false)} onclick={action.run}>{action.label}</Button>
           {/if}
           {#if canBypass(detail, blocker)}
             <span {@attach holdBypassAnchor} class="inline-flex shrink-0">

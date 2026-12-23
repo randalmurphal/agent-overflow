@@ -6,7 +6,7 @@
 
 import type { MergeBlocker, PRDetail, PRLabel, PRLabelChange, PRPeopleChange, PRPerson, PRReviewer } from '../types/models';
 
-export type PRStateChange = 'close' | 'reopen' | 'draft';
+export type PRStateChange = 'close' | 'reopen' | 'draft' | 'ready';
 
 export type PRManageRow = 'reviewers' | 'assignees' | 'labels';
 
@@ -14,6 +14,7 @@ export const PR_STATE_LABEL: Readonly<Record<PRStateChange, string>> = {
   close: 'Close',
   reopen: 'Reopen',
   draft: 'Convert to draft',
+  ready: 'Mark ready',
 };
 
 /** The title bar's `⋯` items, in menu order; none on a merged PR. */
@@ -22,6 +23,7 @@ export function prStateMenuItems(detail: PRDetail): PRStateChange[] {
   if (!can || detail.state.toLowerCase() === 'merged') return [];
   const out: PRStateChange[] = [];
   if (can.convertToDraft && !detail.draft) out.push('draft');
+  if (can.markReady && detail.draft) out.push('ready');
   if (can.close) out.push('close');
   if (can.reopen) out.push('reopen');
   return out;

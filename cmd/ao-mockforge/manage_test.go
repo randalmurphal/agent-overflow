@@ -217,9 +217,11 @@ func TestGitHubManageActionsThroughTheAppsForgeCode(t *testing.T) {
 		t.Fatal("a second dismiss succeeded")
 	}
 
-	// Draft, close, reopen: each a state the next read shows, with its
+	// Draft, ready, close, reopen: each a state the next read shows, with its
 	// event.
 	for _, step := range []struct{ state, event, prState string }{
+		{gitops.PRStateToDraft, gitops.EventMarkedDraft, "open"},
+		{gitops.PRStateReady, gitops.EventMarkedReady, "open"},
 		{gitops.PRStateToDraft, gitops.EventMarkedDraft, "open"},
 		{gitops.PRStateClose, gitops.EventClosed, "closed"},
 		{gitops.PRStateReopen, gitops.EventReopened, "open"},
@@ -230,6 +232,9 @@ func TestGitHubManageActionsThroughTheAppsForgeCode(t *testing.T) {
 		read = mergeRead(t, r, ref)
 		if read.Detail.State != step.prState || lastEvent(read).Kind != step.event {
 			t.Fatalf("after %s: state %q, last event %+v", step.state, read.Detail.State, lastEvent(read))
+		}
+		if m := read.Detail; m.State == "open" && (m.Draft == m.Manage.Can.ConvertToDraft || m.Draft != m.Manage.Can.MarkReady || m.Manage.Can.MarkReady && !m.Merge.ViewerCanMarkReady) {
+			t.Fatalf("after %s: draft %v, can %+v, draft blocker %v", step.state, m.Draft, m.Manage.Can, m.Merge.ViewerCanMarkReady)
 		}
 	}
 	if !read.Detail.Draft || read.Detail.Manage.Can.ConvertToDraft || read.Detail.Manage.Can.Reopen || !read.Detail.Manage.Can.Close {
@@ -499,7 +504,7 @@ func TestGitLabManageActionsThroughTheAppsForgeCode(t *testing.T) {
 		t.Fatalf("after re-request: carol %q, last event %+v", got, lastEvent(read))
 	}
 
-	// Draft is mergeRequestSetDraft; close and reopen are state events,
+	// Draft and ready are mergeRequestSetDraft; close and reopen are state events,
 	// the reopen recorded as GitLab records it ("opened"). Each step adds
 	// its event; the order among events of one millisecond is not
 	// asserted, as notes and state events tie on it.
@@ -514,6 +519,8 @@ func TestGitLabManageActionsThroughTheAppsForgeCode(t *testing.T) {
 	}
 	for _, step := range []struct{ state, event, prState string }{
 		{gitops.PRStateToDraft, gitops.EventMarkedDraft, "open"},
+		{gitops.PRStateReady, gitops.EventMarkedReady, "open"},
+		{gitops.PRStateToDraft, gitops.EventMarkedDraft, "open"},
 		{gitops.PRStateClose, gitops.EventClosed, "closed"},
 		{gitops.PRStateReopen, gitops.EventReopened, "open"},
 	} {
@@ -524,6 +531,9 @@ func TestGitLabManageActionsThroughTheAppsForgeCode(t *testing.T) {
 		read = mergeRead(t, r, ref)
 		if read.Detail.State != step.prState || kindCount(read, step.event) != before+1 {
 			t.Fatalf("after %s: state %q, events %+v", step.state, read.Detail.State, read.Events)
+		}
+		if m := read.Detail; m.State == "open" && (m.Draft == m.Manage.Can.ConvertToDraft || m.Draft != m.Manage.Can.MarkReady || m.Manage.Can.MarkReady && !m.Merge.ViewerCanMarkReady) {
+			t.Fatalf("after %s: draft %v, can %+v, draft blocker %v", step.state, m.Draft, m.Manage.Can, m.Merge.ViewerCanMarkReady)
 		}
 	}
 	if vars := decodeRaw(t, lastInvocation(t, r, "glab graphql PRSetDraft").Variables); vars["draft"] != true {

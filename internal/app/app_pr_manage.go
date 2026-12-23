@@ -8,13 +8,12 @@ import (
 )
 
 // The management actions of the review pane: edit the title and
-// description, change reviewers, assignees and labels, close, reopen or
-// convert to draft, re-request a review, dismiss (GitHub) or bypass
-// (GitLab) a review that requested changes. Each follows the merge
-// actions' contract (app_forge_merge.go): the user's own action
+// description, change reviewers, assignees and labels, close, reopen,
+// convert to draft or mark ready, re-request a review, dismiss (GitHub)
+// or bypass (GitLab) a review that requested changes. Each follows the
+// merge actions' contract (app_forge_merge.go): the user's own action
 // (interactive), validated in git.Core, one at a time per PR
-// (runPRManage), and on success the PR's pump
-// polls at once and the answer carries its sequence after that poll
+// (runPRManage), and on success the PR's pump polls at once and the answer carries its sequence after that poll
 // (PRActionResult.Seq). A change the forge may have applied is not sent
 // again: the pump polls all the same and the failure says so. The two
 // reads outside the tick, a picker's search and the default merge commit
@@ -63,8 +62,8 @@ func (a *App) SetPRLabels(ctx context.Context, pr gitops.PRReference, change git
 	})
 }
 
-// SetPRState closes ("close"), reopens ("reopen") or converts the PR to a
-// draft ("draft").
+// SetPRState closes ("close"), reopens ("reopen"), converts the PR to a
+// draft ("draft") or marks it ready ("ready").
 //
 //ao:scope git:operate
 //ao:route selected
@@ -72,7 +71,7 @@ func (a *App) SetPRState(ctx context.Context, pr gitops.PRReference, state strin
 	if err := gitops.ValidatePRStateChange(state); err != nil {
 		return PRActionResult{}, err
 	}
-	action := map[string]gitops.ForgeAction{gitops.PRStateClose: gitops.ActionClose, gitops.PRStateReopen: gitops.ActionReopen, gitops.PRStateToDraft: gitops.ActionToDraft}[state]
+	action := map[string]gitops.ForgeAction{gitops.PRStateClose: gitops.ActionClose, gitops.PRStateReopen: gitops.ActionReopen, gitops.PRStateToDraft: gitops.ActionToDraft, gitops.PRStateReady: gitops.ActionReady}[state]
 	return a.runPRManage(ctx, pr, action, func(ctx context.Context) error {
 		return a.gitCore().SetPRState(ctx, pr, state)
 	})
