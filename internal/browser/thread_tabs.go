@@ -72,7 +72,7 @@ func (m *Manager) listTabsLocked(tb *threadBrowser, companion bool) []threadTab 
 			if p.owner == tb {
 				info := p.cachedInfo()
 				if companion {
-					info.PrivatePreview = p.previewOrigin.Load() != nil
+					info.PrivatePreview = p.showsPreviewLocked()
 					info.Loading, info.Favicon = p.loadState()
 					info.Agent = p.agentActive()
 				}

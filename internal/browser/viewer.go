@@ -3,7 +3,9 @@ package browser
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 
 	"agent-overflow/internal/entityid"
@@ -55,26 +57,12 @@ func displayAddress(raw string) string {
 	return u.String()
 }
 
-// Both page-based WebKit hooks and frame-based CDP hooks consult this
-// before following a document redirect. An offered preview's CSP covers
-// scripts and subresources, including requests that never navigate.
-func (m *Manager) pageNavigationAllowed(p *managedPage, raw string) bool {
-	if origin := p.previewOrigin.Load(); origin != nil {
-		if raw == "about:blank" {
-			return true
-		}
-		u, err := url.Parse(raw)
-		return err == nil && u.User == nil && u.Scheme == origin.Scheme && strings.EqualFold(u.Host, origin.Host)
-	}
-	return m.navigationAllowed(p.access, raw)
-}
-
 // ViewerPreviewOpener exchanges a ticket through the paired computer's
 // route and returns a local address the native engine can reach.
 type ViewerPreviewOpener func(context.Context, string, *url.URL) (*url.URL, func(), error)
 
 // prepareViewerPreview acquires a relay for a new tab or a navigation.
-// The caller releases it when the tab finishes opening or the page leaves.
+// The caller releases it once a tab holds it.
 func (m *Manager) prepareViewerPreview(ctx context.Context, tb *threadBrowser, u *url.URL) (*url.URL, func(), error) {
 	computer := tb.id.viewerComputer()
 	if m.openViewerPreview == nil || computer == "" {
@@ -98,45 +86,63 @@ func isViewerPreview(u *url.URL) bool {
 	return u.Scheme == "https" && u.Query().Has("ao_preview")
 }
 
-// The page lock orders replacement. The driver lifetime also ends the relay
-// on close, eviction or engine failure, even without another navigation.
+// viewerNavigation is the address p's engine loads for raw. The caller holds p's
+// page lock.
 func (m *Manager) viewerNavigation(ctx context.Context, p *managedPage, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", errors.New("browser: invalid preview address")
 	}
-	if origin := p.previewOrigin.Load(); origin != nil && u.Scheme == origin.Scheme && u.Host == origin.Host {
-		return raw, nil
-	}
-	var release func()
 	if isViewerPreview(u) {
-		u, release, err = m.prepareViewerPreview(ctx, p.owner, u)
-		if err != nil {
+		var release func()
+		if u, release, err = m.prepareViewerPreview(ctx, p.owner, u); err != nil {
 			return "", err
 		}
-	} else {
-		release = m.holdViewerOrigin(p.owner, u, nil)
+		defer release()
 	}
-	if p.stopPreview != nil {
-		p.stopPreview()
-		p.stopPreview = nil
-	}
-	if release != nil {
-		cancel := context.AfterFunc(p.ctx, release)
-		p.stopPreview = func() {
-			if cancel() {
-				release()
-			}
-		}
-		p.previewOrigin.Store(u.ResolveReference(&url.URL{Path: "/"}))
-	} else {
-		p.previewOrigin.Store(nil)
-	}
+	m.holdPreview(p, u.Host)
 	return u.String(), nil
 }
 
+// holdPreview makes p a tab of the live preview at host, if there is one, until
+// p's engine page ends: its history leads back to a preview it left.
+func (m *Manager) holdPreview(p *managedPage, host string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.previews[host] {
+		return
+	}
+	release := m.holdViewerOriginLocked(p.owner, host)
+	if release == nil {
+		return
+	}
+	if p.previews == nil {
+		p.previews = make(map[string]bool)
+	}
+	p.previews[host] = true
+	context.AfterFunc(p.ctx, release)
+}
+
+// sharePreviews makes popup a tab of every preview its opener is one of: its
+// opener's script can lead it to any of them.
+func (m *Manager) sharePreviews(popup, opener *managedPage) {
+	m.mu.Lock()
+	hosts := slices.Collect(maps.Keys(opener.previews))
+	m.mu.Unlock()
+	for _, host := range hosts {
+		m.holdPreview(popup, host)
+	}
+}
+
+// showsPreviewLocked is whether p shows a preview, and not a page a link in one
+// led to. The caller holds m.mu.
+func (p *managedPage) showsPreviewLocked() bool {
+	u, err := url.Parse(p.cachedInfo().URL)
+	return err == nil && u.Scheme == "http" && p.previews[u.Host]
+}
+
 // Duplicating a tab copies its visible address, without the spent ticket.
-// Keep the relay and the origin policy until the last tab using it leaves.
+// Keep the relay until the last tab using it ends.
 type viewerOrigin struct {
 	tabs  int
 	close func()
@@ -146,21 +152,24 @@ func (m *Manager) holdViewerOrigin(tb *threadBrowser, u *url.URL, closePreview f
 	if u.Scheme != "http" || u.Hostname() != "127.0.0.1" {
 		return nil
 	}
-	host := u.Host
 	m.mu.Lock()
-	if closePreview != nil {
-		if tb.viewerOrigins == nil {
-			tb.viewerOrigins = make(map[string]*viewerOrigin)
-		}
-		tb.viewerOrigins[host] = &viewerOrigin{close: closePreview}
+	defer m.mu.Unlock()
+	if tb.viewerOrigins == nil {
+		tb.viewerOrigins = make(map[string]*viewerOrigin)
 	}
+	tb.viewerOrigins[u.Host] = &viewerOrigin{close: closePreview}
+	return m.holdViewerOriginLocked(tb, u.Host)
+}
+
+// holdViewerOriginLocked counts one more holder of the live preview at host and
+// answers its release, nil when there is none. The caller holds m.mu, which the
+// release takes.
+func (m *Manager) holdViewerOriginLocked(tb *threadBrowser, host string) func() {
 	origin := tb.viewerOrigins[host]
 	if origin == nil {
-		m.mu.Unlock()
 		return nil
 	}
 	origin.tabs++
-	m.mu.Unlock()
 	return func() {
 		m.mu.Lock()
 		origin.tabs--

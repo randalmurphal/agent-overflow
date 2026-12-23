@@ -1481,10 +1481,8 @@ the current offer for that caller. The file and server gateways recheck
 access and issue a fresh single-use ticket. Website offers require a click.
 No browser session, ticket or local path travels in the event.
 
-Agent-offered gateway documents receive an additional content security
-policy restricting network loads to their own origin. A native viewer
-also limits document redirects to the ticket's origin. For a cross-site
-browser navigation, a fixed handoff document removes the ticket and starts
+A page an agent offers may load from the network and link anywhere, as one a
+person opens. For a cross-site browser navigation, a fixed handoff document removes the ticket and starts
 a same-site navigation so Chromium can send the Strict cookie.
 
 **Link clicks in general.** A plain external link opens in the system browser.

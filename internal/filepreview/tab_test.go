@@ -15,12 +15,12 @@ import (
 )
 
 func TestReadLinks(t *testing.T) {
-	links := readLinks(strings.NewReader(`<!doctype html>
+	links, err := readLinks(strings.NewReader(`<!doctype html>
 		<link rel=icon href="/vite.svg?v=1"><link href="../../css/a.css"><a href="#top">x</a>
 		<script type=module crossorigin src="/assets/app.js"></script>
 		<script src="https://cdn.test/x.js"></script><script src="//cdn.test/y.js"></script>
 		<img src="data:image/png;base64,/9j/"><img src="a/../../b.png">`))
-	if want := []string{"vite.svg", "assets/app.js"}; !slices.Equal(links.rooted, want) || links.up != 2 || !links.module {
+	if want := []string{"vite.svg", "assets/app.js"}; err != nil || !slices.Equal(links.rooted, want) || links.up != 2 || !links.module {
 		t.Fatalf("links = %+v; want %v, up 2, a module", links, want)
 	}
 	for _, page := range []string{
@@ -29,7 +29,7 @@ func TestReadLinks(t *testing.T) {
 		`<script src="./a.js"></script>`,
 		`<base href="https://cdn.test/"><script type=module src="x.js"></script>`,
 	} {
-		if readLinks(strings.NewReader(page)).module {
+		if links, err := readLinks(strings.NewReader(page)); err != nil || links.module {
 			t.Errorf("%s runs from its file, and reads as needing an origin", page)
 		}
 	}
@@ -45,17 +45,24 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 		want          string
 		direct        bool
 	}{
-		"a build in dist":              {page: "dist/index.html", content: `<script src="/assets/app.js"></script>`, files: []string{"dist/assets/app.js"}, want: "dist"},
-		"a nested page of a build":     {page: "dist/docs/a/index.html", content: `<link href="/main.css">`, files: []string{"dist/main.css"}, want: "dist"},
-		"a build in .evidence":         {page: ".evidence/app/index.html", content: `<script src="/app.js"></script>`, files: []string{".evidence/app/app.js"}, want: ".evidence/app"},
-		"a module beside its page":     {page: "demo/index.html", content: module, want: "demo"},
-		"a module above its page":      {page: "demo/pages/index.html", content: `<script type="module" src="../app.js"></script>`, want: "demo"},
-		"reaching above the match":     {page: "a/b/index.html", content: `<script src="/x.js"></script><img src="../y.png">`, files: []string{"a/b/x.js", "a/x.js"}, want: "a"},
-		"module above .evidence":       {page: ".evidence/index.html", content: `<script type="module" src="../app.js"></script>`, want: ".evidence"},
-		"every file over the nearest":  {page: "docs/index.html", content: `<link href="/favicon.ico"><script src="/app.js"></script>`, files: []string{"docs/favicon.ico", "favicon.ico", "app.js"}, want: "."},
-		"a link to a document":         {page: "index.html", content: `<a href="/README.html">read</a>`, files: []string{"README.html"}, direct: true},
-		"relative files only":          {page: "index.html", content: `<script src="app.js"></script><img src="../a.png">`, direct: true},
-		"a full path on this computer": {page: "index.html", content: `<img src="/usr/share/a.png">`, direct: true},
+		"a build in dist":             {page: "dist/index.html", content: `<script src="/assets/app.js"></script>`, files: []string{"dist/assets/app.js"}, want: "dist"},
+		"a nested page of a build":    {page: "dist/docs/a/index.html", content: `<link href="/main.css">`, files: []string{"dist/main.css"}, want: "dist"},
+		"a build in .evidence":        {page: ".evidence/app/index.html", content: `<script src="/app.js"></script>`, files: []string{".evidence/app/app.js"}, want: ".evidence/app"},
+		"a module beside its page":    {page: "demo/index.html", content: module, want: "demo"},
+		"a module above its page":     {page: "demo/pages/index.html", content: `<script type="module" src="../app.js"></script>`, want: "demo"},
+		"reaching above the match":    {page: "a/b/index.html", content: `<script src="/x.js"></script><img src="../y.png">`, files: []string{"a/b/x.js", "a/x.js"}, want: "a"},
+		"module above .evidence":      {page: ".evidence/index.html", content: `<script type="module" src="../app.js"></script>`, want: ".evidence"},
+		"every file over the nearest": {page: "docs/index.html", content: `<link href="/favicon.ico"><script src="/app.js"></script>`, files: []string{"docs/favicon.ico", "favicon.ico", "app.js"}, want: "."},
+		"a link to a document":        {page: "index.html", content: `<a href="/README.html">read</a>`, files: []string{"README.html"}, want: "."},
+		"relative files only":         {page: "docs/index.html", content: `<script src="app.js"></script><img src="../a.png">`, files: []string{"docs/app.js", "a.png"}, want: "."},
+		"a fetch in the page":         {page: "index.html", content: `<script>fetch("./data.json")</script>`, want: "."},
+		"a fetch in .evidence":        {page: ".evidence/a/index.html", content: `<script>fetch("../data.json")</script>`, want: ".evidence"},
+		"a file address in a script":  {page: "index.html", content: `<script>show("File:///tmp/a.png")</script>`, direct: true},
+		"a hidden file":               {page: "index.html", content: `<img src=".shots/a.png">`, files: []string{".shots/a.png"}, direct: true},
+		"a link to a hidden page":     {page: "index.html", content: `<a href=".evidence/report.html">report</a>`, files: []string{".evidence/report.html"}, direct: true},
+		"a script beside that link":   {page: "index.html", content: `<a href=".evidence/report.html">report</a><script>fetch("a.json")</script>`, files: []string{".evidence/report.html"}, want: "."},
+		"a file above .evidence":      {page: ".evidence/index.html", content: `<img src="../a.png">`, files: []string{"a.png"}, direct: true},
+		"a build naming a file":       {page: "dist/index.html", content: `<script src="/app.js"></script><img src="file:///tmp/a.png">`, files: []string{"dist/app.js"}, want: "dist"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			workspace := t.TempDir()
@@ -81,6 +88,35 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 	}
 }
 
+// A page that names a file by its full path on this computer loads from its own
+// address, where that path means the file.
+func TestOpenTabLeavesFullPathsToTheFile(t *testing.T) {
+	workspace := t.TempDir()
+	image := writePage(t, t.TempDir(), "a.png", "x")
+	tab, err := OpenTab(writePage(t, workspace, "index.html", `<img src="`+image+`">`), workspace, "")
+	if err != nil || tab != nil {
+		t.Fatalf("OpenTab = %v, %v; want the page's own address", tab, err)
+	}
+}
+
+// A site opened again has the origin it had, where a browser keeps its storage.
+func TestTabKeepsItsOrigin(t *testing.T) {
+	workspace := t.TempDir()
+	file := writePage(t, workspace, "index.html", "")
+	var ports []int
+	for range 2 {
+		tab, err := OpenTab(file, workspace, "")
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		ports = append(ports, tab.port)
+		tab.Close()
+	}
+	if ports[0] != ports[1] {
+		t.Fatalf("ports %v; want one", ports)
+	}
+}
+
 // The page's <base> moves its relative addresses, on another device too.
 func TestSiteFollowsTheBase(t *testing.T) {
 	for _, tt := range []struct{ page, base, module, site string }{
@@ -100,7 +136,7 @@ func TestSiteFollowsTheBase(t *testing.T) {
 		}
 		m := New(transport.PreviewGatewayConfig{})
 		t.Cleanup(m.Close)
-		if _, err := m.Open(transport.PreviewDirect, file, workspace, "", true); err != nil {
+		if _, err := m.Open(file, workspace, "", true); err != nil {
 			t.Fatal(err)
 		}
 		for _, e := range m.entries {
@@ -233,7 +269,7 @@ func TestEvidenceStaysOneSite(t *testing.T) {
 	t.Cleanup(tab.Close)
 	m := New(transport.PreviewGatewayConfig{})
 	t.Cleanup(m.Close)
-	paired, err := m.Open(transport.PreviewOffered, file, workspace, "", true)
+	paired, err := m.Open(file, workspace, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +300,51 @@ func TestEvidenceStaysOneSite(t *testing.T) {
 	}
 }
 
+// A known site keeps a page whose own folder has as many of the files it names,
+// and loses it to a folder that has more.
+func TestOpenTabPrefersAKnownSiteOnEqualTerms(t *testing.T) {
+	workspace := t.TempDir()
+	page := writePage(t, workspace, "dist/docs/report.html", `<img src="/logo.svg"><script src="/report.js"></script>`)
+	for _, name := range []string{"dist/logo.svg", "dist/docs/logo.svg"} {
+		writePage(t, workspace, name, "x")
+	}
+	for _, want := range []string{"dist", "dist/docs"} {
+		tab, err := OpenTab(page, workspace, filepath.Join(workspace, "dist"))
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		if got := filepath.Join(workspace, want); tab.Directory() != got {
+			t.Errorf("serves %s, want %s", tab.Directory(), got)
+		}
+		tab.Close()
+		writePage(t, workspace, "dist/docs/report.js", "x")
+	}
+}
+
+// Tabs are of one site only while its checkout is the same one.
+func TestTabSameFollowsTheCheckout(t *testing.T) {
+	workspace := filepath.Join(t.TempDir(), "checkout")
+	open := func() *Tab {
+		t.Helper()
+		tab, err := OpenTab(writePage(t, workspace, "index.html", ""), workspace, "")
+		if err != nil || tab == nil {
+			t.Fatalf("OpenTab = %v, %v", tab, err)
+		}
+		t.Cleanup(tab.Close)
+		return tab
+	}
+	first := open()
+	if !first.Same(open()) {
+		t.Error("two tabs of one checkout are two sites")
+	}
+	if err := os.Rename(workspace, workspace+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if first.Same(open()) {
+		t.Error("a checkout made again is the one it replaced")
+	}
+}
+
 // Another device opens a build the same way, and again after a rebuild.
 func TestManagerServesABuildFromItsOwnFolder(t *testing.T) {
 	for _, folder := range []string{"dist", ".evidence"} {
@@ -285,7 +366,7 @@ func rebuildAndOpen(t *testing.T, folder string) {
 		}
 		index := writePage(t, workspace, folder+"/index.html", `<script type="module" src="./app.js"></script>`)
 		writePage(t, workspace, folder+"/app.js", body)
-		address, err := m.Open(transport.PreviewDirect, index, workspace, "", true)
+		address, err := m.Open(index, workspace, "", true)
 		if err != nil {
 			t.Fatal(err)
 		}

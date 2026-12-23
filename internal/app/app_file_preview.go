@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-
-	"agent-overflow/internal/transport"
 )
 
 // MintFilePreviewURL opens an HTML file and its directory assets on a separate
@@ -18,5 +16,5 @@ func (a *App) MintFilePreviewURL(ctx context.Context, path, workspacePath string
 	if a.shuttingDown.Load() {
 		return "", errors.New("this computer is not serving previews")
 	}
-	return a.previewApplication().MintFileURL(ctx, transport.PreviewDirect, path, workspacePath)
+	return a.previewApplication().MintFileURL(ctx, path, workspacePath)
 }

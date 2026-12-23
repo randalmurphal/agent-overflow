@@ -17,13 +17,16 @@ import (
 type ServedPage interface {
 	Directory() string
 	Has(name string) bool
+	// Same is whether other serves the same folder as it is on disk now: a
+	// checkout moved aside and made again is another at the same path.
+	Same(other ServedPage) bool
 	// URL answers a single-use address for name.
 	URL(name string) (string, error)
 	Close()
 }
 
-// PageServer answers how to serve file, or nil for a page that shows as well
-// from its file:// address. site, when set, is the Directory it was served from
+// PageServer answers how to serve file, or nil for a page only its file://
+// address shows whole. site, when set, is the Directory it was served from
 // before. The caller authorized file.
 type PageServer func(file, workspace, site string) (ServedPage, error)
 
@@ -31,12 +34,12 @@ type PageServer func(file, workspace, site string) (ServedPage, error)
 // only how an engine reaches a file: the tab's address stays the file's own
 // (managedPage.fileAddress), which is what is saved, restored, revealed,
 // reopened and offered to other devices, and which outlives the server.
-//
-// Only pages the person opens are served. A served page's scripts can read its
-// site, which a file:// page's cannot, and may send it anywhere, so a page an
-// agent opens, which the person may never have seen, loads from its file.
 type servedPages struct {
 	open PageServer
+
+	// opening is held while a site opens and while one closes, so a site opened
+	// twice at once, or again as it closes, has one origin. It is taken before mu.
+	opening sync.Mutex
 
 	mu      sync.Mutex
 	origins map[string]*servedOrigin
@@ -58,11 +61,26 @@ type servedOrigin struct {
 // needs to read its addresses after that. The caller holds p's page lock, or p
 // is not listed yet.
 func (s *servedPages) hold(p *managedPage, host string, origin *servedOrigin) {
+	if held := p.served.Load(); held != nil && (*held)[host] == origin {
+		return
+	}
 	s.mu.Lock()
 	s.origins[host] = origin
 	origin.tabs++
 	s.mu.Unlock()
 	s.keep(p, host, origin)
+}
+
+// live is the origin of the live site server would serve too, or nil.
+func (s *servedPages) live(server ServedPage) *servedOrigin {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, origin := range s.origins {
+		if origin.server.Same(server) {
+			return origin
+		}
+	}
+	return nil
 }
 
 // keep ends p's hold on origin, already counted, with p's engine page.
@@ -78,6 +96,8 @@ func (s *servedPages) keep(p *managedPage, host string, origin *servedOrigin) {
 }
 
 func (s *servedPages) release(host string, origin *servedOrigin) {
+	s.opening.Lock()
+	defer s.opening.Unlock()
 	s.mu.Lock()
 	origin.tabs--
 	last := origin.tabs == 0
@@ -216,8 +236,7 @@ func (p *managedPage) fileLocation(location pageLocation) pageLocation {
 }
 
 // servedAddress is the address p's engine loads for target, which the caller
-// authorized and the person opened: a served one for a workspace's HTML page
-// that needs it, target itself otherwise. site is PageServer's. A page that
+// authorized: a served one for a workspace's HTML page, target itself otherwise. site is PageServer's. A page that
 // cannot be served loads from its file.
 func (m *Manager) servedAddress(ctx context.Context, p *managedPage, target, site string) string {
 	if m.served.open == nil || p.access.ThreadID.IsViewer() || strings.TrimSpace(p.access.Workspace) == "" {
@@ -256,6 +275,8 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 		// Its folder may hold files the thread cannot open.
 		return target.String(), nil
 	}
+	m.served.opening.Lock()
+	defer m.served.opening.Unlock()
 	server, err := m.served.open(file, workspace, site)
 	if err != nil {
 		return "", err
@@ -263,16 +284,12 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 	if server == nil {
 		return target.String(), nil
 	}
-	// The tab returning to a site it holds keeps its origin, and so what the
-	// site stored there.
-	origin := &servedOrigin{server: server, workspace: workspace}
-	if held := p.served.Load(); held != nil {
-		for _, other := range *held {
-			if other.server.Directory() == server.Directory() {
-				server.Close()
-				origin = other
-			}
-		}
+	// Tabs of one site share its origin, and so what the site stores there.
+	origin := m.served.live(server)
+	if origin != nil {
+		server.Close()
+	} else {
+		origin = &servedOrigin{server: server, workspace: workspace}
 	}
 	address, err := m.serveFrom(p, origin, file, target)
 	if err != nil && origin.server == server {
@@ -301,8 +318,8 @@ func (m *Manager) serveFrom(p *managedPage, origin *servedOrigin, file string, t
 			return "", errors.New("the file's address does not end in its path")
 		}
 		origin.base = (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: folder}).String()
-		m.served.hold(p, served.Host, origin)
 	}
+	m.served.hold(p, served.Host, origin)
 	if target.RawQuery != "" {
 		served.RawQuery = target.RawQuery + "&" + served.RawQuery
 	}

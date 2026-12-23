@@ -141,12 +141,9 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 	if opts.tab != nil && opts.tab.claim != nil {
 		site = opts.tab.claim.site
 	}
-	if _, person := ctx.Value(userNavigationKey{}).(*userNavigation); person {
-		targetURL = m.servedAddress(opCtx, p, targetURL, site)
-	}
-	if err := p.driver.Navigate(opCtx, targetURL); err != nil {
-		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {
-			err = fmt.Errorf("browser: could not load the preview on %s. Reopen the preview from the conversation", p.previewOrigin.Load().Host)
+	if err := p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, targetURL, site)); err != nil {
+		if p.access.ThreadID.IsViewer() && strings.Contains(err.Error(), "ao_preview") {
+			err = errors.New("browser: could not load the preview. Reopen it from the conversation")
 		}
 		return PageInfo{}, m.heldOr(access, opts, err)
 	}
@@ -381,7 +378,7 @@ func (m *Manager) pageHooks(p *managedPage) pageHooks {
 	return pageHooks{
 		Console:           p.appendLog,
 		PageURL:           func() string { return p.cachedInfo().URL },
-		Allow:             func(rawURL string) bool { return m.pageNavigationAllowed(p, rawURL) },
+		Allow:             func(rawURL string) bool { return m.navigationAllowed(p.access, rawURL) },
 		DocumentCommitted: func() func() { return m.documentCommitted(p) },
 		Loading:           func(loading bool, order uint64) { m.pageLoading(p, loading, order) },
 		Info:              func(url, title string, order uint64) { m.pageInfoReport(p, url, title, order) },

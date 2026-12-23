@@ -4,6 +4,8 @@ package browser_test
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,7 +61,7 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 			if tab == nil || err != nil {
 				return nil, err
 			}
-			return tab, nil
+			return servedTab{tab}, nil
 		},
 	})
 	t.Cleanup(func() {
@@ -120,6 +122,35 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	}
 	ran(access, page, "the app after going back", showsApp)
 
+	// The same build opened by an agent runs, and reaches other servers, as in
+	// any browser.
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = w.Write([]byte("answered"))
+	}))
+	defer elsewhere.Close()
+	agents, err := manager.OpenFile(t.Context(), access, index, browser.OpenOptions{})
+	if err != nil || agents.URL != "file://"+index {
+		t.Fatalf("an agent's open shows %q, %v", agents.URL, err)
+	}
+	ran(access, browser.PageID(agents.ID), "the app an agent opened", showsApp)
+	ran(access, browser.PageID(agents.ID), "its request to another server", `fetch("`+elsewhere.URL+`/").then((r) => r.text()).then((answer) => answer === "answered")`)
+
+	// So does a plain page whose own script fetches its data, and what it stores
+	// is there when it is opened again.
+	plain := write(project, "report.html", `<!doctype html><title>report</title><body><script>fetch("./report.json").then((r) => r.json()).then((d) => { document.body.dataset.app = d.ok; document.body.dataset.before = localStorage.getItem("seen") || ""; localStorage.setItem("seen", "yes") })</script>`)
+	write(project, "report.json", `{"ok":"data"}`)
+	for _, before := range []string{"", "yes"} {
+		report, err := manager.OpenFile(t.Context(), access, plain, browser.OpenOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran(access, browser.PageID(report.ID), "the report with its data", `new Promise((done) => { const end = Date.now() + 5000; const look = () => "before" in document.body.dataset ? done(document.body.dataset.app === "data" && document.body.dataset.before === "`+before+`") : Date.now() > end ? done(false) : setTimeout(look, 20); look() })`)
+		if err := manager.ClosePage(t.Context(), access, browser.PageID(report.ID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	neighbor := manager.Bind(browser.Caller{ThreadID: "neighbor", Workspace: other, ProjectRoot: project, ProjectID: "p"})
 	for _, a := range []browser.Access{neighbor, access} {
 		if err := manager.SetJar(t.Context(), a, browser.JarProject, browser.JarSwitchConfirmed); err != nil {
@@ -137,4 +168,11 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	from := open(neighbor, "", otherIndex)
 	ran(neighbor, from, "the neighbor being on the same host", `location.hostname === "127.0.0.1"`)
 	ran(neighbor, from, "the neighbor's fetch being refused", `fetch("`+origin.(string)+`/data.json", {credentials: "include", mode: "no-cors"}).then(() => false, () => true)`)
+}
+
+type servedTab struct{ *filepreview.Tab }
+
+func (t servedTab) Same(other browser.ServedPage) bool {
+	tab, ok := other.(servedTab)
+	return ok && t.Tab.Same(tab.Tab)
 }

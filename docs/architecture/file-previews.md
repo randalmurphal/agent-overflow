@@ -18,32 +18,33 @@ continues using the existing dev-server preview gateway.
 For a generated deliverable, write `.evidence/index.html` and its assets in
 the workspace and link `[Open preview](.evidence/index.html)`. The preview
 root is that workspace's `.evidence` directory. It must be a real directory.
-Bundle scripts, styles, fonts and images under that directory. Agent-offered
-pages can load same-origin frames and workers. Their network policy blocks
-external dependencies. The grant most recently redeemed on a preview origin
-sets the policy for subsequent requests to that origin.
+Bundle scripts, styles, fonts and images under that directory so the page also
+works offline.
 
 ## The computer's own browser tabs
 
-A tab in this computer's browser pane loads a workspace's HTML file from its
-`file://` address when that shows the page as well. An engine refuses a
-`file://` page its module scripts and looks for `/app.js` at the filesystem
-root, so a page whose tags name either is served over loopback instead
-(`filepreview.OpenTab`, `internal/browser/served_files.go`). Its root is the
-folder above, or for a page that names nothing from the root, the nearest one
-its relative addresses stay in, or the whole of `.evidence`. A page that only calls `fetch` from an inline
-script is not recognized and loads from its file.
+A tab in this computer's browser pane loads a workspace's HTML file over loopback
+(`filepreview.OpenTab`, `internal/browser/served_files.go`). From a `file://`
+address an engine refuses a page its module scripts and fetches, and looks for
+`/app.js` at the filesystem root. The root is the folder above. For a page that
+names nothing from the root it is the nearest folder a module script's page
+stays in, the whole of `.evidence`, or the workspace.
+
+A page that needs none of that, and names a file only a `file://` page can load,
+loads from its own address: a `file://` address, a hidden file, a full path on
+this computer, or a file above `.evidence`. A link to one counts when the page
+runs no script. A file outside the workspace, whose folder can hold unrelated
+files, always loads from its own address.
 
 The tab shows and saves the file's own address, so it reopens after a restart,
 and Show in folder, reopening a closed tab and offers to other devices work on
-the file. The browser's file authorization runs first in every case, and a file
-outside the workspace always loads from its own address.
+the file. The browser's file authorization runs first in every case. A site keeps
+its port, and tabs of it share a server, so what it stores in the browser is there
+the next time.
 
-Only pages the person opens are served, and they may load from the network. A
-served page's scripts can read its site, which a `file://` page's cannot, and can
-send it elsewhere, so a page an agent opens loads from its file. The server
-closes with the last tab that holds it. Workspaces can share a cookie jar, so a
-page may navigate only to its own workspace's sites.
+A page may load from the network as in any browser, whether a person or an agent
+opened it. The server closes with the last tab that holds it. Workspaces can
+share a cookie jar, so a page may navigate only to its own workspace's sites.
 
 ## Serving and authorization
 

@@ -78,7 +78,7 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 		scope, opener = candidate, pageWithHandle(candidate, popup.Opener)
 		break
 	}
-	if opener == nil || opener.previewOrigin.Load() != nil || m.popupRefusedLocked(scope, opener) {
+	if opener == nil || m.popupRefusedLocked(scope, opener) {
 		return popupReservation{}, false
 	}
 	p := newManagedPage(opener.owner, opener.access)
@@ -118,6 +118,7 @@ func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 		info := p.cachedInfo()
 		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
 	}
+	m.sharePreviews(p, r.opener)
 	m.applyHeldInfo(p, held, hasHeld)
 	if err := m.applyViewport(p); err != nil {
 		return driver, fmt.Errorf("size: %w", err)

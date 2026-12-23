@@ -884,10 +884,10 @@ and anti-changes that live only here:
   desktop threads may automatically open generated HTML and shared dev
   servers. Other websites require a click. Phones always wait for a tap.
   See [Embedded browser](specs/embedded-browser.md).
-- Agent offers for files and dev servers restrict network requests to the
-  preview origin, even when opened with the preview button. Following a link
-  directly allows the page to load external dependencies and contact
-  services reachable from the viewing computer.
+- A page works in AO as it does in any browser, on this computer or another,
+  whether a person or an agent opened it: its scripts run, it loads from the
+  network, and its links lead anywhere. Restrict a page only against a third
+  party's reach, never because an agent opened it.
 - Clipboard file paste for Teams
   is impossible (Teams refuses every pasted file object); the toolbar button
   is "Show in folder".

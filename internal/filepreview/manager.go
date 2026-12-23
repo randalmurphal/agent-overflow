@@ -59,7 +59,7 @@ func New(cfg transport.PreviewGatewayConfig) *Manager {
 // Open returns a single-use URL. Local must come from the transport's host
 // presence proof, never a wire argument. Even a local paired caller retains
 // its principal so revoking that session ends its previews.
-func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal string, local bool) (_ string, err error) {
+func (m *Manager) Open(file, workspace, principal string, local bool) (_ string, err error) {
 	directory, target, err := resolve(file, workspace)
 	if err != nil {
 		return "", err
@@ -120,7 +120,7 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 	}
 	m.serial++
 	e.used = m.serial
-	return e.gateway.MintURL(mode, principal, e.port, previewPath(target))
+	return e.gateway.MintURL(principal, e.port, previewPath(target))
 }
 
 func (m *Manager) Close() {

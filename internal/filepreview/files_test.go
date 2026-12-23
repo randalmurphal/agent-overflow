@@ -125,7 +125,7 @@ func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 	writePage(t, dir, "other.txt", "outside")
 	m := New(transport.PreviewGatewayConfig{})
 	t.Cleanup(m.Close)
-	link, err := m.Open(transport.PreviewDirect, file, dir, "", true)
+	link, err := m.Open(file, dir, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,14 +174,14 @@ func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 	if unauthorized.StatusCode != 401 {
 		t.Fatalf("unauthorized status %d", unauthorized.StatusCode)
 	}
-	if _, err := m.Open(transport.PreviewDirect, file, dir, "remote-session", false); err == nil {
+	if _, err := m.Open(file, dir, "remote-session", false); err == nil {
 		t.Fatal("remote session fell back to cleartext loopback")
 	}
 	if len(m.entries) != 1 {
 		t.Fatal("failed remote open leaked an entry")
 	}
 	m.Close()
-	if _, err := m.Open(transport.PreviewDirect, file, dir, "", true); err == nil {
+	if _, err := m.Open(file, dir, "", true); err == nil {
 		t.Fatal("closed manager reopened")
 	}
 }
@@ -193,7 +193,7 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 	for i := 0; i <= maxDirectories; i++ {
 		dir := t.TempDir()
 		file := writePage(t, dir, "index.html", "page")
-		if _, err := m.Open(transport.PreviewDirect, file, dir, "", true); err != nil {
+		if _, err := m.Open(file, dir, "", true); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
@@ -203,7 +203,7 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 	if len(m.entries) != maxDirectories {
 		t.Fatal("directory budget exceeded")
 	}
-	if _, err := oldest.gateway.MintURL(transport.PreviewDirect, "", oldest.port, "/index.html"); err == nil {
+	if _, err := oldest.gateway.MintURL("", oldest.port, "/index.html"); err == nil {
 		t.Fatal("retired directory retained authorization")
 	}
 	if err := oldest.check("index.html"); err == nil {
@@ -219,7 +219,7 @@ func TestEvidenceRootCannotPointAtAnotherDirectory(t *testing.T) {
 	}
 	m := New(transport.PreviewGatewayConfig{})
 	defer m.Close()
-	if _, err := m.Open(transport.PreviewDirect, ".evidence/page.html", dir, "", true); err == nil {
+	if _, err := m.Open(".evidence/page.html", dir, "", true); err == nil {
 		t.Fatal("served a symlinked evidence directory")
 	}
 }

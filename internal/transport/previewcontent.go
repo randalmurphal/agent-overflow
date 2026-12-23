@@ -2,6 +2,7 @@ package transport
 
 import (
 	"errors"
+	"hash/fnv"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -30,8 +31,11 @@ func NewContentPreview(cfg PreviewGatewayConfig, content http.Handler, local boo
 	// Netstack sources need a concrete port. Bounded collision retries avoid
 	// assuming they implement the host kernel's special port-zero allocation.
 	// The port is an address, not a secret; the ticket book owns authentication.
-	for range 8 {
-		port := 49152 + rand.IntN(16384)
+	for attempt := range 8 {
+		port := previewPortBase + rand.IntN(previewPorts)
+		if attempt == 0 && cfg.Port != 0 {
+			port = cfg.Port
+		}
 		gateway.bind(PreviewTarget{Port: port, Scheme: "http"})
 		gateway.mu.Lock()
 		served := gateway.ports[port] != nil
@@ -42,6 +46,19 @@ func NewContentPreview(cfg PreviewGatewayConfig, content http.Handler, local boo
 	}
 	gateway.Close()
 	return nil, 0, errors.New("no preview address is available; check this computer's access and sharing settings")
+}
+
+const (
+	previewPortBase = 49152
+	previewPorts    = 16384
+)
+
+// StablePreviewPort is the Port to ask for a site by its name, the same every
+// time.
+func StablePreviewPort(name string) int {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(name))
+	return previewPortBase + int(hash.Sum32()%previewPorts)
 }
 
 type contentLoopbackSource struct{}
