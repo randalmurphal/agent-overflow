@@ -378,7 +378,7 @@ func (m *Manager) pageHooks(p *managedPage) pageHooks {
 	return pageHooks{
 		Console:           p.appendLog,
 		PageURL:           func() string { return p.cachedInfo().URL },
-		Allow:             func(rawURL string) bool { return m.pageNavigationAllowed(p, rawURL) },
+		Allow:             func(rawURL string) bool { return m.navigationAllowed(p.access, rawURL) },
 		DocumentCommitted: func() func() { return m.documentCommitted(p) },
 		Loading:           func(loading bool, order uint64) { m.pageLoading(p, loading, order) },
 		Info:              func(url, title string, order uint64) { m.pageInfoReport(p, url, title, order) },

@@ -135,8 +135,7 @@ export function filePreviewFlow(): void {
       }
       const offered = await openPage(button);
       await expect(offered).toHaveTitle('Evidence ready');
-      // Agent-offered pages can load their siblings, but their policy
-      // must refuse a request off-origin before it leaves the renderer.
+      // The page an agent offers works as in any browser: frames and the network.
       const frame = await offered.evaluate(async () => {
         const child = document.createElement('iframe');
         child.src = '/demo.html';
@@ -146,14 +145,10 @@ export function filePreviewFlow(): void {
         return child.contentDocument?.title;
       });
       expect(frame).toBe('Evidence ready');
-      const blocked = await offered.evaluate(async (origin) => {
-        const denial = new Promise<string>((resolve) => {
-          document.addEventListener('securitypolicyviolation', (event) => resolve(event.effectiveDirective), { once: true });
-        });
-        try { await fetch(origin, { mode: 'no-cors' }); return 'allowed'; }
-        catch { return denial; }
+      const reached = await offered.evaluate(async (origin) => {
+        try { await fetch(origin, { mode: 'no-cors' }); return 'reached'; } catch { return 'refused'; }
       }, new URL(page.url()).origin);
-      expect(blocked).toBe('connect-src');
+      expect(reached).toBe('reached');
       await offered.close();
       await page.reload();
       await surface.openThread(page, 'Generated report');

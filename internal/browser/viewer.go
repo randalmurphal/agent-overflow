@@ -55,20 +55,6 @@ func displayAddress(raw string) string {
 	return u.String()
 }
 
-// Both page-based WebKit hooks and frame-based CDP hooks consult this
-// before following a document redirect. An offered preview's CSP covers
-// scripts and subresources, including requests that never navigate.
-func (m *Manager) pageNavigationAllowed(p *managedPage, raw string) bool {
-	if origin := p.previewOrigin.Load(); origin != nil {
-		if raw == "about:blank" {
-			return true
-		}
-		u, err := url.Parse(raw)
-		return err == nil && u.User == nil && u.Scheme == origin.Scheme && strings.EqualFold(u.Host, origin.Host)
-	}
-	return m.navigationAllowed(p.access, raw)
-}
-
 // ViewerPreviewOpener exchanges a ticket through the paired computer's
 // route and returns a local address the native engine can reach.
 type ViewerPreviewOpener func(context.Context, string, *url.URL) (*url.URL, func(), error)
@@ -121,18 +107,31 @@ func (m *Manager) viewerNavigation(ctx context.Context, p *managedPage, raw stri
 		p.stopPreview()
 		p.stopPreview = nil
 	}
-	if release != nil {
-		cancel := context.AfterFunc(p.ctx, release)
-		p.stopPreview = func() {
-			if cancel() {
-				release()
-			}
-		}
-		p.previewOrigin.Store(u.ResolveReference(&url.URL{Path: "/"}))
-	} else {
-		p.previewOrigin.Store(nil)
-	}
+	p.showsPreview(u, release)
 	return u.String(), nil
+}
+
+// showsPreview makes p a tab of the preview at u until release, which p's end
+// calls; nil is an address of no preview.
+func (p *managedPage) showsPreview(u *url.URL, release func()) {
+	if release == nil {
+		p.previewOrigin.Store(nil)
+		return
+	}
+	cancel := context.AfterFunc(p.ctx, release)
+	p.stopPreview = func() {
+		if cancel() {
+			release()
+		}
+	}
+	p.previewOrigin.Store(u.ResolveReference(&url.URL{Path: "/"}))
+}
+
+// showsPrivatePreview is whether p shows its preview now, and not a page a link
+// in it led to.
+func (p *managedPage) showsPrivatePreview() bool {
+	origin := p.previewOrigin.Load()
+	return origin != nil && strings.HasPrefix(p.cachedInfo().URL, origin.String())
 }
 
 // Duplicating a tab copies its visible address, without the spent ticket.

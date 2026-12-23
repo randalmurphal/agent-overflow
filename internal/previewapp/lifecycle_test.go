@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"agent-overflow/internal/devscan"
-	"agent-overflow/internal/transport"
 )
 
 // populatedService has scanned once with a gateway wired, so the gateway
@@ -90,7 +89,7 @@ func TestCloseRefusesToBuildAgainButResetDoesNot(t *testing.T) {
 	if svc.Gateway() != nil {
 		t.Fatal("a gateway was built after Close")
 	}
-	_, err := svc.MintFileURL(context.Background(), transport.PreviewDirect, "index.html", t.TempDir())
+	_, err := svc.MintFileURL(context.Background(), "index.html", t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "shutting down") {
 		t.Fatalf("MintFileURL after Close = %v, want the shutting-down refusal", err)
 	}

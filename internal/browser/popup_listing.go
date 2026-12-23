@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"log"
+	"net/url"
 
 	"agent-overflow/internal/browser/ids"
 	"agent-overflow/internal/browser/popupadmit"
@@ -78,7 +79,7 @@ func (m *Manager) reservePopup(popup enginePopup) (popupReservation, bool) {
 		scope, opener = candidate, pageWithHandle(candidate, popup.Opener)
 		break
 	}
-	if opener == nil || opener.previewOrigin.Load() != nil || m.popupRefusedLocked(scope, opener) {
+	if opener == nil || m.popupRefusedLocked(scope, opener) {
 		return popupReservation{}, false
 	}
 	p := newManagedPage(opener.owner, opener.access)
@@ -117,6 +118,9 @@ func (m *Manager) readyPopup(r popupReservation) (pageDriver, error) {
 		// The address it opened at, read again as one of the site's.
 		info := p.cachedInfo()
 		p.commitInfo(pageUpdate{Location: &pageLocation{URL: info.URL, Title: info.Title}})
+	}
+	if u, err := url.Parse(r.popup.URL); err == nil && p.access.ThreadID.IsViewer() {
+		p.showsPreview(u, m.holdViewerOrigin(p.owner, u, nil))
 	}
 	m.applyHeldInfo(p, held, hasHeld)
 	if err := m.applyViewport(p); err != nil {

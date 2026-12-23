@@ -125,7 +125,7 @@ func (f files) links(name string) (_ pageLinks, err error) {
 		return pageLinks{}, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	return readLinks(file), nil
+	return readLinks(file)
 }
 
 func (f files) check(name string) (err error) {

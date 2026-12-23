@@ -1,6 +1,7 @@
 package filepreview
 
 import (
+	"bytes"
 	"io"
 	"io/fs"
 	"net/url"
@@ -22,22 +23,31 @@ type pageLinks struct {
 	rooted []string
 	// up is how many folders above its own its relative addresses reach.
 	up int
+	// relative are its other addresses, as paths from its own folder.
+	relative []string
+	// files is whether it, or a script or style in it, names a file:// address.
+	files bool
 	// module is whether it loads a module script by address from its own site,
 	// which no engine runs for a file:// page.
 	module bool
 }
 
-func readLinks(page io.Reader) pageLinks {
+func readLinks(page io.Reader) (pageLinks, error) {
 	var links pageLinks
 	// base is the folder of the page's first <base>, which its relative
 	// addresses start from; foreign is one on another site.
 	base, based, foreign := "", false, false
-	tokens := html.NewTokenizer(io.LimitReader(page, maxScannedPageBytes))
+	text, err := io.ReadAll(io.LimitReader(page, maxScannedPageBytes))
+	if err != nil {
+		return pageLinks{}, err
+	}
+	links.files = bytes.Contains(bytes.ToLower(text), []byte("file://"))
+	tokens := html.NewTokenizer(bytes.NewReader(text))
 	for {
 		kind := tokens.Next()
 		if kind == html.ErrorToken {
 			// The end of the page, or of what is read of it.
-			return links
+			return links, nil
 		}
 		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
 			continue
@@ -82,6 +92,7 @@ func readLinks(page io.Reader) pageLinks {
 				up++
 			}
 			links.up = max(links.up, up)
+			links.relative = append(links.relative, path.Clean(target))
 		}
 		if token.Data == "script" && strings.EqualFold(strings.TrimSpace(scriptType), "module") {
 			links.module = true
@@ -132,6 +143,39 @@ func chooseSite(root *os.Root, top, page string, bundle bool, links pageLinks) (
 		return folderAbove(top, page, links.up), true
 	}
 	return "", false
+}
+
+// needsFile is whether page, in workspace, names a file that opens from its own
+// file:// address and not from top: a file:// address, which a page served over
+// HTTP may not load, a hidden file, a link out of top, or a full path on this
+// computer.
+func needsFile(root *os.Root, workspace, top, page string, links pageLinks) bool {
+	regular := func(name string) bool {
+		info, err := os.Stat(name)
+		return err == nil && info.Mode().IsRegular()
+	}
+	for _, name := range links.rooted {
+		if regular("/" + name) {
+			return true
+		}
+	}
+	for _, name := range links.relative {
+		full := path.Join(path.Dir(page), name)
+		if !regular(filepath.Join(workspace, filepath.FromSlash(full))) {
+			continue
+		}
+		rel, ok := full, true
+		if top != "." {
+			rel, ok = strings.CutPrefix(full, top+"/")
+		}
+		if !ok {
+			return true
+		}
+		if _, err := visibleStat(root, top, rel); err != nil {
+			return true
+		}
+	}
+	return links.files
 }
 
 // folderAbove is the folder up levels above page's own, no higher than top.

@@ -129,7 +129,7 @@ func TestServedPageKeepsItsFileAddress(t *testing.T) {
 	if err := manager.SuspendThread(context.Background(), access.ThreadID()); err != nil {
 		t.Fatal(err)
 	}
-	<-server.sites[0].closed
+	await(t, server.sites[0].closed, "the site to close")
 	restored, _, err := manager.resolvePage(t.Context(), access, PageID(info.ID), false)
 	if err != nil || restored.cachedInfo().URL != smokeFileURL(index) {
 		t.Fatalf("restore = %v; want the tab back at its file", err)
@@ -154,7 +154,7 @@ func TestAgentPagesAreServed(t *testing.T) {
 	}
 	page := PageID(info.ID)
 	personOpens(t, manager, access, page, index)
-	<-server.sites[1].closed // The tab keeps the site it has.
+	await(t, server.sites[1].closed, "the site to close") // The tab keeps the site it has.
 	p, _, err := manager.lookupOwnedPage(access, page)
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +162,26 @@ func TestAgentPagesAreServed(t *testing.T) {
 	if site := recordOf(p, p.cachedInfo()).site; site != workspace {
 		t.Fatalf("the page is saved as served from %q", site)
 	}
+}
+
+// Two tabs of one site are of one origin, which lasts while either is open.
+func TestTabsShareTheirSite(t *testing.T) {
+	server := &stubServer{}
+	manager, _, access, workspace := servedManager(t, server)
+	first := PageID(personOpens(t, manager, access, "", writeSmokeFile(t, workspace, "a.html", "")).ID)
+	second := PageID(personOpens(t, manager, access, "", writeSmokeFile(t, workspace, "b.html", "")).ID)
+	await(t, server.sites[1].closed, "the site to close")
+	for i, page := range []PageID{first, second} {
+		select {
+		case <-server.sites[0].closed:
+			t.Fatalf("the site ended before tab %d closed", i)
+		default:
+		}
+		if err := manager.CloseCompanionPage(t.Context(), access, page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	await(t, server.sites[0].closed, "the site to close")
 }
 
 // A tab saved before its page was served is served once it comes back.
@@ -264,7 +284,7 @@ func TestPopupHoldsTheSiteItOpenedAt(t *testing.T) {
 		t.Fatal("the site ended while its popup held it")
 	}
 	manager.served.release(host, site)
-	<-server.sites[0].closed
+	await(t, server.sites[0].closed, "the site to close")
 }
 
 // A restart brings the person's tab back served from the same site.

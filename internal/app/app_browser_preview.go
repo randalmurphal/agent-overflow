@@ -9,7 +9,6 @@ import (
 
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/entityid"
-	"agent-overflow/internal/transport"
 )
 
 // GetBrowserPreview rehydrates the last explicit show request without
@@ -49,9 +48,9 @@ func (a *App) MintBrowserPreviewURL(ctx context.Context, threadID, offerID strin
 	}
 	switch t := target.(type) {
 	case appbrowser.FilePreview:
-		return a.previewApplication().MintFileURL(ctx, transport.PreviewOffered, string(t), caller.Workspace)
+		return a.previewApplication().MintFileURL(ctx, string(t), caller.Workspace)
 	case appbrowser.ServerPreview:
-		return a.previewApplication().MintURL(ctx, transport.PreviewOffered, threadID, t.Port, t.Path)
+		return a.previewApplication().MintURL(ctx, threadID, t.Port, t.Path)
 	case appbrowser.WebsitePreview:
 		return t.Address, nil
 	default:

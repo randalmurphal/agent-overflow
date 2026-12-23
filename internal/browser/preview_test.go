@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"agent-overflow/internal/browser/ids"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"errors"
 	"net/url"
@@ -46,7 +48,7 @@ func TestCarriedViewerUsesPrivateStateAndCannotReadLocalFiles(t *testing.T) {
 	m.mu.Lock()
 	p, _ := m.livePageLocked(PageID(page.ID))
 	m.mu.Unlock()
-	for url, want := range map[string]bool{"http://127.0.0.1:52345/app": true, "http://127.0.0.1:52346": false, "https://computer.test:5173/app": false, "https://other.test": false} {
+	for url, want := range map[string]bool{"http://127.0.0.1:52345/app": true, "http://127.0.0.1:52346": true, "https://other.test": true, "file:///etc/hosts": false} {
 		if m.pageHooks(p).Allow(url) != want {
 			t.Errorf("navigation policy for %s", url)
 		}
@@ -179,7 +181,7 @@ func TestPreviewOfferFollowsExplicitShowAndEndsWithItsTab(t *testing.T) {
 	}
 }
 
-func TestViewerDuplicateKeepsThePreviewAndItsNavigationPolicy(t *testing.T) {
+func TestViewerTabsBrowseAndKeepThePreview(t *testing.T) {
 	m, _ := newDisposeCountingManager(t)
 	closed := make(chan struct{})
 	m.openViewerPreview = func(context.Context, string, *url.URL) (*url.URL, func(), error) {
@@ -211,8 +213,21 @@ func TestViewerDuplicateKeepsThePreviewAndItsNavigationPolicy(t *testing.T) {
 	m.mu.Lock()
 	p, _ := m.livePageLocked(PageID(tabs[0].ID))
 	m.mu.Unlock()
-	if m.pageHooks(p).Allow("https://other.test") {
-		t.Fatal("duplicate lost its origin lock")
+	// A link leads out of the preview, as in any browser, and Back returns.
+	if err := p.driver.Navigate(t.Context(), "https://other.test/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.readInfo(t.Context(), p, pageListing{}); err != nil {
+		t.Fatal(err)
+	}
+	if tab := m.CompanionState(caller).Pages[0]; tab.URL != "https://other.test/" || tab.PrivatePreview {
+		t.Fatalf("after a link: %+v", tab)
+	}
+	if _, err := m.History(t.Context(), a, p.id, "back"); err != nil {
+		t.Fatal(err)
+	}
+	if tab := m.CompanionState(caller).Pages[0]; tab.URL != page.URL || !tab.PrivatePreview {
+		t.Fatalf("after going back: %+v", tab)
 	}
 	select {
 	case <-closed:
@@ -226,5 +241,57 @@ func TestViewerDuplicateKeepsThePreviewAndItsNavigationPolicy(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("last tab left relay running")
+	}
+}
+
+// A link in another computer's preview opens a new tab, as in any browser, and a
+// tab of the preview itself outlives the one that opened it.
+func TestViewerPreviewOpensTabs(t *testing.T) {
+	m, engine := newAdoptionBrowser(t, downloadsSavedByEngine)
+	closed := make(chan struct{})
+	m.openViewerPreview = func(context.Context, string, *url.URL) (*url.URL, func(), error) {
+		u, err := url.Parse("http://127.0.0.1:51234/report?ao_preview=local")
+		return u, func() { close(closed) }, err
+	}
+	caller, err := ViewerCaller(ThreadID("viewer:" + entityid.New() + ":" + entityid.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := m.Bind(caller)
+	page, err := m.NewCompanionPage(t.Context(), a, "https://192.168.1.5:53210/report?ao_preview=remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opener := driverHandle(m, a, page.ID)
+	for handle, address := range map[ids.PageHandle]string{"docs": "https://other.test/docs", "detail": "http://127.0.0.1:51234/detail"} {
+		popup := engine.popup(opener, handle)
+		popup.URL = address
+		m.popupOpened(popup)
+		awaitAdmission(t, m, string(handle))
+		if !listed(m, handle) {
+			t.Fatalf("the link to %s opened no tab", address)
+		}
+	}
+	if err := m.CloseCompanionPage(t.Context(), a, PageID(page.ID)); err != nil {
+		t.Fatal(err)
+	}
+	detail := listedPage(t, m, "detail")
+	var held *viewerOrigin
+	waitfor.Until(t, "the opener to let the preview go", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		held = a.tb.viewerOrigins["127.0.0.1:51234"]
+		return held == nil || held.tabs == 1
+	})
+	if held == nil {
+		t.Fatal("the preview ended while a tab of it was open")
+	}
+	if err := m.CloseCompanionPage(t.Context(), a, detail.id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the preview outlived its last tab")
 	}
 }

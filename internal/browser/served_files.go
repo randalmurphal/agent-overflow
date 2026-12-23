@@ -22,8 +22,8 @@ type ServedPage interface {
 	Close()
 }
 
-// PageServer answers how to serve file, or nil for a page that shows as well
-// from its file:// address. site, when set, is the Directory it was served from
+// PageServer answers how to serve file, or nil for a page only its file://
+// address shows whole. site, when set, is the Directory it was served from
 // before. The caller authorized file.
 type PageServer func(file, workspace, site string) (ServedPage, error)
 
@@ -59,6 +59,26 @@ func (s *servedPages) hold(p *managedPage, host string, origin *servedOrigin) {
 	origin.tabs++
 	s.mu.Unlock()
 	s.keep(p, host, origin)
+}
+
+// join makes p a tab of the live site at directory, nil when there is none.
+func (s *servedPages) join(p *managedPage, directory string) *servedOrigin {
+	s.mu.Lock()
+	for host, origin := range s.origins {
+		if origin.server.Directory() != directory {
+			continue
+		}
+		if held := p.served.Load(); held != nil && (*held)[host] == origin {
+			s.mu.Unlock()
+			return origin
+		}
+		origin.tabs++
+		s.mu.Unlock()
+		s.keep(p, host, origin)
+		return origin
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 // keep ends p's hold on origin, already counted, with p's engine page.
@@ -212,8 +232,7 @@ func (p *managedPage) fileLocation(location pageLocation) pageLocation {
 }
 
 // servedAddress is the address p's engine loads for target, which the caller
-// authorized: a served one for a workspace's HTML page
-// that needs it, target itself otherwise. site is PageServer's. A page that
+// authorized: a served one for a workspace's HTML page, target itself otherwise. site is PageServer's. A page that
 // cannot be served loads from its file.
 func (m *Manager) servedAddress(ctx context.Context, p *managedPage, target, site string) string {
 	if m.served.open == nil || p.access.ThreadID.IsViewer() || strings.TrimSpace(p.access.Workspace) == "" {
@@ -259,16 +278,12 @@ func (m *Manager) servePage(ctx context.Context, p *managedPage, target *url.URL
 	if server == nil {
 		return target.String(), nil
 	}
-	// The tab returning to a site it holds keeps its origin, and so what the
-	// site stored there.
-	origin := &servedOrigin{server: server, workspace: workspace}
-	if held := p.served.Load(); held != nil {
-		for _, other := range *held {
-			if other.server.Directory() == server.Directory() {
-				server.Close()
-				origin = other
-			}
-		}
+	// Tabs of one site share its origin, and so what the site stores there.
+	origin := m.served.join(p, server.Directory())
+	if origin != nil {
+		server.Close()
+	} else {
+		origin = &servedOrigin{server: server, workspace: workspace}
 	}
 	address, err := m.serveFrom(p, origin, file, target)
 	if err != nil && origin.server == server {

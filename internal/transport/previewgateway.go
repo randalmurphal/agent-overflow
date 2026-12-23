@@ -208,18 +208,8 @@ func (u *previewUpstream) authority(port int) string {
 	return loopback.Authority(u.current(), port)
 }
 
-// PreviewMode distinguishes a user-opened link from a page an agent
-// can open without a gesture. The ticket, then the grant, fixes the policy.
-type PreviewMode uint8
-
-const (
-	PreviewDirect PreviewMode = iota
-	PreviewOffered
-)
-
 // previewGrant is what one preview cookie admits.
 type previewGrant struct {
-	mode PreviewMode
 	// sessionID is the principal. EMPTY means the host presence itself,
 	// which is the principal for a preview opened from the page on this
 	// machine: there is no session row to re-check, and the grant dies
@@ -249,6 +239,10 @@ type PreviewGatewayConfig struct {
 	// that ends with the browser. It is for the app's own browser tabs,
 	// which reload whenever the person returns to them.
 	UntilClosed bool
+
+	// Port is the port NewContentPreview tries first, so that a site opened
+	// again has the origin its browser storage is under. Zero tries none.
+	Port int
 
 	// Now is injectable so tests move time instead of sleeping.
 	Now func() time.Time
@@ -345,7 +339,7 @@ func (g *PreviewGateway) Notes() map[int]string {
 // path is the dev server's own path, taken verbatim from the link the
 // person clicked; it is preserved byte for byte, because a dev server's
 // upgrade is routed only when the path matches its `base` exactly.
-func (g *PreviewGateway) MintURL(mode PreviewMode, sessionID string, port int, path string) (string, error) {
+func (g *PreviewGateway) MintURL(sessionID string, port int, path string) (string, error) {
 	// The path is validated BEFORE anything is minted. A ticket book is
 	// bounded and evicts its oldest entry to make room, so a call that
 	// was always going to be refused would still have spent a slot and
@@ -374,9 +368,6 @@ func (g *PreviewGateway) MintURL(mode PreviewMode, sessionID string, port int, p
 		return "", errors.New(note)
 	}
 	subject := previewSubject(sessionID, port)
-	if mode == PreviewOffered {
-		subject = "offer:" + subject
-	}
 	ticket, err := g.tickets.mint(subject)
 	if err != nil {
 		return "", err

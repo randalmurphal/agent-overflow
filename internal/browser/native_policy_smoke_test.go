@@ -236,7 +236,7 @@ func TestNativeEngineRealCarriedPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gateway.Close()
-	target, err := gateway.MintURL(transport.PreviewDirect, "", port, "/start")
+	target, err := gateway.MintURL("", port, "/start")
 	if err != nil {
 		t.Fatal(err)
 	}

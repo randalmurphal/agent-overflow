@@ -55,7 +55,7 @@ func (g *PreviewGateway) handler(target PreviewTarget, upstream *previewUpstream
 			// already-spent URL is the common way to arrive here, and the
 			// cookie that first hit bought is still good.
 		}
-		token, grant, ok := g.admits(r, port, cookieName)
+		token, _, ok := g.admits(r, port, cookieName)
 		if !ok {
 			previewEnded(w)
 			return
@@ -65,14 +65,6 @@ func (g *PreviewGateway) handler(target PreviewTarget, upstream *previewUpstream
 		// not return until the copy in both directions is done. That one
 		// registration is what lets a retired port and a revoked
 		// principal each reach a connection nothing else can.
-		if grant.mode == PreviewOffered {
-			// An automatically presented document may use its own assets and
-			// hot-reload socket, but cannot fetch from the viewer's network.
-			w.Header().Add("Content-Security-Policy", "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self'; worker-src 'self' blob:")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			w.Header().Set("X-DNS-Prefetch-Control", "off")
-			w.Header().Set("Cache-Control", "no-store")
-		}
 		release := conns.hold(r, token)
 		defer release()
 		content.ServeHTTP(w, r)
@@ -101,11 +93,6 @@ func (g *PreviewGateway) exchange(
 	if !ok {
 		return false
 	}
-	subject, offered := strings.CutPrefix(subject, "offer:")
-	mode := PreviewDirect
-	if offered {
-		mode = PreviewOffered
-	}
 	sessionID, ticketPort, parsed := parsePreviewSubject(subject)
 	if !parsed || ticketPort != port {
 		// A ticket minted for another port. Every preview on this machine
@@ -124,7 +111,7 @@ func (g *PreviewGateway) exchange(
 	held := false
 	if g.untilClosed {
 		_, grant, ok := g.admits(r, port, cookieName)
-		held = ok && grant.mode == mode && grant.sessionID == sessionID
+		held = ok && grant.sessionID == sessionID
 	}
 	if !held {
 		token, err := NewToken()
@@ -140,7 +127,7 @@ func (g *PreviewGateway) exchange(
 			Secure:   g.scheme == "https",
 			SameSite: http.SameSiteStrictMode,
 		}
-		grant := previewGrant{mode: mode, sessionID: sessionID, port: port, expiresAtNanos: math.MaxInt64}
+		grant := previewGrant{sessionID: sessionID, port: port, expiresAtNanos: math.MaxInt64}
 		if !g.untilClosed {
 			cookie.Expires = g.now().Add(previewGrantTTL)
 			cookie.MaxAge = int(previewGrantTTL / time.Second)

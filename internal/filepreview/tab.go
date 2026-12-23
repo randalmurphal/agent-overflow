@@ -18,14 +18,14 @@ type Tab struct {
 	directory string
 }
 
-// OpenTab serves file's site, or answers nil when the page shows as well from
-// its file:// address: an engine refuses such a page its module scripts and
-// looks for "/app.js" at the filesystem root, and shows it everything else.
-// The site is the page's own folder, or the nearest one above it that its
-// addresses are written against; never more than the workspace, or .evidence
-// for a page in it. known, when set, is the site a page was served from before,
-// used while it still holds file: a page reached by a link does not say it.
-// The caller authorized file, and the paths are canonical.
+// OpenTab serves file's site. An engine refuses a file:// page its module
+// scripts and fetches, and looks for "/app.js" at the filesystem root. The site
+// is the folder the page's addresses are written against (chooseSite), else
+// known, the site it was served from before, while that still holds it: a page
+// reached by a link does not say its site. Any other page has its workspace, or
+// .evidence when it is in it. OpenTab answers nil for such a page when it names
+// a file only its file:// address can load (needsFile). The caller authorized
+// file, and the paths are canonical.
 func OpenTab(file, workspace, known string) (_ *Tab, err error) {
 	bounds, _, err := resolve(file, workspace)
 	if err != nil {
@@ -51,18 +51,25 @@ func OpenTab(file, workspace, known string) (_ *Tab, err error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, ok := knownSite(workspace, known, top, page)
+	links, err := files{root: root, dir: top}.links(page)
+	if err != nil {
+		return nil, err
+	}
+	dir, ok := siteRoot(root, top, page, links)
 	if !ok {
-		links, err := files{root: root, dir: top}.links(page)
-		if err != nil {
-			return nil, err
-		}
-		if dir, ok = chooseSite(root, top, page, top == ".evidence", links); !ok {
+		dir, ok = knownSite(workspace, known, top, page)
+	}
+	if !ok {
+		dir, ok = chooseSite(root, top, page, top == ".evidence", links)
+	}
+	if !ok {
+		if needsFile(root, workspace, top, page, links) {
 			return nil, nil
 		}
+		dir = top
 	}
 	tab := &Tab{entry: entry{files: files{root: root, dir: dir}}, directory: filepath.Join(workspace, filepath.FromSlash(dir))}
-	tab.gateway, tab.port, err = transport.NewContentPreview(transport.PreviewGatewayConfig{UntilClosed: true}, tab.files, true)
+	tab.gateway, tab.port, err = transport.NewContentPreview(transport.PreviewGatewayConfig{UntilClosed: true, Port: transport.StablePreviewPort(tab.directory)}, tab.files, true)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +106,7 @@ func (t *Tab) URL(name string) (string, error) {
 	if err := t.check(name); err != nil {
 		return "", err
 	}
-	return t.gateway.MintURL(transport.PreviewDirect, "", t.port, previewPath(name))
+	return t.gateway.MintURL("", t.port, previewPath(name))
 }
 
 func (t *Tab) Close() { t.close() }
