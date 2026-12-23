@@ -80,6 +80,14 @@ func TestListSkills_FollowsLinkedDirectories(t *testing.T) {
 	if got := strings.Join(skillNames(skills), ","); got != "linked,ordinary,review" {
 		t.Fatalf("names = %q, want linked,ordinary,review", got)
 	}
+
+	// Any other failure to follow a link is an error, not a shorter list.
+	if err := os.Symlink(filepath.Join(shared, strings.Repeat("x", 300)), filepath.Join(userSkills, "unreadable")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if skills, err := f.store.ListSkills(workspace); err == nil {
+		t.Fatalf("ListSkills = %v, want the link's read error", skillNames(skills))
+	}
 }
 
 func TestListSkills_ProjectWinsNameCollision(t *testing.T) {

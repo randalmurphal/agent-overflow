@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -113,17 +114,11 @@ func collectSkillDir(dir, scope, pluginName string, byName map[string]Skill) err
 		return err
 	}
 	for _, entry := range entries {
-		skillDir := filepath.Join(dir, entry.Name())
-		if entry.Type()&fs.ModeSymlink != 0 {
-			// The CLI follows links to directories. One that resolves to no
-			// directory holds no skill.
-			if info, err := os.Stat(skillDir); err != nil || !info.IsDir() {
-				continue
-			}
-		} else if !entry.IsDir() {
+		// The CLI follows links to directories.
+		if !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 {
 			continue
 		}
-		skill, ok, err := readSkillFile(filepath.Join(skillDir, "SKILL.md"), entry.Name())
+		skill, ok, err := readSkillFile(filepath.Join(dir, entry.Name(), "SKILL.md"), entry.Name())
 		if err != nil {
 			return err
 		}
@@ -140,13 +135,14 @@ func collectSkillDir(dir, scope, pluginName string, byName map[string]Skill) err
 }
 
 // readSkillFile parses one SKILL.md's YAML frontmatter. ok=false means
-// the directory holds no skill (no SKILL.md) or one the CLI would not
-// load (malformed frontmatter). A file WITHOUT a frontmatter fence is
-// still a skill — the directory name is its name, description empty.
+// the directory holds no skill (no SKILL.md, or a link that resolves to
+// no directory) or one the CLI would not load (malformed frontmatter). A
+// file WITHOUT a frontmatter fence is still a skill: the directory name is
+// its name, description empty.
 func readSkillFile(path, dirName string) (_ Skill, _ bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
 			return Skill{}, false, nil
 		}
 		return Skill{}, false, err
