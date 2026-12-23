@@ -518,7 +518,7 @@ func TestTrackerMCPRowHasNoToggle(t *testing.T) {
 	if row.Name != trackerMCPName || row.ToggleDisabledReason == "" || row.Disabled || row.Source != mcpRowSourceSession {
 		t.Fatalf("row = %#v", row)
 	}
-	if err := app.SetThreadMcpServerEnabled(thread.ID, trackerMCPName, false); !errors.Is(err, errTrackerToolsAlwaysOn) {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, trackerMCPName, false); !errors.Is(err, errTrackerToolsAlwaysOn) {
 		t.Fatalf("switching the tracker tools off = %v, want %v", err, errTrackerToolsAlwaysOn)
 	}
 }

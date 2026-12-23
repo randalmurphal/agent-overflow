@@ -83,7 +83,9 @@ func TestSettingsReadsWithholdAdminValuesFromAViewOnlyDevice(t *testing.T) {
 	app := adminReadApp(t)
 	view := mintForAccess(t, app, string(identity.PairingAccessViewOnly), "thumb-view")
 
-	for method, got := range settingsReads(t, app, callFrom(view.SessionID, false)) {
+	// The environment writes ask a device without a terminal for a proof. The
+	// proof opens the write and no admin value.
+	for method, got := range settingsReads(t, app, callSteppedUp(view.SessionID)) {
 		if !zeroNetwork(got.Network) {
 			t.Errorf("%s gave a view-only device the network block: %+v", method, got.Network)
 		}

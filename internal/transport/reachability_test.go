@@ -192,8 +192,8 @@ func TestEveryGeneratedMethodCarriesADeclaredScope(t *testing.T) {
 }
 
 // TestStepUpMethodsAreTheSpecSet pins the step-up annotations to §4's
-// list. Step-up is mandatory-or-nothing there: these are the calls that
-// re-key the system or re-route every prompt, so one dropped //ao:stepup
+// list. Step-up is mandatory-or-nothing there: these are the calls that let
+// somebody new reach the computer, so one dropped //ao:stepup
 // turns a required per-call proof into an ambient standing grant, and
 // nothing else in the tree would notice.
 func TestStepUpMethodsAreTheSpecSet(t *testing.T) {
@@ -206,20 +206,12 @@ func TestStepUpMethodsAreTheSpecSet(t *testing.T) {
 		"MintDevicePairingOnNetwork":    "minting a pairing link on an explicitly selected network",
 		"PairAgentComputer":             "enrolling this computer with another computer for agent commands",
 		"SetNetworkSettings":            "network bind / exposure change",
-		"SetProviderCustomEnvVar":       "provider custom-env write",
-		"DeleteProviderCustomEnvVar":    "provider custom-env write",
-		"SetThreadMcpServerEnabled":     "MCP config write",
-		"SetWorkspaceMcpServerEnabled":  "MCP config write",
 		"SetWSLDistroPreference":        "WSL distro preference",
 		"SetWebviewGPUVsyncDisabled":    "launcher WebView2 flag write: changes how the next launch renders",
-		"SetProjectWorktreeSetup":       "worktree-setup recipe write: stores argv that runs unattended on every worktree cut",
 		"BeginPasskeyRegistration":      "registering a credential that admits a future caller, on the same argument as minting a pairing link",
 		"MintPasskeySetupPairing":       "minting a full-access browser pairing invitation for passkey enrollment on a live passkey host",
-		"RequestServiceUpdate": "replacing the code this machine runs: §7's remote update trigger, " +
-			"which the spec admits precisely on the condition that it rides step-up",
-		"RunProviderUpdate":         "replacing the provider CLI this machine runs, the same class of act as RequestServiceUpdate",
-		"SetPushSenderCredential":   "installing the service-account key this backend wakes phones with",
-		"ClearPushSenderCredential": "withdrawing it, which stops every registered phone being woken",
+		"SetPushSenderCredential":       "installing the service-account key this backend wakes phones with",
+		"ClearPushSenderCredential":     "withdrawing it, which stops every registered phone being woken",
 	}
 	// FinishPasskeyRegistration is deliberately absent, and it is the one
 	// omission in this table worth stating rather than inferring: it is

@@ -81,7 +81,7 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 			out:  []string{"[]appupdate.ReleaseSummary", "error"},
 		},
 		{
-			meta: transport.MethodMeta{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", StepUp: true, Remote: true, Bridge: true},
+			meta: transport.MethodMeta{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", Remote: true, Bridge: true},
 			in:   []string{"context.Context", "string"},
 			out:  []string{"error"},
 		},

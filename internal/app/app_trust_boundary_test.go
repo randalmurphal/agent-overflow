@@ -228,7 +228,7 @@ func TestPairedBrowserOnLoopbackCannotCrossHostBoundary(t *testing.T) {
 	}
 
 	// 2c. //ao:stepup RPCs (MintDevicePairing, SetNetworkSettings, BeginPasskeyRegistration)
-	//     and TierHost UpdateSettings are ALL refused with step_up_required.
+	//     are ALL refused with step_up_required.
 	stepUpCalls := []struct {
 		id     string
 		method string
@@ -237,13 +237,17 @@ func TestPairedBrowserOnLoopbackCannotCrossHostBoundary(t *testing.T) {
 		{"su-1", "MintDevicePairing", []any{"browser", "full"}},
 		{"su-2", "SetNetworkSettings", []any{network.Settings{BindAll: true}}},
 		{"su-3", "BeginPasskeyRegistration", []any{"Proxied"}},
-		{"su-4", "UpdateSettings", []any{map[string]any{"retention": map[string]any{}}}},
 	}
 	for _, tc := range stepUpCalls {
 		resp := callOverWS(t, fullConn, tc.id, tc.method, tc.params...)
 		if resp.Error == nil || resp.Error.Code != transport.ErrCodeStepUpRequired {
 			t.Errorf("%s on loopback paired browser = %+v, want step_up_required", tc.method, resp.Error)
 		}
+	}
+
+	//     A host-tier setting is not one of them: this session has a terminal here.
+	if resp := callOverWS(t, fullConn, "set-1", "UpdateSettings", map[string]any{"retention": map[string]any{}}); resp.Error != nil {
+		t.Errorf("host-tier UpdateSettings from a full-access paired browser = %+v, want it saved", resp.Error)
 	}
 
 	// 2d. ConfirmDevicePairing from the paired browser over 127.0.0.1 succeeds

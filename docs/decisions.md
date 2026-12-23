@@ -884,6 +884,10 @@ and anti-changes that live only here:
   desktop threads may automatically open generated HTML and shared dev
   servers. Other websites require a click. Phones always wait for a tap.
   See [Embedded browser](specs/embedded-browser.md).
+- A paired computer or device with full access changes another computer's
+  settings, provider environment, MCP switches and version as if at it. Ask for
+  a passkey or presence only for what lets somebody new in: pairing, passkeys,
+  network exposure and push keys.
 - A page works in AO as it does in any browser, on this computer or another,
   whether a person or an agent opened it: its scripts run, it loads from the
   network, and its links lead anywhere. Restrict a page only against a third

@@ -91,6 +91,19 @@ func (a *App) requireStepUp(ctx context.Context, detail string) error {
 	return transport.StepUpRequired(detail)
 }
 
+// requireComputerControl refuses a call that decides what this computer runs,
+// or what it lets an agent do, unless the caller already controls the computer.
+// A session holding terminal:operate does: it can run any command here, so a
+// proof on top would guard nothing. Any other session needs one
+// (requireStepUp). The step-up set itself (//ao:stepup) is what lets somebody
+// new in: pairing, passkeys, network exposure and push keys.
+func (a *App) requireComputerControl(ctx context.Context, detail string) error {
+	if a.callerHolds(ctx, transport.ScopeTerminalOperate) {
+		return nil
+	}
+	return a.requireStepUp(ctx, detail)
+}
+
 // requireAutonomy refuses when mode hands the agent action without a human
 // in the loop and the calling session was not granted threads:autonomy
 // (docs/specs/remote-access.md §5).
@@ -175,9 +188,9 @@ func (a *App) requireAutonomyForThread(ctx context.Context, threadID, selected s
 //     own font size.
 //   - user tier needs settings:write. It is the person's working preference
 //     and follows them between machines.
-//   - host tier needs a fresh step-up proof. It configures the backend
-//     machine itself — the listeners it binds, the binaries it spawns, the
-//     authorities it hands a provider session.
+//   - host tier needs settings:write and control of the computer
+//     (requireComputerControl). It configures the backend machine itself: the
+//     binaries it spawns, the authorities it hands a provider session.
 //
 // An unknown key is refused with ErrCodeUnknownSetting for every caller
 // (host-present and remote alike) before tier evaluation, after session
@@ -220,7 +233,13 @@ func (a *App) requireSettingsTier(ctx context.Context, patch map[string]any) err
 		tier, _ := settings.TierForKey(key)
 		switch tier {
 		case settings.TierHost:
-			if err := a.requireStepUp(ctx, "writing the host-tier setting "+key); err != nil {
+			// The grant first: a proof cannot supply it, so a session without
+			// it must not be asked for one.
+			detail := "writing the host-tier setting " + key
+			if !holdsScope(granted, transport.ScopeSettingsWrite) {
+				return transport.ScopeRequired(transport.ScopeSettingsWrite, detail)
+			}
+			if err := a.requireComputerControl(ctx, detail); err != nil {
 				return err
 			}
 		case settings.TierUser:

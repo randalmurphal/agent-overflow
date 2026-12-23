@@ -331,8 +331,10 @@ func (a *App) ListWorkspaceMcpServers(providerName, workspacePath string) ([]Thr
 // session start — provider-native semantics, by design.
 //
 //ao:scope settings:write
-//ao:stepup
-func (a *App) SetThreadMcpServerEnabled(threadID, name string, enabled bool) error {
+func (a *App) SetThreadMcpServerEnabled(ctx context.Context, threadID, name string, enabled bool) error {
+	if err := a.requireComputerControl(ctx, "turning an MCP server on or off"); err != nil {
+		return err
+	}
 	if isAppManagedMCPServer(name) {
 		unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
 		if err != nil {
@@ -378,8 +380,10 @@ var errNoManagedSwitch = errors.New("built-in MCP server has no switch")
 //
 //ao:scope settings:write
 //ao:route selected
-//ao:stepup
-func (a *App) SetWorkspaceMcpServerEnabled(providerName, workspacePath, name string, enabled bool) error {
+func (a *App) SetWorkspaceMcpServerEnabled(ctx context.Context, providerName, workspacePath, name string, enabled bool) error {
+	if err := a.requireComputerControl(ctx, "turning an MCP server on or off"); err != nil {
+		return err
+	}
 	if isAppManagedMCPServer(name) {
 		return errors.New("set workspace mcp server enabled: built-in MCP server is controlled in Settings")
 	}

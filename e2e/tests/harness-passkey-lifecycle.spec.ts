@@ -609,8 +609,7 @@ test.describe.serial('passkey lifecycle', () => {
   test('a gated call on an ordinary surface prompts and lands, with nothing wired at its call site', async () => {
     // WHY A SECOND STEP-UP CASE. Case 3's call is the one the passkey
     // block makes, so it could pass while every OTHER gated surface —
-    // minting a pairing link, MCP config writes, provider custom env,
-    // worktree-setup recipes, the host-tier settings keys — stayed
+    // minting a pairing link, changing the network, stayed
     // unreachable from a phone. That was the shipped state until the
     // ceremony moved behind one interception in the transport, and it was
     // invisible from the owner's own screen, where host presence

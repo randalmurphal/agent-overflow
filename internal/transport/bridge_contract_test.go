@@ -20,7 +20,11 @@ func (*bridgeContractStub) GetServiceUpdateStatus() (map[string]any, error) {
 	return map[string]any{"phase": "idle"}, nil
 }
 
-func (*bridgeContractStub) RequestServiceUpdate(_ context.Context, _ string) (string, error) {
+// The App asks this of a device with no terminal (requireComputerControl).
+func (*bridgeContractStub) RequestServiceUpdate(ctx context.Context, _ string) (string, error) {
+	if !StepUpProvenFromContext(ctx) {
+		return "", StepUpRequired("installing a different version of this backend")
+	}
 	return "accepted", nil
 }
 
@@ -172,17 +176,22 @@ func TestBridgeWireContract(t *testing.T) {
 			t.Fatalf("unexpected GetServiceUpdateStatus result: %v", okResp["result"])
 		}
 
-		// 2. Step-up-protected bridge RPC without stepUpToken returns error.code == "step_up_required".
+		// 2. A bridge RPC whose method asks for a proof, without stepUpToken,
+		// returns step_up_required. A noremote build refuses the method first.
+		wantRefusal := "step_up_required"
+		if !buildvariant.RemoteAccess {
+			wantRefusal = "method_error"
+		}
 		refused := sendRaw(`{"type":"rpc","id":"b2","methodId":3093237072,"params":["v0.1.0"]}`)
 		if refused["type"] != "rpc" || refused["id"] != "b2" {
 			t.Fatalf("unexpected bridge refusal envelope: %v", refused)
 		}
 		errObj, _ := refused["error"].(map[string]any)
-		if errObj["code"] != "step_up_required" {
-			t.Fatalf("RequestServiceUpdate without stepUpToken error.code = %v, want %q (full error: %v)", errObj["code"], "step_up_required", errObj)
+		if errObj["code"] != wantRefusal {
+			t.Fatalf("RequestServiceUpdate without stepUpToken error.code = %v, want %q (full error: %v)", errObj["code"], wantRefusal, errObj)
 		}
 		if _, hasMsg := errObj["message"].(string); !hasMsg {
-			t.Fatalf("step_up_required error missing message string: %v", errObj)
+			t.Fatalf("%s error missing message string: %v", wantRefusal, errObj)
 		}
 
 		// 3. Same bridge RPC with raw stepUpToken key succeeds in remote-capable

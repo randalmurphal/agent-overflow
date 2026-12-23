@@ -413,7 +413,7 @@ func TestWorkflowMCPRowHasNoToggle(t *testing.T) {
 	if row.Name != workflowMCPName || row.ToggleDisabledReason == "" || row.Disabled {
 		t.Fatalf("row = %#v", row)
 	}
-	if err := app.SetThreadMcpServerEnabled(thread.ID, workflowMCPName, false); !errors.Is(err, errWorkflowToolsAlwaysOn) {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, workflowMCPName, false); !errors.Is(err, errWorkflowToolsAlwaysOn) {
 		t.Fatalf("switching the workflow tools off = %v, want %v", err, errWorkflowToolsAlwaysOn)
 	}
 }

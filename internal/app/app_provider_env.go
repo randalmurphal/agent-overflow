@@ -40,12 +40,14 @@ func (a *App) reportReservedProviderEnv() error {
 //
 //ao:scope settings:write
 //ao:route home
-//ao:stepup
 func (a *App) SetProviderCustomEnvVar(
 	ctx context.Context,
 	providerName, name, value string,
 	sensitive bool,
 ) (settings.Settings, error) {
+	if err := a.requireComputerControl(ctx, "changing a provider's environment"); err != nil {
+		return settings.Settings{}, err
+	}
 	next, err := a.providerDiscoveryService().SetProviderCustomEnvVar(providerName, name, value, sensitive)
 	if err != nil {
 		return settings.Settings{}, err
@@ -60,8 +62,10 @@ func (a *App) SetProviderCustomEnvVar(
 //
 //ao:scope settings:write
 //ao:route home
-//ao:stepup
 func (a *App) DeleteProviderCustomEnvVar(ctx context.Context, providerName, name string) (settings.Settings, error) {
+	if err := a.requireComputerControl(ctx, "changing a provider's environment"); err != nil {
+		return settings.Settings{}, err
+	}
 	next, err := a.providerDiscoveryService().DeleteProviderCustomEnvVar(providerName, name)
 	if err != nil {
 		return settings.Settings{}, err

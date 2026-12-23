@@ -162,7 +162,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "DeletePasskey", ID: 151243274, Scope: "access:admin", Route: "home"},                                                             // main.App.DeletePasskey
 	{Name: "DeleteProject", ID: 3379369923, Scope: "threads:operate", Route: "project"},                                                      // main.App.DeleteProject
 	{Name: "DeleteProposedPlanComment", ID: 554913120, Scope: "threads:operate", Route: "thread"},                                            // main.App.DeleteProposedPlanComment
-	{Name: "DeleteProviderCustomEnvVar", ID: 784096448, Scope: "settings:write", Route: "home", StepUp: true},                                // main.App.DeleteProviderCustomEnvVar
+	{Name: "DeleteProviderCustomEnvVar", ID: 784096448, Scope: "settings:write", Route: "home"},                                              // main.App.DeleteProviderCustomEnvVar
 	{Name: "DeleteSoundFile", ID: 2725195951, Scope: "settings:write", Route: "home"},                                                        // main.App.DeleteSoundFile
 	{Name: "DeleteThread", ID: 1186337974, Scope: "threads:operate", Route: "thread"},                                                        // main.App.DeleteThread
 	{Name: "DeleteThreadGroup", ID: 4104302889, Scope: "threads:operate", Route: "home"},                                                     // main.App.DeleteThreadGroup
@@ -511,7 +511,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ReportFrontendErrorBatch", ID: 2174329377, Scope: "host", Route: "home"},                                                         // main.App.ReportFrontendErrorBatch
 	{Name: "ReportNativeNetworkState", ID: 2325136475, Scope: "host", Route: "home"},                                                         // main.App.ReportNativeNetworkState
 	{Name: "ReportUpdateInstallStatus", ID: 314214419, Scope: "host", Route: "home"},                                                         // main.App.ReportUpdateInstallStatus
-	{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", StepUp: true, Remote: true, Bridge: true},       // main.App.RequestServiceUpdate
+	{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", Remote: true, Bridge: true},                     // main.App.RequestServiceUpdate
 	{Name: "RequestWebviewMemoryTrim", ID: 2045178958, Scope: "host", Route: "home"},                                                         // main.App.RequestWebviewMemoryTrim
 	{Name: "RerequestPRReview", ID: 2068518611, Scope: "git:operate", Route: "selected"},                                                     // main.App.RerequestPRReview
 	{Name: "ResetKeybindings", ID: 2775767393, Scope: "settings:write", Route: "home"},                                                       // main.App.ResetKeybindings
@@ -530,7 +530,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "RevokeAccessSession", ID: 2284519219, Scope: "access:admin", Route: "home"},                                                      // main.App.RevokeAccessSession
 	{Name: "RunPRCIAction", ID: 1262689694, Scope: "git:operate", Route: "home"},                                                             // main.App.RunPRCIAction
 	{Name: "RunPipelineAction", ID: 3964218798, Scope: "git:operate", Route: "home"},                                                         // main.App.RunPipelineAction
-	{Name: "RunProviderUpdate", ID: 4161672510, Scope: "access:admin", Route: "selected", StepUp: true},                                      // main.App.RunProviderUpdate
+	{Name: "RunProviderUpdate", ID: 4161672510, Scope: "access:admin", Route: "selected"},                                                    // main.App.RunProviderUpdate
 	{Name: "RunThreadShellCommand", ID: 651196145, Scope: "terminal:operate", Route: "thread"},                                               // main.App.RunThreadShellCommand
 	{Name: "RunningBackgroundAgents", ID: 2886446326, Scope: "threads:read", Route: "thread"},                                                // main.App.RunningBackgroundAgents
 	{Name: "SaveAttachment", ID: 2182723789, Scope: "attachments:write", Route: "thread"},                                                    // main.App.SaveAttachment
@@ -575,12 +575,12 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetPipelineFollows", ID: 2435786137, Scope: "git:operate", Route: "home"},                                                        // main.App.SetPipelineFollows
 	{Name: "SetProjectTrackerBoards", ID: 1148228013, Scope: "tracker:operate", Route: "project"},                                            // main.App.SetProjectTrackerBoards
 	{Name: "SetProjectTrackerSetup", ID: 2325537073, Scope: "tracker:operate", Route: "project"},                                             // main.App.SetProjectTrackerSetup
-	{Name: "SetProjectWorktreeSetup", ID: 322092470, Scope: "terminal:operate", Route: "project", StepUp: true},                              // main.App.SetProjectWorktreeSetup
+	{Name: "SetProjectWorktreeSetup", ID: 322092470, Scope: "terminal:operate", Route: "project"},                                            // main.App.SetProjectWorktreeSetup
 	{Name: "SetProviderAccountAutoSwitch", ID: 2230720062, Scope: "access:admin", Route: "home"},                                             // main.App.SetProviderAccountAutoSwitch
-	{Name: "SetProviderCustomEnvVar", ID: 2118904465, Scope: "settings:write", Route: "home", StepUp: true},                                  // main.App.SetProviderCustomEnvVar
+	{Name: "SetProviderCustomEnvVar", ID: 2118904465, Scope: "settings:write", Route: "home"},                                                // main.App.SetProviderCustomEnvVar
 	{Name: "SetPushSenderCredential", ID: 719170063, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                       // main.App.SetPushSenderCredential
 	{Name: "SetThreadGroup", ID: 2514763466, Scope: "threads:operate", Route: "home"},                                                        // main.App.SetThreadGroup
-	{Name: "SetThreadMcpServerEnabled", ID: 1041195811, Scope: "settings:write", Route: "thread", StepUp: true},                              // main.App.SetThreadMcpServerEnabled
+	{Name: "SetThreadMcpServerEnabled", ID: 1041195811, Scope: "settings:write", Route: "thread"},                                            // main.App.SetThreadMcpServerEnabled
 	{Name: "SetThreadPinGroup", ID: 3112222989, Scope: "threads:operate", Route: "thread"},                                                   // main.App.SetThreadPinGroup
 	{Name: "SetThreadPlacement", ID: 2294583674, Scope: "threads:operate", Route: "home"},                                                    // main.App.SetThreadPlacement
 	{Name: "SetThreadTicket", ID: 913920043, Scope: "threads:operate", Route: "thread"},                                                      // main.App.SetThreadTicket
@@ -593,7 +593,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetWSLDistroPreference", ID: 3978807241, Scope: "host", Route: "home", StepUp: true},                                             // main.App.SetWSLDistroPreference
 	{Name: "SetWebviewGPUVsyncDisabled", ID: 4062584181, Scope: "host", Route: "home", StepUp: true},                                         // main.App.SetWebviewGPUVsyncDisabled
 	{Name: "SetWindowBackgroundColor", ID: 3648660014, Scope: "host", Route: "home"},                                                         // main.App.SetWindowBackgroundColor
-	{Name: "SetWorkspaceMcpServerEnabled", ID: 2181574220, Scope: "settings:write", Route: "selected", StepUp: true},                         // main.App.SetWorkspaceMcpServerEnabled
+	{Name: "SetWorkspaceMcpServerEnabled", ID: 2181574220, Scope: "settings:write", Route: "selected"},                                       // main.App.SetWorkspaceMcpServerEnabled
 	{Name: "ShutdownBackend", ID: 2115861089, Scope: "host", Route: "home"},                                                                  // main.App.ShutdownBackend
 	{Name: "SpendProviderAccountReset", ID: 1201673152, Scope: "access:admin", Route: "home", Budget: 1 * time.Minute},                       // main.App.SpendProviderAccountReset
 	{Name: "StartNextAssistantThread", ID: 4173453878, Scope: "threads:autonomy", Route: "thread"},                                           // main.App.StartNextAssistantThread

@@ -500,10 +500,9 @@ progress controls.
 
 Two things it needs, and both are stated rather than assumed:
 
-- **A step-up proof.** Installing different code on a machine is in the same
-  set as minting a pairing link or changing the listener's binding: you are
-  either at the machine, or you satisfy a passkey challenge from the device
-  you are holding.
+- **Control of the computer.** The device must be allowed to manage it
+  (`access:admin`) and to use its terminal, as a full-access pairing is. A
+  device without the terminal confirms with a passkey instead.
 - **A release artifact this host can install.** Linux hosts use their matching
   headless or ordinary executable. macOS hosts use the complete app-bundle ZIP,
   with resources and internal framework links preserved. The staged entry point

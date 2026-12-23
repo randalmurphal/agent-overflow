@@ -156,8 +156,8 @@ func (a *App) settingsForCaller(ctx context.Context, current settings.Settings) 
 // The scope below is the FLOOR, and it is the floor VALUE: one method carries
 // all three of §6's tiers, so the only honest thing its name can require is a
 // live session. requireSettingsTier is where the real answer is decided, per
-// key — device keys ride the session, user keys need settings:write, host keys
-// need a fresh step-up proof.
+// key: device keys ride the session, user keys need settings:write, and host keys
+// need control of this computer as well.
 //
 //ao:scope session
 //ao:route home

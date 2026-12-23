@@ -242,7 +242,7 @@ func TestReadonlyMCPRowFollowsTheMode(t *testing.T) {
 		t.Fatalf("live session with the tools: row = %#v", row)
 	}
 
-	if err := app.SetThreadMcpServerEnabled(thread.ID, readonlyMCPName, false); !errors.Is(err, errReadonlyToolsAlwaysOn) {
+	if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, readonlyMCPName, false); !errors.Is(err, errReadonlyToolsAlwaysOn) {
 		t.Fatalf("switching the read-only tools off = %v", err)
 	}
 	if err := app.ReconnectMcpServer(thread.ID, readonlyMCPName); !errors.Is(err, errReadonlyToolsReconnect) {

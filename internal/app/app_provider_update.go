@@ -49,14 +49,13 @@ func (a *App) GetProviderUpdateNotes(ctx context.Context, providerName string) (
 // once the run is claimed. The client follows provider:updates for the
 // outcome.
 //
-// `//ao:stepup`: this replaces the provider CLI this machine runs, the same
-// class of act as RequestServiceUpdate.
+// It replaces the provider CLI this machine runs, so the caller must control
+// the computer, as for RequestServiceUpdate.
 //
 //ao:scope access:admin
-//ao:stepup
 //ao:route selected
 func (a *App) RunProviderUpdate(ctx context.Context, providerName string) error {
-	if err := a.requireStepUp(ctx, "updating a provider CLI on this computer"); err != nil {
+	if err := a.requireComputerControl(ctx, "updating a provider CLI on this computer"); err != nil {
 		return err
 	}
 	// Held only while the run is claimed. A running update is named by
