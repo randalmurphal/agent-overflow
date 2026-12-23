@@ -165,7 +165,7 @@ func TestCodexForkDecidesOwnMemoryAsItsStart(t *testing.T) {
 		if tc.lineage != "" {
 			ownSpawn(t, app, "spawn-"+fork.ID, tc.lineage, fork.ID)
 		}
-		mem, err := app.readSessionMemory(fork, nil, false, false)
+		mem, err := app.readSessionMemory(fork, standingAgentSession{}, false, false)
 		if err != nil || mem.OwnMemoryOff != tc.off {
 			t.Fatalf("%s: a start of the fork turns it off = %v, %v; want %v", tc.name, mem.OwnMemoryOff, err, tc.off)
 		}

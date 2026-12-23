@@ -87,13 +87,13 @@ func TestCodexDeveloperInstructionsCarryTheHomeBlock(t *testing.T) {
 	f := newThreadToolsFixture(t)
 	thread := f.thread(t, "agent")
 	row := testAssistant(t, f.app, thread.ID)
-	agent, err := f.app.readStandingAgentSession(thread, false)
+	agent, err := f.app.readStandingAgentSession(thread)
 	block := agent.Block
 	if err != nil || !strings.HasPrefix(block, standingAgentIdentity(thread.Title, thread.ID, row.Home)) {
 		t.Fatalf("readStandingAgentSession = %+v, %v", agent, err)
 	}
 	// What spawnProviderSession hands Codex with the guide off.
-	if got := f.app.serverGuidesPrompt(thread.ID, joinPromptParts("", block), nil, subThreadPlace{}, false); got != block {
+	if got := f.app.serverGuidesPrompt(thread.ID, joinPromptParts("", block), nil, subThreadPlace{}); got != block {
 		t.Errorf("developer instructions = %q, want the home block alone", got)
 	}
 	if got := joinPromptParts("GUIDE", block); got != "GUIDE\n\n"+block {
@@ -397,7 +397,7 @@ func TestCodexAssistantRegistersTheMemoryHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem, err := app.readSessionMemory(thread, &row, true, false)
+	mem, err := app.readSessionMemory(thread, standingAgentSession{Agent: &row}, true, false)
 	if err != nil || mem.Forget == nil || len(mem.Problems) > 0 {
 		t.Fatalf("readSessionMemory = %+v, %v", mem, err)
 	}

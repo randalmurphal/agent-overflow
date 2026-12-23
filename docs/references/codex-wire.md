@@ -488,8 +488,6 @@ the request is sent. The app server passes the id through unchanged
 (`codex-rs/app-server-protocol/src/protocol/v2/item.rs`). A call made from
 code mode's `exec` gets a fresh `exec-<uuid>` id
 (`codex-rs/core/src/tools/code_mode/delegate.rs`), still one value for both.
-`codex.MCPToolCaller` reads `callId` as the call's tool call; a call
-without it does not name its caller.
 
 ### `imageGeneration`: the picture is a top-level row
 

@@ -26,7 +26,8 @@ const (
 // armPostsByRowID probes the row by rowid instead, for a read whose arms
 // walk a covering top-level index the column is not in: the walk stays on
 // the index and reads the row only for a candidate the index already
-// kept. Every placeholder begins with armPostsPrefix (renderArmPosts).
+// kept. It also reads a post Claude discarded as PostsTurn, so such a post
+// is no answer. Every placeholder begins with armPostsPrefix (renderArmPosts).
 const (
 	armPostsPrefix  = "{arm_posts"
 	armPosts        = armPostsPrefix + "}"
@@ -35,21 +36,38 @@ const (
 
 // armPostsLocal and armPostsByRowIDLocal are the local renderings of the
 // placeholders above.
-const (
+var (
 	armPostsLocal        = "items.posts"
-	armPostsByRowIDLocal = "(SELECT output_probe.posts FROM items AS output_probe WHERE output_probe.rowid = items.rowid)"
+	armPostsByRowIDLocal = "(SELECT CASE WHEN " + discardedPostSQL("output_probe") + " THEN 1 ELSE output_probe.posts END FROM items AS output_probe WHERE output_probe.rowid = items.rowid)"
 )
+
+// discardedPostSQL is whether row, an items alias, is a post of a response
+// Claude discarded: one its response's abandonment record names
+// (AbandonedBlocksRecordID, discarded_rows.go). The row stays a post on
+// screen, where a read marks it (Item.DiscardedBy). Only a post reads the
+// record, by its key.
+func discardedPostSQL(row string) string {
+	return `(` + row + `.posts = 2 AND json_valid(` + row + `.meta) AND EXISTS (
+	  SELECT 1 FROM items AS discard_record, json_each(discard_record.meta, '$.item_ids') AS discard_named
+	   WHERE discard_record.thread_id = ` + row + `.thread_id
+	     AND discard_record.id = 'notification:' || ` + row + `.turn_index || ':abandoned:' || json_extract(` + row + `.meta, '$.` + metaKeyAPIMessageID + `')
+	     AND discard_record.tool_name = '` + AbandonedBlocksNotificationKind + `'
+	     AND discard_named.value = ` + row + `.id))`
+}
 
 // outputRowSQL is the main timeline's output predicate over posts, one of
 // the placeholders above: an assistant_text row that is not a posts turn's
-// folded row.
+// folded row, nor a post Claude discarded (armPostsByRowIDLocal reads one as
+// folded).
 func outputRowSQL(posts string) string {
 	return `items.kind = 'assistant_text' AND ` + posts + ` <> 1`
 }
 
-// IsOutputRow is outputRowSQL for a loaded top-level row.
+// IsOutputRow is outputRowSQL for a loaded top-level row, whose read marked
+// it when Claude discarded it (Item.DiscardedBy).
 func IsOutputRow(item Item) bool {
-	return item.Kind == "assistant_text" && item.Posts != PostsTurn
+	discardedPost := item.Posts == PostsPost && item.DiscardedBy != ""
+	return item.Kind == "assistant_text" && item.Posts != PostsTurn && !discardedPost
 }
 
 // postsScanSQL is a run scan row's posts state for a row whose posts

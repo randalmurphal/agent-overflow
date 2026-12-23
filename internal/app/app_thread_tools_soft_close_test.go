@@ -146,13 +146,9 @@ func TestARemindedPostReachesItsRequester(t *testing.T) {
 	if !q.f.app.triageRouter().DecideTurnEnd(q.target.ID, q.session, nil, triage.NoPause) {
 		t.Fatal("the turn-end check did not remind the turn that has not posted")
 	}
-	w.feed(t, `{"type":"assistant","message":{"id":"msg-post","role":"assistant","content":[{"type":"tool_use","id":"toolu_post","name":"mcp__ao-thread-tools__thread_post","input":{"text":"Backfill done."}}]},"parent_tool_use_id":null,"session_id":"sess-request"}`)
-	result, err := q.f.app.triageRouter().PublishPost(t.Context(), q.target.ID, q.session, triage.Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Backfill done: 41,220 rows."})
-	if err != nil || result.Refusal != triage.PostTaken {
-		t.Fatalf("the continuation's post: %+v, %v", result, err)
-	}
-	if result.Row.TurnIndex != 0 {
-		t.Fatalf("the post was written into turn %d, want turn 0, which the request is bound to", result.Row.TurnIndex)
+	w.feed(t, claudeTextLine("msg-post", "", "<ao:post>\nBackfill done: 41,220 rows.\n</ao:post>"))
+	if posts := postsOf(t, q.f.app, q.target.ID); len(posts) != 1 || posts[0].TurnIndex != 0 {
+		t.Fatalf("posts %+v, want one in turn 0, which the request is bound to", posts)
 	}
 	w.feed(t, `{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":"end_turn","session_id":"sess-request","usage":{"input_tokens":6,"output_tokens":34}}`)
 	r.wantFinishedWith(t, "Backfill done: 41,220 rows.")

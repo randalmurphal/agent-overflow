@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -68,6 +67,20 @@ type stagedMessage struct {
 	Removed  []Part        `json:"removed,omitempty"`
 }
 
+// partAssistant is the plan's Assistant as a Session tracks it. It is not
+// among everyPart: it goes whole on every change, never as memory.
+const partAssistant Part = "assistant"
+
+// The message that carries Plan.Assistant. It says it is current, since the
+// conversation keeps every earlier copy, and the one that ends it is sent
+// when the thread is no longer the assistant's.
+const (
+	assistantHeading = "## Agent Overflow assistant instructions"
+	assistantCurrent = "These are your current instructions as an assistant. They supersede every earlier copy in this conversation and are not memory."
+	assistantOver    = "You are no longer this assistant, and its instructions in this conversation no longer apply. Answer in plain text without <ao:post> or <ao:quiet/>."
+	assistantEnding  = "[End of Agent Overflow assistant instructions]"
+)
+
 // everyPart is every part a delivery can have, in delivery order.
 var everyPart = []Part{PartInstructions, PartHome, PartProject, PartUser, PartWarnings}
 
@@ -83,7 +96,7 @@ func OpenSession(planFile, session, name string, report *HookReport) (*Session, 
 	if err != nil {
 		return nil, err
 	}
-	if err := plan.validateFor(AtPrompt, PartUser); err != nil {
+	if err := plan.validateRecorded(); err != nil {
 		return nil, err
 	}
 	s := &Session{plan: plan, session: session, name: name, report: report}
@@ -102,6 +115,67 @@ func OpenSession(planFile, session, name string, report *HookReport) (*Session, 
 		s.state.Named = map[Part][]string{}
 	}
 	return s, nil
+}
+
+// HoldsAssistant reports whether a session with records in the folder dir
+// was sent an assistant's instructions (Plan.Assistant) and has not
+// confirmed that they ended. A thread that is no assistant's current thread
+// then needs a delivery that ends them, whether or not it receives memory. A
+// state that cannot be decoded holds nothing, as OpenSession reads it.
+func HoldsAssistant(dir string) (holds bool, err error) {
+	err = eachAssistantState(dir, func(string) { holds = true })
+	return holds, err
+}
+
+// eachAssistantState calls visit with the file of every session state in
+// dir that names an assistant's instructions.
+func eachAssistantState(dir string, visit func(name string)) error {
+	return eachSessionFile(dir, func(root *os.Root, name string) error {
+		data, err := root.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the memory delivery state %s: %w", name, err)
+		}
+		var state stagedState
+		if json.Unmarshal(data, &state) == nil {
+			if _, named := state.Named[partAssistant]; named {
+				visit(name)
+			}
+		}
+		return nil
+	})
+}
+
+// eachSessionFile calls visit for every record, state and note of dir, in
+// name order, and joins its errors. A folder that is not there has none.
+func eachSessionFile(dir string, visit func(root *os.Root, name string) error) (err error) {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open the memory records %s: %w", dir, err)
+	}
+	defer closeInto(root, &err)
+	folder, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	defer closeInto(folder, &err)
+	names, err := folder.Readdirnames(-1)
+	if err != nil {
+		return fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	slices.Sort(names)
+	var errs []error
+	for _, name := range names {
+		if match := recordFile.FindStringSubmatch(name); match != nil && match[2] == "" {
+			errs = append(errs, visit(root, name))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ProviderState is the provider's state the last run saved, nil for none.
@@ -147,7 +221,8 @@ type SentPart struct {
 
 // SessionDelivery is what one run sends.
 type SessionDelivery struct {
-	// Parts are the messages, in delivery order, removals last; none when
+	// Parts are the messages, in delivery order, removals of memory last;
+	// none when
 	// nothing changed. Every text carries Stamp.
 	Parts []SentPart
 	// Stamp is the text every message of the delivery carries, which tells
@@ -169,7 +244,8 @@ func DeliveryStamp(at time.Time) string {
 // with no baseline or a cut goes whole when it fits, else cut again when
 // what the cut shows changed. A part the session named that the plan no longer has is
 // named as gone in a message of its own, last. A folder that cannot be
-// read goes to the report and the delivery goes on.
+// read goes to the report and the delivery goes on. The plan's Assistant
+// goes first, whole whenever the session does not hold it as it reads now.
 func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 	d := readDelivery(s.plan, now, "")
 	for _, problem := range d.errs {
@@ -181,6 +257,10 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 		return ChangesHeading + "\n" + out.Stamp + ".]\n" + strings.TrimPrefix(text, ChangesHeading+"\n")
 	}
 	var staged []stagedMessage
+	if text, message := s.assistantChange(); text != "" {
+		out.Parts = append(out.Parts, SentPart{Part: message.Part, Text: assistantHeading + "\n" + out.Stamp + ".]\n\n" + text + "\n\n" + assistantEnding})
+		staged = append(staged, message)
+	}
 	for _, part := range s.plan.Parts() {
 		sections := d.sectionsOf(part)
 		rendered := d.render(part)
@@ -236,6 +316,24 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 	}
 	s.state.Pending = staged
 	return out
+}
+
+// assistantChange is what the session must be shown of the plan's Assistant,
+// with the message to stage for it; "" when it holds it already.
+func (s *Session) assistantChange() (text string, _ stagedMessage) {
+	if s.plan.Assistant == "" {
+		if _, named := s.state.Named[partAssistant]; !named {
+			return "", stagedMessage{}
+		}
+		return assistantOver, stagedMessage{Removed: []Part{partAssistant}}
+	}
+	sum := sha256.Sum256([]byte(s.plan.Assistant))
+	hash := hex.EncodeToString(sum[:])
+	if base := s.state.Parts[partAssistant]; base != nil && base.Notice == hash {
+		return "", stagedMessage{}
+	}
+	s.state.Named[partAssistant] = nil
+	return assistantCurrent + "\n\n" + escape(s.plan.Assistant), stagedMessage{Part: partAssistant, Baseline: &partBaseline{Notice: hash}}
 }
 
 // overBudget is part, whose text rendered is too long for one message, as
@@ -329,46 +427,25 @@ const maxNoteBytes = 4 << 10
 // TakeNotes reads and removes every session's note of name in the records
 // folder dir, in name order; none when the folder or the notes are not
 // there.
-func TakeNotes(dir, name string) (_ [][]byte, err error) {
-	root, err := os.OpenRoot(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open the memory records %s: %w", dir, err)
-	}
-	defer closeInto(root, &err)
-	folder, err := root.Open(".")
-	if err != nil {
-		return nil, fmt.Errorf("list the memory records %s: %w", dir, err)
-	}
-	defer closeInto(folder, &err)
-	names, err := folder.Readdirnames(-1)
-	if err != nil {
-		return nil, fmt.Errorf("list the memory records %s: %w", dir, err)
-	}
-	slices.Sort(names)
-	var notes [][]byte
-	var errs []error
-	for _, file := range names {
-		match := recordFile.FindStringSubmatch(file)
-		if match == nil || match[2] != "" || file != match[1]+"-"+name+".json" {
-			continue
+func TakeNotes(dir, name string) (notes [][]byte, err error) {
+	err = eachSessionFile(dir, func(root *os.Root, file string) error {
+		if !strings.HasSuffix(file, "-"+name+".json") {
+			return nil
 		}
 		data, err := root.ReadFile(file)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			continue
+			return nil
 		case err != nil:
-			errs = append(errs, fmt.Errorf("read the memory note %s: %w", file, err))
+			err = fmt.Errorf("read the memory note %s: %w", file, err)
 		case len(data) > maxNoteBytes:
-			errs = append(errs, fmt.Errorf("the memory note %s is over %d bytes", file, maxNoteBytes))
+			err = fmt.Errorf("the memory note %s is over %d bytes", file, maxNoteBytes)
 		default:
 			notes = append(notes, data)
 		}
-		errs = append(errs, removeIfThere(root, file))
-	}
-	return notes, errors.Join(errs...)
+		return errors.Join(err, removeIfThere(root, file))
+	})
+	return notes, err
 }
 
 // readState is the session's state file, nil when there is none.
@@ -409,12 +486,8 @@ func (s *Session) writeFile(name string, data []byte) (err error) {
 		return fmt.Errorf("open the memory records %s: %w", s.plan.Records, err)
 	}
 	defer closeInto(root, &err)
-	temp := name + "." + rand.Text() + ".tmp"
-	if err := root.WriteFile(temp, data, 0o600); err != nil {
-		return errors.Join(fmt.Errorf("write %s of session %s: %w", name, s.session, err), removeIfThere(root, temp))
-	}
-	if err := root.Rename(temp, name); err != nil {
-		return errors.Join(fmt.Errorf("replace %s of session %s: %w", name, s.session, err), removeIfThere(root, temp))
+	if err := replaceFile(root, name, data); err != nil {
+		return fmt.Errorf("write the memory state of session %s: %w", s.session, err)
 	}
 	return nil
 }

@@ -41,6 +41,9 @@ type SessionConfig struct {
 	// provider's own guard enforces; a refused call that ends without the
 	// guard's denial is an EventAccessBreach.
 	AccessGuard AccessGuard
+	// ChunkWindowForTest, when set, replaces how long streamed text waits
+	// for more before it is emitted.
+	ChunkWindowForTest time.Duration
 }
 
 // LiveUpdate describes config changes that apply live on a running ACP Session
@@ -408,6 +411,9 @@ func (c *Conn) open(
 	s.workDir = cfg.WorkDir
 	s.disabledTools = disabledTools
 	s.accessGuard = cfg.AccessGuard
+	if cfg.ChunkWindowForTest > 0 {
+		s.chunks.window = cfg.ChunkWindowForTest
+	}
 	s.runtimeMode = rtMode
 	s.interactionMode = imMode
 	s.permissionPolicy = initialPolicy
@@ -2443,6 +2449,13 @@ func (s *Session) closeTimeoutDuration() time.Duration {
 		return s.closeTimeout
 	}
 	return defaultCloseTimeout
+}
+
+// FlushResponse emits the text the session still holds back at the end of a
+// response whose prompt may go on, and keeps that response's block from
+// taking the text of a later one (chunkCoalescer.FlushResponse).
+func (s *Session) FlushResponse() {
+	s.chunks.FlushResponse()
 }
 
 // Close detaches this session from its Conn, sending session/close on it.

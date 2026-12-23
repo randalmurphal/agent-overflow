@@ -664,12 +664,7 @@ A subagent writes no partial-stream frames. The whole `assistant`
 message is the frame that writes the call's tool row, and its
 `parent_tool_use_id` says whether the main agent made the call. The
 frame and the request reach the app on separate channels, so the request
-can arrive first; a `thread_post` or `thread_quiet` waits until the app
-has handled that frame (`triage.Router.admitPostsOutputLocked`), and when
-the row was written, the post sorts below it. A frame that arrives after the
-request still wakes the call; the risk is a provider that withholds the
-frame until the tool result, and then the call waits until the turn or
-the session ends, and the log line `never placed output call` names it.
+can arrive first.
 
 ## Stop hook (verified 2.1.335)
 
@@ -3939,6 +3934,12 @@ record's id (`Item.discardedBy`, `decorateDiscardedRows`) and stamps the
 rows when the record is written, so the muted marking holds whether or
 not the record is in the loaded window
 ([decisions](../decisions.md#streaming-and-reveal)).
+
+A block whose `assistant` message came is never abandoned, and that
+message precedes the block's `content_block_stop`. So the parser marks
+such a stop's meta `accepted: true`, and a post's `needs` takes effect at
+an accepted stop; at any other stop it waits for the response to end
+([standing agents](../specs/standing-agents.md#posts)).
 
 ### Soft round close: `message_delta.stop_reason`
 

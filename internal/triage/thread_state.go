@@ -107,6 +107,12 @@ type threadState struct {
 	activeTextBlocks     map[streamBlockKey]*activeStreamBlock
 	activeThinkingBlocks map[streamBlockKey]*activeStreamBlock
 
+	// proseSources are the open root prose blocks of posts turns
+	// (posts_stream.go). Their rows are in neither map above. A replaced
+	// process's stay until its turn's end settles them, as its other
+	// streams do.
+	proseSources map[streamBlockKey]*proseSource
+
 	// openStreamBlock is, per scope, the content block a
 	// content_block_start opened whose first delta has not yet created its
 	// row (abandoned_blocks.go). streamBlockRows maps each API response a

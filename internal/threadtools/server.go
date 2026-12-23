@@ -103,40 +103,19 @@ func (s *Server) call(ctx context.Context, caller Caller, name string, args json
 		return call.group(ctx, args)
 	case "thread_remind":
 		return call.remind(ctx, args)
-	case ToolPost, ToolQuiet:
-		if !caller.Posts {
-			break
-		}
-		if name == ToolPost {
-			return call.post(ctx, args)
-		}
-		return call.quiet(ctx, args)
 	case "thread_watch":
 		return call.watch(ctx, args)
 	case "thread_new_assistant":
 		return call.newAssistant(ctx, args)
 	}
 	if slices.Contains(RetiredToolNames, name) {
-		text := name + retiredToolRefusal
-		if name == retiredAttentionTool && caller.Posts {
-			text += retiredAttentionPostsHint
-		}
-		return nil, invalidf("%s", text)
+		return nil, invalidf("%s was removed.", name)
 	}
 	// The refusal names no tool list: the caller's own list follows its
-	// shape (its sub-thread place, assistants, posts), which only the
+	// shape (its sub-thread place, assistants), which only the
 	// listing computes.
 	return nil, invalidf("There is no tool named %q.", name)
 }
-
-// The refusal of a call to a retired tool: its name, then
-// retiredToolRefusal, and for thread_attention in a posts session where the
-// flag now comes from.
-const (
-	retiredToolRefusal        = " was removed."
-	retiredAttentionTool      = "thread_attention"
-	retiredAttentionPostsHint = " Flag the user with thread_post's needs."
-)
 
 // forwardedKey marks a call that arrived from another computer.
 type forwardedKey struct{}

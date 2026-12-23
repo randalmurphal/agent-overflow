@@ -46,7 +46,8 @@ type streamBlockIdentity struct {
 	index        int
 }
 
-// streamBlockRow is one streamed block's row, keyed by its block index.
+// streamBlockRow is a row of one streamed block, keyed by its block index. A
+// posts turn's prose block has one per segment, in order.
 type streamBlockRow struct {
 	index  int
 	itemID string
@@ -110,6 +111,13 @@ func (r *Router) bindStreamBlockRow(threadID string, turnIndex int, scope, itemI
 		return streamBlockIdentity{}, false
 	}
 	delete(st.openStreamBlock, scope)
+	st.addStreamBlockRowLocked(turnIndex, scope, id, itemID)
+	return id, true
+}
+
+// addStreamBlockRowLocked records itemID as a row of block id. Caller holds
+// r.mu.
+func (st *threadState) addStreamBlockRowLocked(turnIndex int, scope string, id streamBlockIdentity, itemID string) {
 	if st.streamBlockRows == nil {
 		st.streamBlockRows = make(map[string]*streamBlockRowSet)
 	}
@@ -120,7 +128,6 @@ func (r *Router) bindStreamBlockRow(threadID string, turnIndex int, scope, itemI
 		st.streamBlockRows[key] = set
 	}
 	set.rows = append(set.rows, streamBlockRow{index: id.index, itemID: itemID})
-	return id, true
 }
 
 // streamBlockRowMeta is the row meta recording which response and block a
@@ -171,7 +178,7 @@ func (r *Router) abandonedStreamRowIDs(threadID string, turnIndex int, scope str
 			rows = append(rows, row)
 		}
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].index < rows[j].index })
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].index < rows[j].index })
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.itemID)
@@ -197,6 +204,13 @@ func (r *Router) handleBlocksAbandoned(evt provider.ProviderEvent) error {
 		return fmt.Errorf("blocks abandoned turn index: %w", err)
 	}
 	scope := eventParentID(evt)
+	if scope == "" {
+		r.mu.Lock()
+		if st := r.threadStateIfPresent(evt.ThreadID); st != nil {
+			st.abandonPostsBlocksLocked(turnIndex, meta.APIMessageID, meta.FromBlockIndex)
+		}
+		r.mu.Unlock()
+	}
 	ids := r.abandonedStreamRowIDs(evt.ThreadID, turnIndex, scope, meta)
 	if len(ids) == 0 {
 		return nil

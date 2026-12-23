@@ -581,11 +581,6 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
     },
   },
   thread_remind: { label: 'remind', what: (input) => remindWhat(input) },
-  // A posts session's (POSTS_THREAD_TOOL_NAMES): the post shows as the
-  // turn's message, so its row names the post by its first line and what
-  // its needs did to the flag; a quiet end takes no arguments.
-  thread_post: { label: 'post', what: (input) => [firstLine(input, 'text'), postNeedsWhat(str(input, 'needs'))].filter(Boolean).join(' · ') },
-  thread_quiet: { label: 'quiet', what: () => '' },
   // Retired (RETIRED_THREAD_TOOL_NAMES): their calls stay in history.
   thread_attention: {
     label: 'flag',
@@ -597,12 +592,6 @@ const THREAD_TOOLS: Record<string, AoToolSpec> = {
   thread_watch: { label: 'watch', what: (input) => wakeWhat(input) },
   thread_new_assistant: { label: 'create', what: (input) => str(input, 'name') },
 };
-
-/** What a post's needs did to its thread's flag, or nothing without one. */
-function postNeedsWhat(needs: string): string {
-  if (!needs) return '';
-  return needs === 'none' ? 'clears the flag' : `flags ${needs}`;
-}
 
 /** A loop thread_remind starts: its label and cadence; a one-shot: its note. */
 function remindWhat(input: Input): string {
@@ -989,7 +978,6 @@ const ALREADY_SHOWN: Record<string, ReadonlySet<string>> = {
   // (REMIND_LOOP_SHOWN), so its note stays in the list.
   thread_remind: new Set(['note', 'after_seconds', 'at']),
   thread_attention: new Set(['kind', 'reason']),
-  thread_post: new Set(['text', 'needs']),
   thread_new_assistant: new Set(['name']),
   run_start: new Set(['workflow_id', 'goal']),
   browser_open: new Set(['url', 'path']),

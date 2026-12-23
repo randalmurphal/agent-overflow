@@ -389,12 +389,6 @@ func (a *claudeAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 // writeMcpToolResult emits the user envelope carrying the tool_result.
 // `is_error` is present only on a failure, matching the CLI: the parser
 // reads its absence as success.
-// mcpCallMeta names the tool_use the call answers, as Claude Code does
-// (wirecaptures/claude/mcp_tool_call_meta_20261211.ndjson).
-func (a *claudeAdapter) mcpCallMeta(_ scenario.Vars, call mcpCall) map[string]any {
-	return map[string]any{"claudecode/toolUseId": call.toolUseID}
-}
-
 func (a *claudeAdapter) writeMcpToolResult(vars scenario.Vars, call mcpCall) {
 	block := map[string]any{
 		"type":        "tool_result",

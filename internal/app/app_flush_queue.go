@@ -103,6 +103,7 @@ func (a *App) triageRouterConfig(st *store.Store) triage.RouterConfig {
 		CodeSpans:            a.buildPersistedCodeSpans,
 		GeneratedImages:      a.importCodexGeneratedImage,
 		PromptRoute:          a.routeWorkerPrompt,
+		PostFlagChanged:      a.sayPostFlag,
 	})
 }
 

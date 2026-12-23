@@ -642,10 +642,11 @@ Mechanism in
   end. Two narrow rules remain, in every thread: such a turn's start
   withdraws no notification the user has not read, and the wake's own row
   does not move the thread. The only quiet
-  turn is a posts turn its main agent ended with `thread_quiet`, which
-  leaves its thread read and in place and notifies nothing. A posts
-  session reaches the user only with `thread_post`; its `needs` raises
-  the flag, whose kind and reason (the post's first line) show on the row
+  turn is a posts turn its main agent ended with `<ao:quiet/>`, which
+  leaves its thread read and in place and notifies nothing. An assistant
+  reaches the user only with the text it writes between `<ao:post>` and
+  `</ao:post>`, which streams as any reply does and needs no tool; a
+  post's `needs` raises the flag, whose kind and reason (the post's first line) show on the row
   until the user reads the thread, and the raise notifies once, saying
   the kind, never the reason. `thread_attention` is retired
   ([standing agents](specs/standing-agents.md) rulings 9 and 41,

@@ -43,11 +43,8 @@ type Server[T any] struct {
 	// for a server no Antigravity session is given.
 	omitAlwaysLoad bool
 	tools          func(T) []map[string]any
-	// kept, when set, is the tools an access keeps while the server or its
-	// thread is off: listed and callable whatever the switches say.
-	kept    func(T) []map[string]any
-	call    func(http.ResponseWriter, context.Context, Request, T)
-	enabled atomic.Bool
+	call           func(http.ResponseWriter, context.Context, Request, T)
+	enabled        atomic.Bool
 
 	mu       sync.Mutex
 	closed   bool
@@ -100,39 +97,6 @@ func (s *Server[T]) SetInstructionsFunc(fn func(T) string) { s.instructionsFunc 
 // server or the thread is off, so a documented public code reaches the model
 // instead of the generic message. Call it before the first registration.
 func (s *Server[T]) SetDisabledError(err error) { s.disabledErr = err }
-
-// SetKeptTools names, per access value, the tools a registration keeps
-// while the server or its thread is off: tools/list lists them, and
-// tools/call serves a call to one of them, instead of refusing. Call it
-// before the first registration.
-func (s *Server[T]) SetKeptTools(kept func(T) []map[string]any) { s.kept = kept }
-
-// keptTools are access's kept tools; nil when it keeps none.
-func (s *Server[T]) keptTools(access T) []map[string]any {
-	if s.kept == nil {
-		return nil
-	}
-	return s.kept(access)
-}
-
-// keepsTool reports whether access keeps the tool params calls. An access
-// that keeps none decodes nothing.
-func (s *Server[T]) keepsTool(access T, params json.RawMessage) bool {
-	kept := s.keptTools(access)
-	if len(kept) == 0 {
-		return false
-	}
-	call, err := DecodeToolCall(params)
-	if err != nil {
-		return false
-	}
-	for _, tool := range kept {
-		if tool["name"] == call.Name {
-			return true
-		}
-	}
-	return false
-}
 
 // OmitAlwaysLoad lists the tools as the caller defines them, without
 // Antigravity's always-load marker, for a server no Antigravity session is
@@ -241,15 +205,6 @@ func (s *Server[T]) heldLocked(threadID string) (token string, granted capabilit
 	token = s.threadToToken[threadID]
 	granted, active = s.capabilities[token]
 	return token, granted, active
-}
-
-// Access is the access value of the thread's live registration; false
-// when the thread holds none.
-func (s *Server[T]) Access(threadID string) (T, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, granted, active := s.heldLocked(threadID)
-	return granted.access, active
 }
 
 func (s *Server[T]) SetThreadEnabled(threadID string, enabled bool) {
@@ -390,21 +345,17 @@ func (s *Server[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case "tools/list":
 		tools := []map[string]any{}
-		var available []map[string]any
 		if s.enabled.Load() && s.ThreadEnabled(threadID) {
-			available = s.tools(access)
-		} else {
-			available = s.keptTools(access)
-		}
-		if available != nil {
-			tools = available
-			if !s.omitAlwaysLoad {
-				tools = withAlwaysLoadMeta(available)
+			if available := s.tools(access); available != nil {
+				tools = available
+				if !s.omitAlwaysLoad {
+					tools = withAlwaysLoadMeta(available)
+				}
 			}
 		}
 		WriteResult(w, req.ID, map[string]any{"tools": tools})
 	case "tools/call":
-		if (!s.enabled.Load() || !s.ThreadEnabled(threadID)) && !s.keepsTool(access, req.Params) {
+		if !s.enabled.Load() || !s.ThreadEnabled(threadID) {
 			WriteToolError(w, req.ID, s.disabledError())
 			return
 		}
@@ -777,10 +728,6 @@ type Request struct {
 type ToolCall struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
-	// Meta is the call's params._meta as the client sent it, opaque here:
-	// a provider package reads its own keys from it (the caller's identity,
-	// such as provider.ToolCaller). Nil when the call carries none.
-	Meta json.RawMessage `json:"_meta,omitempty"`
 }
 
 // MCP envelopes may carry client metadata and protocol extensions. Only the

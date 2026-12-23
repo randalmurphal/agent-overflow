@@ -32,6 +32,8 @@ type chunkCoalescer struct {
 	turnID func() string
 	// closing reports whether the Session has begun to close.
 	closing func() bool
+	// window is how long text waits for more before it is emitted.
+	window time.Duration
 
 	mu          sync.Mutex
 	kind        provider.EventKind // of the buffered text
@@ -41,6 +43,9 @@ type chunkCoalescer struct {
 	activeBlock provider.EventKind
 	closed      bool
 	blockOpen   atomic.Bool
+	// responseEnded is set once the model's response ended while its prompt
+	// may go on (FlushResponse): the next text opens a block of its own.
+	responseEnded bool
 }
 
 func (c *chunkCoalescer) init(threadID string, emit func(provider.ProviderEvent), turnID func() string, closing func() bool) {
@@ -48,6 +53,7 @@ func (c *chunkCoalescer) init(threadID string, emit func(provider.ProviderEvent)
 	c.emit = emit
 	c.turnID = turnID
 	c.closing = closing
+	c.window = chunkCoalesceWindow
 }
 
 // Buffer adds text of kind (EventTextDelta or EventThinking) to the open
@@ -60,7 +66,9 @@ func (c *chunkCoalescer) Buffer(kind provider.EventKind, text string) {
 		return
 	}
 	turnID := c.turnID()
-	if c.activeBlock != "" && c.activeBlock != kind {
+	ended := c.responseEnded
+	c.responseEnded = false
+	if c.activeBlock != "" && (c.activeBlock != kind || ended) {
 		c.flushHeld(turnID)
 		c.emitStopHeld(c.activeBlock, turnID)
 	}
@@ -73,9 +81,9 @@ func (c *chunkCoalescer) Buffer(kind provider.EventKind, text string) {
 	}
 	if !c.timerArmed {
 		if c.timer == nil {
-			c.timer = time.AfterFunc(chunkCoalesceWindow, c.Flush)
+			c.timer = time.AfterFunc(c.window, c.Flush)
 		} else {
-			c.timer.Reset(chunkCoalesceWindow)
+			c.timer.Reset(c.window)
 		}
 		c.timerArmed = true
 	}
@@ -90,6 +98,17 @@ func (c *chunkCoalescer) Flush() {
 		return
 	}
 	c.flushHeld(c.turnID())
+}
+
+// FlushResponse emits the buffered text at the end of a response whose
+// prompt may go on. The block stays open, because the prompt's end closes
+// it, but text of a later response in the prompt closes it first and never
+// joins it.
+func (c *chunkCoalescer) FlushResponse() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flushHeld(c.turnID())
+	c.responseEnded = c.activeBlock != ""
 }
 
 // CloseBlock flushes the buffered text and closes the open block.
@@ -132,6 +151,7 @@ func (c *chunkCoalescer) closeBlockHeld() {
 	// that is only finishing.
 	stop := c.activeBlock
 	c.setActiveBlockLocked("")
+	c.responseEnded = false
 	c.flushHeld(turnID)
 	c.emitStopHeld(stop, turnID)
 }

@@ -205,13 +205,8 @@ func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 		t.Fatalf("a thread that is not a posts session runs the check %q", command)
 	}
 
-	if access, _ := f.app.threadMCPServer().Access(f.caller.ID); access.Posts {
-		t.Fatal("a thread that is not a posts session has the posts tools")
-	}
-
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
-	requirePostsRegistration(t, f.app, target.ID, `{"claudecode/toolUseId":"toolu_x"}`, provider.ToolCaller{ToolUse: "toolu_x"})
 	grantPath := grantOf(t, f.app, target.ID, command).path
 	const input = claudeStopInput
 
@@ -242,7 +237,7 @@ func TestAPostsTurnIsRemindedOnceThroughItsHook(t *testing.T) {
 		t.Fatalf("a conversation the agy grant does not route answered %d", status)
 	}
 
-	if out := runHook(t, command, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if out := runHook(t, command, input); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the posts turn was answered %q", out)
 	}
 	if out := runHook(t, command, input); out != "" {
@@ -322,7 +317,7 @@ func TestAnAgyConversationIsRemindedInAgysOutput(t *testing.T) {
 	conversation := stored.SessionRef
 	f.app.routeAgyTurnEnd(grant, conversation, turnEndSession{threadID: target.ID, token: token})
 	input := `{"conversationId":"` + conversation + `","rootConversationId":"` + conversation + `","hookEventName":"Stop","continuationActive":false}`
-	if out := runHook(t, handler.Command, input); out != `{"decision":"continue","reason":"`+postsReminder+`"}` {
+	if out := runHook(t, handler.Command, input); out != `{"decision":"continue","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the agy posts turn was answered %q", out)
 	}
 	f.app.revokeTurnEnd(target.ID, token)
@@ -365,7 +360,7 @@ func TestAGrantsFileGoesWithIt(t *testing.T) {
 	t.Parallel()
 	app, _ := setupE2EApp(t)
 	issue := func(token string) *provider.TurnEndHook {
-		hook, err := app.sessionTurnEndHook("t1", token, agy.TurnEndReminder, claude.TurnEndCaller)
+		hook, err := app.sessionTurnEndHook("t1", token, agy.TurnEndReminder, claude.ReadTurnEnd)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +401,7 @@ func TestARetiredRegistrationsCheckCannotSpendItsSuccessorsReminder(t *testing.T
 	f := newRequestFixture(t)
 	argv := f.mockClaudeHoldingTheTurnWithArgs(t)
 	target, _ := f.assistantTarget(t, "Reviewer.")
-	retired, err := f.app.sessionTurnEndHook(target.ID, "retired", claude.TurnEndReminder, claude.TurnEndCaller)
+	retired, err := f.app.sessionTurnEndHook(target.ID, "retired", claude.TurnEndReminder, claude.ReadTurnEnd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +413,7 @@ func TestARetiredRegistrationsCheckCannotSpendItsSuccessorsReminder(t *testing.T
 	if out := runHook(t, retired.Command, input); out != "" {
 		t.Fatalf("the retired registration's check was answered %q", out)
 	}
-	if out := runHook(t, live, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if out := runHook(t, live, input); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the live posts turn was answered %q", out)
 	}
 }
@@ -443,7 +438,7 @@ func TestACheckItsHookGaveUpOnDecidesNothing(t *testing.T) {
 	if rec.Body.Len() != 0 {
 		t.Fatalf("an abandoned check was answered %q", rec.Body.String())
 	}
-	if out := runHook(t, command, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if out := runHook(t, command, input); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the posts turn was answered %q after an abandoned check", out)
 	}
 }
@@ -501,7 +496,7 @@ func TestACheckIsDecidedAfterTheEventsQueuedBeforeIt(t *testing.T) {
 		return eventQueueHasWaiter(f.app, target.ID)
 	})
 	unblock()
-	if got := <-answered; got.err != nil || got.out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if got := <-answered; got.err != nil || got.out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the new turn was answered %q (%v)", got.out, got.err)
 	}
 	if router.DecideTurnEnd(target.ID, live.Token, nil, triage.NoPause) {
@@ -708,11 +703,10 @@ func startCodexPostsSession(t *testing.T) (*requestFixture, string, *turnEndGran
 // session-flags hooks, reading the thread's grant.
 func TestACodexPostsSessionRegistersTheTurnEndCheck(t *testing.T) {
 	t.Parallel()
-	f, threadID, grant := startCodexPostsSession(t)
+	_, _, grant := startCodexPostsSession(t)
 	if file := readGrantFile(t, grant.path); file.ID == "" {
 		t.Fatalf("grant %+v", file)
 	}
-	requirePostsRegistration(t, f.app, threadID, `{"callId":"call-1","threadId":"codex-posts"}`, provider.ToolCaller{Conversation: "codex-posts", ToolUse: "call-1"})
 }
 
 // An agy posts session's process runs the turn-end check, and the
@@ -724,7 +718,6 @@ func TestAnAgyPostsSessionIsRemindedThroughItsProcessesCheck(t *testing.T) {
 	thread := f.thread(t, provider.RuntimeAuto)
 	testAssistant(t, f.app, thread.ID)
 	session := f.send(t, thread, "hello")
-	requirePostsRegistration(t, f.app, thread.ID, `{"antigravity.google/conversation_id":"conv"}`, provider.ToolCaller{Conversation: "conv"})
 	live, ok := f.app.sessionManager().get(thread.ID)
 	if !ok || live.TurnEndUnavailable != nil {
 		t.Fatalf("session %v, turn-end check unavailable: %v", ok, live.TurnEndUnavailable)
@@ -733,7 +726,7 @@ func TestAnAgyPostsSessionIsRemindedThroughItsProcessesCheck(t *testing.T) {
 	if len(stops) != 1 || stops[0].Conversation != session {
 		t.Fatalf("Stop runs %+v, want one for %s", stops, session)
 	}
-	if want := `{"decision":"continue","reason":"` + postsReminder + `"}`; len(stops[0].Outputs) != 1 || stops[0].Outputs[0] != want {
+	if want := `{"decision":"continue","reason":` + quoteJSON(postsReminder) + `}`; len(stops[0].Outputs) != 1 || stops[0].Outputs[0] != want {
 		t.Fatalf("the check printed %q, want %s", stops[0].Outputs, want)
 	}
 }
@@ -770,7 +763,7 @@ func TestACodexCheckCountsOnlyTheMainAgents(t *testing.T) {
 			t.Fatalf("%s's check was answered %q", name, out)
 		}
 	}
-	if out := check(`{"session_id":"codex-posts","turn_id":"turn-1","hook_event_name":"Stop"}`); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if out := check(`{"session_id":"codex-posts","turn_id":"turn-1","hook_event_name":"Stop"}`); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the main agent's check was answered %q", out)
 	}
 }
@@ -796,25 +789,8 @@ func TestAnAgySubagentsCheckIsNotRouted(t *testing.T) {
 		t.Fatal("a subagent's check was routed")
 	}
 	got, end, err := app.turnEndSessionOf(grant, []byte(`{"conversationId":"conv-main","rootConversationId":"conv-main"}`))
-	if err != nil || got != session || end.Caller == nil || *end.Caller != (provider.ToolCaller{Conversation: "conv-main"}) {
+	if err != nil || got != session || end.Agent == nil || *end.Agent != (provider.TurnEndAgent{Conversation: "conv-main"}) {
 		t.Fatalf("the main conversation routes to %+v, %+v (%v)", got, end, err)
-	}
-}
-
-// requirePostsRegistration fails t unless threadID's session holds a posts
-// registration of the thread tools and reads meta, a call's _meta as its
-// provider writes it, as want.
-func requirePostsRegistration(t *testing.T, a *App, threadID, meta string, want provider.ToolCaller) {
-	t.Helper()
-	if access, ok := a.threadMCPServer().Access(threadID); !ok || !access.Posts {
-		t.Fatalf("registration %+v (%v), want a posts registration", access, ok)
-	}
-	live, ok := a.sessionManager().get(threadID)
-	if !ok || live.ToolCaller == nil {
-		t.Fatalf("session %v reads no tool caller", ok)
-	}
-	if got, err := live.ToolCaller(json.RawMessage(meta)); err != nil || got != want {
-		t.Fatalf("caller %+v, %v; want %+v", got, err, want)
 	}
 }
 
@@ -835,8 +811,8 @@ func newHeldCheck(t *testing.T) heldCheck {
 	t.Helper()
 	app, _, _ := newMCPTestApp(t)
 	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
-	thread, token, _ := postsToolsThread(t, app)
-	hook, err := app.sessionTurnEndHook(thread.ID, token, claude.TurnEndReminder, claude.TurnEndCaller)
+	thread, token := openPostsTurn(t, app)
+	hook, err := app.sessionTurnEndHook(thread.ID, token, claude.TurnEndReminder, claude.ReadTurnEnd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,10 +879,12 @@ const (
 	// ordinaryResultLine is the result of a turn the model ended itself: the
 	// only end that warns of a missing check or flags an unposted turn.
 	ordinaryResultLine = `{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn"}`
-	claudeReminder     = `{"decision":"block","reason":"` + postsReminder + `"}`
 	// serverEnded is what a check the app gave up on answers.
 	serverEnded = http.StatusServiceUnavailable
 )
+
+// claudeReminder is what a check that reminds answers Claude.
+var claudeReminder = `{"decision":"block","reason":` + quoteJSON(postsReminder) + `}`
 
 // One event that takes longer to handle than a stop would wait does not
 // cost a turn its check: the check waits for it and is decided. A turn
@@ -919,11 +897,8 @@ func TestACheckWaitsOutOneSlowEvent(t *testing.T) {
 			t.Parallel()
 			h := newHeldCheck(t)
 			if posted {
-				result, err := h.app.triageRouter().PublishPost(t.Context(), h.thread.ID, h.token,
-					triage.Post{Caller: provider.ToolCaller{ToolUse: "toolu_main"}, Text: "Done."})
-				if err != nil || result.Refusal != triage.PostTaken {
-					t.Fatalf("post: %+v, %v", result, err)
-				}
+				h.handle(t, claudeTextLine("msg-done", "", "<ao:post>\nDone.\n</ao:post>"))
+				waitProviderEvents(t, h.app, h.thread.ID)
 			}
 			release := h.holdForAStop(t)
 			h.handle(t, softCloseLine)
@@ -1071,9 +1046,9 @@ func TestACheckThatEndsDuringItsReadSpendsNoReminder(t *testing.T) {
 	}
 }
 
-// A check or an output call that arrives after the shutdown began ends at
-// once, though no event is queued and it would otherwise be decided.
-func TestALiveCallAfterTheShutdownBeganEndsAtOnce(t *testing.T) {
+// A check that arrives after the shutdown began ends at once, though no
+// event is queued and it would otherwise be decided.
+func TestACheckAfterTheShutdownBeganEndsAtOnce(t *testing.T) {
 	t.Parallel()
 	h := newHeldCheck(t)
 	life, shutDown := newLife(t)
@@ -1087,16 +1062,11 @@ func TestALiveCallAfterTheShutdownBeganEndsAtOnce(t *testing.T) {
 	if err := h.app.providerEvents.drainContext(ctx, h.thread.ID); !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("the wait on an idle queue: %v, want %v", err, ErrShuttingDown)
 	}
-	for tool, call := range postsCalls(h.app, h.thread.ID, h.token, "toolu_main") {
-		if err := call(t.Context()); !errors.Is(err, ErrShuttingDown) {
-			t.Fatalf("%s: %v, want %v", tool, err, ErrShuttingDown)
-		}
-	}
 	if rec := h.check(t.Context()); rec.Code != serverEnded {
 		t.Fatalf("the check was answered %d %q, want %d", rec.Code, rec.Body.String(), serverEnded)
 	}
 	if !h.app.triageRouter().DecideTurnEnd(h.thread.ID, h.token, nil, triage.NoPause) {
-		t.Fatal("a call after the shutdown began resolved the turn's output or spent its reminder")
+		t.Fatal("a check after the shutdown began spent the turn's reminder")
 	}
 }
 
@@ -1162,7 +1132,7 @@ func TestAClaudeCheckCountsOnlyTheMainAgentsStop(t *testing.T) {
 			t.Fatalf("%s was answered %q", name, out)
 		}
 	}
-	if out := runHook(t, command, claudeStopInput); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if out := runHook(t, command, claudeStopInput); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("the main agent's check was answered %q", out)
 	}
 }
@@ -1213,6 +1183,27 @@ func TestAChildsCheckIsNotABrokenCheck(t *testing.T) {
 	}
 }
 
+// The text an agy session still holds back when its turn-end check runs is
+// decided with it: a reply whose last line is the quiet tag, with no newline
+// after it, ends unreminded and unflagged. Here the text would wait an hour
+// for more, so only the check can release it.
+func TestAnAgyCheckSeesTheReplysLastText(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	f.app.agyChunkWindowForTest = time.Hour
+	thread := f.thread(t, provider.RuntimeAuto)
+	testAssistant(t, f.app, thread.ID)
+	f.send(t, thread, "hello, end quietly")
+	stops := readFakeAgyLines[fakeAgyStop](t, f.state, "stops.jsonl")
+	if len(stops) != 1 || len(stops[0].Outputs) != 1 || stops[0].Outputs[0] != "" {
+		t.Fatalf("Stop runs %+v, want one that lets the turn end", stops)
+	}
+	stored, err := f.app.store.GetThread(thread.ID)
+	if err != nil || stored.Attention != nil {
+		t.Fatalf("a quiet end left attention %+v, %v", stored.Attention, err)
+	}
+}
+
 // An agy posts turn's check is its main conversation's ordinary end: a
 // Stop whose root is another conversation, a subagent's, or one a system
 // error caused lets the turn end unreminded.
@@ -1228,7 +1219,7 @@ func TestAnAgyCheckCountsOnlyTheMainConversationsEnd(t *testing.T) {
 	if len(stops) != 3 {
 		t.Fatalf("Stop runs %+v, want three", stops)
 	}
-	for i, want := range []string{"", "", `{"decision":"continue","reason":"` + postsReminder + `"}`} {
+	for i, want := range []string{"", "", `{"decision":"continue","reason":` + quoteJSON(postsReminder) + `}`} {
 		if len(stops[i].Outputs) != 1 || stops[i].Outputs[0] != want {
 			t.Fatalf("Stop run %d printed %q, want %q", i, stops[i].Outputs, want)
 		}
@@ -1245,7 +1236,7 @@ func TestAClaudeStopPausesForABackgroundSubagentOnly(t *testing.T) {
 	target, _ := f.assistantTarget(t, "Reviewer.")
 	command := stopCommand(t, startHeldTurn(t, f.app, target, argv))
 	const stop = `{"session_id":"sess-request","hook_event_name":"Stop","stop_hook_active":false,"background_tasks":%s}`
-	block := `{"decision":"block","reason":"` + postsReminder + `"}`
+	block := `{"decision":"block","reason":` + quoteJSON(postsReminder) + `}`
 	for i, step := range []struct{ tasks, want string }{
 		{`[{"id":"a1","type":"subagent","status":"running","description":"d","agent_type":"general-purpose"}]`, ""},
 		{`[{"id":"b1","type":"shell","status":"running","description":"d","command":"sleep 9"}]`, block},
@@ -1362,7 +1353,7 @@ func TestAStopAcceptedBeforeTheLockLetsTheTurnEndUnreminded(t *testing.T) {
 				handle(provider.ProviderEvent{Kind: provider.EventToolComplete, ItemID: "late", Content: "Async agent launched successfully."}, `{"is_background":true}`)
 				unlock()
 				requireRefusal(t, interruptAnswer(t, done))
-				if out := runHook(t, command, input); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+				if out := runHook(t, command, input); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 					t.Fatalf("the turn a refused Stop left running was answered %q", out)
 				}
 				return
@@ -1453,7 +1444,7 @@ func TestAStopCoversOnlyTheTurnItCuts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if out := runHook(t, command, claudeStopInput); out != `{"decision":"block","reason":"`+postsReminder+`"}` {
+	if out := runHook(t, command, claudeStopInput); out != `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}` {
 		t.Fatalf("a turn after the one the Stop cut was answered %q", out)
 	}
 	if err := os.WriteFile(gate, []byte("ack\n"), 0); err != nil {
@@ -1644,7 +1635,7 @@ func TestAFailedStopRetryKeepsTheDeliveredStop(t *testing.T) {
 			if sent, err := f.app.interruptTurnAtIndex(t.Context(), target.ID, turn, stopByThread("Lead", "lead-id", "")); err == nil || sent {
 				t.Fatalf("the failing Stop = %v, %v, want an error", sent, err)
 			}
-			wantCause, wantHook := turnStoppedUnknown, `{"decision":"block","reason":"`+postsReminder+`"}`
+			wantCause, wantHook := turnStoppedUnknown, `{"decision":"block","reason":`+quoteJSON(postsReminder)+`}`
 			if delivered {
 				wantCause, wantHook = threadtools.Cause{Code: threadtools.CauseUserStop}, ""
 			}

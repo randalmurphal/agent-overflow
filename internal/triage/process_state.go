@@ -77,8 +77,8 @@ type processBound struct {
 	postsSession bool
 	// postsRoot is the provider's id of a posts session's own
 	// conversation, as its top-level init names it (notePostsRoot): the
-	// Codex root thread, the agy ACP session. A call from another
-	// conversation is not the main agent's (postsCallerLocked).
+	// Codex root thread, the agy ACP session. A turn-end check of another
+	// conversation is not the main agent's (postsMainLocked).
 	postsRoot string
 	// turnEndChecked is true once the turn-end check reached the router
 	// (DecideTurnEnd) since this process's latest turn start (setOpenTurn):
@@ -97,9 +97,6 @@ type processBound struct {
 	// without its turn-end check (claimTurnEndCheckWarning): one warning
 	// per session registration.
 	turnEndCheckWarned bool
-	// postCallerWarned is true once this session was warned that its
-	// output calls do not say who made them (WarnPostCaller).
-	postCallerWarned bool
 	// acceptedStops are the Stops of this session the app accepted
 	// whose interrupt it has not sent or given up yet (AcceptStop).
 	acceptedStops []*AcceptedStop

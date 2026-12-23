@@ -400,16 +400,15 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 	if err != nil {
 		return fmt.Errorf("start session: register thread tools: %w", err)
 	}
-	// The process below has not started, so this precedes every frame of
-	// the session.
-	posts := a.postsAdmission(t, threadServers)
-	if posts {
-		if err := a.registerPostsTools(t, sessionToken, place); err != nil {
-			return fmt.Errorf("start session: register posts tools: %w", err)
-		}
-		if a.triageRouter() != nil {
-			a.triageRouter().AdmitPostsSession(threadID, sessionToken)
-		}
+	// An assistant's session is a posts session: this one read of its record
+	// decides the router's admission, its prompt and its turn-end check. The
+	// process below has not started, so it precedes every frame.
+	agent, err := a.readStandingAgentSession(t)
+	if err != nil {
+		return fmt.Errorf("start session: %w", err)
+	}
+	if agent.Agent != nil && a.triageRouter() != nil {
+		a.triageRouter().AdmitPostsSession(threadID, sessionToken)
 	}
 	scope := a.sessionScopeOf(t)
 	workflowServers, err := a.workflowMCPConfigForThread(t, sessionToken, scope)
@@ -460,15 +459,11 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 		}
 	}
 
-	agent, err := a.readStandingAgentSession(t, posts)
-	if err != nil {
-		return fmt.Errorf("start session: %w", err)
-	}
 	// A read-only session refuses every write, so its memory comes
 	// without the write rules; claude-tui leaves approvals to the
 	// terminal, so its mode never refuses one.
 	readOnly := opts.RuntimeMode == provider.RuntimeReadOnly && provider.CapabilitiesForProvider(t.Provider).EnforcesRuntimeMode
-	mem, err := a.readSessionMemory(t, agent.Agent, opts.Resume != "", readOnly)
+	mem, err := a.readSessionMemory(t, agent, opts.Resume != "", readOnly)
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
@@ -480,7 +475,7 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 	if account != nil && provider.CapabilitiesForProvider(t.Provider).SessionProcessHoldsAccount {
 		releaseHold = account.HoldForSession()
 	}
-	newSess, err := a.spawnProviderSession(ctx, threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, posts, onEvent)
+	newSess, err := a.spawnProviderSession(ctx, threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, onEvent)
 	if err != nil {
 		if releaseHold != nil {
 			releaseHold()
@@ -508,7 +503,7 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 		newSess.MemoryPlan = mem.Plan
 	}
 	if newSess.MemoryUndelivered != nil {
-		mem.Problems = append(mem.Problems, memoryProblem{memoryUndelivered, newSess.MemoryUndelivered})
+		mem.Problems = append(mem.Problems, memoryProblem{mem.undelivered, newSess.MemoryUndelivered})
 	}
 	if newSess.TurnEndUnavailable != nil {
 		a.warnTurnEndCheck(threadID, sessionToken, newSess.TurnEndUnavailable)
@@ -767,7 +762,6 @@ func (a *App) spawnProviderSession(
 	agent standingAgentSession,
 	mem sessionMemory,
 	place subThreadPlace,
-	posts bool,
 	onEvent func(provider.ProviderEvent),
 ) (session, error) {
 	// liveness is initialized once and attached to whichever provider
@@ -789,7 +783,7 @@ func (a *App) spawnProviderSession(
 	// spawn-only on every provider: it rides the Config, not the options
 	// bundle, so the reconciler never queues a restart for it and a change
 	// lands at the next start or resume.
-	prompts, err := a.sessionPromptsFor(t, mcpServers, agent.Block, place, posts)
+	prompts, err := a.sessionPromptsFor(t, mcpServers, agent.Block, place)
 	if err != nil {
 		return session{}, err
 	}
@@ -855,8 +849,8 @@ func (a *App) spawnProviderSession(
 			return session{}, err
 		}
 		var turnEndErr error
-		if posts {
-			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, claude.TurnEndReminder, claude.TurnEndCaller)
+		if agent.Agent != nil {
+			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, claude.TurnEndReminder, claude.ReadTurnEnd)
 		}
 		// Detached: the session ends with its context, and Shutdown closes
 		// it in order at Step 4, after Step 1b cancels the app context.
@@ -885,7 +879,6 @@ func (a *App) spawnProviderSession(
 			LaunchOptions:        opts,
 			Liveness:             liveness,
 			TurnEndUnavailable:   turnEndErr,
-			ToolCaller:           claude.MCPToolCaller,
 		}, nil
 
 	case string(provider.Codex):
@@ -947,8 +940,8 @@ func (a *App) spawnProviderSession(
 			cfg.ResumeHasUnresolvedSubagents = len(cfg.ResumeCollabLaunches) > 0
 		}
 		var turnEndErr error
-		if posts {
-			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, codex.TurnEndReminder, codex.TurnEndCaller)
+		if agent.Agent != nil {
+			cfg.TurnEndHook, turnEndErr = a.sessionTurnEndHook(threadID, sessionToken, codex.TurnEndReminder, codex.ReadTurnEnd)
 		}
 		conn, releaseConn, poolKey, err := a.acquireCodexConn(
 			a.lifeCtx(),
@@ -1011,7 +1004,6 @@ func (a *App) spawnProviderSession(
 			LaunchOptions:        opts,
 			Liveness:             liveness,
 			TurnEndUnavailable:   turnEndErr,
-			ToolCaller:           codex.MCPToolCaller,
 		}, nil
 
 	case string(provider.ClaudeTUI):
@@ -1061,6 +1053,7 @@ func (a *App) spawnProviderSession(
 			DisabledTools:         opts.DisabledTools,
 			MCPServers:            agy.TranslateMCPServers(mcpServers),
 			Flavor:                agy.NewFlavor(a.agyAppDataDir()),
+			ChunkWindowForTest:    a.agyChunkWindowForTest,
 		}
 		if readOnly {
 			sessCfg.Flavor.(*agy.Flavor).ReadOnlyGate = true
@@ -1087,13 +1080,12 @@ func (a *App) spawnProviderSession(
 		// agy gave the session, which takes no send before both routes are
 		// published.
 		var turnEndErr error
-		if posts {
+		if agent.Agent != nil {
 			turnEndErr = a.routeAgyTurnEndOf(conn, sess.SessionID(), turnEndSession{threadID: threadID, token: sessionToken})
 		}
 		return session{
 			MemoryUndelivered:    route.publish(conn, threadID, sess.SessionID(), mem),
 			TurnEndUnavailable:   turnEndErr,
-			ToolCaller:           agy.MCPToolCaller,
 			Provider:             string(provider.Agy),
 			Token:                sessionToken,
 			CredentialGeneration: accountSelection.Generation,

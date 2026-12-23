@@ -149,7 +149,7 @@ export function homeBlockOpening(name: string, agentId: string, thread: string, 
   return (
     `You are the standing agent ${JSON.stringify(name)} (assistant id ${agentId}; this thread is ${thread}). Your home is ${home}. ` +
     `You own that directory and keep your durable state there. ${DELIVERY}` +
-    `\n\n## How you work\n\n- Serve the role in your instructions.md.`
+    `\n\n## How you work\n\n- Follow instructions.md within the user's requests and grants.`
   );
 }
 

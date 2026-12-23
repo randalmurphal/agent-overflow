@@ -14,6 +14,7 @@
 
 import { compareTimelinePositions, type TimelinePosition } from '../utils/timelinePosition';
 import type { Item } from '../types/models';
+import { inPostsTurn } from '../utils/postsRows';
 import { createReentrantTrampoline } from '../utils/reentrantTrampoline';
 import {
   throwCollectedErrors,
@@ -24,6 +25,8 @@ export interface RevealGateOptions {
   registry: RevealSmootherRegistry;
   /** Current item for an id, or undefined when not loaded. */
   getItemById(itemId: string): Item | undefined;
+  /** An item's place in the window, or undefined when not loaded. */
+  getItemIndex(itemId: string): number | undefined;
   /** The current item window, sorted by (turnIndex, itemIndex). */
   getItems(): Item[];
   markLiveAppend(): void;
@@ -47,6 +50,12 @@ export interface RevealGateOptions {
 export interface RevealGate {
   /** Reveal gate position; null = render everything. */
   readonly revealBoundary: TimelinePosition | null;
+  /**
+   * Whether the row's text is whole and shown though its message still
+   * streams: a later row of the same posts-turn message took over, and the
+   * gate moved past this one. Reactive.
+   */
+  isClosedProse(itemId: string): boolean;
   recomputeReveal(): void;
   /**
    * A smoother mutation and its gate derivation are one operation. Cleanup
@@ -127,8 +136,9 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
    * input gap is not message completion: releasing there lets a command row
    * mount, disappear on the next text burst, then mount again, repeatedly
    * shrinking/growing the bottom-follow target. The item's terminal patch
-   * is the release condition, together with an empty reveal buffer. No extra
-   * visibility state or frame timers are needed.
+   * is the release condition, together with an empty reveal buffer; a posts
+   * turn's message that goes on in a later row releases the earlier one the
+   * same way. No extra visibility state or frame timers are needed.
    *
    * This derivation stays private to the reveal modules. Mutation entry
    * points own its scheduling, including failed commits and disposal; callers
@@ -195,13 +205,45 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     });
   }
 
+  function isOpenPostsProse(item: Item): boolean {
+    return item.status === 'streaming' && item.kind === 'assistant_text' && inPostsTurn(item);
+  }
+
+  /**
+   * Whether item's message goes on in a later row. One provider message of a
+   * posts turn is several rows, split at its post tags and all streaming
+   * until the message ends, but only the last of them still gets text. Read
+   * from the installed rows: a loaded window opens no smoothers.
+   */
+  function precedesOpenProse(item: Item): boolean {
+    if (!isOpenPostsProse(item)) return false;
+    const index = options.getItemIndex(item.id);
+    if (index === undefined) return false;
+    const items = options.getItems();
+    for (let i = index + 1; i < items.length && items[i].turnIndex === item.turnIndex; i++) {
+      // The row's box, which reports a write in place to the reader.
+      const later = options.getItemById(items[i].id);
+      if (later && isOpenPostsProse(later)) return true;
+    }
+    return false;
+  }
+
+  function isClosedProse(itemId: string): boolean {
+    const item = options.getItemById(itemId);
+    return item !== undefined && precedesOpenProse(item)
+      && (revealBoundary === null || compareTimelinePositions(item, revealBoundary) < 0);
+  }
+
   function recomputeRevealPass(): void {
     let frontier: Item | null = null;
     for (const [id, entry] of itemSmoothers) {
       const item = options.getItemById(id);
       if (!item) continue;
-      // An empty buffer is only a pause until this specific message ends.
-      if (entry.smoother.isCaughtUp() && item.status !== 'streaming') continue;
+      if (entry.smoother.isCaughtUp()) {
+        // An empty buffer is only a pause until this specific message ends,
+        // or until a later row of the message takes over its text.
+        if (item.status !== 'streaming' || precedesOpenProse(item)) continue;
+      }
       frontier = earlierItem(frontier, item);
     }
     if (options.heldItemIds) {
@@ -249,6 +291,7 @@ export function createRevealGate(options: RevealGateOptions): RevealGate {
     get revealBoundary() {
       return revealBoundary;
     },
+    isClosedProse,
     recomputeReveal,
     mutateSmoothersAndRecompute,
     disposeSmootherFor,

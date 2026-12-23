@@ -270,6 +270,87 @@ func TestAPromptWithoutARecordDeliversTheWholeMemory(t *testing.T) {
 	}
 }
 
+// Forgetting a thread's records keeps which of its sessions were sent an
+// assistant's instructions, and nothing else. Deleting them keeps nothing.
+func TestForgottenRecordsKeepThatAnAssistantMustEnd(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	holds := func(want bool) {
+		t.Helper()
+		if got, err := HoldsAssistant(dir); err != nil || got != want {
+			t.Fatalf("HoldsAssistant = %v (%v), want %v", got, err, want)
+		}
+	}
+	assistant := recordName("s1", "agy")
+	for name, state := range map[string]string{
+		assistant:                  `{"provider":{"at":1},"parts":{"user":{}},"named":{"assistant":null,"user":["a.md"]},"pending":[{}]}`,
+		recordName("s2", "agy"):    `{"named":{"user":["a.md"]}}`,
+		recordName("s1", PartUser): `{}`,
+	} {
+		write(t, dir, name, state)
+	}
+	holds(true)
+	if err := ForgetRecords(dir); err != nil {
+		t.Fatal(err)
+	}
+	holds(true)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != assistant {
+		t.Fatalf("kept %v (%v), want the assistant's session alone", entries, err)
+	}
+	var kept stagedState
+	data, err := os.ReadFile(filepath.Join(dir, assistant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &kept); err != nil || kept.Provider != nil || len(kept.Parts) != 0 || len(kept.Named) != 1 || len(kept.Pending) != 0 {
+		t.Fatalf("kept %s (%v), want only that the assistant must end", data, err)
+	}
+	if err := DeleteRecords(dir); err != nil {
+		t.Fatal(err)
+	}
+	holds(false)
+}
+
+// A state that cannot be read may hold an assistant's instructions, so
+// forgetting reports it and leaves every record as it was, whether or not
+// another session is known to hold them.
+func TestForgettingStopsAtAStateItCannotRead(t *testing.T) {
+	t.Parallel()
+	for name, other := range map[string]string{
+		"another session holds them": `{"named":{"assistant":null},"pending":[{}]}`,
+		"no other session does":      `{"named":{"user":["a.md"]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			unreadable := filepath.Join(dir, recordName("s1", "agy"))
+			files := map[string]string{
+				recordName("s1", "agy"):    `{"named":{"assistant":null}}`,
+				recordName("s2", "agy"):    other,
+				recordName("s2", PartUser): `{}`,
+			}
+			for file, data := range files {
+				write(t, dir, file, data)
+			}
+			if err := os.Chmod(unreadable, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := ForgetRecords(dir); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("ForgetRecords = %v, want that a state cannot be read", err)
+			}
+			if err := os.Chmod(unreadable, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for file, data := range files {
+				if got, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(got) != data {
+					t.Errorf("%s = %q (%v), want it unchanged", file, got, err)
+				}
+			}
+		})
+	}
+}
+
 // A record that cannot be written is reported, and the change it would
 // have recorded is delivered again at the next prompt rather than lost.
 func TestARecordThatCannotBeWrittenResends(t *testing.T) {

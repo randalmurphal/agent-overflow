@@ -233,6 +233,11 @@ type Parser struct {
 	// sessionimport.MaxThinkingSignatureBytes; a signature past the cap is
 	// dropped and reads as untagged.
 	streamBlockSignatures map[streamBlockRef]*streamSignature
+	// textBlockAccepted is set by the assistant message of the main scope's
+	// streaming text block, which the CLI writes before the block's stop only
+	// when it keeps the response (claude-wire.md §abandoned_blocks). The next
+	// block start or stop of the scope clears it.
+	textBlockAccepted bool
 	// streamMessageIDs is the API id (`msg_...`) of the response currently
 	// streaming per parent_tool_use_id, taken from its `message_start`.
 	// It is the fallback for the envelope's own `api_message_id`, which
@@ -540,6 +545,7 @@ func (p *Parser) Close() {
 	p.heldRunEfforts = recentMap[string]{}
 	p.streamBlockTypes = nil
 	p.streamBlockSignatures = nil
+	p.textBlockAccepted = false
 	p.streamMessageIDs = nil
 	p.streamedMessageIDs = nil
 	p.recoveredBlockSeq = nil
@@ -610,6 +616,14 @@ func (p *Parser) ParseLine(threadID string, line []byte) ([]provider.ProviderEve
 	var msgType string
 	if err := json.Unmarshal(raw["type"], &msgType); err != nil {
 		return nil, fmt.Errorf("missing or invalid type field: %w", err)
+	}
+
+	// A frame of the model's own output says whose it is. One that says it
+	// unreadably is refused, never read as the main agent's.
+	if msgType == "assistant" || msgType == "stream_event" {
+		if err := checkParentScope(raw["parent_tool_use_id"]); err != nil {
+			return nil, fmt.Errorf("%s: %w", msgType, err)
+		}
 	}
 
 	// p can be nil: session_test fixtures run readLoop against bare

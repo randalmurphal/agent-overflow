@@ -450,17 +450,6 @@ func (a *acpAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 	a.w.writeLine(string(line), 0, 0)
 }
 
-// mcpCallMeta names the calling conversation, the ACP session, as agy
-// does for the main agent's call
-// (wirecaptures/agy/mcp_tool_call_meta_20261211.ndjson).
-func (a *acpAdapter) mcpCallMeta(vars scenario.Vars, _ mcpCall) map[string]any {
-	conversation := vars["SESSION_ID"]
-	return map[string]any{
-		"antigravity.google/conversation_id":      conversation,
-		"antigravity.google/root_conversation_id": conversation,
-	}
-}
-
 func (a *acpAdapter) writeMcpToolResult(vars scenario.Vars, call mcpCall) {
 	status := "completed"
 	if call.isError {

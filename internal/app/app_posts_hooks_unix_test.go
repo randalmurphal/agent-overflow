@@ -23,7 +23,7 @@ import (
 // wake brings no check is warned that the check did not arrive.
 func TestAnAgyEndPausesForARunningSubagentOnly(t *testing.T) {
 	t.Parallel()
-	reminder := `{"decision":"continue","reason":"` + postsReminder + `"}`
+	reminder := `{"decision":"continue","reason":` + quoteJSON(postsReminder) + `}`
 	for name, tc := range map[string]struct {
 		text   string
 		gate   bool

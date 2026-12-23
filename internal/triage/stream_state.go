@@ -133,12 +133,7 @@ func (r *Router) ensureTextBlockStarted(threadID string, turnIndex int, scope, p
 		ref.streamed += int64(n)
 		return false, ref.itemID, offset, true
 	}
-	counterKey := scopeCounterKey(turnIndex, scope)
-	if st.segmentIndexByScope == nil {
-		st.segmentIndexByScope = make(map[string]int)
-	}
-	st.segmentIndexByScope[counterKey] = st.segmentIndexByScope[counterKey] + 1
-	itemID = scopedStreamItemID("text", turnIndex, scope, providerItemID, TextItemID(turnIndex, scope, st.segmentIndexByScope[counterKey]))
+	itemID = scopedStreamItemID("text", turnIndex, scope, providerItemID, st.nextTextItemIDLocked(turnIndex, scope))
 	if st.activeTextBlocks == nil {
 		st.activeTextBlocks = make(map[streamBlockKey]*activeStreamBlock)
 	}
@@ -266,6 +261,15 @@ func (r *Router) decStreamingCounts(threadID, scope string) {
 // live turn asks for.
 func (r *Router) settleTurnStreaming(threadID string, turnIndex int, status string, agentScopes map[string]bool) error {
 	r.waitThreadSettles(threadID)
+	return r.settleStreams(threadID, turnIndex, status, agentScopes, r.settleProseSources(threadID, turnIndex, status))
+}
+
+// settleStreams is settleTurnStreaming's settle of the turn's blocks, run
+// with the settles in more. A posts turn's prose blocks are only in more: an
+// error row inside a live turn (settleStreamingBeforeTimelineBoundary) ends
+// none of them, because the provider still ends the block itself and its
+// tags are read across the whole of it.
+func (r *Router) settleStreams(threadID string, turnIndex int, status string, agentScopes map[string]bool, more []func() error) error {
 	r.mu.Lock()
 	var textKeys []streamBlockKey
 	var thinkingKeys []streamBlockKey
@@ -294,6 +298,13 @@ func (r *Router) settleTurnStreaming(threadID string, turnIndex int, status stri
 		}
 	}
 
+	for _, settle := range more {
+		turnWG.Add(1)
+		r.goSettle(threadID, func() {
+			defer turnWG.Done()
+			captureErr(settle())
+		})
+	}
 	for _, key := range textKeys {
 		ref, active := r.takeActiveTextBlockByKey(threadID, key)
 		if !active {
@@ -668,10 +679,15 @@ func (r *Router) persistCompletedTextItem(threadID string, turnIndex int, scope,
 }
 
 func (r *Router) nextTextItemID(threadID string, turnIndex int, scope string) string {
-	key := scopeCounterKey(turnIndex, scope)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	st := r.state(threadID)
+	return r.state(threadID).nextTextItemIDLocked(turnIndex, scope)
+}
+
+// nextTextItemIDLocked allocates the next text row id of scope in
+// turnIndex. Caller holds r.mu.
+func (st *threadState) nextTextItemIDLocked(turnIndex int, scope string) string {
+	key := scopeCounterKey(turnIndex, scope)
 	if st.segmentIndexByScope == nil {
 		st.segmentIndexByScope = make(map[string]int)
 	}

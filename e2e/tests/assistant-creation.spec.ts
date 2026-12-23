@@ -20,10 +20,10 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 import { test, expect, type SeedResult } from './fixtures.js';
-import { expandRunHolding } from './activity-run-helpers.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { assistantsSection, assistantShell, projectRow } from './sidebar-sections-helpers.js';
-import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, expectOutputTaken, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
+import { AO_MESSAGE_CLOSING, aoMessageOpening, awaitMockInput, expectTurnAnswered, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
 
 const MODEL: Record<ProviderName, string> = { claude: 'claude-opus-4-7', codex: 'gpt-5.2-codex' };
 
@@ -101,9 +101,9 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(row.projectId ?? '').toBe('');
     expect(row.workspacePath).toBe(agent.home);
 
-    // The opening reached the provider in the home. It is a member of the
-    // turn's posts run, which shows only the post: the collapsed header
-    // counts it, and the open run shows it as an agent row from the app.
+    // The opening reached the provider in the home. It is alone in the
+    // turn's folded run, which the post follows, and an agent row from the
+    // app once the run is open.
     const { cwd, report } = await opening;
     const input = report.input ?? '';
     expect(cwd).toBe(agent.home);
@@ -111,12 +111,12 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     // The app wrote it, and the model reads that from its marks.
     expect(input.startsWith(`${aoMessageOpening()}You are "Ops"`), input).toBe(true);
     expect(input.endsWith(AO_MESSAGE_CLOSING), input).toBe(true);
-    await expectOutputTaken(harness, { cwd: agent.home });
+    await expectTurnAnswered(harness, { cwd: agent.home });
     const openingRow = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="opening"]');
-    await expandRunHolding(page, openingRow, '1 Thread post, 1 agent message');
+    await expandActivityRunsFor(page, openingRow);
     await expect(openingRow.getByTestId('agent-message-sender')).toHaveText('Agent Overflow');
     await expect(openingRow.getByTestId('agent-message-first-line')).toContainText('You are "Ops", a new standing agent the user just created');
-    // The post is the turn's message; the open run's Thread post row previews it too.
+    // The post is the turn's message, without its tags.
     await expect(page.getByTestId('assistant-message-body').getByText('I am Ops. What am I responsible for?')).toBeVisible();
     await captureAgentMessage(page, `${provider}-assistant-opening.png`, openingRow);
 

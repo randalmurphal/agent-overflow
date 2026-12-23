@@ -6,6 +6,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agent-overflow/internal/provider"
@@ -13,7 +14,7 @@ import (
 )
 
 // Posts sessions and their turns. The app decides once, at a session's
-// registration, whether it is a posts session (App.postsAdmission) and
+// registration, whether it is a posts session (App.readStandingAgentSession) and
 // tells the router before the process can emit (AdmitPostsSession). Every
 // turn that process opens then enters posts mode at its start
 // (enterPostsTurnLocked), the one step that puts a turn in posts mode. The
@@ -122,16 +123,27 @@ type postsTurn struct {
 	// opened it named it (Codex); empty when the provider names none
 	// (enterPostsTurnLocked).
 	providerTurn string
-	// committed counts the posts written into the turn (PublishPost), and
-	// publishing the posts admitted into it whose write has not ended:
-	// the turn's settlement claim waits for it to reach zero
-	// (waitPostsPublishedLocked).
-	committed, publishing int
+	// blocks are the turn's completed prose blocks, in order, with what
+	// each says about its output (posts_stream.go). lastSeq numbers them.
+	blocks  []*postsBlock
+	lastSeq int
+	// lost are the blocks the store refused to settle that the turn's
+	// settlement has yet to report (settleLostProse).
+	lost []lostProse
+	// committed counts the posts of blocks (recountLocked). A post its
+	// block left unclosed is counted at the turn's clean end
+	// (completePostsTurn).
+	committed int
+	// flagMu orders the writes of the posts' flag changes, and flaggedSeq
+	// is the block whose change was written last. It is taken without r.mu
+	// held.
+	flagMu     sync.Mutex
+	flaggedSeq int
 	// reported counts the posts a settlement of the turn wrote its end
 	// for, so the person was shown them (markPostsReported).
 	reported int
-	// quiet is true once the main agent ended the turn quietly
-	// (EndTurnQuiet).
+	// quiet is true once the main agent wrote a quiet line in a block
+	// (recountLocked).
 	quiet bool
 	// waiting is true when the main agent's latest turn-end check of the
 	// current invocation ended the invocation to wait on background
@@ -140,12 +152,6 @@ type postsTurn struct {
 	// (flagUnpostedTurn). The next check of the main agent, or a new
 	// invocation (setOpenTurn), clears it.
 	waiting bool
-	// outputToolUses are the output tool calls (a post, a quiet end)
-	// whose tool start the router handled in the turn, by tool call id:
-	// true for the main agent's, false for a subagent's
-	// (notePostsToolUse). The turn's
-	// settlement claim drops them: no call is accepted after it.
-	outputToolUses map[string]bool
 }
 
 // TurnEndPause is how a main agent's end waits on background agents,
@@ -165,10 +171,27 @@ const (
 	PauseInPrompt
 )
 
-// outputResolved reports whether the turn showed the person a post or ended
-// quiet.
-func (pt *postsTurn) outputResolved() bool {
-	return pt.committed > 0 || pt.quiet
+// postsOutputResolvedLocked reports whether pt, the posts turn turnIndex,
+// shows the person a post or ends quiet, as though it ended here: a post
+// left unclosed counts, and an open block is read as it stands.
+func (st *threadState) postsOutputResolvedLocked(turnIndex int, pt *postsTurn) bool {
+	if pt.committed > 0 || pt.quiet || slices.ContainsFunc(pt.blocks, func(b *postsBlock) bool { return b.unclosed }) {
+		return true
+	}
+	for _, src := range st.proseSources {
+		if src.turnIndex == turnIndex && src.scanner.Output().Any() {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitsCleanEnd reports whether a block left something for the turn's
+// clean end (completePostsTurn): an unclosed post, or a flag change.
+func (pt *postsTurn) awaitsCleanEnd() bool {
+	return slices.ContainsFunc(pt.blocks, func(b *postsBlock) bool {
+		return b.unclosed || b.flag != (store.PostAttention{}) || b.unclosedFlag != (store.PostAttention{})
+	})
 }
 
 // DecideTurnEnd answers a posts session's turn-end check: true when the
@@ -181,14 +204,18 @@ func (pt *postsTurn) outputResolved() bool {
 // main agent pauses to wait on background agents (pause), whose ends wake
 // it again, and leaves the reminder for the end that follows them.
 //
-// caller is who ran the check, as its input says (codex.TurnEndCaller,
-// agy.TurnEndCaller); nil for a main agent's check whose input names
-// nothing the stream places (claude.TurnEndCaller), and empty for an input
+// The turn's output is read from its blocks as they stand and changes
+// nothing: a post left unclosed counts here, and closes only at the turn's
+// clean end.
+//
+// agent is who ran the check, as its input says (codex.ReadTurnEnd,
+// agy.ReadTurnEnd); nil for a main agent's check whose input names
+// nothing the stream places (claude.ReadTurnEnd), and empty for an input
 // that does not say who ran it. A child's check (postsChildLocked) lets
 // the turn end and records nothing. Any other check the main agent cannot
-// be confirmed to have run (postsCallerLocked) lets the turn end and
+// be confirmed to have run (postsMainLocked) lets the turn end and
 // marks the session refused, which the missing-check warning names.
-func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.ToolCaller, pause TurnEndPause) bool {
+func (r *Router) DecideTurnEnd(threadID, sessionToken string, agent *provider.TurnEndAgent, pause TurnEndPause) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.frameRetiredLocked(threadID, sessionToken) {
@@ -208,12 +235,12 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.T
 	if !ok || pt == nil {
 		return false
 	}
-	if caller != nil {
-		if st.postsChildLocked(*caller) {
+	if agent != nil {
+		if st.postsChildLocked(*agent) {
 			return false
 		}
-		if verdict := st.postsCallerLocked(pt, *caller); verdict != callerMain {
-			log.Printf("triage: the turn-end check of %s/%d could not be confirmed as the main agent's (verdict %d); it lets the turn end", threadID, turn, verdict)
+		if !st.postsMainLocked(pt, *agent) {
+			log.Printf("triage: the turn-end check of %s/%d could not be confirmed as the main agent's; it lets the turn end", threadID, turn)
 			st.turnEndRefused = true
 			return false
 		}
@@ -223,7 +250,7 @@ func (r *Router) DecideTurnEnd(threadID, sessionToken string, caller *provider.T
 	}
 	st.turnEndChecked = true
 	pt.waiting = pause == PauseEndsTurn
-	if pt.waiting || st.postsTurnStoppedLocked(turn, pt) || pt.outputResolved() || pt.reminders > 0 {
+	if pt.waiting || st.postsTurnStoppedLocked(turn, pt) || st.postsOutputResolvedLocked(turn, pt) || pt.reminders > 0 {
 		return false
 	}
 	pt.reminders++
@@ -411,9 +438,10 @@ func turnEndCheckNotification(threadID, text string) provider.ProviderEvent {
 // deferPostsSoftClose reports whether a Claude soft round close of
 // turnIndex, the open turn of sessionToken's session of threadID, is
 // deferred: it is a posts turn whose main agent has neither posted nor
-// ended it quiet. The turn-end check, which runs after the soft close,
-// may continue it, so the turn stays open and its round running; the
-// continuation or the result ends it.
+// ended it quiet, or left something for the turn's clean end
+// (awaitsCleanEnd), which a soft close is not. The turn-end check, which
+// runs after the soft close, may continue the turn, so it stays open and
+// its round running; the continuation or the result ends it.
 func (r *Router) deferPostsSoftClose(threadID, sessionToken string, turnIndex int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -425,7 +453,7 @@ func (r *Router) deferPostsSoftClose(threadID, sessionToken string, turnIndex in
 		return false
 	}
 	pt := st.postsTurns[turnIndex]
-	return pt != nil && !pt.outputResolved()
+	return pt != nil && (pt.awaitsCleanEnd() || !st.postsOutputResolvedLocked(turnIndex, pt))
 }
 
 // UnpostedTurnReason is the flag's reason when a posts turn ends without
@@ -573,7 +601,7 @@ func (r *Router) flagUnpostedTurn(evt provider.ProviderEvent, turnIndex int, at 
 	if st != nil && !r.frameRetiredLocked(evt.ThreadID, evt.SessionToken) {
 		pt = st.postsTurns[turnIndex]
 	}
-	due := pt != nil && !pt.waiting && !st.postsTurnStoppedLocked(turnIndex, pt) && !pt.outputResolved()
+	due := pt != nil && !pt.waiting && !st.postsTurnStoppedLocked(turnIndex, pt) && !st.postsOutputResolvedLocked(turnIndex, pt)
 	r.mu.Unlock()
 	if !due {
 		return false, nil

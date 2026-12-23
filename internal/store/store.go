@@ -684,7 +684,7 @@ type Thread struct {
 	// delivered spawn answer (MarkThreadReadThrough) and a quiet posts turn
 	// (KeepThreadReadPast), and stamped to zero by MarkThreadUnread.
 	LastReadAt *int64 `json:"lastReadAt,omitempty"`
-	// Attention is the flag raised for the user (a post's needs, InsertPost,
+	// Attention is the flag raised for the user (a post's needs, SettleProse,
 	// or SetThreadAttentionIfNonePending), nil when none is raised. It is
 	// pending while LastReadAt is before its At, as an unread completion is,
 	// so a read of the thread clears it.

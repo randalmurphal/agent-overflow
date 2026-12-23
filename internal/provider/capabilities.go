@@ -172,6 +172,11 @@ type Capabilities struct {
 	// the end of a turn (agy: delivery running without confirmation from
 	// its history, agy.MemoryUnconfirmedNote).
 	MemoryHookLeavesNotes bool
+	// AssistantBlockInMemoryHook reports that an assistant's instructions
+	// reach the provider through its memory hook, because it keeps the
+	// appended prompt a conversation opened with across a resume (agy). The
+	// appended prompt then leaves them out.
+	AssistantBlockInMemoryHook bool
 	// MaxMCPWaitSeconds caps wait_seconds on AO's built-in MCP tools when the
 	// provider enforces a shorter per-call timeout that AO cannot raise via
 	// session config (for example, agy 1.5.16's hardcoded 180s MCP call
@@ -339,6 +344,8 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SteersActiveTurn:      true,
 			EchoesUserMessageID:   true,
 			MemoryHookLeavesNotes: true,
+
+			AssistantBlockInMemoryHook: true,
 		}
 	default:
 		return Capabilities{}

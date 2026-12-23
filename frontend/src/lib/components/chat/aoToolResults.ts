@@ -547,12 +547,6 @@ export function threadResultView(tool: string, data: string, input: Input, names
       view.outcome = join(`${str(reply, 'action')} ${str(reply, 'group')}`.trim(), ungrouped ? `${plural(ungrouped, 'thread')} ungrouped` : '');
       return view;
     }
-    case 'thread_quiet': {
-      // The note tells the model to stop calling; the person reads only
-      // that the turn ended quiet.
-      const { note: _note, ...rest } = reply;
-      return factsView(rest, names);
-    }
     default:
       return factsView(reply, names);
   }

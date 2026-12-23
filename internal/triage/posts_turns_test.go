@@ -361,7 +361,7 @@ func TestAPauseForBackgroundAgentsKeepsTheReminder(t *testing.T) {
 	createTestThread(t, st, "t1")
 	r.MarkThreadActive("t1", "posts")
 	r.AdmitPostsSession("t1", "posts")
-	child := &provider.ToolCaller{Conversation: "child", Parent: "root"}
+	child := &provider.TurnEndAgent{Conversation: "child"}
 	startTurnOf(t, r, "t1", "posts", 1)
 	if r.DecideTurnEnd("t1", "posts", nil, PauseEndsTurn) {
 		t.Fatal("a pause was reminded")

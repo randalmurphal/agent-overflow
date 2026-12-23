@@ -292,7 +292,7 @@ func TestStartSession_CodexCarriesTheThreadToolsEntryAndGuide(t *testing.T) {
 	// The app guide leads, naming the thread and workflow tools as on, and
 	// each server's own guide follows it: Codex reads none from the handshake.
 	want := agentGuideText(map[string]bool{threadMCPName: true, workflowMCPName: true}) + "\n\n" +
-		app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}, false)) + "\n\n" +
+		app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{})) + "\n\n" +
 		app.workflowToolsInstructions(thread.ID)
 	if guide != want {
 		t.Errorf("developerInstructions:\n%s\nwant:\n%s", guide, want)
@@ -326,7 +326,7 @@ func TestStartSession_CodexDeveloperInstructionsFollowTheSwitches(t *testing.T) 
 	if workflowGuide == "" {
 		t.Fatal("a project session has no workflow tools guide")
 	}
-	if got := params["developerInstructions"]; got != app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}, false))+"\n\n"+workflowGuide {
+	if got := params["developerInstructions"]; got != app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}))+"\n\n"+workflowGuide {
 		t.Errorf("guide off: developerInstructions = %v, want the thread and workflow tools guides", got)
 	}
 
@@ -639,5 +639,27 @@ func TestThreadToolsShapeKeepsTheKnownComputersWhenThePairingReadFails(t *testin
 	}
 	if got := a.threadToolsShapeComputers(pairedComputersStub{}); len(got) != 0 {
 		t.Fatalf("an empty read kept %#v, want the single-computer shape", got)
+	}
+}
+
+// While thread tools are off, a call is refused as off before its arguments
+// are read: a malformed call gets the same answer.
+func TestACallWhileOffIsRefusedBeforeItIsRead(t *testing.T) {
+	t.Parallel()
+	app, _, _ := newMCPTestApp(t)
+	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
+	thread, token := remoteMCPThread(t, app, string(provider.Claude))
+	app.sessionManager().put(thread.ID, session{Token: token, Provider: string(provider.Claude)})
+	servers, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := servers[threadMCPName].(map[string]any)["url"].(string)
+	if _, err := app.UpdateSettings(context.Background(), map[string]any{"threadToolsEnabled": false}); err != nil {
+		t.Fatal(err)
+	}
+	status, reply := remoteMCPRequest(t, endpoint, "tools/call", map[string]any{"arguments": map[string]any{}})
+	if status != http.StatusOK || reply["error"] != nil || !strings.Contains(string(reply["result"]), threadToolsDisabledCode) {
+		t.Fatalf("malformed call while off: %d %s", status, reply)
 	}
 }

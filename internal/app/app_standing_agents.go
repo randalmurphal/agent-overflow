@@ -480,21 +480,21 @@ session carries.
 // app guide (docs/specs/standing-agents.md, "Agent home contents").
 type standingAgentSession struct {
 	// Block is agenthome.SessionBlock, read from the record (name, id,
-	// current thread, home, the creator it reports to) and the session's
-	// posts admission. It changes only with those, so a home file's edit
+	// current thread, home, the creator it reports to). It changes only
+	// with those, so a home file's edit
 	// keeps the provider's prompt cache; the home files reach the session
 	// in its memory (readSessionMemory).
 	Block string
-	// Agent is the assistant; nil for any other thread.
+	// Agent is the assistant; nil for any other thread. A session with one
+	// is a posts session.
 	Agent *store.StandingAgent
 }
 
 // readStandingAgentSession reads what the thread's sessions start with as an
-// assistant's current thread, for a session that posts says is a posts
-// session or not; the zero value for any other thread, a past one
-// included. It is read at every start and resume, so a rename reaches the
+// assistant's current thread; the zero value for any other thread, a past
+// one included. It is read at every start and resume, so a rename reaches the
 // next session.
-func (a *App) readStandingAgentSession(thread store.Thread, posts bool) (standingAgentSession, error) {
+func (a *App) readStandingAgentSession(thread store.Thread) (standingAgentSession, error) {
 	row, found, err := a.store.GetStandingAgent(thread.ID)
 	if err != nil {
 		return standingAgentSession{}, fmt.Errorf("read the assistant of %s: %w", thread.ID, err)
@@ -506,7 +506,7 @@ func (a *App) readStandingAgentSession(thread store.Thread, posts bool) (standin
 	if row.CreatorAgentID != "" {
 		identity.CreatorName = a.assistantName(row.CreatorAgentID)
 	}
-	return standingAgentSession{Block: agenthome.SessionBlock(identity, posts), Agent: &row}, nil
+	return standingAgentSession{Block: agenthome.SessionBlock(identity), Agent: &row}, nil
 }
 
 // assistantName reads an assistant's name, empty when it is gone or

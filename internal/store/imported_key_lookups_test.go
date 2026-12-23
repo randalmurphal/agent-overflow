@@ -274,6 +274,11 @@ func keyedLookups(th string) []keyedLookup {
 		{name: "FindStreamItemByProviderItemID", turn: true, run: func(t *testing.T, s *Store) {
 			mustFind[Item](t, "stream item")(s.FindStreamItemByProviderItemID(th, 1, "assistant_text", "", "prov-1"))
 		}},
+		{name: "StreamItemsByProviderItemID", turn: true, run: func(t *testing.T, s *Store) {
+			if items, err := s.StreamItemsByProviderItemID(th, 1, "assistant_text", "", "prov-1"); err != nil || len(items) != 1 {
+				t.Errorf("stream items = %v, %v", itemIDs(items), err)
+			}
+		}},
 		{name: "TurnItemIDsWithPrefix", turn: true, run: func(t *testing.T, s *Store) {
 			if ids, err := s.TurnItemIDsWithPrefix(th, 1, "answer-"); err != nil || len(ids) != 1 {
 				t.Errorf("ids with prefix = %v, %v", ids, err)
@@ -646,6 +651,19 @@ func TestKeyedReadsUseTheirLocalKeyIndex(t *testing.T) {
 				item, found, err := s.FindStreamItemByProviderItemID(keyedThreadID, 4, "assistant_text", "", "prov-local")
 				if err != nil || !found || item.ID != "streamed-1" {
 					t.Errorf("stream item = %q, %v, %v; want streamed-1", item.ID, found, err)
+				}
+			},
+			want:      "idx_items_provider_item (thread_id=? AND <expr>=? AND turn_index=?)",
+			forbidden: []string{"AUTOMATIC", "idx_items_thread_turn_item_unique"},
+		},
+		{
+			// A posts turn's repeated block finds every row it was split
+			// into the same way.
+			name: "stream items by provider item id",
+			run: func() {
+				items, err := s.StreamItemsByProviderItemID(keyedThreadID, 4, "assistant_text", "", "prov-local")
+				if err != nil || !slices.Equal(itemIDs(items), []string{"streamed-1", "streamed-2"}) {
+					t.Errorf("stream items = %v, %v; want streamed-1 and streamed-2", itemIDs(items), err)
 				}
 			},
 			want:      "idx_items_provider_item (thread_id=? AND <expr>=? AND turn_index=?)",

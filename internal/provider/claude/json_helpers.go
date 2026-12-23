@@ -1,6 +1,9 @@
 package claude
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // readIntAtAnyKey returns the first integer-valued field in `data` matching
 // one of `keys`. Works on both plain objects and objects nested inside an
@@ -56,4 +59,17 @@ func readRawString(raw json.RawMessage) string {
 		return value
 	}
 	return ""
+}
+
+// checkParentScope refuses a parent_tool_use_id that is neither absent, null
+// nor a string.
+func checkParentScope(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var parent *string
+	if err := json.Unmarshal(raw, &parent); err != nil {
+		return fmt.Errorf("invalid parent_tool_use_id: %w", err)
+	}
+	return nil
 }

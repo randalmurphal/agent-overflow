@@ -45,12 +45,8 @@ const homeContentsRole = "Release lead for the test project."
 
 // homeContentsWant is the block every session of the agent starts with: its
 // sentences spelled out rather than built by the code under test, then the
-// base instructions, which are one constant, and for a posts session the
-// posts bullet.
-func homeContentsWant(name string, row store.StandingAgent, posts bool) string {
-	if posts {
-		return homeContentsWant(name, row, false) + "\n" + agenthome.PostsInstructions
-	}
+// base instructions, which are one constant.
+func homeContentsWant(name string, row store.StandingAgent) string {
 	return "You are the standing agent " + strconv.Quote(name) + " (assistant id " + row.ID + "; this thread is " + row.ThreadID + "). Your home is " + row.Home +
 		". You own that directory and keep your durable state there." +
 		" Agent Overflow puts your instructions.md and your memory in your context when this thread starts and after each compaction, and with the next prompt after any of it changes, only what changed; the latest copy, with the changes after it, is current. When you do not see them, read instructions.md and memory/ from your home before you act, and write no memory: the rules for writing it arrive with it." +
@@ -443,9 +439,7 @@ func TestStandingAgentSessionsCarryTheirHomeFiles(t *testing.T) {
 				t.Fatalf("settings: %v", err)
 			}
 			row := testAssistant(t, app, thread.ID)
-			// Terminal Claude has no thread tools, so its session is no
-			// posts session.
-			want := homeContentsWant(thread.Title, row, providerName != string(provider.ClaudeTUI))
+			want := homeContentsWant(thread.Title, row)
 			// What the developer instructions carry after the block (the
 			// thread tools' guide on Codex) is not this test's.
 			blockOf := func(got string) string {

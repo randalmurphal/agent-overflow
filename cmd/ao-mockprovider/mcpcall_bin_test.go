@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/scenario"
 	"agent-overflow/internal/provider"
-	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 )
@@ -42,7 +40,6 @@ type mcpTestServer struct {
 
 	mu        sync.Mutex
 	callArgs  json.RawMessage
-	callMeta  json.RawMessage
 	callTool  string
 	gotHeader string
 	// initialized records the handshake the client must complete before
@@ -63,13 +60,6 @@ func startMcpTestServer(t *testing.T) *mcpTestServer {
 }
 
 func (s *mcpTestServer) url() string { return s.URL + "/mcp/" + mcpTestToken }
-
-// meta is the last tools/call's `_meta`.
-func (s *mcpTestServer) meta() json.RawMessage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.callMeta
-}
 
 // wasListed reports whether the client asked for tools/list.
 func (s *mcpTestServer) wasListed() bool {
@@ -95,7 +85,6 @@ func (s *mcpTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		Params struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
-			Meta      json.RawMessage `json:"_meta"`
 		} `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -124,7 +113,7 @@ func (s *mcpTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, req.ID, `{"tools":[{"name":"json_ok"},{"name":"sse_ok"},{"name":"tool_refuses"}]}`)
 	case "tools/call":
 		s.mu.Lock()
-		s.callTool, s.callArgs, s.callMeta = req.Params.Name, req.Params.Arguments, req.Params.Meta
+		s.callTool, s.callArgs = req.Params.Name, req.Params.Arguments
 		s.mu.Unlock()
 		s.answerCall(w, r, req.ID, req.Params.Name)
 	default:
@@ -374,11 +363,6 @@ func TestClaudeMcpCallRunsRealToolAndFramesWire(t *testing.T) {
 		startMeta.Input.Text != "turn-1" {
 		t.Fatalf("tool-start meta = %+v", startMeta)
 	}
-	// The call's _meta names the tool_use the stream framed it as, which
-	// is what the app reads who made it from.
-	if caller, err := claude.MCPToolCaller(server.meta()); err != nil || caller.ToolUse != start.ItemID {
-		t.Fatalf("tools/call _meta %s reads as %+v (%v), want tool use %q", server.meta(), caller, err, start.ItemID)
-	}
 	complete := parseOneEvent(t, parser, resultLine, provider.EventToolComplete)
 	if complete.ItemID != start.ItemID {
 		t.Fatalf("tool_result correlates to %q, tool_use was %q", complete.ItemID, start.ItemID)
@@ -619,11 +603,6 @@ func TestCodexMcpCallFramesItemNotifications(t *testing.T) {
 		startMeta.MCP["tool"] != "json_ok" || startMeta.Input.Text != "alpha" {
 		t.Fatalf("codex tool-start meta = %+v", startMeta)
 	}
-	// The call's _meta names the calling thread and its turn, which is
-	// what the app reads who made it from.
-	if caller, err := codex.MCPToolCaller(server.meta()); err != nil || caller.Conversation != "mock-codex-thread" || caller.Turn != "turn-1" || caller.Parent != "" {
-		t.Fatalf("tools/call _meta %s reads as %+v (%v), want the root thread's turn-1", server.meta(), caller, err)
-	}
 	complete := classifyOneCodexEvent(t, completedLine, provider.EventToolComplete)
 	if complete.ItemID != start.ItemID {
 		t.Fatalf("item/completed id %q does not match item/started %q", complete.ItemID, start.ItemID)
@@ -810,20 +789,5 @@ func TestMCPHandshakeRejectsMalformedResult(t *testing.T) {
 	_, _, _, err := mcpHandshake(context.Background(), mcpTarget{url: server.URL})
 	if err == nil || !strings.Contains(err.Error(), "initialize result") {
 		t.Fatalf("handshake error = %v", err)
-	}
-}
-
-// An agy call's _meta names the ACP session as the calling conversation,
-// which is what the app reads who made it from.
-func TestACPMcpCallMetaNamesTheSession(t *testing.T) {
-	var buf bytes.Buffer
-	e := newUnitEngine(t, &buf)
-	a := newACPAdapter(e, e.w)
-	meta, err := json.Marshal(a.mcpCallMeta(scenario.Vars{"SESSION_ID": "conv-1"}, mcpCall{toolUseID: "call-1"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if caller, err := agy.MCPToolCaller(meta); err != nil || caller.Conversation != "conv-1" || caller.Parent != "" {
-		t.Fatalf("_meta %s reads as %+v (%v), want the main conversation conv-1", meta, caller, err)
 	}
 }

@@ -51,7 +51,9 @@ import (
 // the test to write the FIFO <state>/gate, and ends with a Stop whose
 // fullyIdle is false; the reply
 // is then the wake within the same prompt, as agy 1.5.32 runs it. A
-// prompt holding "skip the last check" ends with no Stop after its reply.
+// prompt holding "skip the last check" ends with no Stop after its reply. A
+// prompt holding "end quietly" gets a reply that ends with the quiet tag and
+// no newline, sent in the same moment as the Stop.
 const fakeAgyMemorySubcommand = "__fake-agy-memory"
 
 // fakeAgyCall is one hook call the fake made.
@@ -255,8 +257,12 @@ func (f *fakeAgy) handle(line []byte) error {
 		if err := f.launch(p.SessionID, strings.Join(text, "\n")); err != nil {
 			return err
 		}
+		reply := "Reply from " + p.SessionID
+		if strings.Contains(strings.Join(text, "\n"), "end quietly") {
+			reply += "\n<ao:quiet/>"
+		}
 		if err := f.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.SessionID,
-			"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Reply from " + p.SessionID}}}}); err != nil {
+			"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": reply}}}}); err != nil {
 			return err
 		}
 		if !strings.Contains(strings.Join(text, "\n"), "skip the last check") {

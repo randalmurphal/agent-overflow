@@ -65,11 +65,10 @@ func TestASoftCloseOfAPostsTurnWithoutOutputIsDeferred(t *testing.T) {
 		t.Fatal("the deferred turn was not reminded")
 	}
 
-	if got := frame(t, r, outputToolStart("t1", "posts", "toolu_post", "thread_post", "")); got.TurnEndDeferred {
-		t.Fatal("a tool start reported a deferral")
-	}
-	if result, err := r.PublishPost(t.Context(), "t1", "posts", Post{Caller: provider.ToolCaller{ToolUse: "toolu_post"}, Text: "Done."}); err != nil || result.Refusal != PostTaken {
-		t.Fatalf("the continuation's post: %+v, %v", result, err)
+	for _, evt := range proseEvents("posts", "again", postText("Done.")) {
+		if got := frame(t, r, evt); got.TurnEndDeferred {
+			t.Fatalf("a %s frame reported a deferral", evt.Kind)
+		}
 	}
 	if got := frame(t, r, softCloseOf("posts", "msg_2")); got.TurnEndDeferred {
 		t.Fatal("the soft close of a turn that posted was deferred")
@@ -108,12 +107,7 @@ func TestOnlyAnUnresolvedPostsTurnDefersItsSoftClose(t *testing.T) {
 	for name, setup := range map[string]func(r *Router){
 		"a plain session": func(*Router) {},
 		"a quiet turn": func(r *Router) {
-			if err := r.Handle(outputToolStart("t1", "s", "toolu_quiet", "thread_quiet", "")); err != nil {
-				t.Fatal(err)
-			}
-			if refusal := r.EndTurnQuiet(t.Context(), "t1", "s", provider.ToolCaller{ToolUse: "toolu_quiet"}); refusal != PostTaken {
-				t.Fatalf("quiet: %d", refusal)
-			}
+			quietAs(t, r, "quiet")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

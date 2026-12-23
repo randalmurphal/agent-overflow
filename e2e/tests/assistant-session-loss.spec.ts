@@ -17,7 +17,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { test, expect, type SeedResult } from './fixtures.js';
-import { expandRunHolding } from './activity-run-helpers.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { openPreviousThreads, previousThreadIds } from './sidebar-sections-helpers.js';
 import { assistantHome, awaitMockInput, awaitTurnCompleted, plainScenario, postsScenario, setScenario, threadRows, type ProviderName } from './thread-tools-helpers.js';
@@ -86,11 +86,10 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await expect.poll(async () => (await harness.rpc<{ content: string }>('GetDraft', second)).content).toBe('Anything new?');
     expect((await harness.rpc<{ content: string }>('GetDraft', first)).content).toBe('');
 
-    // The pane follows; the opening row says why, as a member of the first
-    // turn's posts run: counted in its collapsed header, and shown once the
-    // run is open. The previous thread is done.
+    // The pane follows; the opening row says why, and the previous thread
+    // is done.
     const opening = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="handoff"]');
-    await expandRunHolding(page, opening, '1 Thread post, 1 agent message');
+    await expandActivityRunsFor(page, opening);
     await expect(opening.getByTestId('agent-message-sender')).toHaveText('Agent Overflow');
     await expect(opening.getByTestId('agent-message-first-line')).toContainText('You are "Ops", a standing agent.');
     await expect(page.locator(`[data-sidebar-agent][data-sidebar-thread-id="${second}"]`)).toBeVisible();

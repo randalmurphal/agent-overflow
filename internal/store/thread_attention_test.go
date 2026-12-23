@@ -399,11 +399,14 @@ func TestMarkThreadReadThroughLeavesAnUnreadPost(t *testing.T) {
 		marker   int64
 		// completed is when turn 1 completed; 200 when zero.
 		completed int64
+		// discarded records that Claude discarded the row's response.
+		discarded bool
 		want      bool
 	}{
 		{name: "an earlier turn's unread post", postTurn: 1, posts: PostsPost, marker: 100, want: false},
 		{name: "an earlier turn's post completed in the answer's millisecond", postTurn: 1, posts: PostsPost, marker: 100, completed: 300, want: false},
 		{name: "the answering turn's own post", postTurn: 2, posts: PostsPost, marker: 100, want: false},
+		{name: "an earlier turn's post Claude discarded", postTurn: 1, posts: PostsPost, marker: 100, discarded: true, want: true},
 		{name: "an earlier turn's post already read", postTurn: 1, posts: PostsPost, marker: 200, want: true},
 		{name: "an earlier turn's text that is not a post", postTurn: 1, posts: PostsTurn, marker: 100, want: true},
 		{name: "an ordinary turn's answer", postTurn: 1, posts: PostsNone, marker: 100, want: true},
@@ -422,8 +425,11 @@ func TestMarkThreadReadThroughLeavesAnUnreadPost(t *testing.T) {
 			insertTurnAt(t, s, thr.ID, "turn-1", 1, 50, completed)
 			insertTurnAt(t, s, thr.ID, "turn-2", 2, 200, 300)
 			if err := s.InsertItem(Item{ID: "row", ThreadID: thr.ID, TurnIndex: tc.postTurn, Kind: "assistant_text", Role: "assistant",
-				Summary: "Done: PR ready.", Status: "completed", Meta: "{}", Posts: tc.posts, CreatedAt: 150, UpdatedAt: 150}); err != nil {
+				Summary: "Done: PR ready.", Status: "completed", Meta: `{"api_message_id":"msg_1"}`, Posts: tc.posts, CreatedAt: 150, UpdatedAt: 150}); err != nil {
 				t.Fatal(err)
+			}
+			if tc.discarded {
+				insertAbandonedRecord(t, s, thr.ID, tc.postTurn, "msg_1", "row")
 			}
 			setReadMarker(t, s, thr.ID, int64Ptr(tc.marker))
 			if _, changed, err := s.MarkThreadReadThrough(context.Background(), thr.ID, 300); err != nil || changed != tc.want {
@@ -464,13 +470,13 @@ func TestMarkThreadReadThroughReadsThePostsFirst(t *testing.T) {
 			guard = append(guard, row.detail)
 		}
 	}
-	if len(guard) != 2 || !strings.HasPrefix(guard[0], "SEARCH items USING COVERING INDEX idx_items_posts_post ") || !strings.HasPrefix(guard[1], "SEARCH turns") {
+	if len(guard) != 2 || !strings.HasPrefix(guard[0], "SEARCH items USING INDEX idx_items_posts_post ") || !strings.HasPrefix(guard[1], "SEARCH turns") {
 		t.Fatalf("the guard reads %q, want the posts index first and then the turn of each post\n%s", guard, planText(plan))
 	}
 }
 
 // setThreadAttention raises threadID's flag with the write a post's needs
-// makes (InsertPost), without the post: a flag as a test needs it, or as
+// makes (SettleProse), without the post: a flag as a test needs it, or as
 // the retired thread_attention tool left it.
 func (s *Store) setThreadAttention(threadID, kind, reason string, at int64) (Thread, bool, error) {
 	write, err := raiseAttentionWrite(threadID, kind, reason, at)

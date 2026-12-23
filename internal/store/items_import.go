@@ -332,6 +332,12 @@ func scopeImportBatch(threadID string, batch ImportBatch) ([]Turn, []ImportRow, 
 				row.Item.ID, row.Item.ThreadID, threadID,
 			)
 		}
+		if row.Item.Posts != PostsNone {
+			// Imported history has no column for it, so the row would read
+			// back as ordinary text.
+			return nil, nil, nil, fmt.Errorf(
+				"store: import batch item %s is marked for a posts turn, which imported history cannot keep", row.Item.ID)
+		}
 		row.Item.ThreadID = threadID
 		applyItemDefaults(&row.Item)
 		rows[i] = row

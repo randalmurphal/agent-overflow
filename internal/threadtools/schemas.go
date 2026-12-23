@@ -55,15 +55,13 @@ var RetiredToolNames = []string{
 	"thread_attention",
 }
 
-// IsKnownTool reports whether name is one of the thread tools, a posts
-// session's included.
+// IsKnownTool reports whether name is one of the thread tools.
 func IsKnownTool(name string) bool {
-	return slices.Contains(ToolNames, name) || IsPostsTool(name)
+	return slices.Contains(ToolNames, name)
 }
 
 // Tools returns the schemas for one shape. A session at the sub-thread
-// limit has no thread_spawn at all; a posts session also has the posts
-// tools, after thread_remind.
+// limit has no thread_spawn at all.
 func (s *Server) Tools(shape Shape) []map[string]any {
 	tools := []map[string]any{
 		searchSchema(shape),
@@ -84,9 +82,6 @@ func (s *Server) Tools(shape Shape) []map[string]any {
 		groupSchema(shape),
 		remindSchema(s.wakeFloor),
 	)
-	if shape.Posts {
-		tools = append(tools, PostsTools()...)
-	}
 	if shape.AssistantsOff {
 		return tools
 	}

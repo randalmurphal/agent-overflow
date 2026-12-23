@@ -14,7 +14,7 @@ import { test, expect, type SeedResult } from './fixtures.js';
 import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { assistantRow, assistantShell } from './sidebar-sections-helpers.js';
-import { assistantHome, awaitMockInput, awaitToolAnswer, awaitTurnCompleted, expectOutputTaken, postTurn, releaseAfterBackgrounded, setScenario, threadRows, threadToolsScenario, type ProviderName } from './thread-tools-helpers.js';
+import { assistantHome, awaitMockInput, awaitToolAnswer, awaitTurnCompleted, expectTurnAnswered, postTurn, releaseAfterBackgrounded, setScenario, threadRows, threadToolsScenario, type ProviderName } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
   await harness.rpc('UpdateSettings', { assistantsEnabled: true });
@@ -72,7 +72,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     const taken = await awaitToolAnswer(harness, { tool: 'thread_new_assistant', cwd, timeoutMs: 60_000 });
     expect(taken.isError).toBe(true);
     expect(taken.text).toContain(`The assistant "Scout" (thread ${scout.thread_id}) already has that name`);
-    await expectOutputTaken(harness, { cwd });
+    await expectTurnAnswered(harness, { cwd });
 
     // Its record names its creator; its opening names the creator and quotes the role.
     const record = await harness.rpc<{ id: string; threadId: string; creatorAgentId: string }>('GetStandingAgent', scout.thread_id);
@@ -88,9 +88,9 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     expect(input).toContain(`> ${ROLE}`);
     expect(input).toContain(`Your home is ${scout.home}, empty but for a README.`);
     // Its answer reaches the lead.
-    await expectOutputTaken(harness, { cwd: scout.home });
+    await expectTurnAnswered(harness, { cwd: scout.home });
     await reported;
-    await expectOutputTaken(harness, { cwd });
+    await expectTurnAnswered(harness, { cwd });
     await awaitTurnCompleted(harness, lead);
 
     // A row of its own in the Assistants section, serving the lead's project.

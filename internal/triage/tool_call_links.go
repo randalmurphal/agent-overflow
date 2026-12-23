@@ -151,16 +151,10 @@ func (r *Router) ForgetCutHistory(threadID string, fromTurn int) {
 	if st := r.threadStateIfPresent(threadID); st != nil {
 		st.toolCalls = toolCallLinks{}
 		st.firstChildProbed = nil
-		forgot := false
 		for turn := range st.postsTurns {
 			if turn >= fromTurn {
 				delete(st.postsTurns, turn)
-				forgot = true
 			}
-		}
-		// A call waiting in a forgotten turn is refused.
-		if forgot {
-			r.wakePostsCallersLocked()
 		}
 		// The post that set the watermark is gone with its turn; the
 		// turns the cut kept answer for themselves (KeepThreadReadPast).

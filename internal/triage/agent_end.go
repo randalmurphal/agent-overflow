@@ -222,18 +222,25 @@ func (r *Router) dropTurnStreamsLocked(threadID string, st *threadState, turnInd
 			}
 			r.decStreamingCounts(threadID, ref.scope)
 			delete(blocks, key)
-			delete(st.streamingPathRefsLast, ref.itemID)
-			if buffer := st.streamPersistBuffers[ref.itemID]; buffer != nil && buffer.content.Len() == 0 {
-				if buffer.timer != nil {
-					buffer.timer.Stop()
-					buffer.timer = nil
-					buffer.timerArmed = false
-				}
-				delete(st.streamPersistBuffers, ref.itemID)
-			}
+			st.dropStreamRowLocked(ref.itemID)
 		}
 	}
 	drop(st.activeTextBlocks)
 	drop(st.activeThinkingBlocks)
+	r.dropProseSourcesLocked(threadID, st, turnIndex, allTurns)
 	dropStreamBlockRowsLocked(st, turnIndex, allTurns, agentScopes)
+}
+
+// dropStreamRowLocked forgets a streaming row's path refs and its persist
+// buffer when that holds nothing to write. Caller holds r.mu.
+func (st *threadState) dropStreamRowLocked(itemID string) {
+	delete(st.streamingPathRefsLast, itemID)
+	if buffer := st.streamPersistBuffers[itemID]; buffer != nil && buffer.content.Len() == 0 {
+		if buffer.timer != nil {
+			buffer.timer.Stop()
+			buffer.timer = nil
+			buffer.timerArmed = false
+		}
+		delete(st.streamPersistBuffers, itemID)
+	}
 }

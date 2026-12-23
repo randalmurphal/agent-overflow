@@ -2,11 +2,10 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/provider"
@@ -65,27 +64,40 @@ func TestAColdSendFromAnotherThreadOpensAPostsTurn(t *testing.T) {
 	}
 }
 
-// Admission is one answer at the session's registration: an assistant's
-// current thread given the thread tools, with the tools switched on. Each
-// input that is missing leaves the session ordinary, and no row of its
-// turn is marked.
-func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
+// An assistant's current thread alone decides that its session is a posts
+// session: the thread tools' switches change neither that nor the session's
+// instructions, and it never turns the tools on. Any other thread, a past
+// thread of the assistant's included, is ordinary, and no row of its turn is
+// marked.
+func TestEveryCurrentAssistantsSessionIsAPostsSession(t *testing.T) {
 	t.Parallel()
+	switchOff := func(t *testing.T, a *App, _ store.Thread) {
+		if _, err := a.settings.Update(map[string]any{"threadToolsEnabled": false}); err != nil {
+			t.Fatalf("switch thread tools off: %v", err)
+		}
+	}
 	cases := []struct {
 		name      string
 		assistant bool
 		setup     func(*testing.T, *App, store.Thread)
 		want      bool
+		toolsOff  bool
 	}{
-		{name: "admitted", assistant: true, want: true},
-		{name: "not an assistant's thread", assistant: false},
-		{name: "thread tools switched off", assistant: true, setup: func(t *testing.T, a *App, _ store.Thread) {
-			if _, err := a.settings.Update(map[string]any{"threadToolsEnabled": false}); err != nil {
-				t.Fatalf("switch thread tools off: %v", err)
-			}
-		}},
+		{name: "an assistant", assistant: true, want: true},
+		{name: "an ordinary thread"},
+		{name: "thread tools switched off", assistant: true, setup: switchOff, want: true, toolsOff: true},
 		{name: "thread tools off for the thread", assistant: true, setup: func(_ *testing.T, a *App, thread store.Thread) {
 			a.threadMCPServer().SetThreadEnabled(thread.ID, false)
+		}, want: true, toolsOff: true},
+		{name: "a past thread", assistant: true, setup: func(t *testing.T, a *App, thread store.Thread) {
+			next, err := createTestThread(t, a, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			placeInAssistantHome(t, a, next.ID, thread.ID)
+			if _, err := a.store.HandOffAssistant(thread.ID, next.ID, time.Now().UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
 		}},
 	}
 	for _, tc := range cases {
@@ -107,105 +119,39 @@ func TestPostsAdmissionNeedsEveryInput(t *testing.T) {
 			if marks["user_text"] != tc.want || marks["assistant_text"] != tc.want {
 				t.Fatalf("rows marked by kind = %v, want marked %v", marks, tc.want)
 			}
+			if tc.toolsOff && f.app.threadMCPServerOn(thread.ID, f.app.threadToolsSwitchOn()) {
+				t.Fatal("the posts session turned the thread tools on")
+			}
 		})
 	}
 }
 
-// An assistant's session block ends with the posts bullet exactly when the
-// session is a posts session: the admission the start decided, not the
-// thread's record alone.
-func TestOnlyAPostsSessionsBlockCarriesThePostsBullet(t *testing.T) {
+// An assistant's session is told how to post whether or not it has the
+// thread tools, and no other session is.
+func TestOnlyAnAssistantsSessionIsToldToPost(t *testing.T) {
 	t.Parallel()
-	for _, posts := range []bool{true, false} {
-		t.Run(map[bool]string{true: "posts session", false: "thread tools switched off"}[posts], func(t *testing.T) {
+	for name, tc := range map[string]struct{ assistant, tools bool }{
+		"an assistant":                      {assistant: true, tools: true},
+		"an assistant without thread tools": {assistant: true},
+		"an ordinary thread":                {tools: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
-			target, _ := f.assistantTarget(t, "Helper.")
+			target := f.caller
+			if tc.assistant {
+				target, _ = f.assistantTarget(t, "Helper.")
+			}
 			record := filepath.Join(t.TempDir(), "argv.txt")
-			if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": writeArgvRecordingClaude(t, record), "threadToolsEnabled": posts}); err != nil {
+			if _, err := f.app.settings.Update(map[string]any{"claudeBinaryPath": writeArgvRecordingClaude(t, record), "threadToolsEnabled": tc.tools}); err != nil {
 				t.Fatalf("settings: %v", err)
 			}
 			started := claudeStarted(f.app, target.ID, record)(t)
-			if !strings.Contains(started.block, "## How you work") {
-				t.Fatalf("the session carries no home block: %q", started.block)
+			if got := strings.Count(started.block, agenthome.BaseInstructions); got != map[bool]int{true: 1}[tc.assistant] {
+				t.Fatalf("the prompt carries the assistant instructions %d times:\n%s", got, started.block)
 			}
-			if got := strings.Contains(started.block, agenthome.PostsInstructions); got != posts {
-				t.Fatalf("the block carries the posts bullet = %v, want %v:\n%s", got, posts, started.block)
-			}
-			if strings.Contains(started.block, "thread_attention") {
-				t.Fatalf("the block names the retired flag tool:\n%s", started.block)
-			}
-		})
-	}
-}
-
-// unattendedSentence is in the last sentence of a posts session's
-// Scheduling paragraph: "Loop and watch turns run unattended.", or "Loop
-// turns run unattended." with assistants off.
-const unattendedSentence = "turns run unattended"
-
-// Claude reads the thread tools' guide from the MCP handshake: a posts
-// registration's initialize answer tells it that loop and watch turns run
-// unattended, and an ordinary registration's does not.
-func TestOnlyAPostsRegistrationsHandshakeSaysLoopTurnsRunUnattended(t *testing.T) {
-	t.Parallel()
-	app, _, _ := newMCPTestApp(t)
-	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
-	instructions := func(posts bool) string {
-		thread, token := remoteMCPThread(t, app, string(provider.Claude))
-		servers, err := app.threadMCPServer().RegisterThread(thread.ID, token, threadMCPAccess{ThreadID: thread.ID, SessionToken: token, Posts: posts})
-		if err != nil {
-			t.Fatal(err)
-		}
-		endpoint := servers[threadMCPName].(map[string]any)["url"].(string)
-		status, reply := remoteMCPRequest(t, endpoint, "initialize", map[string]any{
-			"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-code", "version": "test"},
-		})
-		var result struct {
-			Instructions string `json:"instructions"`
-		}
-		if status != http.StatusOK || json.Unmarshal(reply["result"], &result) != nil || !strings.Contains(result.Instructions, "Scheduling.") {
-			t.Fatalf("initialize: %d %s", status, reply)
-		}
-		return result.Instructions
-	}
-	if got := instructions(true); !strings.Contains(got, unattendedSentence) {
-		t.Fatalf("a posts registration's handshake does not say its loop turns run unattended:\n%s", got)
-	}
-	if got := instructions(false); strings.Contains(got, unattendedSentence) {
-		t.Fatalf("an ordinary registration's handshake says its loop turns run unattended:\n%s", got)
-	}
-}
-
-// Codex hides a server's instructions, so the app composes the thread
-// tools' guide into the session's developer instructions: an assistant's
-// posts session reads that its loop and watch turns run unattended, and an
-// ordinary session does not.
-func TestOnlyAPostsSessionsComposedGuideSaysLoopTurnsRunUnattended(t *testing.T) {
-	t.Parallel()
-	for _, posts := range []bool{true, false} {
-		t.Run(map[bool]string{true: "posts session", false: "ordinary session"}[posts], func(t *testing.T) {
-			t.Parallel()
-			app, _ := setupE2EApp(t)
-			t.Cleanup(func() { _ = app.threadMCPServer().Close(); _ = app.workflowMCPServer().Close() })
-			thread, err := createTestThread(t, app, string(provider.Codex), t.TempDir(), "gpt-5.4", "chat")
-			if err != nil {
-				t.Fatal(err)
-			}
-			record := filepath.Join(t.TempDir(), "record.txt")
-			if _, err := app.settings.Update(map[string]any{"codexBinaryPath": writeRecordingCodex(t, record)}); err != nil {
-				t.Fatal(err)
-			}
-			codexWritesTheWorkspace(t, app, thread)
-			if posts {
-				testAssistant(t, app, thread.ID)
-			}
-			started := codexStarted(app, thread.ID, record)(t)
-			if !strings.Contains(started.block, "Scheduling.") {
-				t.Fatalf("the developer instructions carry no thread tools guide:\n%s", started.block)
-			}
-			if got := strings.Contains(started.block, unattendedSentence); got != posts {
-				t.Fatalf("the guide says loop turns run unattended = %v, want %v:\n%s", got, posts, started.block)
+			if got := strings.Contains(started.block, "<ao:post>"); got != tc.assistant {
+				t.Fatalf("the prompt names the post tag = %v, want %v:\n%s", got, tc.assistant, started.block)
 			}
 		})
 	}

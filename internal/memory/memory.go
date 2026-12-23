@@ -44,12 +44,20 @@ const (
 // thread and its assistant and writes it to the thread's plan file
 // (PlanFile), which the hook reads.
 type Plan struct {
-	// User is the user scope's folder (UserDir).
-	User string `json:"user"`
+	// User is the user scope's folder (UserDir), "" for a session that
+	// receives no memory: such a plan has only its records, and its
+	// delivery only ends what the session's earlier ones left
+	// (HoldsAssistant).
+	User string `json:"user,omitempty"`
 	// Home is the home of the assistant whose current thread the session
 	// is, "" for any other session. It delivers the home's instructions.md
 	// and memory, and the maintenance warnings.
 	Home string `json:"home,omitempty"`
+	// Assistant is what the session's assistant starts with
+	// (agenthome.SessionBlock), for a provider that takes it with the
+	// memory (Session.Deliver); "" for any other. It is no part of the
+	// memory: it goes in a message of its own, before it.
+	Assistant string `json:"assistant,omitempty"`
 	// Projects are the projects whose memory the session reads: one is
 	// indexed; more, an assistant's, are listed with their folders.
 	Projects []Project `json:"projects,omitempty"`
@@ -101,7 +109,9 @@ func (p Plan) Parts() []Part {
 	if len(p.Projects) > 0 {
 		parts = append(parts, PartProject)
 	}
-	parts = append(parts, PartUser)
+	if p.User != "" {
+		parts = append(parts, PartUser)
+	}
 	if p.Home != "" {
 		parts = append(parts, PartWarnings)
 	}
@@ -339,7 +349,16 @@ func (p Plan) validateFor(event HookEvent, part Part) error {
 	if !slices.Contains(p.Parts(), part) {
 		return fmt.Errorf("%q is not a part of this memory plan's delivery", part)
 	}
-	if event == AtPrompt && p.Records == "" {
+	if event == AtPrompt {
+		return p.validateRecorded()
+	}
+	return p.validate()
+}
+
+// validateRecorded is validate for a run that compares with what earlier
+// ones sent, so it needs the records folder.
+func (p Plan) validateRecorded() error {
+	if p.Records == "" {
 		return errors.New("a prompt's memory hook needs the records folder")
 	}
 	return p.validate()
@@ -352,7 +371,10 @@ type planPath struct{ what, path string }
 // be absolute, since the hook runs in the session's workspace, valid UTF-8,
 // since the plan travels as JSON, and on one line, as a delivery shows it.
 func (p Plan) validate() error {
-	paths := []planPath{{"the user folder", p.User}}
+	var paths []planPath
+	if p.User != "" || p.Home != "" || p.Assistant != "" || len(p.Projects) > 0 {
+		paths = append(paths, planPath{"the user folder", p.User})
+	}
 	if p.Records != "" {
 		paths = append(paths, planPath{"the records folder", p.Records})
 	}

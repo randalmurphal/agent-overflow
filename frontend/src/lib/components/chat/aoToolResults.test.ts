@@ -241,12 +241,6 @@ describe('thread tool results', () => {
       .toBe('deleted Bugs · 3 threads ungrouped');
   });
 
-  it('reads a quiet end as it ended, without the note that tells the model to stop', () => {
-    const view = threadResultView('thread_quiet', json({ quiet: true, note: 'Stop now; do not call again.' }), {}, names)!;
-    expect(view.note).toBeFalsy();
-    expect(view).toEqual(threadResultView('thread_quiet', json({ quiet: true }), {}, names));
-  });
-
   it('reads a reply it has no decoder for as facts, never as JSON', () => {
     const view = threadResultView('thread_options', json({ provider: 'claude', models: ['a', 'b'], nested: { x: 1, deep: { a: 1, b: { c: 2 } } } }), {}, names)!;
     expect(view.facts).toEqual([

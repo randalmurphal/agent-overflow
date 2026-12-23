@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,7 +49,7 @@ func TestASwitchedAgentsNextSessionStartsWithItsHome(t *testing.T) {
 	row := testAssistant(t, app, thread.ID)
 	writeHomeFile(t, row.Home, agenthome.InstructionsFile, homeContentsRole+"\nGrants: none.\n")
 	writeHomeFile(t, row.Home, "memory/a.md", homeFact("Deploys go through CI."))
-	want := homeContentsWant(thread.Title, row, true)
+	want := homeContentsWant(thread.Title, row)
 	instructions := "### Your standing instructions (" + filepath.Join(row.Home, "instructions.md") + ")\n" + homeContentsRole + "\nGrants: none."
 	checkStart := func(name string, started startedSession) {
 		t.Helper()
@@ -106,90 +105,35 @@ func TestASwitchedAgentsNextSessionStartsWithItsHome(t *testing.T) {
 		opened, call = opens[len(opens)-1], calls[len(calls)-1]
 		return true
 	})
-	if opened.Method != "session/new" || !strings.HasPrefix(opened.Append, want) {
-		t.Fatalf("agy opened %s with:\n%s\nwant a new session opening with:\n%s", opened.Method, opened.Append, want)
+	if opened.Method != "session/new" || strings.Contains(opened.Append, agenthome.BaseInstructions) {
+		t.Fatalf("agy opened %s with:\n%s\nwant a new session without the assistant's block", opened.Method, opened.Append)
+	}
+	if len(call.Messages) == 0 || !strings.Contains(call.Messages[0], want) {
+		t.Fatalf("agy's hooks delivered %q first; want the assistant's block:\n%s", call.Messages, want)
 	}
 	if !strings.Contains(strings.Join(call.Messages, "\n"), instructions) {
 		t.Fatalf("agy's hooks delivered %q; want the instructions", call.Messages)
 	}
 }
 
-// postCall is a thread_post output call the main agent opens and the turn
-// holds until gate exists, as a mock Claude turn's lines.
-func postCall(gate string) []string {
-	return []string{
-		`{"type":"assistant","message":{"id":"msg-post","role":"assistant","content":[{"type":"tool_use","id":"toolu_main","name":"mcp__ao-thread-tools__thread_post","input":{"text":"shipped"}}]}}`,
-		testutil.MockWaitForFile(gate),
-		mockClaudeResultLine,
-	}
-}
-
-// awaitOutputCall waits until the turn's thread_post call is stored.
-func (f *switchFixture) awaitOutputCall(t *testing.T) {
-	t.Helper()
-	waitfor.Until(t, "the thread_post call to open", func() bool {
-		items, err := f.app.store.ListItems(f.caller.ID)
-		if err != nil {
-			return false
-		}
-		for _, item := range items {
-			if item.Kind == "tool_call" && strings.Contains(item.Meta, "thread_post") {
-				return true
-			}
-		}
-		return false
-	})
-}
-
 // A standing agent's thread is a posts session again after a switch: the
 // next session's start admits it (app_session.go, AdmitPostsSession), and
-// a post from that session is taken. The closed session's posts state went
-// with its process (triage EndSession drops processBound), so a call that
-// names the closed session is refused.
+// its post is a post of the turn that wrote it.
 func TestASwitchedAgentsNextSessionPosts(t *testing.T) {
 	t.Parallel()
 	f := newSwitchFixture(t)
 	testAssistant(t, f.app, f.caller.ID)
 	f.send(t, "first")
-	closed, ok := f.app.sessionManager().get(f.caller.ID)
-	if !ok {
-		t.Fatal("no session before the switch")
-	}
-	gate := filepath.Join(t.TempDir(), "release")
-	f.claudeTurns(t, postCall(gate))
+	f.claudeTurns(t, []string{claudeTextLine("msg-post", "", "<ao:post>\nshipped\n</ao:post>"), mockClaudeResultLine})
 	f.switchTo(t, string(provider.Claude), "claude-sonnet-4-6")
 	next, err := f.app.store.NextTurnIndex(f.caller.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "post it", pageSendOptions(uuid.NewString())); err != nil {
-		t.Fatal(err)
-	}
-	f.awaitOutputCall(t)
-	live, ok := f.app.sessionManager().get(f.caller.ID)
-	if !ok || live.Token == closed.Token {
-		t.Fatal("the next session is not live")
-	}
-	meta, err := json.Marshal(claudeCallMeta("toolu_main"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	post := func(session string) error {
-		return f.adapter().Post(t.Context(), threadtools.Caller{ThreadID: f.caller.ID, Session: session, Posts: true, Meta: meta}, threadtools.PostCall{Text: "shipped"})
-	}
-	if err := post(closed.Token); err == nil || !strings.Contains(err.Error(), "No open turn") {
-		t.Fatalf("a post naming the closed session = %v; want it refused", err)
-	}
-	if err := post(live.Token); err != nil {
-		t.Fatalf("the next session's post: %v", err)
-	}
-	if posts := postsOf(t, f.app, f.caller.ID); len(posts) != 1 || posts[0].TurnIndex != next {
+	f.send(t, "post it")
+	if posts := postsOf(t, f.app, f.caller.ID); len(posts) != 1 || posts[0].TurnIndex != next || posts[0].Summary != "shipped" {
 		t.Fatalf("posts %+v; want the one post in turn %d", posts, next)
 	}
-	if err := os.WriteFile(gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.awaitTurnEnd(t, next)
 }
 
 // A request to the thread still waiting in its queue at the switch goes to

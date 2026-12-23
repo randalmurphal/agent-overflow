@@ -577,7 +577,11 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 				}
 			}
 			lateErr = errors.Join(lateErr, r.settleTurnStreaming(evt.ThreadID, turnIndex, lateStatus, agentScopes))
-			lateErr = errors.Join(lateErr, r.forceCloseOrphanToolCalls(evt.ThreadID, turnIndex, now))
+			lostErr := r.settleLostProse(evt.ThreadID, turnIndex, now)
+			if lateErr == nil && !lateStopOwed && r.cleanPostsEnd(evt, turnIndex) {
+				lateErr = r.completePostsTurn(evt.ThreadID, turnIndex, now)
+			}
+			lateErr = errors.Join(lateErr, lostErr, r.forceCloseOrphanToolCalls(evt.ThreadID, turnIndex, now))
 			// A round of its own announced this completion time, which a
 			// client reads as the thread's newest activity; the row
 			// follows so a read clears it everywhere.
@@ -601,7 +605,10 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			return false, lateErr
 		}
 	}
-	var persistErr error
+	// lostErr is a prose block the store refused. It is reported and its
+	// rows settled here, so it fails the turn without holding back the rest
+	// of the settlement, as persistErr does.
+	var persistErr, lostErr error
 	// A held Stop the turn's end proves was delivered settles the turn as
 	// stopped: its rows flip errored with the " — stopped" suffix.
 	truncated := turnCompleteIsTruncated(meta) || stopOwed
@@ -655,6 +662,14 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			if err := r.drainTurnQueue(evt.ThreadID, agentScopes, truncated); err != nil {
 				persistErr = err
 			}
+		}
+		// After the truncation flip, which ends a lost block's rows with
+		// the turn's suffix.
+		lostErr = r.settleLostProse(evt.ThreadID, turnIndex, now)
+		// The turn's posts are all counted here, before its end is
+		// classified below.
+		if persistErr == nil && !truncated && !cut && r.cleanPostsEnd(evt, turnIndex) {
+			persistErr = r.completePostsTurn(evt.ThreadID, turnIndex, now)
 		}
 	}
 
@@ -710,11 +725,11 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 	if hasRound {
 		preds = r.takeRoundPredecessors(evt.ThreadID)
 	}
-	quiet = err == nil && persistErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta) && !r.postsUnreported(preds)
+	quiet = err == nil && persistErr == nil && lostErr == nil && r.turnIsQuiet(evt.ThreadID, turnIndex, meta) && !r.postsUnreported(preds)
 	_, _, committed := r.postsQuiet(evt.ThreadID, turnIndex)
 	// The turn's posts were shown, and its end can be flagged, once its
 	// row's end is written; the usage ledger has no say in either.
-	ended, settleErr := r.settleTurnRow(evt, turnIndex, now, meta, persistErr, quiet)
+	ended, settleErr := r.settleTurnRow(evt, turnIndex, now, meta, errors.Join(persistErr, lostErr), quiet)
 	if ended && persistErr == nil && err == nil {
 		r.markPostsReported(evt.ThreadID, turnIndex, committed, now)
 		r.markPredecessorsReported(evt.ThreadID, preds, now)
@@ -726,7 +741,7 @@ func (r *Router) handleTurnComplete(evt provider.ProviderEvent) (deferred bool, 
 			persistErr = errors.Join(persistErr, flagErr)
 		}
 	}
-	persistErr = errors.Join(persistErr, settleErr, scopeErr, stopErr)
+	persistErr = errors.Join(persistErr, lostErr, settleErr, scopeErr, stopErr)
 
 	// A failed opening can end without replaying the input, including
 	// when a provider rejects the prompt after writing its RPC reply.
@@ -1014,7 +1029,7 @@ func turnCountsAsThreadActivity(evt provider.ProviderEvent) bool {
 
 // turnIsQuiet reports whether the top-level turn turnIndex of threadID,
 // ending with meta, is one nobody needs to read: a posts turn its main
-// agent ended with thread_quiet (postsQuiet) that ended cleanly, with no
+// agent ended with <ao:quiet/> (postsQuiet) that ended cleanly, with no
 // error and no interrupt. A turn that failed is the user's to see. Any
 // other turn is never quiet.
 func (r *Router) turnIsQuiet(threadID string, turnIndex int, meta turnCompleteMeta) bool {
@@ -1741,6 +1756,16 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 		log.Printf("triage: settle queued-echo predecessor streaming %s/%d: %v", threadID, turnIndex, err)
 		persistErr = errors.Join(persistErr, err)
 	}
+	lostErr := r.settleLostProse(threadID, turnIndex, completedAt)
+	// The model's message ended whole before the next turn took the round,
+	// so a post it left unclosed is complete.
+	if persistErr == nil && stopReason != "interrupted" && !stopOwed && r.postsTurnEndsWhole(threadID, sessionToken, turnIndex) {
+		if err := r.completePostsTurn(threadID, turnIndex, completedAt); err != nil {
+			log.Printf("triage: complete the posts of queued-echo predecessor %s/%d: %v", threadID, turnIndex, err)
+			persistErr = errors.Join(persistErr, err)
+		}
+	}
+	persistErr = errors.Join(persistErr, lostErr)
 	if stopOwed {
 		if _, err := r.writeStopRow(threadID, turnIndex, heldStop.summary, completedAt); err != nil {
 			log.Printf("triage: write held stop of queued-echo predecessor %s/%d: %v", threadID, turnIndex, err)
@@ -1748,7 +1773,13 @@ func (r *Router) settleQueuedEchoPredecessor(threadID string, turnIndex int, com
 		}
 	}
 	turnID := r.persistedTurnID(provider.ProviderEvent{ThreadID: threadID}, turnIndex)
-	if err := r.writeTurnEnd(threadID, turnID, completedAt, stopReason, "", "", "", "settle queued-echo predecessor turn "+turnID); err != nil {
+	// The turn's row carries what its settlement failed to write, as
+	// handleTurnComplete's does.
+	errorMessage := ""
+	if persistErr != nil {
+		errorMessage = persistErr.Error()
+	}
+	if err := r.writeTurnEnd(threadID, turnID, completedAt, stopReason, "", "", errorMessage, "settle queued-echo predecessor turn "+turnID); err != nil {
 		persistErr = errors.Join(persistErr, err)
 	} else if persistErr == nil && stopReason != "interrupted" && r.postsTurnShowsNothingNew(threadID, turnIndex) {
 		// A posts turn's split shows the person nothing: a read thread
@@ -1785,9 +1816,6 @@ const (
 func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToken string, cut, soft bool) (claim settlementClaim, stop waitingStop, owed bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// A posts turn is claimed only once the posts admitted into it are
-	// written or have failed, so what classifies the turn counts them.
-	r.waitPostsPublishedLocked(threadID, turnIndex)
 	if r.frameRetiredLocked(threadID, sessionToken) {
 		return settlementRetired, waitingStop{}, false
 	}
@@ -1799,10 +1827,6 @@ func (r *Router) claimTurnSettlement(threadID string, turnIndex int, sessionToke
 		st.settledTurns = make(map[int]bool)
 	}
 	st.settledTurns[turnIndex] = true
-	if pt := st.postsTurns[turnIndex]; pt != nil {
-		pt.outputToolUses = nil
-	}
-	r.wakePostsCallersLocked()
 	stop, owed = st.settleWaitingStopLocked(turnIndex, cut, soft)
 	return settlementClaimed, stop, owed
 }
@@ -2054,9 +2078,6 @@ func (r *Router) clearOpenTurn(threadID string, agentScopes map[string]bool) {
 	}
 	st.openTurn = 0
 	st.openTurnSet = false
-	// A fatal error that leaves its result to come closes the turn here
-	// without claiming its settlement.
-	r.wakePostsCallersLocked()
 	bgWakeNotify := r.promoteMidTurnBackgroundCompletionsLocked(threadID, st)
 	// openAPIRetryRows tracks "thread has a running api_retry row that
 	// still needs flipping". By turn-end the row was either flipped
@@ -2730,7 +2751,6 @@ func (r *Router) MarkThreadActive(threadID, sessionToken string) {
 	identity.closing = false
 	identity.stopped = false
 	identity.sessionToken = sessionToken
-	r.wakePostsCallersLocked()
 	identity.epoch++
 	// This is NOT the cleanup sweep: a start that replaces a live session
 	// reaches here without CleanupThread, so the thread's state entry can be fully

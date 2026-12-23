@@ -92,13 +92,8 @@ func (p *Parser) parseAssistant(threadID string, raw map[string]json.RawMessage,
 
 	// Top-level parent_tool_use_id links subagent (Task-tool) child messages
 	// to their parent Task tool use. It's not always present, and only a
-	// string when it is.
-	var parentToolUseID string
-	if v, ok := raw["parent_tool_use_id"]; ok {
-		if err := json.Unmarshal(v, &parentToolUseID); err != nil {
-			parentToolUseID = ""
-		}
-	}
+	// string when it is (checkParentScope).
+	parentToolUseID := readRawString(raw["parent_tool_use_id"])
 	// Silence the unused-line warning. `line` is kept on the signature to
 	// match the other parse* helpers so the top-level switch in ParseLine
 	// stays uniform.
@@ -191,8 +186,12 @@ func (p *Parser) parseAssistant(threadID string, raw map[string]json.RawMessage,
 			// Skip error envelopes entirely (errorEnum != ""): their text is
 			// the error copy, owned by the EventError path below — see the
 			// errorEnum comment above.
-			if errorEnum == "" && !p.hasStreamedMessageID(msg.ID) {
-				events = p.appendRecoveredBlockEvent(events, threadID, parentToolUseID, msg.ID, "text", block.Text, false, now)
+			if errorEnum == "" {
+				if !p.hasStreamedMessageID(msg.ID) {
+					events = p.appendRecoveredBlockEvent(events, threadID, parentToolUseID, msg.ID, "text", block.Text, false, now)
+				} else if parentToolUseID == "" {
+					p.textBlockAccepted = true
+				}
 			}
 		case "tool_use":
 			events = p.appendAdvisorCallsNotRun(events, threadID, parentToolUseID, msg.ID, now)
@@ -325,7 +324,7 @@ func (p *Parser) appendRecoveredBlockEvent(
 		ItemID:          recoveredBlockItemID(messageID, index),
 		Content:         content,
 		ContentPresent:  true,
-		Meta:            settledBlockMeta(index, blockType, messageID, narration),
+		Meta:            settledBlockMeta(index, blockType, messageID, narration, false),
 		ParentToolUseID: parentToolUseID,
 		Timestamp:       now,
 	})

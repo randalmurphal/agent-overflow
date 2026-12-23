@@ -79,6 +79,7 @@
   let {
     source,
     streaming = false,
+    showTail,
     workspacePath = '',
     imageWorkspacePath,
     pathRefs,
@@ -92,6 +93,9 @@
     /** A complete replacement or a producer-verified append carrying its new text. */
     source: MarkdownSource;
     streaming?: boolean;
+    /** Show the last, uncommitted block of a streaming text. By default it
+     *  waits for the text's end while live updates are off. */
+    showTail?: boolean;
     /** Absolute base directory the path-link pipeline resolves against.
      *  Pass `pane.thread.workspacePath` from per-thread surfaces. It
      *  gates BOTH halves of the extension: relative prose paths resolve
@@ -392,7 +396,7 @@
   // still renders the live block, just without the animated reveal.
   // Keep its container mounted across empty separators. Replacing this
   // sibling makes WebKit lay out even a large preceding table again.
-  const liveTail = $derived(streaming && getSettings().streamingEnabled);
+  const liveTail = $derived(streaming && (showTail ?? getSettings().streamingEnabled));
   const hasVisibleTail = $derived(liveTail && markdownText(volatileTail).length > 0);
   const streamingRows = $derived(liveTail ? new StreamingRows(preserveInteraction) : undefined);
   // A forge lists its footnotes after the body.

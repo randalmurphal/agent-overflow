@@ -1,11 +1,7 @@
 // MCP menu preferences, runtime status, blocked controls and repeated toggles
-// through the production SPA, transport, config writer and mock Codex session;
-// and the thread tools row of a running assistant's posts session after the
-// Settings switch turned thread tools off: it keeps the posts tools, so the
-// row says "On until restart" and its tooltip says why its toggle is off.
+// through the production SPA, transport, config writer and mock Codex session.
 import { test, expect, type SeedResult } from './fixtures.js';
-import { assistantRow } from './sidebar-sections-helpers.js';
-import { THREAD_TOOLS_SERVER, advanceGate, awaitGate, setScenario } from './thread-tools-helpers.js';
+import { advanceGate, awaitGate, setScenario } from './thread-tools-helpers.js';
 
 interface McpRow {
   name: string;
@@ -90,53 +86,3 @@ for (const compact of [false, true]) {
     });
   });
 }
-
-test('a running posts session keeps its thread tools row on until restart after Settings turns them off', async ({ harness, page }) => {
-  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-    projects: [{ name: 'mcp-menu-posts', repo: {}, threads: [{
-      title: 'Posting assistant', provider: 'claude',
-      turns: [{ userText: 'Ready?', items: [{ kind: 'assistant_text', summary: 'Ready.' }] }],
-    }] }],
-  });
-  const thread = seed.projects[0].threadIds[0];
-  await harness.rpc('HarnessMakeAssistant', thread);
-  // The session registers with thread tools on, so it is a posts session.
-  await harness.startSession(thread);
-
-  await harness.open(page);
-  await assistantRow(page, thread).click();
-  const mcpBody = page.locator('[data-options-body="mcp"]');
-  const row = mcpBody.getByRole('menuitem').filter({ has: page.getByText(THREAD_TOOLS_SERVER, { exact: true }) });
-  async function openMenu() {
-    await page.getByTestId('composer-model-menu-trigger').click();
-    await page.getByTestId('composer-options-trigger').click();
-    await page.getByTestId('composer-options-mcp-row').click();
-    await expect(mcpBody).toBeVisible();
-  }
-  await openMenu();
-  await expect(row).toHaveCount(1);
-  await expect(row).not.toContainText('On until restart');
-  await expect(row).not.toHaveAttribute('aria-disabled', 'true');
-  await page.keyboard.press('Escape');
-
-  try {
-    await page.getByTestId('sidebar-settings-button').click();
-    await page.getByRole('tab', { name: 'Thread tools' }).click();
-    const toggle = page.getByRole('switch', { name: 'Toggle Built-in Thread Tools' });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'false');
-    await page.keyboard.press('Escape');
-    await expect(toggle).toHaveCount(0);
-
-    await assistantRow(page, thread).click();
-    await openMenu();
-    await expect(row).toContainText('On until restart');
-    await expect(row).toHaveAttribute('title', 'Thread tools are disabled in Settings. This session can still post until it restarts.');
-    await expect(row).toHaveAttribute('aria-disabled', 'true');
-    await expect(row.locator('[data-mcp-enabled]')).toHaveAttribute('data-mcp-enabled', 'true');
-  } finally {
-    const settings = await harness.rpc<{ threadToolsEnabled: boolean }>('GetSettings');
-    if (!settings.threadToolsEnabled) await harness.rpc('UpdateSettings', { threadToolsEnabled: true });
-  }
-});

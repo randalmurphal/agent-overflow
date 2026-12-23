@@ -146,6 +146,7 @@ export function createAgentScopeView(
     liveThinkingTailForItem: reveal.liveThinkingTailFor,
     liveThinkingWindowForItem: reveal.liveThinkingWindowFor,
     isItemSmoothing: reveal.isSmoothing,
+    isClosedProse: reveal.isClosedProse,
     get presentingRowPromotions() { return reveal.presentingRowPromotions; },
     registerRowPromotionPresenter: reveal.registerRowPromotionPresenter,
     completeRowPromotion: reveal.completeRowPromotion,

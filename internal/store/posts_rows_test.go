@@ -1,9 +1,11 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,13 +63,13 @@ func seedLocalPostsTurn(t *testing.T, s *Store, threadID string, marked bool) {
 	}
 }
 
-// seedImportedPostsTurn imports the posts turn's rows. Imported history
-// has no posts column: its rows are ordinary whatever the batch says.
+// seedImportedPostsTurn imports the posts turn's rows unmarked: imported
+// history has no posts column, and its writer refuses a marked row.
 func seedImportedPostsTurn(t *testing.T, s *Store, threadID string) {
 	t.Helper()
 	newImportTargetThread(t, s, threadID)
 	batch := ImportBatch{Turns: []Turn{postsTurn(threadID)}}
-	for _, row := range postsTurnRows(threadID, true) {
+	for _, row := range postsTurnRows(threadID, false) {
 		batch.Rows = append(batch.Rows, ImportRow{Item: row})
 	}
 	if err := s.ApplyImportBatch(threadID, batch); err != nil {
@@ -155,43 +157,60 @@ func TestOutputReadersSkipFoldedRows(t *testing.T) {
 func TestIsOutputRowMatchesTheSQL(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "parity")
-	want := map[string]bool{}
+	index := 0
+	insert := func(item Item) {
+		t.Helper()
+		item.ThreadID, item.Status, item.Summary, item.CreatedAt, item.ItemIndex = "parity", "completed", "x", 1, index
+		index++
+		if err := s.InsertItem(item); err != nil {
+			t.Fatalf("insert %s: %v", item.ID, err)
+		}
+	}
 	for _, posts := range []int{PostsNone, PostsTurn, PostsPost} {
 		for _, kind := range []string{"assistant_text", "user_text", "tool_call"} {
-			item := Item{
-				ID: fmt.Sprintf("%s-%d", kind, posts), ThreadID: "parity", TurnIndex: 0, ItemIndex: len(want),
-				Kind: kind, Role: "assistant", Status: "completed", Summary: "x", Posts: posts, CreatedAt: 1,
-			}
-			if err := s.InsertItem(item); err != nil {
-				t.Fatalf("insert %s: %v", item.ID, err)
-			}
-			want[item.ID] = IsOutputRow(item)
+			insert(Item{ID: fmt.Sprintf("%s-%d", kind, posts), Kind: kind, Role: "assistant", Posts: posts})
+		}
+		insert(Item{ID: fmt.Sprintf("discarded-%d", posts), Kind: "assistant_text", Role: "assistant", Posts: posts,
+			Meta: `{"api_message_id":"msg_1","block_index":` + strconv.Itoa(posts) + `}`})
+	}
+	insert(abandonedBlocksRecord(0, "", "msg_1", 0, "discarded-0", "discarded-1", "discarded-2"))
+	loaded, err := s.ListItems("parity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for _, item := range loaded {
+		want[item.ID] = IsOutputRow(item)
+	}
+	var output []string
+	for id, is := range want {
+		if is {
+			output = append(output, id)
 		}
 	}
-	if !want["assistant_text-0"] || want["assistant_text-1"] || !want["assistant_text-2"] || want["user_text-0"] || want["tool_call-2"] {
-		t.Fatalf("IsOutputRow = %v; want assistant_text at posts 0 and 2 only", want)
+	slices.Sort(output)
+	if !slices.Equal(output, []string{"assistant_text-0", "assistant_text-2", "discarded-0"}) {
+		t.Fatalf("output rows = %v; want assistant_text at posts 0 and 2, without the discarded post", output)
 	}
-	for _, posts := range []string{armPosts, armPostsByRowID} {
-		rows, err := s.db.Query(`SELECT items.id FROM items WHERE items.thread_id = 'parity' AND ` +
-			localArmPosts.Replace(outputRowSQL(posts)))
-		if err != nil {
+	rows, err := s.db.Query(`SELECT items.id FROM items WHERE items.thread_id = 'parity' AND ` +
+		localArmPosts.Replace(outputRowSQL(armPostsByRowID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		got := map[string]bool{}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				t.Fatal(err)
-			}
-			got[id] = true
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			t.Fatal(err)
-		}
-		for id, output := range want {
-			if got[id] != output {
-				t.Errorf("%s: %s says output=%v, IsOutputRow says %v", posts, id, got[id], output)
-			}
+		got[id] = true
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for id, output := range want {
+		if got[id] != output {
+			t.Errorf("%s: the SQL says output=%v, IsOutputRow says %v", id, got[id], output)
 		}
 	}
 }
@@ -328,5 +347,51 @@ func assertCoveringOutputPlan(t *testing.T, plan []planRow, levels int) {
 	if local != levels || imported != levels || probes != levels {
 		t.Errorf("local arms %d, imported arms %d, probes %d; want %d, %d, %d\n%s",
 			local, imported, probes, levels, levels, levels, planText(plan))
+	}
+}
+
+// insertAbandonedRecord records that Claude discarded itemIDs of a
+// response, as triage writes it.
+func insertAbandonedRecord(t *testing.T, s *Store, threadID string, turnIndex int, apiMessageID string, itemIDs ...string) {
+	t.Helper()
+	meta, err := json.Marshal(map[string]any{"kind": AbandonedBlocksNotificationKind, "api_message_id": apiMessageID, "item_ids": itemIDs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertItem(Item{ID: AbandonedBlocksRecordID(turnIndex, "", apiMessageID), ThreadID: threadID, TurnIndex: turnIndex, ItemIndex: 90,
+		Kind: notificationKind, ToolName: AbandonedBlocksNotificationKind, Role: "system", Status: "completed", Meta: string(meta), CreatedAt: 1, UpdatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A post Claude discarded is no answer: the readers return the post before
+// it, on the thread's own rows and on those a fork shows. A post of the
+// same response that the record does not name stays the answer.
+func TestADiscardedPostIsNoAnswer(t *testing.T) {
+	s := newTestStore(t)
+	mustCreateThread(t, s, "own")
+	if err := s.InsertTurn(postsTurn("own")); err != nil {
+		t.Fatal(err)
+	}
+	for i, summary := range []string{"kept", "discarded"} {
+		if err := s.InsertItem(Item{ID: summary, ThreadID: "own", ItemIndex: i, Kind: "assistant_text", Role: "assistant", Status: "completed",
+			Summary: summary, Meta: `{"api_message_id":"msg_1"}`, Posts: PostsPost, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertAbandonedRecord(t, s, "own", 0, "msg_1", "discarded")
+	mustPointerFork(t, s, "own", "fork", throughTurn(0))
+	for _, threadID := range []string{"own", "fork"} {
+		last, found, err := s.LastOutputItem(threadID)
+		if err != nil || !found || last.Summary != "kept" {
+			t.Errorf("%s: LastOutputItem = %q, %v, %v; want the kept post", threadID, last.Summary, found, err)
+		}
+		messages, err := s.ListThreadLastMessages([]string{threadID}, "")
+		if err != nil || messages[threadID].Tail != "kept" {
+			t.Errorf("%s: last message = %q, %v; want the kept post", threadID, messages[threadID].Tail, err)
+		}
+	}
+	if row, found, err := s.GetThreadItem("own", "discarded"); err != nil || !found || row.Posts != PostsPost {
+		t.Errorf("the discarded post reads as posts %d, %v; want it still a post", row.Posts, err)
 	}
 }

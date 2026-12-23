@@ -162,6 +162,8 @@ export interface ThreadStreamingReveal {
   applyPatch(itemId: string, patch: ItemPatchEvent['patch']): Item | null;
   /** True while a smoother owns the row's displayed text. */
   isSmoothing(itemId: string): boolean;
+  /** The row's text is whole and shown while its message streams on (`RevealGate`). */
+  isClosedProse(itemId: string): boolean;
   /**
    * Rows a patch proved to hold incomplete text. A settled read of one
    * supersedes the pane's row (`snapshotRowSupersedesLive`).
@@ -275,6 +277,7 @@ export function createThreadStreamingReveal(
   const gate = createRevealGate({
     registry,
     getItemById: options.getItemById,
+    getItemIndex: options.getItemIndex,
     getItems: options.getItems,
     markLiveAppend: options.markLiveAppend,
     heldItemIds: () => promotions.ids(),
@@ -753,6 +756,7 @@ export function createThreadStreamingReveal(
     appendStreamingDelta: routing.appendStreamingDelta,
     applyPatch,
     isSmoothing,
+    isClosedProse: gate.isClosedProse,
     staleRowIds: () => registry.staleIds,
     hasStreamGaps: () => registry.hasHeldDeltas() || registry.staleIds.size > 0,
     get assistantRevealRegistrationGeneration() {
