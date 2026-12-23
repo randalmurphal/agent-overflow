@@ -14,6 +14,7 @@ import (
 
 // stubSite serves the folder of one file at its own origin.
 type stubSite struct {
+	meet   chan struct{}
 	dir    string
 	host   string
 	known  string
@@ -33,6 +34,13 @@ func (s *stubSite) Has(name string) bool {
 }
 
 func (s *stubSite) URL(name string) (string, error) {
+	if s.meet != nil {
+		select {
+		case s.meet <- struct{}{}:
+		case <-s.meet:
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 	return "http://" + s.host + "/" + name + "?ao_preview=once", nil
 }
 
@@ -41,7 +49,8 @@ type stubServer struct {
 	err    error
 	direct bool
 	sites  []*stubSite
-	// meet, when set, holds an open until another is running, or for a moment.
+	// meet, when set, holds each open that found no live site until another
+	// has too, or for a moment.
 	meet chan struct{}
 	mu   sync.Mutex
 	// disk numbers the checkout at the path, which a new one replaces.
@@ -52,20 +61,13 @@ func (s *stubServer) open(file, _, site string) (ServedPage, error) {
 	if s.err != nil || s.direct {
 		return nil, s.err
 	}
-	if s.meet != nil {
-		select {
-		case s.meet <- struct{}{}:
-		case <-s.meet:
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dir := filepath.Dir(file)
 	if site != "" {
 		dir = site
 	}
-	served := &stubSite{dir: dir, host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), known: site, disk: s.disk, closed: make(chan struct{})}
+	served := &stubSite{meet: s.meet, dir: dir, host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), known: site, disk: s.disk, closed: make(chan struct{})}
 	s.sites = append(s.sites, served)
 	return served, nil
 }
@@ -375,15 +377,15 @@ func TestPagesLoadedFromTheirFileAddress(t *testing.T) {
 	for name, tt := range map[string]struct {
 		file    string
 		outside bool
-		server  stubServer
+		server  *stubServer
 	}{
-		"needs no origin":       {file: "a.html", server: stubServer{direct: true}},
-		"cannot be served":      {file: "a.html", server: stubServer{err: errors.New("hidden")}},
-		"not HTML":              {file: "a.png"},
-		"outside the workspace": {file: "a.html", outside: true},
+		"needs no origin":       {file: "a.html", server: &stubServer{direct: true}},
+		"cannot be served":      {file: "a.html", server: &stubServer{err: errors.New("hidden")}},
+		"not HTML":              {file: "a.png", server: &stubServer{}},
+		"outside the workspace": {file: "a.html", outside: true, server: &stubServer{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			manager, engine, access, dir := servedManager(t, &tt.server)
+			manager, engine, access, dir := servedManager(t, tt.server)
 			if tt.outside {
 				dir = canonical(t, t.TempDir())
 				manager.mu.Lock()
