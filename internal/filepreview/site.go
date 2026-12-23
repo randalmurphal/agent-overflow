@@ -118,10 +118,15 @@ func siteRoot(root *os.Root, top, page string, links pageLinks) (site string, ok
 
 // chooseSite is the folder to serve page from: siteRoot, or for a page that
 // loads module scripts and names nothing from the root, the nearest folder its
-// relative addresses stay in. ok is false for a page that needs neither.
-func chooseSite(root *os.Root, top, page string, links pageLinks) (site string, ok bool) {
+// relative addresses stay in. bundle is whether top is .evidence, which is one
+// site as a whole unless the page's own tags say otherwise. ok is false for a
+// page that needs neither.
+func chooseSite(root *os.Root, top, page string, bundle bool, links pageLinks) (site string, ok bool) {
 	if site, ok := siteRoot(root, top, page, links); ok {
 		return site, true
+	}
+	if links.module && bundle {
+		return top, true
 	}
 	if links.module {
 		return folderAbove(top, page, links.up), true

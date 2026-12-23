@@ -84,8 +84,8 @@ func TestOpenTabChoosesTheSite(t *testing.T) {
 // The page's <base> moves its relative addresses, on another device too.
 func TestSiteFollowsTheBase(t *testing.T) {
 	for _, tt := range []struct{ page, base, module, site string }{
-		{"dist/index.html", "/", "dist/main.js", "dist"},
-		{".evidence/pages/index.html", "../", ".evidence/main.js", ".evidence"},
+		{"dist/pages/index.html", "/", "dist/main.js", "dist"},
+		{"demo/pages/index.html", "../", "demo/main.js", "demo"},
 	} {
 		workspace := t.TempDir()
 		file := writePage(t, workspace, tt.page, `<base href="`+tt.base+`"><script type="module" src="main.js"></script>`)
@@ -216,6 +216,51 @@ func TestOpenTabKeepsAKnownSite(t *testing.T) {
 			t.Errorf("known as %q serves %s, want %s", known, tab.Directory(), want)
 		}
 		tab.Close()
+	}
+}
+
+// .evidence is one bundle: a report in a folder of it, whose tags name only its
+// own module, still finds what the module asks the bundle's root for.
+func TestEvidenceStaysOneSite(t *testing.T) {
+	workspace := t.TempDir()
+	file := writePage(t, workspace, ".evidence/pages/report.html", `<script type="module" src="./report.js"></script>`)
+	writePage(t, workspace, ".evidence/data.json", "the bundle's")
+	writePage(t, workspace, ".evidence/pages/data.json", "the page's")
+	tab, err := OpenTab(file, workspace, "")
+	if err != nil || tab == nil {
+		t.Fatalf("OpenTab = %v, %v", tab, err)
+	}
+	t.Cleanup(tab.Close)
+	m := New(transport.PreviewGatewayConfig{})
+	t.Cleanup(m.Close)
+	paired, err := m.Open(transport.PreviewOffered, file, workspace, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := tab.URL("pages/report.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{own, paired} {
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := &http.Client{Jar: jar}
+		page, err := client.Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = page.Body.Close()
+		data, err := client.Get("http://" + page.Request.URL.Host + "/data.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(data.Body)
+		_ = data.Body.Close()
+		if err != nil || string(body) != "the bundle's" {
+			t.Errorf("%s answered /data.json with %q, %v", page.Request.URL, body, err)
+		}
 	}
 }
 

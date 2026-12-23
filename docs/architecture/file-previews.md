@@ -31,7 +31,7 @@ A tab in this computer's browser pane loads a workspace's HTML file from its
 root, so a page whose tags name either is served over loopback instead
 (`filepreview.OpenTab`, `internal/browser/served_files.go`). Its root is the
 folder above, or for a page that names nothing from the root, the nearest one
-its relative addresses stay in. A page that only calls `fetch` from an inline
+its relative addresses stay in, or the whole of `.evidence`. A page that only calls `fetch` from an inline
 script is not recognized and loads from its file.
 
 The tab shows and saves the file's own address, so it reopens after a restart,

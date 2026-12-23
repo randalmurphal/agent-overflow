@@ -3,6 +3,7 @@ package filepreview
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -82,7 +83,7 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 	if err != nil {
 		return "", err
 	}
-	site, ok := chooseSite(root, ".", target, links)
+	site, ok := chooseSite(root, ".", target, filepath.Base(directory) == ".evidence", links)
 	if !ok {
 		site = "."
 	}

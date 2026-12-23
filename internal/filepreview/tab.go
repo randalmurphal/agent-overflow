@@ -59,7 +59,7 @@ func OpenTab(file, workspace, known string) (_ *Tab, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if dir, ok = chooseSite(root, top, page, links); !ok {
+		if dir, ok = chooseSite(root, top, page, top == ".evidence", links); !ok {
 			return nil, nil
 		}
 	}
