@@ -7,9 +7,11 @@ parser and click handler. Source files keep their editor behavior on the host;
 on a remote frontend, only HTML paths become actionable. A host advertises
 `preview.files.v1`; older hosts keep the existing link behavior until updated.
 
-The file is read when requested. Relative scripts, stylesheets, images and
-root-relative assets resolve under the thread's workspace. An explicitly linked
-file outside that workspace gets its containing folder as its root. No build or
+The file is read when requested. Relative scripts, stylesheets and images
+resolve under the thread's workspace. When the page names files from the root
+(`/assets/app.js`), the root is the folder above it that holds most of them, so a
+build opened at `dist/index.html` has `dist`. An explicitly linked file outside
+the workspace gets its containing folder as its root. No build or
 dev server is needed for a standalone page. A framework app that needs a server
 continues using the existing dev-server preview gateway.
 
@@ -20,6 +22,28 @@ Bundle scripts, styles, fonts and images under that directory. Agent-offered
 pages can load same-origin frames and workers. Their network policy blocks
 external dependencies. The grant most recently redeemed on a preview origin
 sets the policy for subsequent requests to that origin.
+
+## The computer's own browser tabs
+
+A tab in this computer's browser pane loads a workspace's HTML file from its
+`file://` address when that shows the page as well. An engine refuses a
+`file://` page its module scripts and looks for `/app.js` at the filesystem
+root, so a page whose tags name either is served over loopback instead
+(`filepreview.OpenTab`, `internal/browser/served_files.go`). Its root is the
+folder above, or for a page that names nothing from the root, the nearest one
+its relative addresses stay in, or the whole of `.evidence`. A page that only calls `fetch` from an inline
+script is not recognized and loads from its file.
+
+The tab shows and saves the file's own address, so it reopens after a restart,
+and Show in folder, reopening a closed tab and offers to other devices work on
+the file. The browser's file authorization runs first in every case, and a file
+outside the workspace always loads from its own address.
+
+Only pages the person opens are served, and they may load from the network. A
+served page's scripts can read its site, which a `file://` page's cannot, and can
+send it elsewhere, so a page an agent opens loads from its file. The server
+closes with the last tab that holds it. Workspaces can share a cookie jar, so a
+page may navigate only to its own workspace's sites.
 
 ## Serving and authorization
 
@@ -60,8 +84,10 @@ trust for the address it opens. Tailnet HTTPS works without installing a
 private LAN certificate.
 
 The filesystem handler uses `os.Root` for race-resistant containment, refuses
-hidden paths and non-regular files, never lists directories, and serves only
-GET/HEAD. Responses stream through `http.ServeContent` with range support,
+hidden paths, links that lead to one or out of the served folder, and
+non-regular files, never lists directories, and serves only GET/HEAD.
+`Cross-Origin-Resource-Policy` and `frame-ancestors` keep pages of another
+origin from embedding the files. Responses stream through `http.ServeContent` with range support,
 `no-store`, `nosniff`, and no referrer. Generated code may execute at this preview
 origin, but service-worker script requests are refused so workers cannot persist
 across directory/port reuse. This is a page preview, not a persistent PWA host.

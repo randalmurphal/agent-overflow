@@ -2,6 +2,9 @@ package filepreview
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"agent-overflow/internal/transport"
@@ -11,7 +14,9 @@ const maxDirectories = 16
 
 type key struct {
 	directory string
-	local     bool
+	// site is the folder of directory at the origin (chooseSite).
+	site  string
+	local bool
 }
 
 type entry struct {
@@ -24,6 +29,16 @@ type entry struct {
 func (e *entry) close() {
 	e.gateway.Close()
 	_ = e.root.Close()
+}
+
+// holds reports whether root is the directory the entry holds open.
+func (e *entry) holds(root *os.Root) bool {
+	held, err := e.root.Stat(".")
+	if err != nil {
+		return false
+	}
+	now, err := root.Stat(".")
+	return err == nil && os.SameFile(held, now)
 }
 
 // Manager holds at most sixteen independently authorized directories. The
@@ -44,7 +59,7 @@ func New(cfg transport.PreviewGatewayConfig) *Manager {
 // Open returns a single-use URL. Local must come from the transport's host
 // presence proof, never a wire argument. Even a local paired caller retains
 // its principal so revoking that session ends its previews.
-func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal string, local bool) (string, error) {
+func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal string, local bool) (_ string, err error) {
 	directory, target, err := resolve(file, workspace)
 	if err != nil {
 		return "", err
@@ -54,23 +69,42 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 	if m.closed {
 		return "", errors.New("file previews stopped; reconnect to this computer")
 	}
-	k := key{directory, local}
+	root, err := openDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			err = errors.Join(err, root.Close())
+		}
+	}()
+	links, err := files{root: root, dir: "."}.links(target)
+	if err != nil {
+		return "", err
+	}
+	site, ok := chooseSite(root, ".", target, filepath.Base(directory) == ".evidence", links)
+	if !ok {
+		site = "."
+	}
+	if site != "." {
+		target = strings.TrimPrefix(target, site+"/")
+	}
+	k := key{directory, site, local}
 	e := m.entries[k]
+	if e != nil && !e.holds(root) {
+		// Deleted and written again, as a build does to its folder.
+		delete(m.entries, k)
+		e.close()
+		e = nil
+	}
 	if e == nil {
-		root, err := openDirectory(directory)
-		if err != nil {
-			return "", err
-		}
-		e = &entry{files: files{root}}
-		if err := e.check(target); err != nil {
-			_ = root.Close()
-			return "", err
-		}
+		e = &entry{files: files{root: root, dir: site}}
 		e.gateway, e.port, err = transport.NewContentPreview(m.config, e.files, k.local)
 		if err != nil {
-			_ = root.Close()
 			return "", err
 		}
+		keep = true
 		if len(m.entries) >= maxDirectories {
 			var oldest key
 			var oldestEntry *entry
@@ -83,8 +117,6 @@ func (m *Manager) Open(mode transport.PreviewMode, file, workspace, principal st
 			oldestEntry.close()
 		}
 		m.entries[k] = e
-	} else if err := e.check(target); err != nil {
-		return "", err
 	}
 	m.serial++
 	e.used = m.serial

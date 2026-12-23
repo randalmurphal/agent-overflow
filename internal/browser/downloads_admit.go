@@ -74,7 +74,7 @@ func (m *Manager) admitTo(p *managedPage, event downloadStart, file downloadFile
 // are AO's, a reservation p's workspace refuses lists the row canceled,
 // saying why.
 func (m *Manager) listStart(p *managedPage, held *downloadLogHold, event downloadStart, file downloadFile, source string) (downloadNote, bool) {
-	entry := m.downloadEntry(event)
+	entry := m.downloadEntry(p, event)
 	switch {
 	case m.downloadsToArtifacts():
 		reservation, err := m.reserveDownload(p.authority)
@@ -96,7 +96,7 @@ func (m *Manager) listStart(p *managedPage, held *downloadLogHold, event downloa
 // it started from, and answers the note the caller publishes once it let
 // the log go.
 func (m *Manager) listRefused(p *managedPage, held *downloadLogHold, event downloadStart, reason, source string) downloadNote {
-	entry := m.downloadEntry(event)
+	entry := m.downloadEntry(p, event)
 	refuseEntry(&entry, reason)
 	return m.noteDownloadStartLocked(p, held.add(entry), source)
 }
@@ -124,14 +124,14 @@ func downloadSource(p *managedPage, event downloadStart) string {
 	if source := p.cachedInfo().URL; source != "" && source != "about:blank" {
 		return source
 	}
-	return event.URL
+	return p.fileAddress(event.URL)
 }
 
-// downloadEntry is the running row of a download starting with event,
+// downloadEntry is the running row in p of a download starting with event,
 // numbered for its thread's list.
-func (m *Manager) downloadEntry(event downloadStart) DownloadInfo {
+func (m *Manager) downloadEntry(p *managedPage, event downloadStart) DownloadInfo {
 	return DownloadInfo{
-		ID: string(event.ID), URL: event.URL,
+		ID: string(event.ID), URL: p.fileAddress(event.URL),
 		SuggestedName: safeArtifactName(event.SuggestedName, "download"),
 		State:         downloadStateRunning, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		key:         DownloadKey(fmt.Sprintf("d%d", m.downloadKeys.Add(1))),

@@ -24,6 +24,9 @@ and transport host-presence proof. No paths are mounted on the SPA mux.
   opened. A new directory receives a fresh gateway/grant book even if its port
   was used before. Shutdown closes gateways and root descriptors. A sharing
   policy change closes remote entries while preserving on-host pages.
+- `site.go` picks the folder a page is written against and follows links;
+  `tab.go` serves one site to the app's own browser tabs, and only when the page
+  needs an origin.
 - Remote previews always use TLS sources. Only authenticated host presence
   may select literal-loopback HTTP; local paired sessions still retain their
   session principal for revocation. Never let a wire argument choose locality.

@@ -86,10 +86,50 @@ func allowedPath(name string) bool {
 	return true
 }
 
-type files struct{ root *os.Root }
+// files serves the folder dir of root.
+type files struct {
+	root *os.Root
+	dir  string
+}
+
+// open answers the file at name once it is known to be the one name visibly
+// leads to: a path replaced while it opens is refused.
+func (f files) open(name string) (*os.File, error) {
+	file, err := openFile(f.root, path.Join(f.dir, name))
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err == nil {
+		var visible fs.FileInfo
+		if visible, err = visibleStat(f.root, f.dir, name); err == nil && !os.SameFile(opened, visible) {
+			err = &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
+}
+
+// links reads the page at name, a path under root.
+func (f files) links(name string) (_ pageLinks, err error) {
+	if f.dir != "." {
+		name = strings.TrimPrefix(name, f.dir+"/")
+	}
+	if err := f.check(name); err != nil {
+		return pageLinks{}, err
+	}
+	file, err := f.open(name)
+	if err != nil {
+		return pageLinks{}, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	return readLinks(file), nil
+}
 
 func (f files) check(name string) (err error) {
-	file, err := openFile(f.root, name)
+	file, err := f.open(name)
 	if err != nil {
 		return fmt.Errorf("open preview file: %w", err)
 	}
@@ -108,6 +148,10 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Previews share a host, so a page of another folder is same-site and its
+	// requests carry this origin's cookie. It may not embed these files.
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Add("Content-Security-Policy", "frame-ancestors 'self'")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Use GET or HEAD to view this preview.", http.StatusMethodNotAllowed)
@@ -127,7 +171,7 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := openFile(f.root, name)
+	file, err := f.open(name)
 	if err != nil {
 		http.NotFound(w, r)
 		return

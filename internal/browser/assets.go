@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -138,6 +139,12 @@ func (m *Manager) listAssets(ctx context.Context, p *managedPage) (AssetInventor
 		return AssetInventory{}, fmt.Errorf("browser: asset inventory exceeds %d bytes", maxAssetInventoryBytes)
 	}
 	p.retainInventory(inventory, len(encoded))
+	// The kept inventory holds the engine's addresses, which a bundle fetches.
+	inventory.PageURL = p.fileAddress(inventory.PageURL)
+	inventory.Assets = slices.Clone(inventory.Assets)
+	for i := range inventory.Assets {
+		inventory.Assets[i].URL = p.fileAddress(inventory.Assets[i].URL)
+	}
 	return inventory, nil
 }
 
@@ -268,11 +275,13 @@ func (m *Manager) bundleAssets(ctx context.Context, p *managedPage, opts AssetOp
 		return AssetBundle{}, err
 	}
 	for _, asset := range selected {
-		if !m.navigationAllowed(p.access, asset.URL) {
+		source := asset.URL
+		asset.URL = p.fileAddress(source)
+		if !m.navigationAllowed(p.access, source) {
 			bundle.Failures = append(bundle.Failures, AssetFailure{ID: asset.ID, Name: asset.Name, URL: asset.URL, Reason: "asset URL is outside browser navigation authority"})
 			continue
 		}
-		stream, loadErr := fetch(asset.URL)
+		stream, loadErr := fetch(source)
 		if loadErr != nil {
 			bundle.Failures = append(bundle.Failures, AssetFailure{ID: asset.ID, Name: asset.Name, URL: asset.URL, Reason: loadErr.Error()})
 			continue
@@ -314,7 +323,7 @@ func (m *Manager) bundleAssets(ctx context.Context, p *managedPage, opts AssetOp
 		settledBytes += written
 		bundle.Assets = append(bundle.Assets, BundledAsset{AssetInfo: asset, Path: path, ContentType: contentType})
 	}
-	manifest, err := json.MarshalIndent(map[string]any{"inventoryId": inventory.ID, "pageUrl": inventory.PageURL, "assets": bundle.Assets, "failures": bundle.Failures}, "", "  ")
+	manifest, err := json.MarshalIndent(map[string]any{"inventoryId": inventory.ID, "pageUrl": p.fileAddress(inventory.PageURL), "assets": bundle.Assets, "failures": bundle.Failures}, "", "  ")
 	if err != nil {
 		return AssetBundle{}, fmt.Errorf("browser: encode the asset manifest: %w", err)
 	}

@@ -113,8 +113,11 @@ of the functions and types named below are their doc comments.
 
 - `browser_open` (`path`) authorization is `authorizeFile`. The download rows
   the Manager lists are the one record of which downloaded files are
-  openable (`listedDownloadFile`); keep no second one. Use direct `file://`
-  navigation.
+  openable (`listedDownloadFile`); keep no second one.
+- A tab's address for a local file is always its `file://` address, though the
+  engine may load it over loopback (`served_files.go`). Every load goes through
+  `loadAddress`, and every engine address shown, saved or returned through
+  `fileLocation` or `fileAddress`.
 - Where a download goes is the engine's `DownloadSaving`
   ([Browser hardening](../../docs/architecture/browser-tools.md#browser-hardening)).
   A WebKit engine writes only into the staging folder AO names

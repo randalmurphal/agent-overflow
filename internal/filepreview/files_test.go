@@ -42,7 +42,7 @@ func TestFilesContainmentAndHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	handler := files{root}
+	handler := files{root: root, dir: "."}
 	for _, tt := range []struct {
 		path, method string
 		code         int
@@ -197,7 +197,7 @@ func TestDirectoryBudgetRetiresOldest(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i == 0 {
-			oldest = m.entries[key{dir, true}]
+			oldest = m.entries[key{dir, ".", true}]
 		}
 	}
 	if len(m.entries) != maxDirectories {

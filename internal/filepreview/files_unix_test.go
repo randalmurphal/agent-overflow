@@ -25,7 +25,7 @@ func TestFIFOAssetIsRefusedWithoutWaitingForAWriter(t *testing.T) {
 		}
 	}()
 	rr := httptest.NewRecorder()
-	files{root}.ServeHTTP(rr, httptest.NewRequest("GET", "/pipe.html", nil))
+	files{root: root, dir: "."}.ServeHTTP(rr, httptest.NewRequest("GET", "/pipe.html", nil))
 	if rr.Code != 404 {
 		t.Fatalf("status %d", rr.Code)
 	}

@@ -441,7 +441,7 @@ func (m *Manager) publishAdoptedParked(p *managedPage, scope *jarScope, rows []p
 // applied leaves the row to it (departLocked), and the user's cancel
 // declines it (CancelThreadDownload).
 func (m *Manager) addParkedRow(p *managedPage, held *downloadLogHold, d *parkedDownload, source string) parkedRow {
-	entry := m.downloadEntry(d.start)
+	entry := m.downloadEntry(p, d.start)
 	// Its bytes stay held, against the workspace they were taken from.
 	entry.reservation = quota.Take(&d.reservation)
 	entry.source, d.file = d.file, downloadFile{}

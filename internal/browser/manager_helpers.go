@@ -415,7 +415,9 @@ func (m *Manager) navigationAllowed(access Caller, rawURL string) bool {
 		return false
 	}
 	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https", "about", "data", "blob":
+	case "http":
+		return m.served.allowed(parsed.Host, access.Workspace)
+	case "https", "about", "data", "blob":
 		return true
 	case "chrome-extension":
 		// Chrome's built-in PDF viewer. Keep arbitrary installed-extension

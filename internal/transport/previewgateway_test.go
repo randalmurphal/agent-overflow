@@ -474,3 +474,44 @@ func TestARefusedPathSpendsNoTicketSlot(t *testing.T) {
 		t.Fatalf("consume = %q/%v; a refused call must not evict a live ticket", subject, ok)
 	}
 }
+
+// A tab of the app reloads after any time: its grant lasts with the gateway,
+// behind a session cookie, and opening again keeps the one its browser holds.
+func TestUntilClosedGrantOutlivesTheGrantTTL(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	gw := NewPreviewGateway(PreviewGatewayConfig{
+		Sources:     []PreviewListenerSource{&stubPreviewSource{host: "backend.test"}},
+		UntilClosed: true,
+		Now:         func() time.Time { return time.Unix(0, clock.Load()) },
+	})
+	t.Cleanup(gw.Close)
+	gw.SetPorts(httpPorts(5173))
+	const name = previewCookiePrefix + "5173"
+	open := func(held *http.Cookie) []*http.Cookie {
+		t.Helper()
+		raw, err := gw.MintURL(PreviewDirect, "", 5173, "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, w := httptest.NewRequest(http.MethodGet, raw, nil), httptest.NewRecorder()
+		if held != nil {
+			r.AddCookie(held)
+		}
+		if !gw.exchange(w, r, ticketOf(t, raw), 5173, name) {
+			t.Fatal("the ticket bought nothing")
+		}
+		return w.Result().Cookies()
+	}
+	cookies := open(nil)
+	if len(cookies) != 1 || cookies[0].MaxAge != 0 || !cookies[0].Expires.IsZero() {
+		t.Fatalf("cookies = %v; want one session cookie", cookies)
+	}
+	clock.Add(int64(2 * previewGrantTTL))
+	if !gw.stillAdmits(cookies[0].Value, 5173) {
+		t.Fatal("the grant lapsed while the gateway was open")
+	}
+	if again := open(cookies[0]); len(again) != 0 {
+		t.Fatalf("a second open replaced the held grant: %v", again)
+	}
+}
