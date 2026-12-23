@@ -39,11 +39,9 @@ and Show in folder, reopening a closed tab and offers to other devices work on
 the file. The browser's file authorization runs first in every case, and a file
 outside the workspace always loads from its own address.
 
-A page the person opens may load from the network. A page an agent opens works the
-same way but loads only from its own site, as an agent's offer does on another
-device, until the person opens it from a link or the address bar. The server
-closes with the last tab that holds it. Workspaces can share a cookie jar, so a
-page may navigate only to its own workspace's sites.
+A page may load from the network as in any browser, whether a person or an agent
+opened it. The server closes with the last tab that holds it. Workspaces can
+share a cookie jar, so a page may navigate only to its own workspace's sites.
 
 ## Serving and authorization
 

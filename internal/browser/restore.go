@@ -278,7 +278,7 @@ func (m *Manager) awaitJarTeardown(ctx context.Context, tb *threadBrowser) error
 // The load runs outside startMu, as any navigation does; the scope stays
 // reserved for the page, the load's failure included, until the caller
 // decides it and registers or abandons it.
-func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage, target, title string, site Site, admit func() error) (*jarScope, error) {
+func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage, target, title, site string, admit func() error) (*jarScope, error) {
 	m.startMu.Lock()
 	scope, err := m.openPageLocked(ctx, access, p, admit)
 	m.startMu.Unlock()
@@ -291,7 +291,7 @@ func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage
 	// registration push carries what they committed.
 	p.commitInfo(pageUpdate{Location: &pageLocation{URL: target, Title: title}})
 	opCtx, cancel := operationContext(ctx, p.ctx, operationTimeout)
-	err = p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, target, site.kept()))
+	err = p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, target, site))
 	if err == nil {
 		_, _, err = m.readInfo(opCtx, p, pageListing{})
 	}

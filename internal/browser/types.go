@@ -161,7 +161,7 @@ type PageInfo struct {
 	URL   string `json:"url"`
 	Title string `json:"title"`
 	// site is pageLocation.site.
-	site       Site
+	site       string
 	Selected   bool   `json:"selected,omitempty"`
 	LastOpened string `json:"lastOpened,omitempty"`
 	// CanGoBack / CanGoForward mirror the page's session history so the

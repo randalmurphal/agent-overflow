@@ -54,8 +54,9 @@ type pageUpdate struct {
 
 type pageLocation struct {
 	URL, Title string
-	// site is what the address is served from (fileLocation).
-	site Site
+	// site is the folder the address is served from, "" for none
+	// (fileLocation).
+	site string
 }
 
 type pageHistory struct{ CanGoBack, CanGoForward bool }

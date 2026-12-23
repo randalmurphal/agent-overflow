@@ -36,8 +36,9 @@ type suspendedPage struct {
 	// restoring is the restore in flight, which concurrent touches wait for
 	// rather than loading the page twice.
 	restoring *restoreCall
-	// site is what the page was served from.
-	site Site
+	// site is the folder the page was served from (servedOrigin), "" for a
+	// page that was not.
+	site string
 	// failure is why the page stopped when its process ended (crash.go),
 	// "" for a page suspended on purpose. Such a tab is restored only when
 	// asked to (ReloadCompanionPage) or used by a tool, never by selecting

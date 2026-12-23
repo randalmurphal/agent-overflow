@@ -9,13 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"agent-overflow/internal/browser"
 	"agent-overflow/internal/filepreview"
 	"agent-overflow/internal/procutil/procutiltest"
-	"agent-overflow/internal/transport"
 )
 
 // TestHeadlessChromiumRealBuiltPage opens a built web app from a workspace in
@@ -58,12 +56,8 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 
 	manager := browser.NewManager(t.TempDir(), browser.Config{Enabled: true}, browser.ManagerOptions{
 		HeadlessChromium: &browser.HeadlessChromiumOptions{Reaper: procutiltest.Reaper()},
-		ServePage: func(file, workspace string, site browser.Site) (browser.ServedPage, error) {
-			mode := transport.PreviewDirect
-			if site.Offered {
-				mode = transport.PreviewOffered
-			}
-			tab, err := filepreview.OpenTab(file, workspace, site.Directory, mode)
+		ServePage: func(file, workspace, site string) (browser.ServedPage, error) {
+			tab, err := filepreview.OpenTab(file, workspace, site)
 			if tab == nil || err != nil {
 				return nil, err
 			}
@@ -128,25 +122,19 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	}
 	ran(access, page, "the app after going back", showsApp)
 
-	// The same build opened by an agent runs, and reaches only its own site.
-	agents, err := manager.OpenFile(t.Context(), access, index, browser.OpenOptions{})
-	if err != nil || agents.URL != "file://"+index {
-		t.Fatalf("an agent's open shows %q, %v", agents.URL, err)
-	}
-	var asked atomic.Int64
+	// The same build opened by an agent runs, and reaches other servers, as in
+	// any browser.
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		asked.Add(1)
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		_, _ = w.Write([]byte("answered"))
 	}))
 	defer elsewhere.Close()
-	request := `new Promise((done) => { document.addEventListener("securitypolicyviolation", (e) => done("refused by " + e.effectiveDirective)); fetch("` + elsewhere.URL + `/").then((r) => r.text()).then(done, () => setTimeout(() => done("failed"), 500)) })`
-	ran(access, browser.PageID(agents.ID), "the app an agent opened", showsApp)
-	ran(access, browser.PageID(agents.ID), "its request to another server being refused", request+`.then((answer) => answer === "refused by connect-src")`)
-	if asked.Load() != 0 {
-		t.Error("the agent's page reached another server")
+	agents, err := manager.OpenFile(t.Context(), access, index, browser.OpenOptions{})
+	if err != nil || agents.URL != "file://"+index {
+		t.Fatalf("an agent's open shows %q, %v", agents.URL, err)
 	}
-	ran(access, page, "the person's page reading the answer", request+`.then((answer) => answer === "answered")`)
+	ran(access, browser.PageID(agents.ID), "the app an agent opened", showsApp)
+	ran(access, browser.PageID(agents.ID), "its request to another server", `fetch("`+elsewhere.URL+`/").then((r) => r.text()).then((answer) => answer === "answered")`)
 
 	neighbor := manager.Bind(browser.Caller{ThreadID: "neighbor", Workspace: other, ProjectRoot: project, ProjectID: "p"})
 	for _, a := range []browser.Access{neighbor, access} {

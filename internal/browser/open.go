@@ -137,12 +137,9 @@ func (m *Manager) navigate(ctx context.Context, access Access, targetURL string,
 			return PageInfo{}, err
 		}
 	}
-	targetURL, directory := m.served.file(targetURL, p.access.Workspace)
-	_, person := ctx.Value(userNavigationKey{}).(*userNavigation)
-	site := Site{Directory: directory, Offered: !person}
+	targetURL, site := m.served.file(targetURL, p.access.Workspace)
 	if opts.tab != nil && opts.tab.claim != nil {
-		// A duplicate or a reopened tab is the one it came from.
-		site = opts.tab.claim.site.kept()
+		site = opts.tab.claim.site
 	}
 	if err := p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, targetURL, site)); err != nil {
 		if p.previewOrigin.Load() != nil && strings.Contains(err.Error(), "ao_preview") {

@@ -14,7 +14,7 @@ import (
 type stubSite struct {
 	dir    string
 	host   string
-	known  Site
+	known  string
 	closed chan struct{}
 }
 
@@ -36,13 +36,13 @@ type stubServer struct {
 	sites  []*stubSite
 }
 
-func (s *stubServer) open(file, _ string, site Site) (ServedPage, error) {
+func (s *stubServer) open(file, _, site string) (ServedPage, error) {
 	if s.err != nil || s.direct {
 		return nil, s.err
 	}
 	dir := filepath.Dir(file)
-	if site.Directory != "" {
-		dir = site.Directory
+	if site != "" {
+		dir = site
 	}
 	served := &stubSite{dir: dir, host: fmt.Sprintf("127.0.0.1:%d", 50001+len(s.sites)), known: site, closed: make(chan struct{})}
 	s.sites = append(s.sites, served)
@@ -139,10 +139,9 @@ func TestServedPageKeepsItsFileAddress(t *testing.T) {
 	}
 }
 
-// A page an agent opens is served as a person's is, and its site alone is kept
-// off the network. The choice is the page's: going back, duplicating, and a
-// restore each bring back the one it had.
-func TestAgentPagesAreServedOffTheNetwork(t *testing.T) {
+// A page an agent opens is served as a person's is: the same tab, opened either
+// way, keeps one site, and saves it.
+func TestAgentPagesAreServed(t *testing.T) {
 	server := &stubServer{}
 	manager, engine, access, workspace := servedManager(t, server)
 	index := writeSmokeFile(t, workspace, "index.html", "")
@@ -150,48 +149,39 @@ func TestAgentPagesAreServedOffTheNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := PageID(info.ID)
 	if got := engineAddress(t, engine); info.URL != smokeFileURL(index) || !strings.HasPrefix(got, "http://127.0.0.1:50001/") {
 		t.Fatalf("an agent's page shows %q and loaded %q; want its file, served", info.URL, got)
 	}
-	last := func(what string, count int, want Site) {
-		t.Helper()
-		if len(server.sites) != count || server.sites[count-1].known != want {
-			t.Fatalf("%s: %d sites, the last asked for as %+v; want %d and %+v", what, len(server.sites), server.sites[len(server.sites)-1].known, count, want)
-		}
-	}
-	last("the agent's open", 1, Site{Offered: true})
+	page := PageID(info.ID)
 	personOpens(t, manager, access, page, index)
-	last("the person's open", 2, Site{})
-	personOpens(t, manager, access, page, index)
-	<-server.sites[2].closed // The tab keeps the site it has.
+	<-server.sites[1].closed // The tab keeps the site it has.
 	p, _, err := manager.lookupOwnedPage(access, page)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := recordOf(p, p.cachedInfo()).site; got != (Site{Directory: workspace}) {
-		t.Fatalf("the person's page is saved as %+v", got)
+	if site := recordOf(p, p.cachedInfo()).site; site != workspace {
+		t.Fatalf("the page is saved as served from %q", site)
 	}
-	for range 2 {
-		if _, err := manager.History(t.Context(), access, page, "back"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	agents := Site{Directory: workspace, Offered: true}
-	if got := recordOf(p, p.cachedInfo()).site; got != agents {
-		t.Fatalf("back at the agent's page, it is saved as %+v", got)
-	}
-	if err := manager.DuplicateCompanionPage(t.Context(), access, page); err != nil {
+}
+
+// A tab saved before its page was served is served once it comes back.
+func TestUnservedTabIsServedAfterARestart(t *testing.T) {
+	config, workspace := t.TempDir(), canonical(t, t.TempDir())
+	index := writeSmokeFile(t, workspace, "index.html", "")
+	caller := Caller{ThreadID: "served", Workspace: workspace}
+	first, _ := newRestoreManager(t, config, ManagerOptions{ServePage: (&stubServer{direct: true}).open})
+	page := PageID(personOpens(t, first, first.Bind(caller), "", index).ID)
+	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
-	last("a duplicate", 4, agents)
-	if err := manager.SuspendThread(context.Background(), access.ThreadID()); err != nil {
+	server := &stubServer{}
+	second, _ := newRestoreManager(t, config, ManagerOptions{ServePage: server.open})
+	if _, _, err := second.resolvePage(t.Context(), second.Bind(caller), page, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := manager.resolvePage(t.Context(), access, page, false); err != nil {
-		t.Fatal(err)
+	if len(server.sites) != 1 {
+		t.Fatalf("%d sites; want the restored page served", len(server.sites))
 	}
-	last("a restore", 5, agents)
 }
 
 // An address copied from a served page opens as its file in another tab, from
@@ -207,7 +197,7 @@ func TestServedAddressOpensAsItsFile(t *testing.T) {
 	next := writeSmokeFile(t, docs, "next.html", "")
 	personOpens(t, manager, access, "", index)
 	info := personOpens(t, manager, access, "", "http://127.0.0.1:50001/docs/next.html")
-	if info.URL != smokeFileURL(next) || len(server.sites) != 2 || server.sites[1].known != (Site{Directory: workspace}) {
+	if info.URL != smokeFileURL(next) || len(server.sites) != 2 || server.sites[1].known != workspace {
 		t.Fatalf("opened %q from %d sites; want the file, served again from its site", info.URL, len(server.sites))
 	}
 }
@@ -222,8 +212,8 @@ func TestDuplicateAndReopenKeepTheSite(t *testing.T) {
 	page := PageID(personOpens(t, manager, access, "", index).ID)
 	sites := func(count int, what string) {
 		t.Helper()
-		if len(server.sites) != count || server.sites[count-1].known != (Site{Directory: workspace}) {
-			t.Fatalf("%s: %d sites, the last known as %+v; want %d and the workspace", what, len(server.sites), server.sites[len(server.sites)-1].known, count)
+		if len(server.sites) != count || server.sites[count-1].known != workspace {
+			t.Fatalf("%s: %d sites, the last known as %q; want %d and the workspace", what, len(server.sites), server.sites[len(server.sites)-1].known, count)
 		}
 	}
 	if err := manager.DuplicateCompanionPage(t.Context(), access, page); err != nil {
@@ -277,74 +267,24 @@ func TestPopupHoldsTheSiteItOpenedAt(t *testing.T) {
 	<-server.sites[0].closed
 }
 
-// A restart brings each tab back served from the same site, on the network only
-// when the person opened it. A tab saved before its page was served says neither.
+// A restart brings the person's tab back served from the same site.
 func TestServedPageKeepsItsSiteAcrossARestart(t *testing.T) {
-	for name, tt := range map[string]struct {
-		before stubServer
-		agent  bool
-		want   func(workspace string) Site
-	}{
-		"a person's": {want: func(w string) Site { return Site{Directory: w} }},
-		"an agent's": {agent: true, want: func(w string) Site { return Site{Directory: w, Offered: true} }},
-		"not served": {before: stubServer{direct: true}, want: func(string) Site { return Site{Offered: true} }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			config, workspace := t.TempDir(), canonical(t, t.TempDir())
-			index := writeSmokeFile(t, workspace, "index.html", "")
-			caller := Caller{ThreadID: "served", Workspace: workspace}
-			first, _ := newRestoreManager(t, config, ManagerOptions{ServePage: tt.before.open})
-			var info PageInfo
-			if tt.agent {
-				var err error
-				if info, err = first.OpenFile(t.Context(), first.Bind(caller), index, OpenOptions{}); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				info = personOpens(t, first, first.Bind(caller), "", index)
-			}
-			if err := first.Close(); err != nil {
-				t.Fatal(err)
-			}
-			server := &stubServer{}
-			second, _ := newRestoreManager(t, config, ManagerOptions{ServePage: server.open})
-			restored, _, err := second.resolvePage(t.Context(), second.Bind(caller), PageID(info.ID), false)
-			if err != nil || restored.cachedInfo().URL != smokeFileURL(index) {
-				t.Fatalf("restore = %v; want the tab back at its file", err)
-			}
-			if want := tt.want(workspace); len(server.sites) != 1 || server.sites[0].known != want {
-				t.Fatalf("%d sites, the first asked for as %+v; want one, %+v", len(server.sites), server.sites[0].known, want)
-			}
-		})
-	}
-}
-
-// A saved tab that was never served gets no network by being duplicated, or
-// closed and reopened, before it is first restored.
-func TestUnservedTabComesBackOffTheNetwork(t *testing.T) {
 	config, workspace := t.TempDir(), canonical(t, t.TempDir())
 	index := writeSmokeFile(t, workspace, "index.html", "")
 	caller := Caller{ThreadID: "served", Workspace: workspace}
-	first, _ := newRestoreManager(t, config, ManagerOptions{ServePage: (&stubServer{direct: true}).open})
-	page := PageID(personOpens(t, first, first.Bind(caller), "", index).ID)
+	first, _ := newRestoreManager(t, config, ManagerOptions{ServePage: (&stubServer{}).open})
+	info := personOpens(t, first, first.Bind(caller), "", index)
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
 	server := &stubServer{}
 	second, _ := newRestoreManager(t, config, ManagerOptions{ServePage: server.open})
-	access := second.Bind(caller)
-	for i, step := range []func() error{
-		func() error { return second.DuplicateCompanionPage(t.Context(), access, page) },
-		func() error {
-			return errors.Join(second.CloseCompanionPage(t.Context(), access, page), second.ReopenClosedTab(t.Context(), access))
-		},
-	} {
-		if err := step(); err != nil {
-			t.Fatal(err)
-		}
-		if len(server.sites) != i+1 || server.sites[i].known != (Site{Offered: true}) {
-			t.Fatalf("step %d: %d sites; want one more, off the network", i, len(server.sites))
-		}
+	restored, _, err := second.resolvePage(t.Context(), second.Bind(caller), PageID(info.ID), false)
+	if err != nil || restored.cachedInfo().URL != smokeFileURL(index) {
+		t.Fatalf("restore = %v; want the tab back at its file", err)
+	}
+	if len(server.sites) != 1 || server.sites[0].known != workspace {
+		t.Fatalf("%d sites; want one, of the folder it was served from", len(server.sites))
 	}
 }
 
