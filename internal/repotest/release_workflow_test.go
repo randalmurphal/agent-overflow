@@ -256,7 +256,7 @@ func TestReleaseTagOnlyPromotesSavedCandidate(t *testing.T) {
 			}
 			published = true
 		}
-		for _, forbidden := range []string{"build-release.sh", "package-release-assets.sh", "wails3", "build-apk.sh"} {
+		for _, forbidden := range []string{"build-release.sh", "package-release-assets.sh", "wails3", "build-apk.sh", "service-artifact-smoke", "release-service-smoke.sh"} {
 			if strings.Contains(step.Run, forbidden) {
 				t.Errorf("promotion must not rebuild/repackage: %s", forbidden)
 			}
@@ -339,5 +339,73 @@ func TestLinuxReleaseArtifactsHoldTheGlibcFloor(t *testing.T) {
 	}
 	if job.RunsOn == "" || strings.HasSuffix(job.RunsOn, "-latest") {
 		t.Errorf("the Linux and WSL build job runs on %q; it must name a runner image version", job.RunsOn)
+	}
+}
+
+// Both Linux and macOS manual release candidates must run the supervised
+// previous-release -> candidate artifact smoke before their artifacts ship,
+// and tag promotion must never re-run it.
+func TestReleaseWorkflowRunsServiceArtifactSmoke(t *testing.T) {
+	body, err := os.ReadFile(reporoot.Path(t, ".github/workflows/release-build.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name            string
+				If              string
+				ContinueOnError any `yaml:"continue-on-error"`
+				Uses            string
+				Run             string
+			}
+		}
+	}
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		job       string
+		asset     string
+		uploadUse string
+	}{
+		{"upgrade-check", "agent-overflow-headless-linux-amd64", "actions/upload-artifact@"},
+		{"macos", "agent-overflow-darwin-arm64.zip", "actions/upload-artifact@"},
+	} {
+		job, ok := workflow.Jobs[want.job]
+		if !ok {
+			t.Fatalf("release workflow job %q is missing", want.job)
+		}
+		smokeIdx := -1
+		uploadIdx := -1
+		for i, step := range job.Steps {
+			if strings.Contains(step.Run, "scripts/release-service-smoke.sh") &&
+				strings.Contains(step.Run, want.asset) {
+				smokeIdx = i
+				if step.If != "" {
+					t.Errorf("job %q smoke step must not carry an if condition (%q)", want.job, step.If)
+				}
+				if step.ContinueOnError == true || step.ContinueOnError == "true" {
+					t.Errorf("job %q smoke step must not set continue-on-error", want.job)
+				}
+			}
+			if strings.HasPrefix(step.Uses, want.uploadUse) && !strings.Contains(step.Name, "failure") {
+				uploadIdx = i
+			}
+		}
+		if smokeIdx < 0 {
+			t.Errorf("job %q must run scripts/release-service-smoke.sh for %s", want.job, want.asset)
+		} else if uploadIdx >= 0 && smokeIdx > uploadIdx {
+			t.Errorf("job %q runs service artifact smoke after uploading its artifact", want.job)
+		}
+	}
+	script, err := os.ReadFile(reporoot.Path(t, "scripts/release-service-smoke.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{"AO_SERVICE_SMOKE_BASELINE=", "AO_SERVICE_SMOKE_CANDIDATE=", "service-artifact-smoke"} {
+		if !strings.Contains(string(script), needle) {
+			t.Errorf("scripts/release-service-smoke.sh must invoke %s", needle)
+		}
 	}
 }

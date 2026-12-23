@@ -156,6 +156,18 @@ jobs:
           mkdir -p "dist/release/$VERSION"
           ( cd bin && zip -qry "../dist/release/$VERSION/agent-overflow-darwin-arm64.zip" "agent-overflow.app" )
 
+      - name: Smoke-test previous release to candidate service upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ./scripts/release-service-smoke.sh \
+            --version "$VERSION" \
+            --asset agent-overflow-darwin-arm64.zip \
+            --candidate "$PWD/dist/release/$VERSION/agent-overflow-darwin-arm64.zip"
+
       - name: Upload raw macOS artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -312,6 +324,18 @@ jobs:
           AO_HARNESS_BIN="$candidate" make release-upgrade-check \
             RELEASE_UPGRADE_ARCHIVE_OUT="$PWD/dist/release/$VERSION/upgrade-corpus.tar.zst" \
             RELEASE_UPGRADE_REPORT="$RUNNER_TEMP/upgrade-report.json"
+
+      - name: Smoke-test previous release to candidate service upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ./scripts/release-service-smoke.sh \
+            --version "$VERSION" \
+            --asset agent-overflow-headless-linux-amd64 \
+            --candidate "$PWD/dist/release/$VERSION/agent-overflow-headless-linux-amd64"
 
       - name: Summarize
         if: always()
