@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/harness/control"
 	"agent-overflow/internal/harness/scenario"
+	"agent-overflow/internal/provider/agy"
 )
 
 const acpApprovalIDBase = 2_000_000
@@ -29,7 +30,9 @@ type acpAdapter struct {
 	approvalSeq    atomic.Int64
 	sessionSeq     atomic.Int64
 	configReported atomic.Bool
-	mcpServers     map[string]mcpTarget
+	// mcpServers is each session's servers, by session id and the app's own
+	// server name.
+	mcpServers     map[string]map[string]mcpTarget
 	currentModel   string
 	currentThought string
 	currentMode    string
@@ -42,7 +45,7 @@ func newACPAdapter(e *engine, w *lineWriter) *acpAdapter {
 		e:              e,
 		w:              w,
 		waiters:        make(map[int64]chan approvalAnswer),
-		mcpServers:     make(map[string]mcpTarget),
+		mcpServers:     make(map[string]map[string]mcpTarget),
 		currentModel:   "gemini-3.1-pro-high",
 		currentThought: "high",
 		currentMode:    "auto",
@@ -166,11 +169,11 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 			a.writeResult(id, map[string]any{"sessionId": vars["SESSION_ID"] + "-hooks"})
 			return
 		}
-		a.noteSessionOpen(params, false)
 		sessionID := vars["SESSION_ID"]
 		if seq := a.sessionSeq.Add(1); seq > 1 {
 			sessionID = fmt.Sprintf("%s-%d", sessionID, seq)
 		}
+		a.noteSessionOpen(params, sessionID)
 		a.mu.Lock()
 		res := map[string]any{
 			"sessionId":     sessionID,
@@ -186,7 +189,7 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 		if err := json.Unmarshal(params, &req); err != nil {
 			slog.Warn("cmd/ao-mockprovider: decode acp JSON", "error", err)
 		}
-		a.noteSessionOpen(params, true)
+		a.noteSessionOpen(params, req.SessionID)
 		if req.SessionID != "" {
 			a.e.setThreadID(req.SessionID)
 		}
@@ -330,7 +333,9 @@ func (a *acpAdapter) handleResponse(id json.RawMessage, result json.RawMessage, 
 	ch <- ans
 }
 
-func (a *acpAdapter) noteSessionOpen(params json.RawMessage, _ bool) {
+// noteSessionOpen keeps the servers the app gave a session and reports the
+// first session's configuration, naming AO's servers as the app does.
+func (a *acpAdapter) noteSessionOpen(params json.RawMessage, sessionID string) {
 	var req struct {
 		MCPServers []struct {
 			Name    string `json:"name"`
@@ -352,17 +357,23 @@ func (a *acpAdapter) noteSessionOpen(params json.RawMessage, _ bool) {
 		return
 	}
 	names := make([]string, 0, len(req.MCPServers))
-	a.mu.Lock()
+	servers := make(map[string]mcpTarget, len(req.MCPServers))
 	for _, s := range req.MCPServers {
-		names = append(names, s.Name)
+		name := s.Name
+		if ao, ok := agy.ParseMCPServerName(s.Name); ok {
+			name = ao.Server
+		}
+		names = append(names, name)
 		if s.URL != "" {
 			headers := make(map[string]string, len(s.Headers))
 			for _, h := range s.Headers {
 				headers[h.Name] = h.Value
 			}
-			a.mcpServers[s.Name] = mcpTarget{url: s.URL, headers: headers}
+			servers[name] = mcpTarget{url: s.URL, headers: headers, wireName: s.Name, callMeta: agyCallMeta(sessionID)}
 		}
 	}
+	a.mu.Lock()
+	a.mcpServers[sessionID] = servers
 	a.mu.Unlock()
 	sort.Strings(names)
 	if a.configReported.CompareAndSwap(false, true) {
@@ -373,6 +384,15 @@ func (a *acpAdapter) noteSessionOpen(params json.RawMessage, _ bool) {
 				AppendSystemPrompt: req.Meta.Antigravity.SystemPrompt.Append,
 			},
 		})
+	}
+}
+
+// agyCallMeta is what agy writes into every tools/call of a session's main
+// agent (wirecaptures/agy/mcp_tool_call_meta_20261211.ndjson).
+func agyCallMeta(sessionID string) map[string]any {
+	return map[string]any{
+		"antigravity.google/conversation_id":      sessionID,
+		"antigravity.google/root_conversation_id": sessionID,
 	}
 }
 
@@ -424,12 +444,15 @@ func (a *acpAdapter) sendInterruptedTurn(_ scenario.Vars) {
 	}
 }
 
-func (a *acpAdapter) mcpTarget(name string) (mcpTarget, bool) {
+func (a *acpAdapter) mcpTarget(vars scenario.Vars, name string) (mcpTarget, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	t, ok := a.mcpServers[name]
+	t, ok := a.mcpServers[vars["SESSION_ID"]][name]
 	return t, ok
 }
+
+// agyMCPToolName is the name agy gives an MCP tool on every frame of a call.
+func agyMCPToolName(call mcpCall) string { return "mcp_" + call.wireName + "_" + call.tool }
 
 func (a *acpAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 	line, _ := json.Marshal(map[string]any{
@@ -440,7 +463,8 @@ func (a *acpAdapter) writeMcpToolUse(vars scenario.Vars, call mcpCall) {
 			"update": map[string]any{
 				"sessionUpdate": "tool_call",
 				"toolCallId":    call.toolUseID,
-				"title":         call.server + "__" + call.tool,
+				"name":          agyMCPToolName(call),
+				"title":         "Run " + agyMCPToolName(call),
 				"kind":          "other",
 				"status":        "in_progress",
 				"rawInput":      json.RawMessage(call.args),
@@ -463,6 +487,7 @@ func (a *acpAdapter) writeMcpToolResult(vars scenario.Vars, call mcpCall) {
 			"update": map[string]any{
 				"sessionUpdate": "tool_call_update",
 				"toolCallId":    call.toolUseID,
+				"name":          agyMCPToolName(call),
 				"status":        status,
 				"rawOutput":     map[string]any{"text": call.text},
 			},

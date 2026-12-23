@@ -21,12 +21,10 @@ import (
 // read-only policy refuses (internal/readonlytools). Only such a session is
 // given the server, so no other session pays for its schemas.
 //
-// agy fixes a session's MCP servers at session/new, while it applies a
-// runtime mode change live. The server's capability therefore marks the
-// sessions started with it: a call is refused once the session's mode is no
-// longer read-only, and a mode change that leaves the server set wrong
-// for the new mode restarts the session when it is quiet
-// (readonlyToolsMatchSession).
+// agy fixes a session's MCP servers when it opens the session. The server's
+// capability therefore marks the sessions started with it: a call is refused
+// once the session's mode is no longer read-only, and a mode change moves
+// the session to another process (app_agy_read_only.go).
 
 const readonlyMCPName = readonlytools.MCPServerName
 
@@ -71,12 +69,6 @@ func (a *App) readonlyMCPConfigForThread(thread store.Thread, sessionToken strin
 		return nil, err
 	}
 	return a.readonlyMCPServer().RegisterThread(thread.ID, sessionToken, readonlyMCPAccess{ThreadID: thread.ID, SessionToken: sessionToken, Root: root})
-}
-
-// readonlyToolsMatchSession reports whether the live session's server set
-// suits mode: it holds the read-only tools exactly when mode gets them.
-func (a *App) readonlyToolsMatchSession(threadID string, sess session, mode provider.RuntimeMode) bool {
-	return a.readonlyMCPServer().HoldsSession(threadID, sess.Token) == readonlyToolsFor(sess.Provider, mode)
 }
 
 var errReadonlySessionInactive = errorsx.Public("readonly_session_inactive",

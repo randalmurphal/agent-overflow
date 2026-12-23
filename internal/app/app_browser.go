@@ -175,6 +175,7 @@ func (a *App) setBrowserThreadMCPEnabled(thread store.Thread, enabled bool) erro
 		a.browser.mcp.SetThreadEnabled(thread.ID, !enabled)
 		return err
 	}
+	a.refreshAgyMCP(thread.ID)
 	a.mcpStatus().Invalidate(mcpstatus.Key{Provider: mcpstatus.Provider(thread.Provider), Name: appbrowser.ServerName})
 	return nil
 }
@@ -286,6 +287,7 @@ func (a *App) applyBrowserSettings(next settings.Settings) {
 	// deliver that skipped enable transition to live provider sessions.
 	if a.browser.liveEnabled.Swap(next.BrowserEnabled) != next.BrowserEnabled {
 		a.refreshLiveBrowserMCP(next.BrowserEnabled)
+		a.refreshAllAgyMCP()
 		for _, providerName := range []mcpstatus.Provider{mcpstatus.ProviderClaude, mcpstatus.ProviderCodex, mcpstatus.ProviderAgy} {
 			a.mcpStatus().Invalidate(mcpstatus.Key{Provider: providerName, Name: appbrowser.ServerName})
 		}

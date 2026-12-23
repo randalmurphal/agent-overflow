@@ -693,6 +693,11 @@ func (a *App) sendMessageLocked(
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: placement: %w", err)
 	}
+	if !placement.queue {
+		if placement.queue, err = a.attachReplyToolsLocked(thread, []string{opts.SendID}); err != nil {
+			return store.Item{}, fmt.Errorf("send message: %w", err)
+		}
+	}
 	if !placement.queue && opts.onPlaced != nil {
 		opts.onPlaced()
 	}

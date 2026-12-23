@@ -39,6 +39,8 @@ type agyProcess struct {
 	// says why when posts sessions can be admitted.
 	turnEnd    *turnEndGrant
 	turnEndErr error
+	// mcp is AO's MCP servers as the process has them.
+	mcp *agyMCPProcess
 }
 
 // agyProcessHooks returns the handlers a new agy process runs, and what
@@ -118,7 +120,7 @@ func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string
 		case err != nil:
 			return nil, errors.Join(err, a.discardAgyProcess(process))
 		case setupErr == nil:
-			return conn, a.trackAgyProcess(conn, process)
+			return conn, a.trackAgyProcess(conn, readOnly, process)
 		case readOnly || ctx.Err() != nil:
 			return nil, errors.Join(setupErr, a.discardAgyProcess(process))
 		}
@@ -132,7 +134,7 @@ func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string
 	if err != nil {
 		return nil, err
 	}
-	return conn, a.trackAgyProcess(conn, process)
+	return conn, a.trackAgyProcess(conn, readOnly, process)
 }
 
 // dialAgyHookFolder starts a process in a new hook folder of handlers and
@@ -190,10 +192,12 @@ func (a *App) registerAgyHookFolder(ctx context.Context, conn *acp.Conn, folder 
 	return nil
 }
 
-// trackAgyProcess keeps what conn's hooks deliver until the process exits,
-// and then deletes its index folder and retires its turn-end grant. It
-// closes conn and fails when the app is shutting down.
-func (a *App) trackAgyProcess(conn *acp.Conn, process agyProcess) error {
+// trackAgyProcess keeps what conn's hooks and MCP servers need until the
+// process exits, and then deletes its index folder, retires its turn-end
+// grant, and closes its MCP endpoints. It closes conn and fails when the
+// app is shutting down.
+func (a *App) trackAgyProcess(conn *acp.Conn, readOnly bool, process agyProcess) error {
+	process.mcp = newAgyMCPProcess(readOnly)
 	p := &a.agyProcesses
 	p.mu.Lock()
 	if p.processes == nil {
@@ -216,6 +220,13 @@ func (a *App) trackAgyProcess(conn *acp.Conn, process agyProcess) error {
 		p.mu.Lock()
 		delete(p.processes, conn)
 		p.mu.Unlock()
+		// The connection can end while the process still runs, writing under
+		// its servers' names.
+		select {
+		case <-conn.Exited():
+			a.closeAgyMCP(process.mcp)
+		case <-life.Done():
+		}
 	}) {
 		return errors.Join(errors.New("start agy: the app is shutting down"), conn.Close(), a.discardAgyProcess(process))
 	}

@@ -574,7 +574,9 @@ schemas for that shape.
 `refreshThreadToolsAdmission(threadID)` recomputes the target's
 effective flag when a paired computer's request is accepted against it
 and, when it flipped on and the session is live, calls
-`ApplyManagedServerEnabled(target, name, true)`.
+`ApplyManagedServerEnabled(target, name, true)`. An agy session without the
+server is reopened with it before the request is handed to it
+([agy-wire.md](../references/agy-wire.md#mcp-server-names)).
 `threadToolsOpenForeign` reads the thread's open receipts, so the flag
 falls back to the switch as soon as the last one settles. A settled
 receipt still accepts a late `thread_reply` through the transport only

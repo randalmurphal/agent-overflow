@@ -659,7 +659,8 @@ file's contents from another page's scripts.
 The MCP endpoint validates every request before it dispatches a method:
 the peer must be on loopback, the request must carry no `Origin` header,
 and it must declare `Content-Type: application/json`. The per-thread
-capability URL is therefore not the only thing standing between a
+capability URL (on agy, the process's bearer and the call's conversation:
+[agy-wire.md](../references/agy-wire.md#mcp-server-names)) is therefore not the only thing standing between a
 document in a browser and the tools, and requiring JSON forces a
 preflight the endpoint refuses rather than letting a `text/plain` CORS
 simple request through unannounced.

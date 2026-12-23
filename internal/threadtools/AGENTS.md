@@ -30,6 +30,11 @@ reads no word of it; `Tools` and the guide decide that from one
 `CanSpawn`, and text a model reads names no provider or profile the shape
 leaves out.
 
+`ToolList` is everything the schemas depend on, and its `Variant` is part of
+the server's name on agy, where a name must always mean the same schemas. A
+schema that depends on something new needs a new field and letter there, or
+the difference enforced when the tool is called.
+
 ## Forwarding
 
 `Server.Call` serves a local call; `Server.CallForwarded` serves one

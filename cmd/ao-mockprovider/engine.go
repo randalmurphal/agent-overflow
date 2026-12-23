@@ -36,9 +36,11 @@ type protocolAdapter interface {
 	// mcpTarget resolves a server name in the MCP configuration the app
 	// handed this process at spawn. Where that configuration arrives is
 	// provider-specific: Claude's `--mcp-config` argv, Codex's
-	// thread/start params. ok is false for a server the app did not
-	// configure, which an mcpCall step frames as a failed call.
-	mcpTarget(name string) (target mcpTarget, ok bool)
+	// thread/start params, agy's session params. name is the app's own
+	// name for the server; vars says which session calls it. ok is false
+	// for a server the app did not configure, which an mcpCall step frames
+	// as a failed call.
+	mcpTarget(vars scenario.Vars, name string) (target mcpTarget, ok bool)
 	// writeMcpToolUse frames the call itself (Claude's tool_use block,
 	// Codex's item/started), before the HTTP round trip runs.
 	writeMcpToolUse(vars scenario.Vars, call mcpCall)

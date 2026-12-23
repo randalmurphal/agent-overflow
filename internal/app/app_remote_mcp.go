@@ -671,11 +671,11 @@ func (a *App) startRemoteMCPRefresh() {
 //     cancels the thread's parked remote waits, whatever the provider
 //     still lists. A server pushed live is removed and its grant revoked.
 //   - Gaining it reaches the session through the provider's own boundary:
-//     Claude takes the server live (mcp_set_servers). Codex and agy fix a
-//     thread's MCP servers when it starts (a Codex reload keeps a thread's
-//     unchanged inline servers, and ACP has no add), so their session is
-//     restarted once it is quiet (remoteToolsMatchSession), never during
-//     a turn.
+//     Claude takes the server live (mcp_set_servers). Codex fixes a
+//     thread's MCP servers when it starts (a reload keeps a thread's
+//     unchanged inline servers), so its session is restarted once it is
+//     quiet (remoteToolsMatchSession), never during a turn. agy does too,
+//     through refreshAgyMCP, which compares every server of a session.
 //   - A session that holds the server and stays eligible refreshes its tool
 //     list in place, as before.
 func (a *App) reconcileRemoteToolsOnWake(threadID string, live session) {
@@ -710,6 +710,8 @@ func (a *App) reconcileRemoteToolsOnWake(threadID string, live session) {
 		// permission removes it.
 		keep := errors.Is(refusal, errRemoteToolsOff) && server.ThreadEnabled(threadID)
 		apply = a.reconcileClaudeRemoteTools(thread, live, eligible, held, keep)
+	case provider.CapabilitiesForProvider(live.Provider).SharesMCPConnections:
+		a.refreshAgyMCP(threadID)
 	case !eligible:
 	case !held:
 		// The deferred restart re-checks remoteToolsMatchSession when the
@@ -769,7 +771,7 @@ func (a *App) reconcileClaudeRemoteTools(thread store.Thread, live session, elig
 // includes the CLI's connection to the server it adds.
 const remoteMCPPushTimeout = 30 * time.Second
 
-// remoteToolsMatchSession reports whether a live Codex or agy session's
+// remoteToolsMatchSession reports whether a live Codex session's
 // server set suits remoteToolsEligibility: a thread that may use the tools
 // holds them. Claude adds and removes them live, and a session holding
 // them after losing eligibility is refused per call, so both match.

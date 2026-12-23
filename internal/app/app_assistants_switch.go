@@ -115,6 +115,8 @@ func (a *App) onAssistantsSettingChanged() {
 		return
 	}
 	a.holdAssistantsPause()
+	// The setting changes the thread tools' list.
+	a.configReconnectLoops.Go(a.refreshAllAgyMCP)
 	if !a.threadRequestsWG.Go(a.convergeAssistants) {
 		log.Printf("assistants: shutting down; the setting applies at the next start")
 	}

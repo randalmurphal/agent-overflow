@@ -57,6 +57,8 @@ type Server[T any] struct {
 	baseURL       string
 	threadToToken map[string]string
 	capabilities  map[string]capability[T]
+	// shared holds the open shared endpoints by bearer secret.
+	shared        map[string]*SharedEndpoint
 	threadEnabled map[string]bool
 	// hooks serves HooksPath once MountHooks mounted it; nil until then,
 	// and every request under the path is not found.
@@ -73,14 +75,16 @@ type Server[T any] struct {
 }
 
 // capability is what one token grants: the thread it acts for, the provider
-// session it was issued to, and the caller's access value.
+// session it was issued to, and the caller's access value. With shared set,
+// the grant is used through that endpoint and the token opens nothing.
 type capability[T any] struct {
 	threadID, session string
 	access            T
+	shared            *SharedEndpoint
 }
 
 func New[T any](name, instructions string, tools func(T) []map[string]any, call func(http.ResponseWriter, context.Context, Request, T)) *Server[T] {
-	s := &Server[T]{name: name, instructions: instructions, tools: tools, call: call, threadToToken: make(map[string]string), capabilities: make(map[string]capability[T]), threadEnabled: make(map[string]bool), requests: make(map[string]int)}
+	s := &Server[T]{name: name, instructions: instructions, tools: tools, call: call, threadToToken: make(map[string]string), capabilities: make(map[string]capability[T]), shared: make(map[string]*SharedEndpoint), threadEnabled: make(map[string]bool), requests: make(map[string]int)}
 	s.requestsDone.L = &s.mu
 	s.enabled.Store(true)
 	return s
@@ -106,10 +110,9 @@ func (s *Server[T]) OmitAlwaysLoad() { s.omitAlwaysLoad = true }
 // RegisterThread issues the thread's capability URL to one provider
 // session, replacing any earlier session's grant. The URL is the thread's
 // route for as long as the thread is registered: a session that follows a
-// revoked or retired one gets the same URL, so a client that keys its tool
-// names on the URL (agy fingerprints it) keeps them across idle reaps and
-// restarts. While another session still holds the grant the route rotates,
-// so the overlapping session's URL stops working at once.
+// revoked or retired one gets the same URL. While another session still
+// holds the grant the route rotates, so the overlapping session's URL stops
+// working at once.
 func (s *Server[T]) RegisterThread(threadID, session string, access T) (map[string]any, error) {
 	if strings.TrimSpace(threadID) == "" || session == "" {
 		return nil, fmt.Errorf("MCP: thread and session are required")
@@ -245,6 +248,7 @@ func (s *Server[T]) Close() error {
 	s.server, s.listener, s.baseURL = nil, nil, ""
 	s.threadToToken = make(map[string]string)
 	s.capabilities = make(map[string]capability[T])
+	s.shared = make(map[string]*SharedEndpoint)
 	s.threadEnabled = make(map[string]bool)
 	s.mu.Unlock()
 	if server != nil {
@@ -320,29 +324,24 @@ func (s *Server[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hooks.ServeHTTP(w, r)
 		return
 	}
+	if r.URL.Path == SharedPath {
+		s.serveShared(w, r)
+		return
+	}
 	threadID, access, done, ok := s.admit(r.URL.Path)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	defer done()
-	// The server closes the request body after the handler returns.
-	r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBytes)
-	var req Request
-	decoder := json.NewDecoder(r.Body)
-	if err := decoder.Decode(&req); err != nil {
-		WriteError(w, req.ID, http.StatusBadRequest, -32700, "invalid JSON")
+	req, ok := readRequest(w, r)
+	if !ok {
 		return
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
-		WriteError(w, req.ID, http.StatusBadRequest, -32700, "invalid JSON")
+	if s.answerSetup(w, req, s.instructionsFor(access)) {
 		return
 	}
 	switch req.Method {
-	case "initialize":
-		WriteResult(w, req.ID, map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": s.name, "version": "1.0.0"}, "instructions": s.instructionsFor(access)})
-	case "notifications/initialized":
-		w.WriteHeader(http.StatusNoContent)
 	case "tools/list":
 		tools := []map[string]any{}
 		if s.enabled.Load() && s.ThreadEnabled(threadID) {
@@ -355,14 +354,59 @@ func (s *Server[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		WriteResult(w, req.ID, map[string]any{"tools": tools})
 	case "tools/call":
-		if !s.enabled.Load() || !s.ThreadEnabled(threadID) {
-			WriteToolError(w, req.ID, s.disabledError())
-			return
-		}
-		s.serveCall(w, r, req, access)
+		s.answerCall(w, r, req, threadID, access)
 	default:
-		WriteError(w, req.ID, http.StatusOK, -32601, "method not found")
+		writeUnknownMethod(w, req)
 	}
+}
+
+// readRequest decodes one bounded JSON-RPC request, or writes the refusal.
+func readRequest(w http.ResponseWriter, r *http.Request) (Request, bool) {
+	// The server closes the request body after the handler returns.
+	r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBytes)
+	var req Request
+	decoder := json.NewDecoder(r.Body)
+	err := decoder.Decode(&req)
+	if err == nil {
+		err = ensureJSONEOF(decoder)
+	}
+	if err != nil {
+		WriteError(w, req.ID, http.StatusBadRequest, -32700, "invalid JSON")
+		return Request{}, false
+	}
+	return req, true
+}
+
+// answerSetup answers the handshake methods and reports whether req was one.
+// Empty instructions are left out.
+func (s *Server[T]) answerSetup(w http.ResponseWriter, req Request, instructions string) bool {
+	switch req.Method {
+	case "initialize":
+		result := map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": s.name, "version": "1.0.0"}}
+		if instructions != "" {
+			result["instructions"] = instructions
+		}
+		WriteResult(w, req.ID, result)
+	case "notifications/initialized":
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+// answerCall runs an admitted tools/call unless the server or the thread is
+// switched off.
+func (s *Server[T]) answerCall(w http.ResponseWriter, r *http.Request, req Request, threadID string, access T) {
+	if !s.enabled.Load() || !s.ThreadEnabled(threadID) {
+		WriteToolError(w, req.ID, s.disabledError())
+		return
+	}
+	s.serveCall(w, r, req, access)
+}
+
+func writeUnknownMethod(w http.ResponseWriter, req Request) {
+	WriteError(w, req.ID, http.StatusOK, -32601, "method not found")
 }
 
 func (s *Server[T]) instructionsFor(access T) string {
@@ -703,19 +747,24 @@ func (s *Server[T]) admit(path string) (threadID string, access T, done func(), 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	granted, ok := s.capabilities[token]
-	if !ok {
+	if !ok || granted.shared != nil {
 		return "", access, nil, false
 	}
-	threadID, access = granted.threadID, granted.access
+	return granted.threadID, granted.access, s.countRequestLocked(granted.threadID), true
+}
+
+// countRequestLocked counts one admitted request as running on threadID
+// until the returned func is called.
+func (s *Server[T]) countRequestLocked(threadID string) func() {
 	s.requests[threadID]++
-	return threadID, access, func() {
+	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.requests[threadID]--; s.requests[threadID] == 0 {
 			delete(s.requests, threadID)
 			s.requestsDone.Broadcast()
 		}
-	}, true
+	}
 }
 
 type Request struct {

@@ -477,6 +477,10 @@ func (c *Conn) open(
 		}
 	}
 	if err != nil {
+		var refused *RPCError
+		if resuming && !errors.As(err, &refused) {
+			c.setLingering(cfg.ResumeSessionID, true)
+		}
 		cleanupOpen(false, cfg.ResumeSessionID)
 		return nil, err
 	}

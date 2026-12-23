@@ -31,7 +31,9 @@ processes.
 An in-process MCP server, `ao-thread-tools`, built on the shared
 `internal/threadmcp` transport like `ao-browser-tools` and
 `ao-remote-tools`: loopback HTTP and a per-thread capability URL that
-session start issues and session end revokes. Session start wires it
+session start issues and session end revokes (on agy, an endpoint the
+process's sessions share, where each call names its session:
+[agy-wire.md](../references/agy-wire.md#mcp-server-names)). Session start wires it
 into Claude via `--mcp-config` and Codex via `mcp_servers`, with the
 decision guide in the server's `instructions` string for Claude and,
 because Codex never shows the model that string, as Codex developer
@@ -53,6 +55,8 @@ An answer that was not collected inline arrives as a message: a queued
 row in the calling thread, delivered through the queued-message path
 workflow wakes and remote-job completions use, which steers a running
 turn as `thread_send` does.
+A message with a request for an agy session that was opened without the
+thread tools waits until the session has been reopened with them.
 The caller reads it when it lands, whichever computer it comes from.
 
 Ephemeral asks are hidden forks (`scratch` thread mode) forced into the
@@ -684,8 +688,9 @@ the draft preserved. Mid-turn, it steers the running turn: the message
 goes to the provider at once (Codex `turn/steer`, agy `session/prompt`,
 Claude stdin). It is held for a later turn only when Claude's turn has
 no steps left (it runs as the next turn), a Codex compact or review turn
-refuses the steer, Claude terminal mode is under take-control, or the
-target is archived or a paused assistant. Idle, it sends now and lazily
+refuses the steer, Claude terminal mode is under take-control, the
+target is archived or a paused assistant, or an agy session must first be
+reopened with the thread tools. Idle, it sends now and lazily
 starts the session. Works across projects
 and computers. Returns a request token. `wait_seconds` and `notify` as
 under Waiting. `home_files` attaches files to `message` exactly as on

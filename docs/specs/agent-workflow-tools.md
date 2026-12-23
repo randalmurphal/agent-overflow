@@ -10,7 +10,9 @@ an agent reads and carry the same schemas.
 An in-process MCP server, `ao-workflow-tools`, on the shared
 `internal/threadmcp` transport, the same way as
 [agent thread tools](agent-thread-tools.md): loopback HTTP and a per-session
-capability URL that session start issues and session end revokes. A call on a
+capability URL that session start issues and session end revokes (agy sessions
+share an endpoint:
+[agy-wire.md](../references/agy-wire.md#mcp-server-names)). A call on a
 URL whose session has ended is refused with `workflow_session_inactive`.
 
 Session start registers it for every Claude, claude-tui and Codex thread in a

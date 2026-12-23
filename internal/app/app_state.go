@@ -185,6 +185,9 @@ type appAgyProcessState struct {
 	// processes is what each live process's hooks deliver
 	// (trackAgyProcess).
 	processes map[*acp.Conn]agyProcess
+	// mcpNames is the MCP server names the running processes hold
+	// (app_agy_mcp.go).
+	mcpNames map[string]bool
 }
 
 // appAgentNoticeWorkState joins what a notice runs after it is accepted

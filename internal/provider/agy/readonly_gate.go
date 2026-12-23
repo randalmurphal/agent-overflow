@@ -118,16 +118,20 @@ func refuse(why string) ReadOnlyVerdict {
 // readOnlyAOMCPTool reports whether name is a known tool of one of Agent
 // Overflow's own MCP servers that a read-only session may call: any thread
 // tool (a read-only fork answers through thread_reply), and the workflow and
-// read-only tools that change nothing. The gate judges by name: a server the
-// person or a repository configured for agy under a confusable name is their
-// own program, outside the read-only promise.
+// read-only tools that change nothing. The server's name must be one AO gives
+// a read-only process (MCPServerName). The gate judges by name: a server the
+// person or a repository configured for agy under such a name is their own
+// program, outside the read-only promise.
 func readOnlyAOMCPTool(name string) bool {
-	server, tool, ok := parseAgyMCPToolName(name)
-	if !ok {
+	call, ok := parseMCPToolCallName(name)
+	if !ok || !call.ours || call.renamed {
 		return false
 	}
-	trusted, ok := lookupTrustedAOMCPServer(server)
-	return ok && trusted.isKnown(tool) && trusted.runsReadOnly(tool)
+	if call.ao.ReadOnlyProcess != NewMCPServerName(call.ao.Server, "", true).ReadOnlyProcess {
+		return false
+	}
+	server, ok := lookupAOMCPServer(call.ao.Server)
+	return ok && server.trusted() && server.hasTool(call.ao.Variant, call.tool) && server.runsReadOnly(call.tool)
 }
 
 // printableToolName is name on one line, bounded, for a refusal reason.

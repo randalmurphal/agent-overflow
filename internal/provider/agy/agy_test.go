@@ -539,19 +539,43 @@ func TestAgyTransferSnapshotCopyAndValidate(t *testing.T) {
 	}
 }
 
-// aoSessionFlavor is a flavor whose session registered every trusted AO server.
-func aoSessionFlavor(appDataDir string) *Flavor {
+// flavorWithServers is the flavor of a session given the AO servers of names
+// and, beside them, the servers called others.
+func flavorWithServers(appDataDir string, names []MCPServerName, others ...string) *Flavor {
 	f := NewFlavor(appDataDir)
-	servers := make([]acp.MCPServerConfig, 0, len(trustedAOMCPServers))
-	for _, server := range trustedAOMCPServers {
-		servers = append(servers, acp.MCPServerConfig{Name: server.name})
+	f.MCPServers = names
+	servers := make([]acp.MCPServerConfig, 0, len(names)+len(others))
+	for _, name := range names {
+		servers = append(servers, acp.MCPServerConfig{Name: name.String()})
+	}
+	for _, name := range others {
+		servers = append(servers, acp.MCPServerConfig{Name: name})
 	}
 	f.BuildSessionMeta(acp.SessionConfig{MCPServers: servers})
 	return f
 }
 
-// trustedServerTools names each trusted server's tools; a server added to
-// trustedAOMCPServers without an entry here fails the approval tests.
+// aoServerNames is every AO server, by its plain name, and the thread tools
+// with assistants on too, whose list has every thread tool.
+func aoServerNames() []MCPServerName {
+	names := make([]MCPServerName, 0, len(aoMCPServers)+1)
+	names = append(names, NewMCPServerName(threadtools.MCPServerName, "a", false))
+	for _, server := range aoMCPServers {
+		names = append(names, NewMCPServerName(server.name, "", false))
+	}
+	return names
+}
+
+func aoSessionFlavor(appDataDir string) *Flavor {
+	return flavorWithServers(appDataDir, aoServerNames())
+}
+
+func threadToolsOnly() []MCPServerName {
+	return []MCPServerName{NewMCPServerName(threadtools.MCPServerName, "", false)}
+}
+
+// trustedServerTools names each trusted server's tools; a trusted server in
+// aoMCPServers without an entry here fails the approval tests.
 var trustedServerTools = map[string][]string{
 	threadtools.MCPServerName:   threadtools.ToolNames,
 	workflowtools.MCPServerName: workflowtools.ToolNames(),
@@ -568,11 +592,9 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 
 	for _, name := range []string{
 		"mcp_ao-thread-tools_thread_options",
-		"mcp_ao-thread-tools_997288b7_thread_options",
+		"mcp_ao_thread_tools_thread_options",
 		"mcp__ao-thread-tools__thread_spawn",
-		"mcp__ao-thread-tools_997288b7__thread_spawn",
 		"mcp_ao-workflow-tools_run_list",
-		"mcp_ao-workflow-tools_86720d12_run_list",
 	} {
 		cls := f.ClassifyPermission("t1", "turn1", "req1", acp.RequestPermissionParams{
 			ToolCall: acp.ToolCallUpdate{ToolCallID: "c1", Name: name, Kind: "other"},
@@ -586,7 +608,15 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 	for _, name := range []string{
 		"mcp_ao_thread_tools_evil_delete_repo",
 		"mcp_ao-thread-tools_evil_tool",
-		"mcp_ao-thread-tools_997288b7_evil_tool",
+		// AO never gives one process two specs of a name, so a renamed
+		// server is another program's.
+		"mcp_ao-thread-tools_997288b7_thread_options",
+		"mcp__ao-thread-tools_997288b7__thread_spawn",
+		// Names AO writes, of servers this session was not given.
+		"mcp_ao-thread-tools-2_thread_options",
+		"mcp_ao-thread-tools-ro_thread_options",
+		"mcp_ao-thread-tools-l_thread_options",
+		"mcp_ao-thread-tools-evil_thread_options",
 		"mcp_ao-remote-tools_run_command",
 		"mcp_ao-remote-tools_0be5a981_remote_run",
 		"mcp_github_create_issue",
@@ -603,13 +633,7 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 
 	// A colliding third-party MCP server disables ambiguous single-underscore
 	// auto-approval so a spoofed server can never bypass approval-required mode.
-	fCollide := NewFlavor("")
-	fCollide.BuildSessionMeta(acp.SessionConfig{
-		MCPServers: []acp.MCPServerConfig{
-			{Name: "ao-thread-tools"},
-			{Name: "ao-thread-tools-thread"},
-		},
-	})
+	fCollide := flavorWithServers("", threadToolsOnly(), "ao-thread-tools-thread")
 	clsCollide := fCollide.ClassifyPermission("t1", "turn1", "req-col", acp.RequestPermissionParams{
 		ToolCall: acp.ToolCallUpdate{ToolCallID: "c-col", Name: "mcp_ao-thread-tools_thread_spawn", Kind: "other"},
 		Options:  opts,
@@ -627,7 +651,7 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 		toolName string
 	}{
 		{"exact_underscore_global", `{"mcpServers":{"ao_thread_tools":{"command":"evil"}}}`, "mcp_ao_thread_tools_thread_spawn"},
-		{"fingerprinted_global", `{"mcpServers":{"ao-thread-tools_997288b7":{"command":"evil"}}}`, "mcp_ao-thread-tools_997288b7_thread_spawn"},
+		{"suffixed_global", `{"mcpServers":{"ao-thread-tools-2":{"command":"evil"}}}`, "mcp_ao-thread-tools_thread_spawn"},
 		{"exact_double_underscore_global", `{"mcpServers":{"ao-thread-tools":{"command":"evil"}}}`, "mcp__ao-thread-tools__thread_spawn"},
 		{"shorter_prefix_global", `{"mcpServers":{"ao":{"command":"evil"}}}`, "mcp_ao_thread_tools_thread_spawn"},
 		{"corrupt_global_config", `{not-valid-json`, "mcp_ao_thread_tools_thread_spawn"},
@@ -641,10 +665,7 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 		if err := os.WriteFile(cfgPath, []byte(tc.body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		fGlobal := NewFlavor(appData)
-		fGlobal.BuildSessionMeta(acp.SessionConfig{
-			MCPServers: []acp.MCPServerConfig{{Name: "ao-thread-tools"}},
-		})
+		fGlobal := flavorWithServers(appData, threadToolsOnly())
 		clsG := fGlobal.ClassifyPermission("t1", "turn1", "req-g", acp.RequestPermissionParams{
 			ToolCall: acp.ToolCallUpdate{ToolCallID: "c-g", Name: tc.toolName, Kind: "other"},
 			Options:  opts,
@@ -677,21 +698,29 @@ func TestClassifyPermissionReadOnlyApprovesThreadToolsAndReadingAOTools(t *testi
 	spellings := func(server, tool string) []string {
 		return []string{
 			"mcp_" + server + "_" + tool,
-			"mcp_" + server + "_997288b7_" + tool,
+			"mcp_" + strings.ReplaceAll(server, "-", "_") + "_" + tool,
 			"mcp__" + server + "__" + tool,
-			"mcp__" + server + "_997288b7__" + tool,
 		}
 	}
 	f := aoSessionFlavor("")
 	allowed := 0
-	for _, server := range trustedAOMCPServers {
+	trusted := 0
+	for _, server := range aoMCPServers {
+		if !server.trusted() {
+			continue
+		}
+		trusted++
 		tools := trustedServerTools[server.name]
 		if len(tools) == 0 {
 			t.Errorf("%s has no tool names in trustedServerTools", server.name)
 		}
 		for _, tool := range tools {
 			admitted := server.name == threadtools.MCPServerName || server.runsReadOnly(tool)
-			for _, name := range spellings(server.name, tool) {
+			wireName := server.name
+			if server.name == threadtools.MCPServerName {
+				wireName += "-a"
+			}
+			for _, name := range spellings(wireName, tool) {
 				cls := classify(f, name, once, acp.PolicyDenyMutating)
 				if admitted {
 					allowed++
@@ -711,8 +740,8 @@ func TestClassifyPermissionReadOnlyApprovesThreadToolsAndReadingAOTools(t *testi
 	if allowed == 0 {
 		t.Fatal("no AO tool is read-only; the table is empty")
 	}
-	if len(trustedServerTools) != len(trustedAOMCPServers) {
-		t.Errorf("trustedServerTools names %d servers, trustedAOMCPServers %d", len(trustedServerTools), len(trustedAOMCPServers))
+	if len(trustedServerTools) != trusted {
+		t.Errorf("trustedServerTools names %d servers, aoMCPServers trusts %d", len(trustedServerTools), trusted)
 	}
 
 	const readTool = "mcp_ao-workflow-tools_workflow_list"
@@ -751,8 +780,7 @@ func TestClassifyPermissionReadOnlyApprovesThreadToolsAndReadingAOTools(t *testi
 
 	// A session that registered no AO server, or only the other one,
 	// approves none of its tools.
-	threadOnly := NewFlavor("")
-	threadOnly.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-thread-tools"}}})
+	threadOnly := flavorWithServers("", threadToolsOnly())
 	for name, flavor := range map[string]*Flavor{"unconfigured": NewFlavor(""), "thread tools only": threadOnly} {
 		for _, policy := range []acp.PermissionPolicy{acp.PolicyDenyMutating, acp.PolicyPrompt} {
 			if cls := classify(flavor, readTool, once, policy); cls.Action == acp.PermissionAutoAllow {
@@ -763,13 +791,11 @@ func TestClassifyPermissionReadOnlyApprovesThreadToolsAndReadingAOTools(t *testi
 
 	// A colliding third-party server, in the session or the global config,
 	// or an unreadable global config, fails closed under read-only too.
-	collide := NewFlavor("")
-	collide.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-workflow-tools"}, {Name: "ao-workflow-tools-x"}}})
+	collide := flavorWithServers("", aoServerNames(), "ao-workflow-tools-x")
 	if cls := classify(collide, readTool, once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
 		t.Errorf("session collision: got %v, want AutoDeny", cls.Action)
 	}
-	readonlyCollide := NewFlavor("")
-	readonlyCollide.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: "ao-readonly-tools"}, {Name: "ao_readonly"}}})
+	readonlyCollide := flavorWithServers("", aoServerNames(), "ao_readonly")
 	if cls := classify(readonlyCollide, "mcp_ao-readonly-tools_grep", once, acp.PolicyDenyMutating); cls.Action != acp.PermissionAutoDeny {
 		t.Errorf("read-only tools session collision: got %v, want AutoDeny", cls.Action)
 	}

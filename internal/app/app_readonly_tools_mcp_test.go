@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/acp"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store"
 	"github.com/google/uuid"
 )
@@ -86,11 +87,21 @@ func TestReadonlyToolsFollowAnAgySessionsRuntimeMode(t *testing.T) {
 
 	setMode(provider.RuntimeReadOnly)
 	token := start()
-	url := lastSessionNewMCPURL(t, logPath, readonlyMCPName)
-	if url == "" {
+	server := lastAgyMCPServer(t, logPath, readonlyMCPName)
+	if server.URL == "" {
 		t.Fatal("read-only session started without the read-only tools")
 	}
-	if text := readonlyCall(t, url, false); !strings.Contains(text, "notes.txt:1:find the needle") {
+	sess, _ := app.sessionManager().get(thread.ID)
+	conversation := sess.ACP.SessionID()
+	call := func(wantRefused bool) string {
+		t.Helper()
+		answer := agyCall(t, server, conversation, "grep", map[string]any{"pattern": "needle"})
+		if refused := strings.Contains(answer, `"isError":true`); refused != wantRefused {
+			t.Fatalf("grep refused = %v, want %v: %s", refused, wantRefused, answer)
+		}
+		return answer
+	}
+	if text := call(false); !strings.Contains(text, "notes.txt:1:find the needle") {
 		t.Fatalf("grep reply: %q", text)
 	}
 
@@ -103,13 +114,13 @@ func TestReadonlyToolsFollowAnAgySessionsRuntimeMode(t *testing.T) {
 	if sess, _ := app.sessionManager().get(thread.ID); sess.Token != token || sess.LaunchOptions.RuntimeMode != provider.RuntimeReadOnly {
 		t.Fatalf("leaving read-only changed the live session: token %q mode %q", sess.Token, sess.LaunchOptions.RuntimeMode)
 	}
-	readonlyCall(t, url, false)
+	call(false)
 	// A round trip back to read-only before the restart needs none.
 	setMode(provider.RuntimeReadOnly)
 	if !app.liveApplySessionConfig(thread.ID, false) {
 		t.Fatal("returning to read-only with the tools still held asked for a restart")
 	}
-	readonlyCall(t, url, false)
+	call(false)
 
 	// The restart a write mode asks for drops the server.
 	setMode(provider.RuntimeAuto)
@@ -117,12 +128,10 @@ func TestReadonlyToolsFollowAnAgySessionsRuntimeMode(t *testing.T) {
 		t.Fatal("leaving read-only did not ask for a restart")
 	}
 	start()
-	if got := lastSessionNewMCPURL(t, logPath, readonlyMCPName); got != "" {
+	if got := lastAgyMCPServer(t, logPath, readonlyMCPName); got.URL != "" {
 		t.Fatal("a write session started with the read-only tools")
 	}
-	if status, _ := remoteMCPRequest(t, url, "tools/list", nil); status != http.StatusNotFound {
-		t.Fatalf("old URL after the write restart: status %d", status)
-	}
+	call(true)
 	if !app.liveApplySessionConfig(thread.ID, false) {
 		t.Fatal("a write session without the tools asked for a restart")
 	}
@@ -133,17 +142,15 @@ func TestReadonlyToolsFollowAnAgySessionsRuntimeMode(t *testing.T) {
 		t.Fatal("entering read-only did not ask for a restart")
 	}
 	start()
-	url = lastSessionNewMCPURL(t, logPath, readonlyMCPName)
-	if url == "" {
+	server = lastAgyMCPServer(t, logPath, readonlyMCPName)
+	if server.URL == "" {
 		t.Fatal("the read-only restart did not attach the tools")
 	}
-	readonlyCall(t, url, false)
+	call(false)
 	if err := app.StopSession(thread.ID); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := remoteMCPRequest(t, url, "tools/list", nil); status != http.StatusNotFound {
-		t.Fatalf("URL after stop: status %d", status)
-	}
+	call(true)
 }
 
 // readonlyCall greps for "needle" and returns the reply text.
@@ -152,10 +159,10 @@ func readonlyCall(t *testing.T, url string, wantError bool) string {
 	return string(remoteMCPCall(t, url, "grep", map[string]any{"pattern": "needle"}, wantError))
 }
 
-// lastSessionNewMCPURL is the URL of server in the last session frame the
-// fake agy logged with an MCP server list (session/new, or the load or
-// resume of a restart), "" when that frame did not carry it.
-func lastSessionNewMCPURL(t *testing.T, logPath, server string) string {
+// lastAgyMCPServer is the server AO calls server in the last session frame
+// the fake agy logged with an MCP server list (session/new, or the load or
+// resume of a restart), zero when that frame did not carry it.
+func lastAgyMCPServer(t *testing.T, logPath, server string) acp.MCPServerConfig {
 	t.Helper()
 	raw, err := os.ReadFile(logPath)
 	if err != nil {
@@ -169,21 +176,18 @@ func lastSessionNewMCPURL(t *testing.T, logPath, server string) string {
 	}
 	var frame struct {
 		Params struct {
-			MCPServers []struct {
-				Name string `json:"name"`
-				URL  string `json:"url"`
-			} `json:"mcpServers"`
+			MCPServers []acp.MCPServerConfig `json:"mcpServers"`
 		} `json:"params"`
 	}
 	if err := json.Unmarshal([]byte(last), &frame); err != nil {
 		t.Fatalf("session frame: %v", err)
 	}
 	for _, s := range frame.Params.MCPServers {
-		if s.Name == server {
-			return s.URL
+		if name, ok := agy.ParseMCPServerName(s.Name); ok && name.Server == server {
+			return s
 		}
 	}
-	return ""
+	return acp.MCPServerConfig{}
 }
 
 // A tools call is refused unless the session it was issued to is still the

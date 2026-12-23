@@ -160,13 +160,20 @@ func (a *App) threadToolsSwitchOn() bool {
 // computer said yes by making the request, and this computer's switch
 // governs what its own agents may start, not whether they may answer.
 func (a *App) threadToolsOpenForeign(threadID string) bool {
+	open, err := a.readThreadToolsOpenForeign(threadID)
+	if err != nil {
+		log.Printf("thread tools: read receipts for %s: %v", threadID, err)
+	}
+	return open
+}
+
+func (a *App) readThreadToolsOpenForeign(threadID string) (bool, error) {
 	if threadID == "" || a.store == nil {
-		return false
+		return false, nil
 	}
 	receipts, err := a.store.ListThreadRequestReceiptsForThread(threadID)
 	if err != nil {
-		log.Printf("thread tools: read receipts for %s: %v", threadID, err)
-		return false
+		return false, err
 	}
 	for _, receipt := range receipts {
 		if receipt.OwnerDeviceID == threadReceiptLocalOwner {
@@ -174,10 +181,10 @@ func (a *App) threadToolsOpenForeign(threadID string) bool {
 		}
 		switch receipt.State {
 		case store.ThreadReceiptAccepted, store.ThreadReceiptRunning:
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // refreshThreadToolsAdmission re-applies the effective switch to one live
@@ -188,6 +195,7 @@ func (a *App) refreshThreadToolsAdmission(threadID string) {
 	if threadID == "" || a.threadToolsSwitchOn() {
 		return
 	}
+	a.refreshAgyMCP(threadID)
 	server := a.threadMCPServer()
 	if !server.HasThread(threadID) || !server.ThreadEnabled(threadID) {
 		return
@@ -385,6 +393,7 @@ func (a *App) setThreadToolsThreadMCPEnabled(thread store.Thread, enabled bool) 
 			return err
 		}
 	}
+	a.refreshAgyMCP(thread.ID)
 	a.mcpStatus().Invalidate(mcpstatus.Key{Provider: mcpstatus.Provider(thread.Provider), Name: threadMCPName})
 	return nil
 }
@@ -405,6 +414,7 @@ func (a *App) setThreadToolsEnabled(on bool) {
 			log.Printf("thread tools: apply switch on %s: %v", threadID, err)
 		}
 	}
+	a.refreshAllAgyMCP()
 }
 
 // refreshThreadMCPOnWake re-publishes the thread tools on one live
@@ -424,8 +434,7 @@ func (a *App) refreshThreadMCPOnWake(threadID string, live session) {
 	case live.Codex != nil:
 		err = a.mcpService().ApplyManagedServerEnabled(threadID, threadMCPName, true)
 	default:
-		// Upstream ACP v1 (agy 1.5.16) has no reconnect_mcp_server RPC;
-		// paired-computer tool list updates apply on next session open.
+		// An agy session is reopened with the new list (refreshAgyMCP).
 		return
 	}
 	if err != nil && a.lifeCtx().Err() == nil {

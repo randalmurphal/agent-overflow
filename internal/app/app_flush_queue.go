@@ -1378,6 +1378,15 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		return nil, false, requeue, "", err
 	}
+	var sendIDs []string
+	for _, member := range members {
+		sendIDs = append(append(sendIDs, member.payload.SendID), member.payload.JoinedSendIDs...)
+	}
+	if held, err := a.attachReplyToolsLocked(thread, sendIDs); err != nil {
+		return nil, false, requeue, "", err
+	} else if held {
+		return nil, false, requeue, "", errFlushAwaitsReplyTools
+	}
 	var demandModels []string
 	for _, member := range members {
 		demandModels = append(demandModels, member.payload.DemandModels...)

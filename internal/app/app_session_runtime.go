@@ -176,6 +176,7 @@ func (a *App) runRegisteredSessionStart(ctx context.Context, threadID string, st
 // Each server matches the session, so a late teardown of an old session
 // leaves its replacement's URLs working.
 func (a *App) revokeSessionMCP(threadID, token string) {
+	a.releaseAgyMCP(token)
 	a.revokeRemoteMCP(threadID, token)
 	a.revokeThreadMCP(threadID, token)
 	a.workflowMCPServer().RevokeThread(threadID, token)

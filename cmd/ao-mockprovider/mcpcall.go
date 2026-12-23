@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -33,6 +34,11 @@ const mcpProtocolVersion = "2025-03-26"
 type mcpTarget struct {
 	url     string
 	headers map[string]string
+	// wireName is the server's name on the provider wire, when it is not
+	// the app's own.
+	wireName string
+	// callMeta is the `_meta` the provider writes into every tools/call.
+	callMeta map[string]any
 }
 
 // redact renders an error without the endpoint. A Go HTTP error embeds
@@ -52,7 +58,7 @@ func (t mcpTarget) redact(err error) string {
 		replacements = append(replacements, parsed.Host, parsed.Path)
 	}
 	for _, value := range t.headers {
-		replacements = append(replacements, value)
+		replacements = append(replacements, value, strings.TrimPrefix(value, "Bearer "))
 	}
 	for _, secret := range replacements {
 		if secret != "" && secret != "/" {
@@ -67,6 +73,7 @@ func (t mcpTarget) redact(err error) string {
 // outcome once the HTTP round trip is done.
 type mcpCall struct {
 	server    string
+	wireName  string
 	tool      string
 	toolUseID string
 	// args is the substituted tools/call arguments object, always valid
@@ -115,9 +122,9 @@ func (e *engine) runMcpCall(vars scenario.Vars, turn int, step *scenario.McpCall
 		call.toolUseID = "mcp-" + mcpCallProcess + "-" + strconv.Itoa(turn) + "-" + strconv.FormatInt(mcpCallSeq.Add(1), 10)
 	}
 
+	target, ok := e.adapter.mcpTarget(vars, call.server)
+	call.wireName = cmp.Or(target.wireName, call.server)
 	e.adapter.writeMcpToolUse(vars, call)
-
-	target, ok := e.adapter.mcpTarget(call.server)
 	if !ok {
 		call.text = fmt.Sprintf("MCP server %q is not configured for this session", call.server)
 		call.isError = true
@@ -208,7 +215,7 @@ func (e *engine) finishMcpCall(vars scenario.Vars, turn int, call mcpCall, abort
 func (e *engine) runMcpList(vars scenario.Vars, turn int, step *scenario.McpListStep) {
 	server := vars.Substitute(step.Server)
 	report := control.Report{Kind: control.ReportMcpTools, Turn: turn, Detail: server}
-	target, ok := e.adapter.mcpTarget(server)
+	target, ok := e.adapter.mcpTarget(vars, server)
 	if !ok {
 		report.Result = fmt.Sprintf("MCP server %q is not configured for this session", server)
 		report.IsError = true
@@ -261,11 +268,11 @@ func mcpToolCall(ctx context.Context, target mcpTarget, tool string, args json.R
 	if err != nil {
 		return "", err
 	}
-	result, _, err := mcpRequest(ctx, client, target, session, mcpRPC{
-		ID:     2,
-		Method: "tools/call",
-		Params: map[string]any{"name": tool, "arguments": args},
-	})
+	params := map[string]any{"name": tool, "arguments": args}
+	if target.callMeta != nil {
+		params["_meta"] = target.callMeta
+	}
+	result, _, err := mcpRequest(ctx, client, target, session, mcpRPC{ID: 2, Method: "tools/call", Params: params})
 	if err != nil {
 		return "", err
 	}

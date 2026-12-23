@@ -319,7 +319,7 @@ func claudeMCPServerSpecs(raw string) map[string]json.RawMessage {
 
 // mcpTarget resolves a configured server. Claude's configuration is
 // entirely argv, so it is known from process start.
-func (a *claudeAdapter) mcpTarget(name string) (mcpTarget, bool) {
+func (a *claudeAdapter) mcpTarget(_ scenario.Vars, name string) (mcpTarget, bool) {
 	a.pushedMu.Lock()
 	spec, ok := a.pushed[name]
 	a.pushedMu.Unlock()
