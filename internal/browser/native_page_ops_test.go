@@ -228,7 +228,21 @@ func TestNativePageOpsEndScriptsOfAReplacedDocument(t *testing.T) {
 			t.Fatalf("the read = %v", err)
 		}
 
+		// An asset is fetched by the page itself, so never by another document.
 		view.answer = make(chan struct{})
+		fetch, err := ops.AssetFetcher(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		asset := run(func() error {
+			_, err := fetch("https://example.test/signed.png")
+			return err
+		})
+		ops.documentReplaced()
+		if err := <-asset; !errors.Is(err, errDocumentReplaced) {
+			t.Fatalf("the asset = %v", err)
+		}
+
 		crossed := run(script)
 		ops.documentReplaced()
 		time.Sleep(100 * time.Millisecond)
