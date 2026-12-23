@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // opsView is a nativeView whose answers a test sets: evaluate answers
@@ -164,4 +166,75 @@ func TestNativePageOpsDecodeResults(t *testing.T) {
 	if n, err := asset.Copy(&out, 5, 5); err != nil || n != 5 || out.String() != "hello" {
 		t.Fatalf("copy = %d, %q, %v", n, out.String(), err)
 	}
+}
+
+// heldView is an opsView whose evaluations report on started, then answer once
+// answer is closed, as a promise that is still pending.
+type heldView struct {
+	opsView
+	started chan struct{}
+	answer  chan struct{}
+}
+
+func (v *heldView) evaluate(ctx context.Context, world, body string) (string, error) {
+	v.started <- struct{}{}
+	select {
+	case <-v.answer:
+		return v.opsView.evaluate(ctx, world, body)
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// WebKit never answers for a script whose document the page left. One the page
+// was sent as the document changed still answers, and so does a later one.
+func TestNativePageOpsEndScriptsOfAReplacedDocument(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		view := &heldView{opsView: opsView{result: `{"URL":"https://example.test/","Title":"new"}`}, started: make(chan struct{}, 4), answer: make(chan struct{})}
+		ops := &nativePageOps{view: view, life: t.Context()}
+		run := func(start func() error) <-chan error {
+			done := make(chan error, 1)
+			go func() { done <- start() }()
+			<-view.started
+			return done
+		}
+		script := func() error {
+			_, err := ops.evalBody(t.Context(), "return await never;")
+			return err
+		}
+		began := time.Now()
+		left := run(script)
+		ops.documentReplaced()
+		later := run(script)
+		if err := <-left; !errors.Is(err, errDocumentReplaced) || time.Since(began) != replacedScriptGrace {
+			t.Fatalf("the script of the document left = %v after %v", err, time.Since(began))
+		}
+
+		// A read is made again in the new document.
+		read := run(func() error {
+			_, title, err := ops.Info(t.Context())
+			if err == nil && title != "new" {
+				err = errors.New("read " + title)
+			}
+			return err
+		})
+		ops.documentReplaced()
+		if err := <-later; !errors.Is(err, errDocumentReplaced) {
+			t.Fatalf("the later script = %v", err)
+		}
+		<-view.started
+		close(view.answer)
+		if err := <-read; err != nil {
+			t.Fatalf("the read = %v", err)
+		}
+
+		view.answer = make(chan struct{})
+		crossed := run(script)
+		ops.documentReplaced()
+		time.Sleep(100 * time.Millisecond)
+		close(view.answer)
+		if err := <-crossed; err != nil {
+			t.Fatalf("a script that answered as the document changed = %v", err)
+		}
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -77,6 +78,52 @@ type nativePageOps struct {
 
 	activityMu   sync.Mutex
 	lastActivity time.Time
+
+	// scripts are the evaluations running, each ended by its function
+	// (documentReplaced); scriptsMu guards it.
+	scriptsMu sync.Mutex
+	scripts   map[*scriptRun]struct{}
+}
+
+// scriptRun is one evaluation running in the page.
+type scriptRun struct{ end context.CancelCauseFunc }
+
+// errDocumentReplaced ends a script whose page went to another document.
+var errDocumentReplaced = errors.New("browser: the page went to another document before the script finished")
+
+// replacedScriptGrace is how long after a new document commits a script
+// started before it may still answer: one sent as the document changed can
+// have reached the new one.
+const replacedScriptGrace = 250 * time.Millisecond
+
+// documentReplaced ends the scripts running in the document the page leaves.
+// WebKit answers for one only once its promise is collected, which may be
+// never. The engine calls it on the UI thread as a document commits.
+func (o *nativePageOps) documentReplaced() {
+	o.scriptsMu.Lock()
+	defer o.scriptsMu.Unlock()
+	for run := range o.scripts {
+		time.AfterFunc(replacedScriptGrace, func() { run.end(errDocumentReplaced) })
+	}
+}
+
+// runScript is a context for one evaluation, which the document's end ends
+// with errDocumentReplaced as its cause.
+func (o *nativePageOps) runScript(ctx context.Context) (context.Context, func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	run := &scriptRun{end: end}
+	o.scriptsMu.Lock()
+	if o.scripts == nil {
+		o.scripts = make(map[*scriptRun]struct{})
+	}
+	o.scripts[run] = struct{}{}
+	o.scriptsMu.Unlock()
+	return ctx, func() {
+		o.scriptsMu.Lock()
+		delete(o.scripts, run)
+		o.scriptsMu.Unlock()
+		end(nil)
+	}
 }
 
 // bind ties one operation to BOTH the caller's bound context and the page's
@@ -97,8 +144,13 @@ func (o *nativePageOps) evalBody(ctx context.Context, body string) (json.RawMess
 func (o *nativePageOps) evalIn(ctx context.Context, world, body string) (json.RawMessage, error) {
 	opCtx, cancel := o.bind(ctx)
 	defer cancel()
+	opCtx, done := o.runScript(opCtx)
+	defer done()
 	raw, err := o.view.evaluate(opCtx, world, body)
 	if err != nil {
+		if errors.Is(context.Cause(opCtx), errDocumentReplaced) {
+			return nil, errDocumentReplaced
+		}
 		return nil, err
 	}
 	if raw == "" || raw == "null" {
@@ -107,9 +159,21 @@ func (o *nativePageOps) evalIn(ctx context.Context, world, body string) (json.Ra
 	return json.RawMessage(raw), nil
 }
 
-// evalInto runs a body and decodes its result into out.
+// readBody is evalBody for a body that only reads the page. One the page left
+// before it answered is read again from the document that replaced it.
+func (o *nativePageOps) readBody(ctx context.Context, body string) (json.RawMessage, error) {
+	for {
+		raw, err := o.evalBody(ctx, body)
+		if !errors.Is(err, errDocumentReplaced) || ctx.Err() != nil {
+			return raw, err
+		}
+	}
+}
+
+// evalInto runs a body that only reads the page (readBody) and decodes its
+// result into out.
 func (o *nativePageOps) evalInto(ctx context.Context, body string, out any) error {
-	raw, err := o.evalBody(ctx, body)
+	raw, err := o.readBody(ctx, body)
 	if err != nil {
 		return err
 	}
@@ -250,7 +314,7 @@ func (o *nativePageOps) Evaluate(ctx context.Context, source string, _ bool) (js
 }
 
 func (o *nativePageOps) ResolveLocator(ctx context.Context, locator Locator, attribute string) ([]LocatorMatch, error) {
-	raw, err := o.evalBody(ctx, webkitLocatorResolveScript(locator, attribute))
+	raw, err := o.readBody(ctx, webkitLocatorResolveScript(locator, attribute))
 	if err != nil {
 		return nil, err
 	}

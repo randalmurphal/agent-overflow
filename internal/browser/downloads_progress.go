@@ -80,6 +80,9 @@ func (m *Manager) applyHeldRow(p *managedPage, scope *jarScope, held *downloadLo
 	entry.Bytes = int64(event.Received)
 	if event.Total > 0 {
 		entry.TotalBytes = int64(event.Total)
+	} else if event.State == downloadCompleted {
+		// WKWebView may finish a small file before it reports a size.
+		entry.TotalBytes = entry.Bytes
 	}
 	saving := m.engine.DownloadSaving()
 	// Over the cap: running, it is canceled; finished, its file goes all
