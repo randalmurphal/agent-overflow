@@ -291,11 +291,7 @@ func (m *Manager) openAndLoad(ctx context.Context, access Caller, p *managedPage
 	// registration push carries what they committed.
 	p.commitInfo(pageUpdate{Location: &pageLocation{URL: target, Title: title}})
 	opCtx, cancel := operationContext(ctx, p.ctx, operationTimeout)
-	if site.Directory == "" {
-		// Not served before, so nothing says the person opened it.
-		site.Offered = true
-	}
-	err = p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, target, site))
+	err = p.driver.Navigate(opCtx, m.servedAddress(opCtx, p, target, site.kept()))
 	if err == nil {
 		_, _, err = m.readInfo(opCtx, p, pageListing{})
 	}

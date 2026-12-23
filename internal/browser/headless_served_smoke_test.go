@@ -4,9 +4,12 @@ package browser_test
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agent-overflow/internal/browser"
@@ -130,10 +133,20 @@ func TestHeadlessChromiumRealBuiltPage(t *testing.T) {
 	if err != nil || agents.URL != "file://"+index {
 		t.Fatalf("an agent's open shows %q, %v", agents.URL, err)
 	}
-	const refused = `new Promise((done) => { document.addEventListener("securitypolicyviolation", () => done(true)); fetch("http://127.0.0.1:9/").catch(() => setTimeout(() => done(false), 500)) })`
+	var asked atomic.Int64
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = w.Write([]byte("answered"))
+	}))
+	defer elsewhere.Close()
+	request := `new Promise((done) => { document.addEventListener("securitypolicyviolation", (e) => done("refused by " + e.effectiveDirective)); fetch("` + elsewhere.URL + `/").then((r) => r.text()).then(done, () => setTimeout(() => done("failed"), 500)) })`
 	ran(access, browser.PageID(agents.ID), "the app an agent opened", showsApp)
-	ran(access, browser.PageID(agents.ID), "its request to another server being refused", refused)
-	ran(access, page, "the person's page being free to make it", refused+`.then((stopped) => !stopped)`)
+	ran(access, browser.PageID(agents.ID), "its request to another server being refused", request+`.then((answer) => answer === "refused by connect-src")`)
+	if asked.Load() != 0 {
+		t.Error("the agent's page reached another server")
+	}
+	ran(access, page, "the person's page reading the answer", request+`.then((answer) => answer === "answered")`)
 
 	neighbor := manager.Bind(browser.Caller{ThreadID: "neighbor", Workspace: other, ProjectRoot: project, ProjectID: "p"})
 	for _, a := range []browser.Access{neighbor, access} {

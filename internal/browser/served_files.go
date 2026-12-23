@@ -33,6 +33,15 @@ type Site struct {
 	Offered bool
 }
 
+// kept is the site a tab that comes back is served from: s, or for a tab that was
+// not served, one an agent opened, since nothing says the person did.
+func (s Site) kept() Site {
+	if s.Directory == "" {
+		s.Offered = true
+	}
+	return s
+}
+
 // PageServer answers how to serve file, or nil for a page that shows as well
 // from its file:// address. site.Directory, when set, is where it was served
 // from before. The caller authorized file.

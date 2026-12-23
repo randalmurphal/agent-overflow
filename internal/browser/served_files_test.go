@@ -319,6 +319,35 @@ func TestServedPageKeepsItsSiteAcrossARestart(t *testing.T) {
 	}
 }
 
+// A saved tab that was never served gets no network by being duplicated, or
+// closed and reopened, before it is first restored.
+func TestUnservedTabComesBackOffTheNetwork(t *testing.T) {
+	config, workspace := t.TempDir(), canonical(t, t.TempDir())
+	index := writeSmokeFile(t, workspace, "index.html", "")
+	caller := Caller{ThreadID: "served", Workspace: workspace}
+	first, _ := newRestoreManager(t, config, ManagerOptions{ServePage: (&stubServer{direct: true}).open})
+	page := PageID(personOpens(t, first, first.Bind(caller), "", index).ID)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	server := &stubServer{}
+	second, _ := newRestoreManager(t, config, ManagerOptions{ServePage: server.open})
+	access := second.Bind(caller)
+	for i, step := range []func() error{
+		func() error { return second.DuplicateCompanionPage(t.Context(), access, page) },
+		func() error {
+			return errors.Join(second.CloseCompanionPage(t.Context(), access, page), second.ReopenClosedTab(t.Context(), access))
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+		if len(server.sites) != i+1 || server.sites[i].known != (Site{Offered: true}) {
+			t.Fatalf("step %d: %d sites; want one more, off the network", i, len(server.sites))
+		}
+	}
+}
+
 func TestPagesLoadedFromTheirFileAddress(t *testing.T) {
 	for name, tt := range map[string]struct {
 		file    string
