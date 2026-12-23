@@ -1122,7 +1122,7 @@ func TestServiceUpdateLatestSkipsWhenAlreadyCurrentOrAhead(t *testing.T) {
 		activeVersion string
 		wantStdout    string
 	}{
-		{"already current", "0.2.0", "already on the latest version (0.2.0)"},
+		{"already current", "0.2.0", "Pass --version v0.2.0 to reinstall or replace the supervisor"},
 		{"ahead dev build", "0.2.1-dev.gabc1234", "ahead of the latest published release (v0.2.0)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1199,6 +1199,41 @@ func TestServiceUpdateVersionAllowsExplicitDowngradeFromDevBuild(t *testing.T) {
 	}
 }
 
+func TestServiceUpdateVersionRecoversCorruptServiceState(t *testing.T) {
+	v2Bytes := []byte("headless-0.2.0")
+	srv := newFakeReleaseServer(t, []fakeRelease{
+		{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-headless-linux-amd64": v2Bytes}},
+	})
+	runner := &recordingRunner{
+		preflight: func(string) (string, int, error) {
+			return `{"protocolVersion":1,"version":"0.2.0"}`, 0, nil
+		},
+	}
+	env := testServiceEnv(t, runner)
+	writeFakeBinary(t, env.executable, "0.1.0")
+	installServiceUnit(t, env, runner)
+	layout, err := supervise.NewLayout(env.configRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(layout.Root(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(layout.StatePath(), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	injectReleaseServer(&env, srv)
+
+	code, _, stderr := runService(t, env, "update", "--version", "v0.2.0")
+	if code != exitOK {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	after, found, err := supervise.LoadState(layout)
+	if err != nil || !found || after.ActiveVersion != "0.2.0" {
+		t.Fatalf("state = (%+v, found=%t, err=%v), want recovered 0.2.0", after, found, err)
+	}
+}
+
 func TestServiceUpdateReleaseRequiresInstalledMatchingUnit(t *testing.T) {
 	srv := newFakeReleaseServer(t, []fakeRelease{
 		{tag: "v0.2.0", assets: map[string][]byte{"agent-overflow-headless-linux-amd64": []byte("bin")}},
@@ -1237,8 +1272,8 @@ func TestServiceUpdateReleaseRequiresInstalledMatchingUnit(t *testing.T) {
 		if code != exitError {
 			t.Fatalf("exit = %d, want %d (stderr: %s)", code, exitError, stderr)
 		}
-		if !strings.Contains(stderr, otherExec) {
-			t.Errorf("stderr = %q, want installed executable path %q", stderr, otherExec)
+		if !strings.Contains(stderr, otherExec+" service update --latest") {
+			t.Errorf("stderr = %q, want installed executable command with --latest", stderr)
 		}
 		for _, call := range runner.calls {
 			if strings.Contains(call, " stop ") || strings.Contains(call, " start ") {

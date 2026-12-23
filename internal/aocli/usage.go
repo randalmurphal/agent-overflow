@@ -116,12 +116,15 @@ Options:
 Installs a new backend version into the service, with the service stopped.
 
 This is the local update path, for the operator standing at the machine. With
---latest or --version it downloads the release artifact matching this build
-(headless Linux, desktop Linux, or macOS .app bundle), verifies its SHA-256
-against SHASUMS256, runs preflight on the downloaded binary before stopping the
-service, atomically replaces the installed supervisor binary or macOS .app
-bundle, stages the version directory, updates service state, and starts the
-service again.
+--latest or --version it confirms the service is installed and starts this
+executable, downloads the release artifact matching this build (headless Linux,
+desktop Linux, or macOS .app bundle), verifies its SHA-256 against SHASUMS256,
+runs preflight on the downloaded binary before stopping the service, atomically
+replaces the installed supervisor binary or macOS .app bundle, stages the
+version directory, updates service state, and starts the service again.
+--latest exits 0 without downloading or restarting when the service is already
+on or ahead of the newest published release; use --version <tag> to force a
+reinstall, supervisor replacement, or explicit downgrade.
 
 Without --latest or --version it preflights the local binary (or --binary),
 stops the service, copies it into its own immutable version directory under the

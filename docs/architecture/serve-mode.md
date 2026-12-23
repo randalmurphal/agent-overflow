@@ -411,7 +411,11 @@ agent-overflow service update [--binary <path> | --latest | --version <tag>]
 This is the operator-present path, and it has no trial and no rollback for the
 same reason: you are standing there.
 
-- `--latest` downloads the newest published stable release matching this build
+- `--latest` checks the installed service unit (requiring it to start this
+  executable) and compares against the active version in `service-state.json`.
+  When the service is already on or ahead of the newest published release, it
+  exits 0 without downloading or restarting; otherwise it downloads the newest
+  published stable release matching this build
   (`agent-overflow-headless-linux-<arch>` for a `nogui` Linux binary,
   `agent-overflow-linux-<arch>` for a desktop Linux binary, or
   `agent-overflow-darwin-<arch>.zip` on macOS), verifies its SHA-256 against
@@ -421,7 +425,8 @@ same reason: you are standing there.
   running bundle in place), updates `service-state.json`, and starts the unit
   again.
 - `--version <tag>` installs a specific published release tag (accepting
-  `v0.1.0` or `0.1.0`) through the same verified flow.
+  `v0.1.0` or `0.1.0`) through the same verified flow, including explicit
+  downgrades, supervisor-only refreshes, or recovery from a corrupt state file.
 - Without `--latest` or `--version`, `service update` asks the local binary
   (or `--binary <path>`) what version it is, stops the unit, stages that binary
   under that version, selects it, and starts the unit again. `--binary`,

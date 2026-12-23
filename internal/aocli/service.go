@@ -328,9 +328,13 @@ func serviceUpdateFromRelease(
 		return operationalError(stderr, err)
 	}
 	if canonicalPath(installedExec) != canonicalPath(config.Executable) {
+		modeFlag := "--latest"
+		if tag != "" {
+			modeFlag = "--version " + tag
+		}
 		return operationalError(stderr, fmt.Errorf(
-			"the installed service starts %s, not %s; run %s service update (or reinstall the service with %s service install)",
-			installedExec, config.Executable, installedExec, config.Executable))
+			"the installed service starts %s, not %s; run %s service update %s (or reinstall the service with %s service install)",
+			installedExec, config.Executable, installedExec, modeFlag, config.Executable))
 	}
 
 	if err := supervise.CheckInstallTarget(config.Executable, env.goos, env.goos == "darwin"); err != nil {
@@ -338,10 +342,15 @@ func serviceUpdateFromRelease(
 	}
 
 	var currentVersion string
-	if state, found, err := supervise.LoadState(layout); err != nil {
-		return operationalError(stderr, err)
-	} else if found {
-		currentVersion = state.ActiveVersion
+	if tag == "" {
+		// Only `--latest` compares against the active version; an explicit
+		// `--version <tag>` always installs that tag and can recover a host
+		// whose service-state.json is corrupt.
+		if state, found, err := supervise.LoadState(layout); err != nil {
+			return operationalError(stderr, err)
+		} else if found {
+			currentVersion = state.ActiveVersion
+		}
 	}
 
 	source, err := serviceReleaseSource(env, platform, env.goarch, currentVersion)
@@ -370,7 +379,9 @@ func serviceUpdateFromRelease(
 			return operationalError(stderr, fmt.Errorf("no published release has an installable artifact for %s/%s", platform, env.goarch))
 		}
 		if newest.IsCurrent {
-			return succeed(stdout, stderr, fmt.Sprintf("Agent Overflow service is already on the latest version (%s).\n", currentVersion))
+			return succeed(stdout, stderr, fmt.Sprintf(
+				"Agent Overflow service is already on the latest version (%s). Pass --version %s to reinstall or replace the supervisor.\n",
+				currentVersion, newest.Tag))
 		}
 		if newest.IsOlder {
 			return succeed(stdout, stderr, fmt.Sprintf(
@@ -433,9 +444,14 @@ func serviceUpdateFromRelease(
 		}
 	}()
 
-	// Stop intercepting Ctrl-C before cutting over the stopped service so the
-	// brief stage/publish/save/start sequence completes coherently.
-	stopSignals()
+	// Check whether Ctrl-C arrived before cutting over. Leave signal
+	// interception active via defer stopSignals() through the brief
+	// stop/stage/publish/save/start cutover (which uses non-canceled contexts)
+	// so SIGINT cannot abruptly terminate the process mid-cutover and leak
+	// deferred cleanup.
+	if err := prepCtx.Err(); err != nil {
+		return operationalError(stderr, fmt.Errorf("update canceled before stopping the service: %w", err))
+	}
 
 	if err := manager.Stop(context.Background()); err != nil {
 		return operationalError(stderr, err)
