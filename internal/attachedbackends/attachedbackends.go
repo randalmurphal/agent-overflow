@@ -628,6 +628,7 @@ func (m *Manager) RepairAddress(ctx context.Context, id, endpoint string) (strin
 	}
 	route, err := held.client.RepairAddress(ctx, endpoint)
 	if err == nil {
+		held.invalidateProtocolVerdict()
 		held.markReachable()
 	}
 	return route.Endpoint, err

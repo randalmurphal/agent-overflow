@@ -123,7 +123,6 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
   // wire row by asking whether one is in flight. Both RPCs are made under
   // that claim (threadReadWrites.ts) and a caller that made either one
   // directly would produce exactly the row the claim exists to settle.
-  MarkThreadRead: owned(THREADS_STORE, 'markThreadRead()'),
   MarkThreadReadShown: owned(THREADS_STORE, 'markThreadRead()'),
   MarkThreadUnread: owned(THREADS_STORE, 'markThreadUnread()'),
   GetGitStatus: owned(GIT_STATUS_STORE, 'refreshGitStatus()'),
@@ -2140,6 +2139,41 @@ describe('architecture', () => {
     ).toEqual([]);
   });
 
+  it('never dynamically imports protocol-mismatch handling modules and keeps protocolMismatchBanner in startup', () => {
+    const mismatchModuleSet = new Set<string>([
+      'lib/stores/protocolMismatchBanner.ts',
+      'lib/stores/protocolMismatch.svelte.ts',
+      'lib/stores/versionMismatch.ts',
+      'lib/transport/protocol.ts',
+    ]);
+    const knownPaths = new Set(sources.map((s) => s.path));
+    for (const expectedPath of mismatchModuleSet) {
+      expect(knownPaths.has(expectedPath), `mismatch guard target ${expectedPath} must exist`).toBe(true);
+    }
+    const dynamicOffenders: string[] = [];
+    for (const source of sources) {
+      for (const parsed of source.imports) {
+        if (!parsed.dynamic) continue;
+        const local = resolveLocalModule(source.file, parsed.specifier);
+        if (local === null) continue;
+        const target = (sourcesByModule.get(local) ?? []).find((candidate) => mismatchModuleSet.has(candidate.path));
+        if (target) {
+          dynamicOffenders.push(`${source.path} dynamically imports ${target.path}`);
+        }
+      }
+    }
+    expect(
+      dynamicOffenders,
+      'Mismatch-handling UI and stores must be statically imported so a stale served tab never hits a 404 chunk load on upgrade.',
+    ).toEqual([]);
+
+    const graph = staticGraph(APP_ENTRY);
+    expect(
+      graph.reached('lib/stores/protocolMismatchBanner.ts'),
+      'lib/stores/protocolMismatchBanner.ts must be statically reachable from main.ts',
+    ).toBe(true);
+  });
+
   it('keeps event-driven refresh on the rate-bounded scheduler', () => {
     const offenders = new Map<string, string[]>();
     let debounceImporters = 0;
@@ -2880,9 +2914,12 @@ describe('pure effect mirrors', () => {
 //   - Bridge event channels admitted under `peer-outdated` stay pinned to the
 //     two service-update channels (`service:update-status`, `service:update-outcome`).
 //   - Transport `hello.capabilities` reads are restricted to `wsClient.ts` and
-//     the 5 deployment-capability owner files, and only the 4 live deployment
-//     flags (`browser`, `conversation.transfer.v1`, `draft.project-transfer.v2`,
-//     `preview.files.v1`) may be checked.
+//     the 5 deployment-capability owner files, and only the 3 live deployment
+//     flags (`browser`, `conversation.transfer.v1`, `preview.files.v1`) may be
+//     checked.
+//   - Protocol-mismatch UI/remedy modules are statically bundled into startup
+//     (never dynamically imported) so a stale served tab holding unsaved drafts
+//     after a home upgrade cannot trigger a 404 chunk reload.
 //   - Raw RPC dispatch (`Call.ByID`, `Call.ByName`, `.callByID`, `.callByName`)
 //     is restricted to the transport layer and harness bridge; all other calls
 //     go through generated typed bindings.
@@ -2918,13 +2955,22 @@ describe('v0.1.0 compatibility guardrails', () => {
     'git-tags.v1',
     'activity-runs.members-on-sight.v1',
     'gap-omits-data.v1',
+    'draft.project-transfer.v2',
   ] as const;
 
   const LIVE_DEPLOYMENT_CAPABILITIES = new Set<string>([
     'browser',
     'conversation.transfer.v1',
-    'draft.project-transfer.v2',
     'preview.files.v1',
+  ]);
+
+  const HELLO_CAPABILITY_OWNERS = new Set([
+    'lib/transport/wsClient.ts',
+    'lib/stores/browserTools.ts',
+    'lib/stores/browserCompanion.svelte.ts',
+    'lib/stores/conversationTransfers.svelte.ts',
+    'lib/stores/draftProjectTransfer.ts',
+    'lib/stores/filePreviews.ts',
   ]);
 
   function escapeRegex(value: string): string {
@@ -2939,8 +2985,7 @@ describe('v0.1.0 compatibility guardrails', () => {
     return line;
   }
 
-  function scriptBlocksOf(file: string): Array<{ text: string; baseLine: number }> {
-    const raw = SCANNED.text(file);
+  function scriptBlocksFromText(file: string, raw: string): Array<{ text: string; baseLine: number }> {
     if (!file.endsWith('.svelte')) return [{ text: raw, baseLine: 1 }];
     const blocks: Array<{ text: string; baseLine: number }> = [];
     const re = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
@@ -2951,11 +2996,246 @@ describe('v0.1.0 compatibility guardrails', () => {
     return blocks;
   }
 
-  function svelteMarkupOf(file: string): string {
-    const raw = SCANNED.text(file);
+  function scriptBlocksOf(file: string): Array<{ text: string; baseLine: number }> {
+    return scriptBlocksFromText(file, SCANNED.text(file));
+  }
+
+  function svelteMarkupFromText(file: string, raw: string): string {
     if (!file.endsWith('.svelte')) return '';
     // Preserve newlines so line numbers match the source file.
     return raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, (m) => m.replace(/[^\n]/g, ' '));
+  }
+
+  function scanHelloCapabilities(rel: string, raw: string): { findings: string[]; deploymentChecks: number } {
+    const findings: string[] = [];
+    let deploymentChecks = 0;
+    const isOwner = HELLO_CAPABILITY_OWNERS.has(rel);
+
+    // 1. Scan .svelte template markup for any hello*.capabilities property or bracket read.
+    if (rel.endsWith('.svelte')) {
+      const markup = svelteMarkupFromText(rel, raw);
+      const markupRe = /\b\w*[Hh]ello\w*(?:\([^)]*\))?\s*(?:\??\.\s*capabilities\b|(?:\?\.)?\[\s*['"`]capabilities['"`]\s*\])/g;
+      for (const match of markup.matchAll(markupRe)) {
+        const line = lineNumberAt(markup, match.index ?? 0);
+        findings.push(`${rel}:${line}: hello.capabilities read in Svelte markup (${match[0].trim()})`);
+      }
+    }
+
+    // 2. Scan script AST for property access, bracket access, destructuring,
+    // and short-name aliases of TransportHello / ServerHelloFrame / getTransportHello*.
+    for (const block of scriptBlocksFromText(rel, raw)) {
+      const sf = ts.createSourceFile(rel, block.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const stringConsts = new Map<string, string>();
+      const helloAliases = new Set<string>();
+      const helloCapsAliases = new Set<string>();
+
+      const resolveString = (node: ts.Node | undefined): string | undefined => {
+        if (!node) return undefined;
+        if (ts.isStringLiteralLike(node)) return node.text;
+        if (ts.isIdentifier(node)) return stringConsts.get(node.text);
+        return undefined;
+      };
+
+      const unwrap = (expr: ts.Expression): ts.Expression => {
+        let cur = expr;
+        while (
+          ts.isParenthesizedExpression(cur)
+          || ts.isNonNullExpression(cur)
+          || ts.isAsExpression(cur)
+          || ts.isSatisfiesExpression(cur)
+        ) {
+          cur = cur.expression;
+        }
+        return cur;
+      };
+
+      const typeNamesHello = (typeNode: ts.TypeNode | undefined): boolean => {
+        if (!typeNode) return false;
+        const text = typeNode.getText(sf);
+        return /\b(?:TransportHello|ServerHelloFrame)\b/.test(text);
+      };
+
+      const isHelloProducer = (expr: ts.Expression): boolean => {
+        const target = unwrap(expr);
+        if (ts.isIdentifier(target)) {
+          return /[Hh]ello/.test(target.text) || helloAliases.has(target.text);
+        }
+        if (ts.isCallExpression(target)) {
+          const callee = target.expression.getText(sf);
+          return /(?:getTransportHello(?:For)?|getHello)\b/.test(callee) || /[Hh]ello/.test(callee);
+        }
+        if (ts.isPropertyAccessExpression(target)) {
+          return /[Hh]ello/.test(target.name.text) || isHelloProducer(target.expression);
+        }
+        if (ts.isBinaryExpression(target) && (
+          target.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+          || target.operatorToken.kind === ts.SyntaxKind.BarBarToken
+          || target.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+        )) {
+          return isHelloProducer(target.left) || isHelloProducer(target.right);
+        }
+        if (ts.isConditionalExpression(target)) {
+          return isHelloProducer(target.whenTrue) || isHelloProducer(target.whenFalse);
+        }
+        return false;
+      };
+
+      const isHelloCapabilitiesExpr = (expr: ts.Expression): boolean => {
+        const target = unwrap(expr);
+        if (ts.isIdentifier(target)) return helloCapsAliases.has(target.text);
+        if (ts.isPropertyAccessExpression(target) && target.name.text === 'capabilities') {
+          return isHelloProducer(target.expression);
+        }
+        if (
+          ts.isElementAccessExpression(target)
+          && resolveString(target.argumentExpression) === 'capabilities'
+        ) {
+          return isHelloProducer(target.expression);
+        }
+        return false;
+      };
+
+      const isHelloCallbackParam = (param: ts.ParameterDeclaration): boolean => {
+        if (typeNamesHello(param.type)) return true;
+        const fn = param.parent;
+        if (!ts.isFunctionLike(fn)) return false;
+        const idx = fn.parameters.indexOf(param);
+        const call = fn.parent;
+        if (ts.isCallExpression(call) && call.arguments.includes(fn as unknown as ts.Expression)) {
+          const callee = call.expression.getText(sf);
+          if (/\bonHelloChange\b/.test(callee) && idx === 0) return true;
+          if (/\bonBackendHelloChange\b/.test(callee) && idx === 1) return true;
+        }
+        return false;
+      };
+
+      // Pass 1: collect string constants, hello aliases, and hello.capabilities aliases.
+      const collectAliases = (node: ts.Node): void => {
+        if (ts.isVariableDeclaration(node) && node.initializer) {
+          if (ts.isIdentifier(node.name)) {
+            if (ts.isStringLiteralLike(node.initializer)) {
+              stringConsts.set(node.name.text, node.initializer.text);
+            }
+            if (typeNamesHello(node.type) || isHelloProducer(node.initializer)) {
+              helloAliases.add(node.name.text);
+            }
+            if (isHelloCapabilitiesExpr(node.initializer)) {
+              helloCapsAliases.add(node.name.text);
+            }
+          } else if (
+            ts.isObjectBindingPattern(node.name)
+            && (typeNamesHello(node.type) || isHelloProducer(node.initializer))
+          ) {
+            for (const el of node.name.elements) {
+              const propName = el.propertyName
+                ? (ts.isIdentifier(el.propertyName)
+                  ? el.propertyName.text
+                  : ts.isStringLiteralLike(el.propertyName)
+                    ? el.propertyName.text
+                    : undefined)
+                : ts.isIdentifier(el.name)
+                  ? el.name.text
+                  : undefined;
+              if (propName === 'capabilities' && ts.isIdentifier(el.name)) {
+                helloCapsAliases.add(el.name.text);
+              }
+            }
+          }
+        }
+        if (ts.isParameter(node) && isHelloCallbackParam(node)) {
+          if (ts.isIdentifier(node.name)) {
+            helloAliases.add(node.name.text);
+          } else if (ts.isObjectBindingPattern(node.name)) {
+            for (const el of node.name.elements) {
+              const propName = el.propertyName
+                ? (ts.isIdentifier(el.propertyName)
+                  ? el.propertyName.text
+                  : ts.isStringLiteralLike(el.propertyName)
+                    ? el.propertyName.text
+                    : undefined)
+                : ts.isIdentifier(el.name)
+                  ? el.name.text
+                  : undefined;
+              if (propName === 'capabilities' && ts.isIdentifier(el.name)) {
+                helloCapsAliases.add(el.name.text);
+              }
+            }
+          }
+        }
+        ts.forEachChild(node, collectAliases);
+      };
+      // Two passes catch chained aliases (`const h = getTransportHello(); const c = h.capabilities;`).
+      collectAliases(sf);
+      collectAliases(sf);
+
+      const reportRead = (node: ts.Node, desc: string): void => {
+        if (isOwner) return;
+        const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+        findings.push(
+          `${rel}:${line}: unexpected ${desc} (use ProtocolVersion per docs/specs/remote-access.md §9)`,
+        );
+      };
+
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isPropertyAccessExpression(node)
+          && node.name.text === 'capabilities'
+          && isHelloProducer(node.expression)
+        ) {
+          reportRead(node, 'hello.capabilities read');
+        } else if (
+          ts.isElementAccessExpression(node)
+          && resolveString(node.argumentExpression) === 'capabilities'
+          && isHelloProducer(node.expression)
+        ) {
+          reportRead(node, "hello['capabilities'] read");
+        } else if (ts.isObjectBindingPattern(node)) {
+          const parent = node.parent;
+          const destructuresHello =
+            (ts.isVariableDeclaration(parent) && (
+              typeNamesHello(parent.type) || (parent.initializer !== undefined && isHelloProducer(parent.initializer))
+            ))
+            || (ts.isParameter(parent) && isHelloCallbackParam(parent));
+          if (destructuresHello) {
+            for (const el of node.elements) {
+              const propName = el.propertyName
+                ? (ts.isIdentifier(el.propertyName)
+                  ? el.propertyName.text
+                  : ts.isStringLiteralLike(el.propertyName)
+                    ? el.propertyName.text
+                    : undefined)
+                : ts.isIdentifier(el.name)
+                  ? el.name.text
+                  : undefined;
+              if (propName === 'capabilities') {
+                reportRead(el, 'hello.capabilities destructuring');
+              }
+            }
+          }
+        }
+
+        if (
+          ts.isCallExpression(node)
+          && ts.isPropertyAccessExpression(node.expression)
+          && (node.expression.name.text === 'includes' || node.expression.name.text === 'has')
+          && isHelloCapabilitiesExpr(node.expression.expression)
+        ) {
+          deploymentChecks += 1;
+          const arg = node.arguments[0];
+          const resolved = resolveString(arg);
+          const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+          if (!resolved || !LIVE_DEPLOYMENT_CAPABILITIES.has(resolved)) {
+            findings.push(
+              `${rel}:${line}: hello.capabilities check for ${resolved ? JSON.stringify(resolved) : arg?.getText(sf) ?? 'unknown'} is not one of the 3 live deployment flags`,
+            );
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    return { findings, deploymentChecks };
   }
 
   it('pins BRIDGE_EVENT_CHANNELS to the two service-update channels', () => {
@@ -2985,91 +3265,46 @@ describe('v0.1.0 compatibility guardrails', () => {
   });
 
   it('restricts transport hello.capabilities reads to wsClient and the 5 live deployment capability owners', () => {
-    const HELLO_CAPABILITY_OWNERS = new Set([
-      'lib/transport/wsClient.ts',
-      'lib/stores/browserTools.ts',
-      'lib/stores/browserCompanion.svelte.ts',
-      'lib/stores/conversationTransfers.svelte.ts',
-      'lib/stores/draftProjectTransfer.ts',
-      'lib/stores/filePreviews.ts',
-    ]);
     const findings: string[] = [];
     let deploymentChecks = 0;
 
     for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
       const rel = repoPath(file);
-      // 1. Scan .svelte template markup for any hello*.capabilities read.
-      if (file.endsWith('.svelte')) {
-        const markup = svelteMarkupOf(file);
-        const markupRe = /\b\w*[Hh]ello\w*(?:\([^)]*\))?\s*\??\.\s*capabilities\b/g;
-        for (const match of markup.matchAll(markupRe)) {
-          const line = lineNumberAt(markup, match.index ?? 0);
-          findings.push(`${rel}:${line}: hello.capabilities read in Svelte markup (${match[0].trim()})`);
-        }
-      }
-
-      // 2. Scan script AST for any `.capabilities` read on a hello expression
-      // (catches aliasing like `const caps = hello.capabilities; caps.some(...)`
-      // as well as direct `.includes(...)` / `.has(...)`).
-      for (const block of scriptBlocksOf(file)) {
-        const sf = ts.createSourceFile(file, block.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-        const stringConsts = new Map<string, string>();
-        const collectConsts = (node: ts.Node): void => {
-          if (
-            ts.isVariableDeclaration(node)
-            && ts.isIdentifier(node.name)
-            && node.initializer
-            && ts.isStringLiteralLike(node.initializer)
-          ) {
-            stringConsts.set(node.name.text, node.initializer.text);
-          }
-          ts.forEachChild(node, collectConsts);
-        };
-        collectConsts(sf);
-
-        const isHelloCapabilitiesExpr = (expr: ts.Expression): boolean => {
-          if (!ts.isPropertyAccessExpression(expr) || expr.name.text !== 'capabilities') return false;
-          const text = expr.expression.getText(sf);
-          return text.includes('hello') || text.includes('Hello');
-        };
-
-        const visit = (node: ts.Node): void => {
-          if (ts.isPropertyAccessExpression(node) && isHelloCapabilitiesExpr(node)) {
-            const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
-            if (!HELLO_CAPABILITY_OWNERS.has(rel)) {
-              findings.push(
-                `${rel}:${line}: unexpected hello.capabilities read (use ProtocolVersion per docs/specs/remote-access.md §9)`,
-              );
-            }
-          }
-          if (
-            ts.isCallExpression(node)
-            && ts.isPropertyAccessExpression(node.expression)
-            && (node.expression.name.text === 'includes' || node.expression.name.text === 'has')
-            && isHelloCapabilitiesExpr(node.expression.expression)
-          ) {
-            deploymentChecks += 1;
-            const arg = node.arguments[0];
-            const resolved = arg && ts.isStringLiteralLike(arg)
-              ? arg.text
-              : arg && ts.isIdentifier(arg)
-                ? stringConsts.get(arg.text)
-                : undefined;
-            const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
-            if (!resolved || !LIVE_DEPLOYMENT_CAPABILITIES.has(resolved)) {
-              findings.push(
-                `${rel}:${line}: hello.capabilities check for ${resolved ? JSON.stringify(resolved) : arg?.getText(sf) ?? 'unknown'} is not one of the 4 live deployment flags`,
-              );
-            }
-          }
-          ts.forEachChild(node, visit);
-        };
-        visit(sf);
-      }
+      const res = scanHelloCapabilities(rel, SCANNED.text(file));
+      findings.push(...res.findings);
+      deploymentChecks += res.deploymentChecks;
     }
 
     expect(deploymentChecks, 'expected to find the 5 deployment capability checks').toBeGreaterThanOrEqual(5);
     expect(findings).toEqual([]);
+  });
+
+  it('catches hello.capabilities destructuring, bracket access, and short aliases', () => {
+    const sample = `
+      const h = getTransportHelloFor(backend);
+      const a = h?.capabilities;
+      const b = h?.['capabilities'];
+      const key = 'capabilities';
+      const c = h?.[key];
+      const { capabilities } = getTransportHello()!;
+      const { capabilities: caps } = h!;
+      onBackendHelloChange((_id, x) => {
+        x?.capabilities.includes('bogus.v1');
+      });
+      function inspect({ capabilities: p }: TransportHello) {
+        return p.includes('bogus.v2');
+      }
+    `;
+    const { findings } = scanHelloCapabilities('lib/stores/otherStore.ts', sample);
+    expect(findings.some((f) => f.includes('hello.capabilities read'))).toBe(true);
+    expect(findings.some((f) => f.includes("hello['capabilities'] read"))).toBe(true);
+    expect(findings.some((f) => f.includes('hello.capabilities destructuring'))).toBe(true);
+    expect(findings.some((f) => f.includes('"bogus.v1"'))).toBe(true);
+    expect(findings.some((f) => f.includes('"bogus.v2"'))).toBe(true);
+
+    const svelteBracket = `<div>{getTransportHello()?.['capabilities']}</div>`;
+    const svelteRes = scanHelloCapabilities('lib/components/Foo.svelte', svelteBracket);
+    expect(svelteRes.findings).toHaveLength(1);
   });
 
   it('restricts raw RPC dispatch (Call.ByID, Call.ByName, callByID, callByName) to transport internals and harnessBridge', () => {

@@ -184,7 +184,7 @@ func (s providerAccountEventSink) PublishUsageError(providerName, accountID stri
 }
 
 // PublishLogin pushes one sign-in transition. The state is already the wire
-// shape GetProviderLoginState answers with, so a client that missed a frame
+// shape ListActiveProviderLogins answers with, so a client that missed a frame
 // and one that polled see the same thing.
 func (s providerAccountEventSink) PublishLogin(state provideraccountapp.LoginState) {
 	s.app.emit(providerLoginChannel.With(state))

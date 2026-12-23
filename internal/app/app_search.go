@@ -27,22 +27,12 @@ func (a *App) SearchThreadMessages(query string, limit int) ([]store.ThreadMessa
 	return slicesx.OrEmpty(hits), nil
 }
 
-// SearchThreadItems answers the find bar of one thread's main transcript:
-// the visible top-level rows that may hold a match, in document order, as
-// timeline pages serve them; the find bar decides which hold one. A blank
-// query answers no rows without an error. limit caps the rows. since, an
-// earlier answer's state, answers only what changed after it when the
-// store can. The store owns the query.
-//
-//ao:scope threads:read
-//ao:callerbound
-func (a *App) SearchThreadItems(ctx context.Context, threadID, query string, limit int, since *store.ThreadFindSince) (store.ThreadFindAnswer, error) {
-	return a.SearchTimelineItems(ctx, threadID, query, store.TimelineSelection{}, limit, since)
-}
-
-// SearchTimelineItems is SearchThreadItems over the selected transcript of
-// one thread: the rows the timeline shows for that selection (an agent
-// scope answers its direct children). A cancelled call (the connection
+// SearchTimelineItems answers the find bar over the selected transcript of
+// one thread: the visible rows that may hold a match, in document order, as
+// timeline pages serve them (an agent scope answers its direct children); the
+// find bar decides which hold one. A blank query answers no rows without an
+// error. limit caps the rows. since, an earlier answer's state, answers only
+// what changed after it when the store can. A cancelled call (the connection
 // closed) stops the read.
 //
 //ao:scope threads:read

@@ -79,9 +79,8 @@ import (
 // once can publish each other's notes when one creates its notes between
 // the other's pending check and its publish.
 //
-// A request without Drafts is the caller's comments, posted as given; the
-// caller marks its drafts with MarkDiffReviewCommentsSent or
-// MarkPRDiffReviewCommentsSent.
+// A request without Drafts posts the caller's comments as given without
+// modifying stored drafts.
 
 // Codes of SubmitPRReview's refusals of a draft submit. Both posted nothing.
 const (

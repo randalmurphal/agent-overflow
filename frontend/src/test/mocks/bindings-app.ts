@@ -156,10 +156,9 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   GetProviderStatuses: async () => [],
   GetProviderUpdates: async () => [],
   GetModelsForProvider: async () => ({ models: [], provenance: 'shipped' }),
-  // A computer's sign-in state and accounts (stores/computerAccounts). With
-  // no sign-in running the backend answers idle for the provider asked
-  // about (app_provider_account_bindings.go GetProviderLoginState).
-  GetProviderLoginState: async (provider: string) => ({ provider, phase: 'idle' }),
+  // A computer's active sign-ins and accounts (stores/computerAccounts). With
+  // no sign-in running the backend answers an empty list.
+  ListActiveProviderLogins: async () => [],
   ListProviderAccounts: async () => [],
   // The Issues settings pages (stores/trackerConnections,
   // stores/trackerProjectBoards). A computer with no connection and a
@@ -222,14 +221,11 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   SetClientPreferences: async () => undefined,
   SyncDeviceSettings: async () => ({ skipped: [] }),
   // A thread the pane opens, as the backend holds an idle thread with no
-  // history: resuming it does nothing (app_session_bindings.go), and its
-  // ticks, plans, turns, tray tasks, wakes and pending requests are empty
-  // (app_paging.go, app_agent_wake_rows.go, app_approval.go).
-  AutoResumeThread: async () => undefined,
+  // history: its ticks, plans, turns, tray tasks, wakes and pending requests
+  // are empty (app_paging.go, app_agent_wake_rows.go, app_approval.go).
   // The focused pane's read: a never-tracked thread's baseline is sent as
   // the pane opens it (app_thread_bindings.go MarkThreadReadShown).
   MarkThreadReadShown: async () => undefined,
-  GetThreadUserMessageTicks: async () => [],
   GetTimelineUserMessageTicks: async () => [],
   GetTimelineNavTicks: async () => ({ runs: [], firstItemId: '', lastItemId: '' }),
   ListThreadProposedPlans: async () => [],
@@ -426,7 +422,6 @@ export const SyncThreadsCatalog = (...args: unknown[]) => {
     threads: Array.isArray(threads) ? threads : [],
   }));
 };
-export const MarkThreadRead = dispatch('MarkThreadRead');
 export const MarkThreadReadShown = dispatch('MarkThreadReadShown');
 export const MarkThreadsRead = dispatch('MarkThreadsRead');
 export const MarkThreadUnread = dispatch('MarkThreadUnread');
@@ -478,7 +473,6 @@ export class TerminalOpenOptions {
   }
 }
 
-export const AutoResumeThread = dispatch('AutoResumeThread');
 export const StopSession = dispatch('StopSession');
 export const ReconnectSession = dispatch('ReconnectSession');
 export const DismissSessionBanner = dispatch('DismissSessionBanner');
@@ -531,7 +525,6 @@ export const UpdateThreadWorkspace = dispatch('UpdateThreadWorkspace');
 export const UpdateNewThreadDefaults = dispatch('UpdateNewThreadDefaults');
 export const WriteWorkspaceFile = dispatch('WriteWorkspaceFile');
 export const SearchThreadMessages = dispatch('SearchThreadMessages');
-export const SearchThreadItems = dispatch('SearchThreadItems');
 export const SearchTimelineItems = dispatch('SearchTimelineItems');
 export const GenerateCommitMessage = dispatch('GenerateCommitMessage');
 
@@ -541,17 +534,7 @@ export const GetPayloadData = dispatch('GetPayloadData');
 export const GetRateLimitsSnapshots = dispatch('GetRateLimitsSnapshots');
 export const ListProviderAccounts = dispatch('ListProviderAccounts');
 export const StartProviderLogin = dispatch('StartProviderLogin');
-export const GetProviderLoginState = dispatch('GetProviderLoginState');
-export const ListActiveProviderLogins = (providers: string[] = []) => {
-  const explicit = mocks.get('ListActiveProviderLogins');
-  if (explicit) return explicit(providers);
-  return Promise.all(providers.map((provider) => GetProviderLoginState(provider))).then((results) =>
-    results.filter((state) =>
-      state && typeof state === 'object'
-      && (state as { phase?: string }).phase !== 'idle'
-      && (state as { phase?: string }).phase !== 'succeeded'
-      && (state as { phase?: string }).phase !== 'failed'));
-};
+export const ListActiveProviderLogins = dispatch('ListActiveProviderLogins');
 export const SubmitProviderLoginCode = dispatch('SubmitProviderLoginCode');
 export const CancelProviderLogin = dispatch('CancelProviderLogin');
 export const SwitchProviderAccount = dispatch('SwitchProviderAccount');
@@ -1054,7 +1037,6 @@ export const ListDiffReviewComments = dispatch('ListDiffReviewComments');
 export const CreateDiffReviewComment = dispatch('CreateDiffReviewComment');
 export const UpdateDiffReviewComment = dispatch('UpdateDiffReviewComment');
 export const DeleteDiffReviewComment = dispatch('DeleteDiffReviewComment');
-export const MarkDiffReviewCommentsSent = dispatch('MarkDiffReviewCommentsSent');
 export const SendDiffReviewComments = dispatch('SendDiffReviewComments');
 export const GetPRDetail = dispatch('GetPRDetail');
 export const OpenPRDiff = dispatch('OpenPRDiff');
@@ -1116,7 +1098,6 @@ export const ListPRDiffReviewComments = dispatch('ListPRDiffReviewComments');
 export const CreatePRDiffReviewComment = dispatch('CreatePRDiffReviewComment');
 export const UpdatePRDiffReviewComment = dispatch('UpdatePRDiffReviewComment');
 export const DeletePRDiffReviewComment = dispatch('DeletePRDiffReviewComment');
-export const MarkPRDiffReviewCommentsSent = dispatch('MarkPRDiffReviewCommentsSent');
 export const SendPRDiffReviewComments = dispatch('SendPRDiffReviewComments');
 export const ListProjectPipelines = dispatch('ListProjectPipelines');
 export const ReadPipelineStages = dispatch('ReadPipelineStages');
@@ -1147,7 +1128,6 @@ export const CancelThreadRemoteCommand = dispatch('CancelThreadRemoteCommand');
 export const ReadThreadRemoteLog = dispatch('ReadThreadRemoteLog');
 export const GetWorkspaceActivity = dispatch('GetWorkspaceActivity');
 export const GetThreadItem = dispatch('GetThreadItem');
-export const GetThreadUserMessageTicks = dispatch('GetThreadUserMessageTicks');
 export const GetTimelineUserMessageTicks = dispatch('GetTimelineUserMessageTicks');
 export const GetTimelineNavTicks = dispatch('GetTimelineNavTicks');
 export const GetThreadUserMessageHistory = dispatch('GetThreadUserMessageHistory');

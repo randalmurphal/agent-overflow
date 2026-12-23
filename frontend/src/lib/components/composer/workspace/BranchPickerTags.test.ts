@@ -83,7 +83,7 @@ async function openWithTags(pane: Awaited<ReturnType<typeof buildPane>>) {
 
 describe('<BranchPicker> tags', () => {
   beforeEach(() => {
-    hello(['git-tags.v1']);
+    hello([]);
   });
 
   afterEach(() => {

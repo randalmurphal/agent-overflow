@@ -30,6 +30,9 @@ const boardsProject = store.state<string | null>(() => null);
 // The computer whose connection details a deep link (an offline computer's
 // status strip) asked to open, until its card takes it.
 const connectionDetails = store.state<BackendKey | null>(() => null);
+// The computer a deep link (Computers update pill or protocol-mismatch banner)
+// asked Settings → Updates to highlight, until the Updates page takes it.
+const computerUpdates = store.state<BackendKey | null>(() => null);
 // The last computer named during this open session. A later open that names
 // none (`computer` back to null) keeps it, so computer-scoped pages stay on
 // the user's pick.
@@ -130,6 +133,22 @@ export function requestedComputerConnectionDetails(): BackendKey | null {
 /** The card has opened the requested details. */
 export function takeRequestedComputerConnectionDetails(): void {
   connectionDetails.current = null;
+}
+
+/** Opens Settings → Updates on `key`'s card: scrolled into view and ringed. */
+export function openComputerUpdates(key: BackendKey): void {
+  openSettingsOverlay('updates', key);
+  computerUpdates.current = key;
+}
+
+/**
+ * The computer the Updates page was opened for, taken once, so a later visit
+ * (or a computer picked elsewhere in Settings) marks none.
+ */
+export function takeRequestedComputerUpdates(): BackendKey | null {
+  const key = computerUpdates.current;
+  computerUpdates.current = null;
+  return key;
 }
 
 /**

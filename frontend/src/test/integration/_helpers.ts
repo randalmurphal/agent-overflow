@@ -151,9 +151,7 @@ export function installThreadViewDefaults(): void {
   // ChatView may fire MarkThreadRead while keeping the active thread row
   // read as completed turns settle; default it to a no-op so tests that
   // do not care about read-state do not need their own mock.
-  setBindingMock('MarkThreadRead', async () => {});
   setBindingMock('MarkThreadUnread', async () => {});
-  setBindingMock('AutoResumeThread', async () => {});
   setBindingMock('ListThreadSliceAround', async () => ({
     items: [],
     oldestTurnIndex: -1,
@@ -172,7 +170,6 @@ export function installThreadViewDefaults(): void {
   }));
   // The message-nav rail reads its whole-thread tick baseline once per
   // thread switch — default to none so unrelated tests stay quiet.
-  setBindingMock('GetThreadUserMessageTicks', async () => []);
   // The composer toolbar's MCP trigger holds the pane's MCP entity while it
   // is mounted, so switching into a thread lists its servers once.
   setBindingMock('ListThreadMcpServers', async () => []);

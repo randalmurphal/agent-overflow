@@ -27,7 +27,7 @@ alive. Rate-limit persistence and emission enter through narrow
 - `loginsession.go` owns one live login per provider. Its registry lock is a
   leaf: take no Manager lock and publish nothing while holding it.
 - Provider login is asynchronous state projected on `provider:login`.
-  `StartProviderLogin`, `GetProviderLoginState`,
+  `StartProviderLogin`, `ListActiveProviderLogins`,
   `SubmitProviderLoginCode`, and `CancelProviderLogin` address the same
   session. Submit and cancel need no second admission lease.
 - A rejected Claude callback consumes that CLI attempt. Start a fresh

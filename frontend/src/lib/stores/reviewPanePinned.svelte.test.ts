@@ -501,7 +501,6 @@ describe('pinned comments and actions', () => {
   it('drafts under the PR through its own bindings and posts them as a PR review', async () => {
     const { drafts: fake } = installPRMocks();
     const create = setBindingMock('CreateDiffReviewComment', async () => ({}));
-    const mark = setBindingMock('MarkDiffReviewCommentsSent', async () => undefined);
     const submit = setBindingMock('SubmitPRReview', async (wire: { Number: number }, review: { drafts?: { ids: string[] } }) => {
       for (const comment of fake.held.get(wire.Number) ?? []) {
         if (review.drafts?.ids.includes(comment.id)) comment.status = 'sent';
@@ -535,15 +534,13 @@ describe('pinned comments and actions', () => {
         drafts: { threadId: undefined, ids: ['c1'] },
       },
     );
-    expect(mark).not.toHaveBeenCalled();
-    expect(fake.mark).not.toHaveBeenCalled();
     expect(state.drafts).toEqual([]);
     const held = getPRDiffReviewComments(composeWorkspaceKey(HOME_BACKEND, prKey(ref(5))), 'pr', `pr:${prKey(ref(5))}`);
     expect(held.map((comment) => comment.status)).toEqual(['sent']);
   });
 
   describe('on a backend with the draft submit', () => {
-    beforeEach(() => __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: ['pr-review-drafts.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }));
+    beforeEach(() => __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }));
     afterEach(() => __setTransportHelloForTest(null));
 
     // The backend's draft submit over the PR's drafts, recording each
@@ -592,7 +589,6 @@ describe('pinned comments and actions', () => {
 
       expect(submit.mock.calls[0]?.[1]).toEqual({ verdict: 'comment', body: 'overall', headSha: 'sha-5', comments: [], drafts: { threadId: undefined, ids: ['c1'] }, attemptId: expect.any(String) });
       expect(ask).toHaveBeenCalledWith(expect.anything(), attemptOf(submit, 0));
-      expect(fake.mark).not.toHaveBeenCalled();
       expect(state.drafts).toEqual([]);
       expect(state.summaryBody).toBe('');
       expect(state.submitError).toBeNull();
@@ -650,7 +646,6 @@ describe('pinned comments and actions', () => {
       expect(state.summaryBody).toBe('overall');
       expect(state.verdict).toBe('approve');
       expect(state.submitError).toBe('The forge did not confirm the review, so it may already be on the PR. Check the PR before you submit again.');
-      expect(fake.mark).not.toHaveBeenCalled();
       expect(submit).toHaveBeenCalledTimes(1);
     });
 

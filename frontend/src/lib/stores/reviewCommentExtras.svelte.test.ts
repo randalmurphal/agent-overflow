@@ -26,9 +26,9 @@ const OTHER: ReviewComment = { ...COMMENT, id: 'c2' };
 const THREAD: ReviewThread = { id: 't1', path: 'src/a.ts', line: 3, side: 'right', isResolvable: true, isResolved: false, isOutdated: false, comments: [COMMENT, OTHER] };
 const SUGGESTION: CommentSuggestion = { index: 0, to: ['x'], appliable: true, bodyStartLine: 0, bodyEndLine: 2, bodyPlaced: true, digest: 'a'.repeat(64) };
 
-function hello(capable: boolean): void {
+function hello(_capable?: boolean): void {
   __setTransportHelloForTest({
-    launchId: 'L1', protocolVersion: PROTOCOL_VERSION, capabilities: capable ? ['pr-suggestions-reactions.v1'] : [],
+    launchId: 'L1', protocolVersion: PROTOCOL_VERSION, capabilities: [],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }

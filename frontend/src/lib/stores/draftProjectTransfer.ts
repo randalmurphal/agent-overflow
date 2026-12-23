@@ -15,7 +15,7 @@ export async function moveDraftToComputer(source: Thread, project: Project, expe
   const from = requireEntityBackend(resolveThreadBackend(source.id));
   const to = requireEntityBackend(projectBackend(project.id));
   const destinationID = getBackendIdentity(to).backendId;
-  if (![from, to].every((backend) => getTransportHelloFor(backend)?.capabilities.includes('draft.project-transfer.v2'))) {
+  if (![from, to].every((backend) => getTransportHelloFor(backend)?.capabilities.includes('conversation.transfer.v1'))) {
     throw new Error('Update both computers before moving a draft between projects.');
   }
   if (!destinationID) throw new Error('Waiting for the destination computer to identify itself.');

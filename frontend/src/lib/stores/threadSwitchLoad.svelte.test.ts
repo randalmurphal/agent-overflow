@@ -224,7 +224,6 @@ describe('threadSwitchLoad', () => {
 
       async function loadWithGap(firstRead: ReturnType<typeof streamRow>, laterRead: ReturnType<typeof streamRow>) {
         const pane = createThreadPane();
-        setBindingMock('AutoResumeThread', async () => undefined);
         let releaseLoad!: (value: unknown) => void;
         const reads = vi.fn()
           .mockImplementationOnce(() => new Promise((resolve) => { releaseLoad = resolve; }))
@@ -844,7 +843,6 @@ describe('threadSwitchLoad', () => {
     const OPERATE_CALLS = ['SwitchThread', 'GetThreadLiveState', 'ListPendingInteractiveRequests'];
 
     beforeEach(() => {
-      setBindingMock('AutoResumeThread', async () => {});
       __attachBackendForTest({
         id: LAPTOP,
         backendId: '99999999-8888-4777-8666-555555555555',

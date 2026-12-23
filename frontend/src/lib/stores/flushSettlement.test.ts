@@ -28,7 +28,7 @@ import { noteThread } from '../transport/entityIndex';
 import { setCarriedSessionScopes } from '../transport/scopes';
 import type { TransportHello } from '../transport/wsClient';
 
-const hello = (launchId: string, backendId = 'gpu', capabilities = ['sends-pending.v1', 'flush-settlement.v1']): TransportHello => ({
+const hello = (launchId: string, backendId = 'gpu', capabilities: string[] = []): TransportHello => ({
   protocolVersion: PROTOCOL_VERSION, capabilities, backendId, backendName: backendId, serverTimeMs: 0,
   clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
 });

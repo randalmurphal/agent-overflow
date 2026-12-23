@@ -70,7 +70,6 @@ function mockThreadSwitch(thread: Thread): void {
 describe('panes store', () => {
   function setUp(): void {
     setMainPaneLayoutForTest();
-    setBindingMock('AutoResumeThread', async () => {});
   }
   beforeEach(setUp);
 
@@ -738,7 +737,6 @@ describe('panes store', () => {
         items: [], oldestTurnIndex: -1, hasMore: false,
       }));
       setBindingMock('ListRecentTurns', async () => []);
-      setBindingMock('MarkThreadRead', async () => {});
       setBindingMock('MarkThreadUnread', async () => {});
       const pane = createThreadPane();
       await pane.switchThread(thread);

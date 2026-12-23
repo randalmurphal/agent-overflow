@@ -70,7 +70,7 @@ func classifyRouteCheck(err error) (outcome RouteOutcome, detail string, recorde
 		return RoutePinMismatch, "", true
 	case errors.Is(err, errDifferentComputer):
 		return RouteDifferentComputer, "", true
-	case errors.Is(err, errPeerStarting):
+	case errors.Is(err, ErrPeerStarting):
 		return RouteStarting, "", true
 	case errors.As(err, &status):
 		return RouteHTTPStatus, "HTTP " + strconv.Itoa(int(status)), true
@@ -91,11 +91,15 @@ func classifyRouteCheck(err error) (outcome RouteOutcome, detail string, recorde
 }
 
 // verify is verifyComputerRoute recording the route's outcome and last verified health.
+// Observing ErrPeerStarting clears any prior LastHealth so a booting/restarting
+// peer cannot be classified from stale pre-restart health.
 func (t *routeTransport) verify(ctx context.Context, route *dialRoute, backendID string) error {
 	info, err := verifyComputerRoute(ctx, route, backendID)
 	t.record(route.Route, err)
 	if err == nil && info.BackendID != "" {
 		t.owner.recordHealth(info)
+	} else if errors.Is(err, ErrPeerStarting) {
+		t.owner.ClearLastHealth()
 	}
 	return err
 }

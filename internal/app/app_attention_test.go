@@ -171,7 +171,7 @@ func TestLoweringAFlagTakesBackOnlyItsNotification(t *testing.T) {
 }
 
 // A read that covers a pending flag withdraws its notification, on every
-// read a person makes (MarkThreadRead, MarkThreadsRead), and a read that
+// read a person makes (MarkThreadReadShown, MarkThreadsRead), and a read that
 // covers no pending flag withdraws nothing.
 func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
 	t.Parallel()
@@ -179,7 +179,9 @@ func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
 		name string
 		read func(h *turnHarness) error
 	}{
-		{"MarkThreadRead", func(h *turnHarness) error { return h.app.MarkThreadRead(h.thread) }},
+		{"MarkThreadReadShown", func(h *turnHarness) error {
+			return h.app.MarkThreadReadShown(t.Context(), h.thread, time.Now().UnixMilli()+10_000)
+		}},
 		{"MarkThreadsRead", func(h *turnHarness) error {
 			_, err := h.app.MarkThreadsRead([]string{h.thread})
 			return err
@@ -244,7 +246,7 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	}
 	read := func(h *turnHarness) {
 		h.t.Helper()
-		if err := h.app.MarkThreadRead(h.thread); err != nil {
+		if _, err := h.app.MarkThreadsRead([]string{h.thread}); err != nil {
 			h.t.Fatal(err)
 		}
 	}
@@ -289,7 +291,7 @@ func TestAFlagRaisedBeforeTheUpgradeStandsUntilReadOrLowered(t *testing.T) {
 		take func(*turnHarness)
 	}{
 		{"read", func(h *turnHarness) {
-			if err := h.app.MarkThreadRead(h.thread); err != nil {
+			if _, err := h.app.MarkThreadsRead([]string{h.thread}); err != nil {
 				h.t.Fatal(err)
 			}
 		}},

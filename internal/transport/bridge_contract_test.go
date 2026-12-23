@@ -242,27 +242,22 @@ func TestBridgeWireContract(t *testing.T) {
 
 	t.Run("advertised capabilities closed set", func(t *testing.T) {
 		t.Parallel()
-		// Behavioral check over all 8 deployment flag combinations: no code
-		// path inside advertisedCapabilities may emit any flag outside the
-		// frozen expiring 18-flag set plus the 4 live deployment capabilities.
-		allowed := make(map[string]bool, len(serverCapabilities)+4)
-		for _, c := range serverCapabilities {
-			allowed[c] = true
-		}
-		live := []string{
-			CapabilityBrowser,
-			CapabilityConversationTransfer,
-			CapabilityDraftProjectTransferV2,
-			CapabilityFilePreview,
-		}
-		for _, c := range live {
-			allowed[c] = true
+		// Behavioral check over all 8 deployment flag combinations: hello
+		// advertises ONLY the 3 live deployment capabilities and zero
+		// pre-0.1.0 version-skew flags.
+		allowed := map[string]bool{
+			CapabilityBrowser:              true,
+			CapabilityConversationTransfer: true,
+			CapabilityFilePreview:          true,
 		}
 		for _, browser := range []bool{false, true} {
 			for _, transfers := range []bool{false, true} {
 				for _, previews := range []bool{false, true} {
 					browserFlag := browser
 					caps := advertisedCapabilities(func() bool { return browserFlag }, transfers, previews)
+					if caps == nil {
+						t.Errorf("advertisedCapabilities(%v,%v,%v) returned nil, want non-nil slice", browser, transfers, previews)
+					}
 					for _, c := range caps {
 						if !allowed[c] {
 							t.Errorf("advertisedCapabilities(%v,%v,%v) emitted unauthorized capability %q", browser, transfers, previews, c)
@@ -273,9 +268,6 @@ func TestBridgeWireContract(t *testing.T) {
 					}
 					if slices.Contains(caps, CapabilityConversationTransfer) != transfers {
 						t.Errorf("transfers=%v mismatch (conversation) in %v", transfers, caps)
-					}
-					if slices.Contains(caps, CapabilityDraftProjectTransferV2) != transfers {
-						t.Errorf("transfers=%v mismatch (draft) in %v", transfers, caps)
 					}
 					if slices.Contains(caps, CapabilityFilePreview) != previews {
 						t.Errorf("previews=%v mismatch in %v", previews, caps)

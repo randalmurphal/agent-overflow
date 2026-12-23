@@ -55,7 +55,6 @@ export function setupTimelineHarness(): void {
     // settings from an earlier test. Historical runs start collapsed; suites
     // that exercise an open historical run expand it explicitly.
     setBindingMock('GetSettings', async () => makeSettings());
-    setBindingMock('GetThreadUserMessageTicks', async () => []);
     await loadSettings();
   });
   afterEach(async () => {

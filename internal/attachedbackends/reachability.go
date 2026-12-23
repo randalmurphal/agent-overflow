@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workgroup"
 )
 
@@ -64,6 +65,14 @@ func (c *carrier) markUnreachable(err error) {
 	now := probeNow()
 	c.unreachable = true
 	c.lastProbeAt = now
+	// A peer that dropped may restart onto a different protocol version. Drop
+	// any cached compatible verdict and reset mismatch backoff so recovery
+	// probes fresh; LastHealth is cleared below outside reachMu.
+	if c.peerProtoVerdict == transport.ProtocolCompatible {
+		c.peerProtoVerdict = ""
+	}
+	c.protoProbeAt = time.Time{}
+	c.protoProbeDelay = 0
 	stable := c.reachableAt.IsZero() || now.Sub(c.reachableAt) >= probeStableAfter
 	if stable || c.probeDelay == 0 {
 		c.probeDelay = probeRetryMin
@@ -75,6 +84,7 @@ func (c *carrier) markUnreachable(err error) {
 	c.startProbeLocked()
 	c.reachMu.Unlock()
 
+	c.client.ClearLastHealth()
 	if stopRenewal != nil {
 		stopRenewal()
 	}
@@ -282,9 +292,9 @@ func (c *carrier) runProbeLoop(ctx context.Context, gen uint64) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
-			// Update protocol compatibility from the fresh /healthz response so
-			// an upgraded peer is unblocked immediately upon coming back online.
+		if err == nil || errors.Is(err, deviceclient.ErrPeerStarting) {
+			// Record protocol compatibility if Probe populated LastHealth;
+			// ErrPeerStarting clears LastHealth so this is a no-op while booting.
 			_ = c.recordHealthFromClient()
 			// Advance probeDelay before marking reachable so a flapping peer
 			// that answers /healthz but immediately fails real traffic resumes

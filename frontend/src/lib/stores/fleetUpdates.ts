@@ -1,8 +1,7 @@
 // Settings → Updates as one list: this device, the paired computers this
 // page can update (`updatableMachines`), and a muted row for every other
 // attached computer, under one summary line and Check all. It reads the
-// three update stores and owns only the deep link that opened the page on
-// one computer's card. Settings-only, so it loads with that page.
+// three update stores. Settings-only, so it loads with that page.
 
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { apkBuildAdvertised, apkOffer, apkUpdatePhase, checkMainApk, mainApkCheck, installedApk } from './apkUpdate.svelte';
@@ -14,25 +13,29 @@ import {
   updatableMachines,
 } from './serviceUpdate.svelte';
 import { getUpdateState, isDownloadInFlight, runUpdateCheck } from './updates.svelte';
-import { openSettingsOverlay } from './settingsOverlay.svelte';
-import { backendUnreachableSettled, getTransportStatusFor } from './transportStatus.svelte';
+import {
+  backendUnreachableSettled,
+  getProtocolMismatchFor,
+  getTransportStatusFor,
+} from './transportStatus.svelte';
 import { isNativeShell } from '../native/platform';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { isTerminalConnectionStatus } from '../transport/connectionRefusal';
 import { hasScope, scopeGrant } from '../transport/scopes';
-import { createStore } from '../utils/store.svelte';
 
 /**
  * Why an attached computer has no card, as its row says it:
  * - `refused`: it refuses this device (a credential or pairing to redo).
  * - `offline`: unreachable for the settle time.
+ * - `self-outdated`: the computer runs a newer wire protocol than this app,
+ *   so this app must be updated before managing it.
  * - `unavailable`: its build cannot be updated from here, or its status
  *   could not be read.
  * - `admin`: this session's grant there lacks `access:admin`.
  * - `connecting` / `checking`: not answered yet, the connection or the
  *   status read. Neither is a verdict, so neither flashes one.
  */
-export type MutedReason = 'refused' | 'offline' | 'unavailable' | 'admin' | 'connecting' | 'checking';
+export type MutedReason = 'refused' | 'offline' | 'self-outdated' | 'unavailable' | 'admin' | 'connecting' | 'checking';
 
 export interface MutedComputer {
   readonly key: BackendKey;
@@ -61,6 +64,7 @@ export function mutedComputers(): MutedComputer[] {
 function mutedReason(key: BackendKey): MutedReason {
   if (isTerminalConnectionStatus(getTransportStatusFor(key).status)) return 'refused';
   if (backendUnreachableSettled(key)) return 'offline';
+  if (getProtocolMismatchFor(key)?.compatibility === 'self-outdated') return 'self-outdated';
   const m = machineUpdate(key);
   if (m.status !== null) return 'unavailable';
   if (scopeGrant('access:admin', key) === 'refused') return 'admin';
@@ -166,25 +170,4 @@ export function fleetSummary(): string {
   }
   if (offline > 0) parts.push(`${offline} offline`);
   return parts.join(' · ');
-}
-
-const store = createStore();
-// The computer a Computers row's update pill asked to see, until the
-// Updates page takes it on mount.
-const requested = store.state<BackendKey | null>(() => null);
-
-/** Opens Settings → Updates on `key`'s card: scrolled into view and ringed. */
-export function openComputerUpdates(key: BackendKey): void {
-  openSettingsOverlay('updates', key);
-  requested.current = key;
-}
-
-/**
- * The computer the page was opened for, taken once, so a later visit
- * (or a computer picked elsewhere in Settings) marks none.
- */
-export function takeRequestedComputerUpdates(): BackendKey | null {
-  const key = requested.current;
-  requested.current = null;
-  return key;
 }

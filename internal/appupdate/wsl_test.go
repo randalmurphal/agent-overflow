@@ -1512,7 +1512,7 @@ func TestInstallDirectiveMarshalsForTheLauncher(t *testing.T) {
 	// are contract. Guard the shape here rather than only in selfupdate's own
 	// tests, since this is the side that produces it.
 	raw, err := json.Marshal(selfupdate.InstallDirective{
-		Filename: wslAssetName, SHA256: wslAssetDigestHex, Version: "0.0.8",
+		Filename: wslAssetName, Scope: "0123456789abcdef", SHA256: wslAssetDigestHex, Version: "0.0.8",
 	})
 	if err != nil {
 		t.Fatalf("marshal directive: %v", err)
@@ -1524,7 +1524,7 @@ func TestInstallDirectiveMarshalsForTheLauncher(t *testing.T) {
 	if err := back.Validate(); err != nil {
 		t.Fatalf("round-tripped directive does not validate: %v", err)
 	}
-	for _, key := range []string{`"filename"`, `"sha256"`, `"version"`} {
+	for _, key := range []string{`"filename"`, `"scope"`, `"sha256"`, `"version"`} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("directive JSON %s is missing %s", raw, key)
 		}

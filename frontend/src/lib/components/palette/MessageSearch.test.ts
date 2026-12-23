@@ -404,7 +404,7 @@ describe('<MessageSearch> — provider rendering', () => {
 describe('<MessageSearch> scope', () => {
   it('searches every thread even when the pane has a thread', async () => {
     const global = setBindingMock('SearchThreadMessages', async () => []);
-    const scoped = setBindingMock('SearchThreadItems', async () => []);
+    const scoped = setBindingMock('SearchTimelineItems', async () => []);
     const { getByTestId } = renderSearch({ open: true, pane: threadPaneStub('thr-1') });
     expect(getByTestId('message-search-input').getAttribute('aria-label')).toBe('Search messages');
     await typeQuery(getByTestId('message-search-input'), 'seconds');

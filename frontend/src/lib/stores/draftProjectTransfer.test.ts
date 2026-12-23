@@ -13,7 +13,7 @@ import { getToasts, removeToast } from './toast.svelte';
 
 const sourceID = '11111111-2222-4333-8444-555555555555';
 const hello = (backendId: string): TransportHello => ({
-  backendId, capabilities: ['draft.project-transfer.v2'], protocolVersion: PROTOCOL_VERSION,
+  backendId, capabilities: ['conversation.transfer.v1'], protocolVersion: PROTOCOL_VERSION,
   backendName: 'Test', serverTimeMs: 0, clockSkewMs: 0,
   bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 });

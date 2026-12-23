@@ -967,7 +967,7 @@ var channelPolicies = []ChannelPolicy{
 			"useless and wrong here: an authorize URL is a one-use PKCE " +
 			"challenge and a device code dies with its flow, so a replayed " +
 			"frame offers a link that no longer answers. A client that " +
-			"reconnects mid-flow reads GetProviderLoginState instead, " +
+			"reconnects mid-flow reads ListActiveProviderLogins instead, " +
 			"which is per-provider and current.",
 	},
 	{

@@ -126,7 +126,7 @@ export function emitItemEventDelta(delta: ItemDeltaEvent): void {
 }
 
 export function installTimelineScopeCapability(): void {
-  __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: ['timeline.scopes.v1', 'timeline.digests.v1'],
+  __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: [],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
     bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
 }
@@ -160,15 +160,9 @@ export function installPaneMocks(items: Item[] = [], runs: ActivityRunStub[] = [
   setBindingMock('GetTimelineUserMessageTicks', async () => []);
   setBindingMock('SwitchThread', async (threadId: unknown) =>
     makeThread({ id: typeof threadId === 'string' ? threadId : 'thread-1' }));
-  // ChatView may mark the active thread read as completed turns settle;
-  // default both read-state bindings to no-ops so component tests that
-  // don't care don't have to stub them.
-  setBindingMock('MarkThreadRead', async () => {});
+  // ChatView may mark the active thread unread/read; default MarkThreadUnread
+  // to a no-op so component tests that don't care don't have to stub it.
   setBindingMock('MarkThreadUnread', async () => {});
-  // switchThread fires AutoResumeThread as a fire-and-forget leg inside
-  // runParallelLoad; leaving it unmocked floods every buildPane-based test
-  // with a swallowed "called without a mock" console.error. No-op default.
-  setBindingMock('AutoResumeThread', async () => {});
   setBindingMock('ListThreadSliceAround', async (_thread: string, _anchor: string, _budget: number, options: { selection?: { scopeRootId?: string; tools?: boolean; digestItemId?: string } }) => {
     const selection = options.selection;
     const rootId = selection?.scopeRootId;

@@ -113,7 +113,7 @@ describe('the Agents segment', () => {
     setBindingMock('ListThreadWakes', async () => ({ rows: [], moreReminders: 0 }));
     // The real origin module pulls in the provider account store.
     setBindingMock('ListProviderAccounts', async () => []);
-    setBindingMock('GetProviderLoginState', async () => null);
+    setBindingMock('ListActiveProviderLogins', async () => []);
     setBindingMock('GetRateLimitsSnapshots', async () => []);
     setBindingMock('ListThreadPastAgentRows', async () => ({ rows: [], total: 0 }));
     navigate.mockClear();

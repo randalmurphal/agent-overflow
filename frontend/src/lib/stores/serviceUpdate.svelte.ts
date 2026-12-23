@@ -56,6 +56,7 @@ import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { getAttachedBackends } from './attachedBackends.svelte';
 import {
   backendUnreachableSettled,
+  getProtocolMismatchFor,
   getTransportHelloFor,
   getTransportStatusFor,
   isProtocolMismatchError,
@@ -184,6 +185,7 @@ function remoteUpdatable(status: ServiceUpdateStatus | null): boolean {
  * its card through the outage its own restart causes.
  */
 function updatableNow(key: BackendKey): boolean {
+  if (getProtocolMismatchFor(key)?.compatibility === 'self-outdated') return false;
   const m = machines.get(key);
   if (!remoteUpdatable(m.status)) return false;
   if (m.requesting || isServiceUpdateInFlight(m.status!.phase)) return true;
@@ -437,6 +439,14 @@ export function initServiceUpdates(): () => void {
   }));
   life.add(onBackendHelloChange((key, hello) => {
     if (hello !== null) {
+      if (getProtocolMismatchFor(key)?.compatibility === 'self-outdated') {
+        // The peer now speaks a newer wire protocol; even bridge RPCs are
+        // blocked locally, so drop any stale pre-upgrade update status.
+        statusReads.delete(key);
+        scheduled.delete(key);
+        patch(key, { status: null, loadError: '', requesting: false });
+        return;
+      }
       schedule(key);
       return;
     }

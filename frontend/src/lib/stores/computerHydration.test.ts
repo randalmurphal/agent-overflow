@@ -110,7 +110,7 @@ it('reads which flushed messages are settled on every connection edge', async ()
     id: 'gpu',
     status: 'reconnecting',
     hello: {
-      protocolVersion: PROTOCOL_VERSION, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
       clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     },
   });
@@ -135,7 +135,7 @@ it('reads provider update state on a connection edge only for a computer this se
     id: 'gpu',
     status: 'reconnecting',
     hello: {
-      protocolVersion: PROTOCOL_VERSION, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
       clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     },
   });

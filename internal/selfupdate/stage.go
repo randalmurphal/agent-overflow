@@ -197,16 +197,10 @@ func SweepStagingDir(dir string) error {
 // RetireStagedFile removes an exclusively owned scoped staged artifact named by
 // d after the launcher has safely transferred its verified copy to the
 // installer or swap helper, and removes d.Scope's directory once it is empty.
-// Legacy unscoped directives (d.Scope == "") share the flat update/ root where
-// single-installation ownership cannot be proven, so they are left untouched
-// rather than risking deletion of a legacy sibling's ready update.
 func RetireStagedFile(configDir string, d InstallDirective) error {
 	staged, err := ResolveStagedPath(configDir, d)
 	if err != nil {
 		return err
-	}
-	if d.Scope == "" {
-		return nil
 	}
 	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("selfupdate: remove staged artifact %s: %w", staged, err)

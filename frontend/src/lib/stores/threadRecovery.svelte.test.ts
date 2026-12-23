@@ -12,7 +12,7 @@ import { itemEventQueued, itemEventsSettled } from './itemEventSettlement';
 import { getFlushedForThread, getQueueForThread, markItemsFlushed, registerQueueItem } from './sendQueue.svelte';
 
 let pane: ReturnType<typeof createThreadPane> | undefined;
-beforeEach(() => { installThreadPaneTestEnv(); setBindingMock('AutoResumeThread', async () => undefined); });
+beforeEach(() => { installThreadPaneTestEnv(); });
 afterEach(() => { pane?.clear(); pane = undefined; });
 
 it('reconnect clears a delivered message from an authoritative empty live snapshot', async () => {

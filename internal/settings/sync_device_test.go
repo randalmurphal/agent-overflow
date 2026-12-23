@@ -134,24 +134,3 @@ func TestSyncDeviceBatchFastPathAndNoOpDoesNotWriteOrNotify(t *testing.T) {
 		t.Fatalf("settings.json should not be written for unchanged device sync (err=%v)", err)
 	}
 }
-
-func TestStripRetiredWireKeys(t *testing.T) {
-	t.Parallel()
-	original := map[string]any{
-		"activityRunDefault":   "collapsed",
-		"notificationsEnabled": false,
-	}
-	cleaned, stripped := StripRetiredWireKeys(original)
-	if stripped != 1 {
-		t.Fatalf("stripped = %d, want 1", stripped)
-	}
-	if _, has := cleaned["activityRunDefault"]; has {
-		t.Fatal("retired key still present in cleaned map")
-	}
-	if cleaned["notificationsEnabled"] != false {
-		t.Fatalf("cleaned = %+v, want notificationsEnabled=false", cleaned)
-	}
-	if _, has := original["activityRunDefault"]; !has {
-		t.Fatal("StripRetiredWireKeys mutated caller input map")
-	}
-}

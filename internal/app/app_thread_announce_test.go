@@ -162,11 +162,14 @@ func TestAttachThreadWorktreeFrameCarriesALaterReadStamp(t *testing.T) {
 	}
 }
 
-// stampReadInBackground runs MarkThreadRead, which announces holding no
+// stampReadInBackground runs MarkThreadsRead, which announces holding no
 // thread lock, and delivers its result.
 func stampReadInBackground(app *App, threadID string) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- app.MarkThreadRead(threadID) }()
+	go func() {
+		_, err := app.MarkThreadsRead([]string{threadID})
+		done <- err
+	}()
 	return done
 }
 

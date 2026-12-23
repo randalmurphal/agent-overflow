@@ -680,3 +680,83 @@ func TestRouteSelectionOutlivesTheRequestThatStartedIt(t *testing.T) {
 		t.Fatalf("second request = %v, want the route the shared selection verified", err)
 	}
 }
+
+func TestClientProbe_PeerStartingReturnsErrPeerStartingAndClearsLastHealth(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var starting atomic.Bool
+	primary := httptest.NewTLSServer(routeTestHandler(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		if starting.Load() {
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "0.1.0", "backendId": "", "protocolVersion": 2})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"version": "0.0.22", "backendId": "backend-start", "protocolVersion": 1})
+	}))
+	t.Cleanup(primary.Close)
+	primaryRoute := computerroute.Route{Endpoint: primary.URL, CertFingerprint: servercert.Fingerprint(primary.Certificate().Raw)}
+
+	session := Session{
+		BackendID:       "backend-start",
+		BackendName:     "Nexus",
+		Endpoint:        primaryRoute.Endpoint,
+		CertFingerprint: primaryRoute.CertFingerprint,
+		SessionID:       "s1",
+		Credential:      "c1",
+		RefreshSecret:   "r1",
+	}
+	if _, err := EnrollDeviceKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveSession(dir, session); err != nil {
+		t.Fatal(err)
+	}
+	client, err := Open(dir, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-route: initial verified probe records LastHealth; subsequent
+	// starting /healthz returns ErrPeerStarting and clears LastHealth.
+	if err := client.Probe(context.Background()); err != nil {
+		t.Fatalf("initial Probe = %v, want nil", err)
+	}
+	if info, ok := client.LastHealth(); !ok || info.ProtocolVersion != 1 {
+		t.Fatalf("initial LastHealth = %+v, %v; want proto 1", info, ok)
+	}
+
+	starting.Store(true)
+	if err := client.Probe(context.Background()); !errors.Is(err, ErrPeerStarting) {
+		t.Fatalf("single-route starting Probe = %v, want ErrPeerStarting", err)
+	}
+	if info, ok := client.LastHealth(); ok {
+		t.Fatalf("LastHealth after ErrPeerStarting = %+v, want cleared", info)
+	}
+
+	// Multi-route with a dead alternative + starting TLS-pinned current route:
+	// returns ErrPeerStarting (not nil), clears LastHealth, and clears failed
+	// so Manifest can still read startup progress.
+	starting.Store(false)
+	dead, deadRoute := candidateServer(t, "backend-start", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	learnRoutes(t, client, primaryRoute, deadRoute)
+	dead.Close()
+	if err := client.Probe(context.Background()); err != nil {
+		t.Fatalf("multi-route ready Probe = %v, want nil", err)
+	}
+	if _, ok := client.LastHealth(); !ok {
+		t.Fatal("expected LastHealth after ready multi-route Probe")
+	}
+
+	starting.Store(true)
+	if err := client.Probe(context.Background()); !errors.Is(err, ErrPeerStarting) {
+		t.Fatalf("multi-route starting Probe = %v, want ErrPeerStarting", err)
+	}
+	if info, ok := client.LastHealth(); ok {
+		t.Fatalf("multi-route LastHealth after ErrPeerStarting = %+v, want cleared", info)
+	}
+}

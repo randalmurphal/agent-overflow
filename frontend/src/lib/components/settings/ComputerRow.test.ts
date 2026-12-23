@@ -9,7 +9,7 @@ import { attachedBackendEntry, setBackendNickname } from '../../stores/attachedB
 import { computerSSH, saveComputerSSH } from '../../stores/computerSSH.svelte';
 import { initServiceUpdates, updatableMachines } from '../../stores/serviceUpdate.svelte';
 import { getUpdateState } from '../../stores/updates.svelte';
-import { takeRequestedComputerUpdates } from '../../stores/fleetUpdates';
+import { takeRequestedComputerUpdates } from '../../stores/settingsOverlay.svelte';
 import type { ServiceUpdateStatus } from '../../stores/bindings';
 import {
   closeSettingsOverlay,

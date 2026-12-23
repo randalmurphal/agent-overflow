@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
+	"agent-overflow/internal/servercert"
 	"agent-overflow/internal/transport"
 	"github.com/coder/websocket"
 )
@@ -401,5 +402,219 @@ func TestUnreachableCarrierSkipsPreDialProtocolProbe(t *testing.T) {
 	}
 	if healthHits.Load() != 0 {
 		t.Fatalf("expected zero pre-dial /healthz probes while carrier is already unreachable, got %d", healthHits.Load())
+	}
+}
+
+func TestMarkUnreachableClearsLastHealthAndStartingProbeDoesNotSeatStaleVerdict(t *testing.T) {
+	origAfter, origRetryMin := probeAfter, probeRetryMin
+	t.Cleanup(func() {
+		probeAfter, probeRetryMin = origAfter, origRetryMin
+	})
+	tickCh := make(chan time.Time, 1)
+	probeAfter = func(time.Duration) <-chan time.Time { return tickCh }
+	probeRetryMin = time.Millisecond
+
+	peerID := entityid.New()
+	var mode atomic.Int32 // 0 = old proto 1, 1 = starting (empty backendId), 2 = upgraded proto 2
+	mode.Store(0)
+
+	m, _ := seedPairedProtocolHost(t, peerID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch mode.Load() {
+		case 0:
+			_ = json.NewEncoder(w).Encode(transport.Health{Version: "v0.0.22", BackendID: peerID, ProtocolVersion: 1})
+		case 1:
+			_ = json.NewEncoder(w).Encode(transport.Health{Version: "v0.1.0", BackendID: "", ProtocolVersion: 2})
+		default:
+			_ = json.NewEncoder(w).Encode(transport.Health{Version: "v0.1.0", BackendID: peerID, ProtocolVersion: 2})
+		}
+	}))
+	m.SetLocalProtocolVersion(2)
+
+	// Populate LastHealth with stale pre-upgrade ProtocolVersion: 1.
+	held, err := m.carrier(context.Background(), peerID)
+	if err != nil {
+		t.Fatalf("carrier: %v", err)
+	}
+	if err := held.client.Probe(context.Background()); err != nil {
+		t.Fatalf("initial Probe: %v", err)
+	}
+	if info, ok := held.client.LastHealth(); !ok || info.ProtocolVersion != 1 {
+		t.Fatalf("initial LastHealth = %+v, %v; want proto 1", info, ok)
+	}
+
+	// Peer drops for upgrade -> markUnreachable clears LastHealth.
+	reachable := make(chan struct{}, 1)
+	prevOnReachable := held.onReachable
+	held.onReachable = func() {
+		if prevOnReachable != nil {
+			prevOnReachable()
+		}
+		select {
+		case reachable <- struct{}{}:
+		default:
+		}
+	}
+
+	mode.Store(1) // Peer comes back booting/migrating with empty backendId.
+	held.markUnreachable(errors.New("connection refused"))
+	if _, ok := held.client.LastHealth(); ok {
+		t.Fatal("markUnreachable must clear stale LastHealth")
+	}
+
+	// Trigger one probe loop iteration while peer is starting.
+	tickCh <- time.Now()
+	select {
+	case <-reachable:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runProbeLoop did not mark carrier reachable on ErrPeerStarting")
+	}
+
+	// Stale proto 1 must NOT have been recorded as a mismatch verdict or backoff.
+	held.reachMu.Lock()
+	verdict := held.peerProtoVerdict
+	held.reachMu.Unlock()
+	if verdict != "" {
+		t.Fatalf("peerProtoVerdict after ErrPeerStarting = %q, want empty", verdict)
+	}
+
+	// Once the upgraded peer finishes booting, checkProtocolBeforeDial sees proto 2 immediately.
+	mode.Store(2)
+	if err := held.checkProtocolBeforeDial(context.Background()); err != nil {
+		t.Fatalf("checkProtocolBeforeDial after upgrade = %v, want nil", err)
+	}
+}
+
+func TestCheckProtocolBeforeDialDoesNotSlipPastPeerOutdatedWhilePeerIsStarting(t *testing.T) {
+	origMin, origMax, origNow := protoProbeRetryMin, protoProbeRetryMax, probeNow
+	t.Cleanup(func() {
+		protoProbeRetryMin, protoProbeRetryMax, probeNow = origMin, origMax, origNow
+	})
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	probeNow = func() time.Time { return now }
+	protoProbeRetryMin = 5 * time.Second
+	protoProbeRetryMax = 30 * time.Second
+
+	peerID := entityid.New()
+	var mode atomic.Int32 // 0 = old proto 1, 1 = starting (empty backendId), 2 = upgraded proto 2
+	var ticketHits atomic.Int32
+
+	m, _ := seedPairedProtocolHost(t, peerID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			w.Header().Set("Content-Type", "application/json")
+			switch mode.Load() {
+			case 0:
+				_ = json.NewEncoder(w).Encode(transport.Health{Version: "v0.0.22", BackendID: peerID, ProtocolVersion: 1})
+			case 1:
+				_ = json.NewEncoder(w).Encode(transport.Health{Version: "v0.1.0", BackendID: "", ProtocolVersion: 2})
+			default:
+				_ = json.NewEncoder(w).Encode(transport.Health{Version: "v0.1.0", BackendID: peerID, ProtocolVersion: 2})
+			}
+		case "/auth/ticket":
+			ticketHits.Add(1)
+			http.Error(w, "unexpected ticket mint", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	m.SetLocalProtocolVersion(2)
+
+	// Classify peer as ProtocolPeerOutdated.
+	err := m.CheckPeerProtocol(context.Background(), peerID)
+	if mismatch, ok := transport.AsProtocolMismatch(err); !ok || mismatch.Compatibility != transport.ProtocolPeerOutdated {
+		t.Fatalf("initial CheckPeerProtocol = %v, want ProtocolPeerOutdated", err)
+	}
+
+	// Advance past backoff while peer is booting (ErrPeerStarting): dial must
+	// still be refused with ProtocolPeerOutdated, never slipping through.
+	mode.Store(1)
+	now = now.Add(6 * time.Second)
+	err = m.CheckPeerProtocol(context.Background(), peerID)
+	if mismatch, ok := transport.AsProtocolMismatch(err); !ok || mismatch.Compatibility != transport.ProtocolPeerOutdated {
+		t.Fatalf("CheckPeerProtocol while starting = %v, want ProtocolPeerOutdated", err)
+	}
+	if ticketHits.Load() != 0 {
+		t.Fatalf("ticket minted while peer starting: %d", ticketHits.Load())
+	}
+
+	// Once peer finishes starting on proto 2 and backoff elapses, it recovers cleanly.
+	mode.Store(2)
+	now = now.Add(15 * time.Second)
+	if err := m.CheckPeerProtocol(context.Background(), peerID); err != nil {
+		t.Fatalf("CheckPeerProtocol after boot complete = %v, want nil", err)
+	}
+}
+
+func TestMarkUnreachableInvalidatesCompatibleVerdictAndRepairAddressInvalidatesVerdict(t *testing.T) {
+	remotetest.Require(t)
+	peerID := entityid.New()
+	var peerProto atomic.Int32
+	peerProto.Store(int32(transport.ProtocolVersion))
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(transport.Health{
+			Version:         "v0.2.0",
+			BackendID:       peerID,
+			ProtocolVersion: int(peerProto.Load()),
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	m, dir := newManager(t)
+	seed(t, dir, deviceclient.Session{
+		Label:              m.label,
+		BackendID:          peerID,
+		BackendName:        "Nexus",
+		Endpoint:           srv.URL,
+		CertFingerprint:    servercert.Fingerprint(srv.Certificate().Raw),
+		SessionID:          "sess-1",
+		Credential:         "tok-1",
+		ExpiresAtMs:        time.Now().Add(time.Hour).UnixMilli(),
+		RefreshSecret:      "ref-1",
+		RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
+		Scopes:             []string{string(transport.ScopeAccessAdmin)},
+		OwnDevice:          true,
+	})
+
+	// 1. Compatible verdict established.
+	if err := m.CheckPeerProtocol(context.Background(), peerID); err != nil {
+		t.Fatalf("initial CheckPeerProtocol: %v", err)
+	}
+
+	// 2. Peer upgrades to a newer protocol while offline; markUnreachable clears
+	// compatible verdict so recovery detects ProtocolSelfOutdated instead of
+	// trusting the stale compatible cache.
+	held, err := m.carrier(context.Background(), peerID)
+	if err != nil {
+		t.Fatalf("carrier: %v", err)
+	}
+	peerProto.Store(int32(transport.ProtocolVersion + 1))
+	held.markUnreachable(errors.New("down"))
+	held.markReachable()
+
+	err = m.CheckPeerProtocol(context.Background(), peerID)
+	if mismatch, ok := transport.AsProtocolMismatch(err); !ok || mismatch.Compatibility != transport.ProtocolSelfOutdated {
+		t.Fatalf("CheckPeerProtocol after markUnreachable = %v, want ProtocolSelfOutdated", err)
+	}
+
+	// 3. Peer rolls back to compatible protocol and RepairAddress is called:
+	// RepairAddress must invalidate the cached mismatch verdict immediately
+	// without waiting for backoff.
+	peerProto.Store(int32(transport.ProtocolVersion))
+	if _, err := m.RepairAddress(context.Background(), peerID, srv.URL); err != nil {
+		t.Fatalf("RepairAddress: %v", err)
+	}
+	if err := m.CheckPeerProtocol(context.Background(), peerID); err != nil {
+		t.Fatalf("CheckPeerProtocol immediately after RepairAddress = %v, want nil", err)
 	}
 }

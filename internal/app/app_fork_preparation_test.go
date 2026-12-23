@@ -146,7 +146,7 @@ func TestForkPreparationPublication(t *testing.T) {
 						},
 						"plans":      func() error { _, err := a.ListThreadProposedPlans(row.ID); return err },
 						"background": func() error { _, err := a.ListLiveBackgroundTasks(row.ID); return err },
-						"ticks":      func() error { _, err := a.GetThreadUserMessageTicks(row.ID); return err },
+						"ticks":      func() error { _, err := a.GetTimelineUserMessageTicks(row.ID, store.TimelineSelection{}); return err },
 						"history":    func() error { _, err := a.GetThreadUserMessageHistory(row.ID, 10); return err },
 						"preview":    func() error { _, err := a.GetThreadTurnPreview(row.ID, "item"); return err },
 						"item":       func() error { _, err := a.GetThreadItem(row.ID, "item"); return err },

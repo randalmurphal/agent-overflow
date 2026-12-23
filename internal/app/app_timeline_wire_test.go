@@ -66,14 +66,14 @@ func TestTimelinePagingPreservesLegacyWireAndSelectsScopedRows(t *testing.T) {
 	}
 	invoke("ListItemsBeforeCursor", thread.ID, main.NewestCursor, 20, map[string]any{})
 	invoke("ListItemsAfterCursor", thread.ID, main.OldestCursor, 20, map[string]any{})
-	invoke("GetThreadUserMessageTicks", thread.ID)
+	invoke("GetTimelineUserMessageTicks", thread.ID, map[string]any{})
 	invoke("GetTimelineUserMessageTicks", thread.ID, map[string]any{"scopeRootId": "agent"})
 
-	// Find reads the main transcript without a selection and scoped rows
-	// through the selection-taking method; a refresh passes the answer's
-	// state back and reads only what changed.
+	// Find reads the main transcript with an empty selection and scoped rows
+	// with a scope selection; a refresh passes the answer's state back and
+	// reads only what changed.
 	var mainHits, scopedHits, refreshed store.ThreadFindAnswer
-	if err := json.Unmarshal(invoke("SearchThreadItems", thread.ID, "transcript", 10, nil), &mainHits); err != nil {
+	if err := json.Unmarshal(invoke("SearchTimelineItems", thread.ID, "transcript", map[string]any{}, 10, nil), &mainHits); err != nil {
 		t.Fatal(err)
 	}
 	if len(mainHits.Items) != 0 {

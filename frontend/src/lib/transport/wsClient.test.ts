@@ -1189,6 +1189,38 @@ describe('WSClient', () => {
     client.close();
   });
 
+  it('carries validated hello routes and publishes a change when they change', async () => {
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    const seen: string[][] = [];
+    client.onHelloChange((hello) => {
+      if (hello) seen.push((hello.routes ?? []).map((route) => route.endpoint));
+    });
+    client.subscribe('thread:updated', () => {});
+    await flushMicrotasks();
+    const ws = MockWebSocket.instances[0]!;
+    ws.acceptOpen(false);
+    await flushMicrotasks();
+
+    const hello = { type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'backend-uuid-1', serverTimeMs: 1_000 };
+    ws.pushFrame(hello);
+    expect(client.getHello()?.routes).toEqual([]);
+    ws.pushFrame({
+      ...hello,
+      routes: [
+        { endpoint: 'https://desk.tail.ts.net/' },
+        { endpoint: 'http://192.168.1.5:3000' },
+        { endpoint: 'not a url' },
+      ],
+    });
+    expect(client.getHello()?.routes).toEqual([{ endpoint: 'https://desk.tail.ts.net' }]);
+    // Identical routes with only clock bump do not re-emit.
+    ws.pushFrame({ ...hello, serverTimeMs: 2_000, routes: [{ endpoint: 'https://desk.tail.ts.net' }] });
+    ws.pushFrame({ ...hello, routes: [{ endpoint: 'https://desk2.tail.ts.net' }] });
+    expect(seen).toEqual([[], ['https://desk.tail.ts.net'], ['https://desk2.tail.ts.net']]);
+
+    client.close();
+  });
+
   // The future-dialect fixture (docs/specs/remote-access.md §9).
   //
   // The swap window — an old bundle live against a just-updated backend
@@ -1936,7 +1968,7 @@ describe('WSClient', () => {
     client.close();
   });
 
-  it('normalizes a legacy omitted-zero gap before ordering replay against live events', async () => {
+  it('rejects a gap event missing seq as malformed event-shape', async () => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1956,8 +1988,8 @@ describe('WSClient', () => {
     second.acceptOpen();
     await flushMicrotasks();
 
-    // The old Go envelope's omitempty removed seq:0 from ring-absent
-    // markers. Live data can overtake that replay response on the socket.
+    // Every event frame (including gap:true) must carry a valid non-negative seq;
+    // missing seq is rejected as malformed event-shape (leaving cursor 4200 intact).
     second.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 1, data: 'fresh' });
     second.pushFrame({ type: 'batch', events: [
       { channel: 'provider:item_event', gap: true, data: null },
@@ -1965,9 +1997,9 @@ describe('WSClient', () => {
     ] });
     expect(received).toEqual(['old']);
     second.pushFrame({ type: 'replay' });
-    expect(gaps).toEqual([{ channel: 'provider:item_event', seq: 0 }]);
-    expect(received).toEqual(['old', 'fresh']);
-    expect(client.getUnknownInputStats().kinds).toEqual({ 'event-shape': 1 });
+    expect(gaps).toEqual([]);
+    expect(received).toEqual(['old']);
+    expect(client.getUnknownInputStats().kinds).toEqual({ 'event-shape': 2 });
     client.close();
   });
 

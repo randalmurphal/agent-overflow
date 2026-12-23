@@ -1,6 +1,6 @@
 // One-shot served-page auto-reload on home wire protocol mismatch.
-// Kept minimal so startup only loads the auto-reload listener; banner wording
-// and remedies live in ./protocolMismatchBanner.ts and load lazily on mismatch.
+// Banner wording and remedies live in ./protocolMismatchBanner.ts; both are
+// statically bundled into the app shell so a stale tab never hits a 404 chunk.
 
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { hasUnsavedComposerDrafts } from './composerDraftRegistry.svelte';

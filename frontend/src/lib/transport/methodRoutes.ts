@@ -30,7 +30,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1352159878: 'project', // ArchiveProject
 	3655608409: 'thread', // ArchiveThread
 	2367642633: 'thread', // AttachThreadWorktree
-	4095667805: 'thread', // AutoResumeThread
 	2098425262: 'thread', // BackgroundClaudeTask
 	1636383463: 'home', // BeginDeviceStepUp
 	1906694983: 'home', // BeginDeviceStepUpEnrollment
@@ -198,7 +197,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	4070214921: 'thread', // GetPayloadPreview
 	2990267520: 'selected', // GetProjectNewThreadDefaults
 	471350242: 'project', // GetProjectWorktreeSetup
-	84914540: 'home', // GetProviderLoginState
 	3829328996: 'home', // GetProviderStatuses
 	2744542956: 'selected', // GetProviderUpdateNotes
 	563257916: 'selected', // GetProviderUpdates
@@ -231,7 +229,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1512475224: 'thread', // GetThreadTurnPreview
 	2312582214: 'thread', // GetThreadUnsavedRows
 	3340938325: 'thread', // GetThreadUserMessageHistory
-	556088547: 'thread', // GetThreadUserMessageTicks
 	3375683118: 'thread', // GetThreadWakeDetail
 	2442730827: 'thread', // GetThreadWorkerSummary
 	49371251: 'thread', // GetThreadWorktreeSetup
@@ -329,10 +326,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3507874115: 'all', // ListUnsettledFlushes
 	2332614075: 'home', // ListWSLDistros
 	2808137798: 'selected', // ListWorkspaceMcpServers
-	1673567995: 'thread', // MarkDiffReviewCommentsSent
-	3609806653: 'selected', // MarkPRDiffReviewCommentsSent
 	404041677: 'selected', // MarkPRReady
-	1480646012: 'thread', // MarkThreadRead
 	2146852481: 'thread', // MarkThreadReadShown
 	236597375: 'thread', // MarkThreadUnread
 	1726279585: 'home', // MarkThreadsRead
@@ -493,7 +487,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1443136041: 'home', // SaveTrackerAttachment
 	349857499: 'selected', // SearchPRCILog
 	173160885: 'selected', // SearchPRCandidates
-	1414650511: 'thread', // SearchThreadItems
 	3644945077: 'all', // SearchThreadMessages
 	859975236: 'home', // SearchTicketWork
 	1822896830: 'thread', // SearchTimelineItems

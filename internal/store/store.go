@@ -679,7 +679,7 @@ type Thread struct {
 	// later completion can be detected as unread even if the user switched
 	// away before the first turn settled. NULL (nil) means "never tracked"
 	// and is treated as read by the UI so pre-migration rows don't all show
-	// as unread on first launch. Set by MarkThreadRead and MarkThreadsRead
+	// as unread on first launch. Set by MarkThreadReadShown and MarkThreadsRead
 	// (the client marks a thread read once the person can see it), by a
 	// delivered spawn answer (MarkThreadReadThrough) and a quiet posts turn
 	// (KeepThreadReadPast), and stamped to zero by MarkThreadUnread.

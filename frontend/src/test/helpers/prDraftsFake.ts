@@ -13,7 +13,6 @@ export interface PRDraftsFake {
   /** The backend each call was routed to. */
   routed: string[];
   create: ReturnType<typeof vi.fn>;
-  mark: ReturnType<typeof vi.fn>;
   send: ReturnType<typeof vi.fn>;
 }
 
@@ -58,12 +57,9 @@ export function installPRDraftsFake(): PRDraftsFake {
   const settle = (wire: Wire, ids: readonly string[]) => {
     for (const comment of rows(wire)) if (ids.includes(comment.id)) comment.status = 'sent';
   };
-  const mark = setBindingMock('MarkPRDiffReviewCommentsSent', async (wire: Wire, _scope: string, _source: string, ids: string[]) => {
-    settle(wire, ids);
-  });
   const send = setBindingMock('SendPRDiffReviewComments', async (wire: Wire, threadId: string, _scope: string, _source: string, ids: string[]) => {
     settle(wire, ids);
     return { id: threadId };
   });
-  return { held, routed, create, mark, send };
+  return { held, routed, create, send };
 }

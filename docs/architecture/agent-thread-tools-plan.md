@@ -920,12 +920,10 @@ method: `threadToolOwner(ctx)` (the `remoteCommandOwner` rule), a
 comes from the session. `make methodgen` regenerates the table and the
 TS mirror.
 
-`attachedbackends.CallThreadPeer` shares `CallAgentPeer`'s body with a
-capability parameter (`CapabilityThreadTools`) and its own allowlist of
-the peer method names, without the agent-computer opt-in check, because reach
-is pairing alone. `CapabilityThreadTools = "thread-tools.v1"` is
-appended to every `serverCapabilities` variant. An older peer:
-`thread_unsupported` with the update hint.
+`attachedbackends.CallThreadPeer` shares `CallAgentPeer`'s body with its own
+allowlist of the peer method names, without the agent-computer opt-in check,
+because reach is pairing alone. Incompatible peers are gated at the wire
+protocol level (`protocol_mismatch`).
 
 Errors follow `remoteOperationError`: a `threadOperationError(action,
 computerID, threadID, err)` builds the same prose with the thread in

@@ -36,14 +36,13 @@ it('preserves an explicit RPC target without consuming the routing pin', async (
   expect(rpc).toHaveBeenCalledOnce();
 });
 
-it('resolves threadFindBackend from thread ownership and routes scoped find calls', async () => {
-  const main = setBindingMock('SearchThreadItems', async () => []);
+it('resolves threadFindBackend from thread ownership and routes find calls through SearchTimelineItems', async () => {
   const scoped = setBindingMock('SearchTimelineItems', async () => []);
   stageBackend({ id: 'remote' });
   noteThread('thread', 'remote');
   expect(threadFindBackend('thread')).toBe('remote');
   await SearchThreadItems('thread', 'needle', 10);
   await SearchThreadItems('thread', 'needle', 10, { scopeRootId: 'agent' });
-  expect(main).toHaveBeenCalledExactlyOnceWith('thread', 'needle', 10, null);
-  expect(scoped).toHaveBeenCalledExactlyOnceWith('thread', 'needle', { scopeRootId: 'agent' }, 10, null);
+  expect(scoped).toHaveBeenNthCalledWith(1, 'thread', 'needle', {}, 10, null);
+  expect(scoped).toHaveBeenNthCalledWith(2, 'thread', 'needle', { scopeRootId: 'agent' }, 10, null);
 });

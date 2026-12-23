@@ -20,7 +20,9 @@ import { backendOfflineLabel } from '../../stores/attachedBackends.svelte';
 import { hasPendingUpdate, getUpdateState } from '../../stores/updates.svelte';
 import { machineUpdateOffer } from '../../stores/serviceUpdate.svelte';
 import { setApkOffer, setApkUpdateDriver, setMainApkCheck, type ApkUpdateActions } from '../../stores/apkUpdate.svelte';
-import { openComputerUpdates } from '../../stores/fleetUpdates';
+import { openComputerUpdates } from '../../stores/settingsOverlay.svelte';
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
+import { TransportError } from '../../transport/wsClient';
 import {
   closeSettingsOverlay,
   getSettingsSection,
@@ -276,6 +278,69 @@ describe('muted computers', () => {
     const view = renderUpdates();
     expect(view.queryByTestId('muted-computer')).toBeNull();
     expect(view.container.textContent).toContain('In-app updates aren’t available for this build.');
+  });
+
+  it('shows App update required (never wedged on Checking…) for a self-outdated computer and lets fleetSummary settle', async () => {
+    const local = getUpdateState();
+    local.supported = true;
+    local.currentVersion = '0.1.0';
+    local.phase = 'up-to-date';
+    setBindingMock('GetServiceUpdateStatus', async () => {
+      throw new TransportError('protocol_mismatch', 'newer peer');
+    });
+    stageBackend({
+      name: 'Laptop',
+      hello: {
+        protocolVersion: PROTOCOL_VERSION + 1,
+        capabilities: [],
+        backendId: REMOTE_BACKEND_UUID,
+        backendName: 'Laptop',
+        launchId: 'launch-future',
+        serverTimeMs: 0,
+        clockSkewMs: 0,
+        bundleId: '',
+        bundleVersion: '0.2.0',
+        minShellBuild: 0,
+        shellBuild: 0,
+      },
+    });
+    await grantBackendScopes('laptop', SCOPES);
+    await loadMachineUpdate('laptop');
+
+    const view = renderUpdates();
+    const row = view.getByTestId('muted-computer');
+    expect(row.getAttribute('data-reason')).toBe('self-outdated');
+    expect(within(row).getByTestId('muted-computer-reason').textContent).toBe('App update required');
+    expect(row.textContent).toContain('Running 0.2.0');
+    expect(row.textContent).not.toContain('Checking…');
+    expect(summary(view)).toBe('Up to date');
+  });
+
+  it('replaces a restarting update card with a self-outdated row once the peer comes back on a newer protocol', async () => {
+    getUpdateState().supported = true;
+    const laptop = stageBackend({ name: 'Laptop' });
+    const view = renderUpdates();
+    emitWailsEvent('service:update-status', status({ phase: 'requested', targetVersion: '0.2.0', currentVersion: '0.1.0' }), REMOTE_BACKEND_UUID);
+    await view.findByTestId('machine-update');
+
+    laptop.setHello({
+      protocolVersion: PROTOCOL_VERSION + 1,
+      capabilities: [],
+      backendId: REMOTE_BACKEND_UUID,
+      backendName: 'Laptop',
+      launchId: 'launch-v2',
+      serverTimeMs: 0,
+      clockSkewMs: 0,
+      bundleId: '',
+      bundleVersion: '0.2.0',
+      minShellBuild: 0,
+      shellBuild: 0,
+    });
+    await waitFor(() => expect(view.queryByTestId('machine-update')).toBeNull());
+    const row = view.getByTestId('muted-computer');
+    expect(row.getAttribute('data-reason')).toBe('self-outdated');
+    expect(within(row).getByTestId('muted-computer-reason').textContent).toBe('App update required');
+    expect(row.textContent).toContain('Running 0.2.0');
   });
 });
 

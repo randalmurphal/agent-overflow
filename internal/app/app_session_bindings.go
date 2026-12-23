@@ -251,18 +251,6 @@ func (a *App) SwitchThread(threadID string) (store.Thread, error) {
 	return a.loadThreadForFocus(threadID)
 }
 
-// AutoResumeThread is a no-op retained for wire compatibility. Provider
-// sessions are now started lazily on first send (app_send.go) rather than
-// eagerly on thread focus. Eager resume was spawning ~240 MB Claude CLI
-// processes (plus MCP servers) for every thread the user clicked on,
-// accumulating gigabytes of resident memory across a handful of navigations
-// before the 30-minute idle reaper could reclaim them.
-//
-//ao:scope threads:operate
-func (a *App) AutoResumeThread(threadID string) error {
-	return nil
-}
-
 func (a *App) loadThreadForFocus(threadID string) (store.Thread, error) {
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {

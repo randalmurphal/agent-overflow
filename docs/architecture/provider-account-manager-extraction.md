@@ -9,7 +9,7 @@ those exact root receivers, DTOs, comments, RPC hashes, and
 Since then `LoginProviderAccount` has been REPLACED — remote access needed a
 sign-in that a person away from the machine can finish, and a blocking call
 cannot describe one. The four methods that took its place
-(`StartProviderLogin`, `GetProviderLoginState`, `SubmitProviderLoginCode`,
+(`StartProviderLogin`, `ListActiveProviderLogins`, `SubmitProviderLoginCode`,
 `CancelProviderLogin`) live on the same receiver under the same scope; the
 shape is `internal/provideraccountapp/loginsession.go`.
 

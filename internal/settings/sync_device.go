@@ -5,69 +5,6 @@ import (
 	"sort"
 )
 
-// retiredWireKeys names retired settings keys that stale v0.0.x browser tabs
-// and installed apps may still send in UpdateSettings patches before they
-// reload onto v0.1.0. Stripping them before unknown-key refusal keeps those
-// tabs' sibling notification writes working without triggering step-up prompts.
-//
-//ao:compat-expire v0.1.2
-var retiredWireKeys = map[string]struct{}{
-	"activityRunDefault":          {},
-	"timestampFormat":             {},
-	"sansFont":                    {},
-	"monoFont":                    {},
-	"fontSize":                    {},
-	"diffWordWrap":                {},
-	"collapseDiffPreviews":        {},
-	"composerMeterStyle":          {},
-	"composerMeterLabel":          {},
-	"composerMeterContextIcon":    {},
-	"composerShowMeter5h":         {},
-	"composerShowMeter7d":         {},
-	"composerShowMeterContext":    {},
-	"composerShowUsageTokens":     {},
-	"composerShowUsageCost":       {},
-	"streamingEnabled":            {},
-	"lowPowerMode":                {},
-	"paneDensity":                 {},
-	"activityRunLiveDefault":      {},
-	"activityRunWindowRows":       {},
-	"usagePeriod":                 {},
-	"spinnerVerbsEnabled":         {},
-	"spinnerAnimationsEnabled":    {},
-	"spinnerCustomVerbs":          {},
-	"spinnerBuiltinVerbsDisabled": {},
-	"spinnerDisabledAnimations":   {},
-	"spinnerCompactionAnimation":  {},
-	"confirmArchive":              {},
-	"confirmDelete":               {},
-	"autoPinNewThreads":           {},
-	"defaultThreadEnvMode":        {},
-	"projectSortMode":             {},
-	"recentWorkspaces":            {},
-}
-
-// StripRetiredWireKeys returns patch without any retired wire-compatibility
-// keys, along with the number of keys removed. The input map is never mutated.
-func StripRetiredWireKeys(patch map[string]any) (map[string]any, int) {
-	removed := 0
-	for key := range patch {
-		if _, retired := retiredWireKeys[key]; retired {
-			removed++
-		}
-	}
-	if removed == 0 {
-		return patch, 0
-	}
-	cleaned := make(map[string]any, len(patch)-removed)
-	for key, value := range patch {
-		if _, retired := retiredWireKeys[key]; !retired {
-			cleaned[key] = value
-		}
-	}
-	return cleaned, removed
-}
-
 // SkipReason classifies why SyncDeviceSettings left one key untouched.
 const (
 	SkipReasonUnknown = "unknown"

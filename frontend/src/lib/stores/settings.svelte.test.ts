@@ -525,7 +525,7 @@ describe('settings store', () => {
       const diagnostics = vi.fn();
       setFrontendDiagnosticObserverForTest(diagnostics);
       stageBackend({ id: 'nexus', backendId: 'nexus-id' });
-      let mode: 'transient' | 'timeout' | 'shutting_down' | 'auth' | 'stepup' | 'hang' | 'ok' = 'transient';
+      let mode: 'transient' | 'timeout' | 'shutting_down' | 'auth' | 'stepup' | 'protocol_mismatch' | 'hang' | 'ok' = 'transient';
       const releaseHang: { current?: () => void } = {};
       const received: Partial<Settings>[] = [];
       setBindingMock('GetSettings', async () => FULL_SETTINGS);
@@ -538,6 +538,7 @@ describe('settings store', () => {
         if (mode === 'shutting_down') throw new TransportError('shutting_down', 'backend restarting');
         if (mode === 'auth') throw new TransportError('auth_failed', 'session expired');
         if (mode === 'stepup') throw new TransportError('step_up_required', 'host presence needed');
+        if (mode === 'protocol_mismatch') throw new TransportError('protocol_mismatch', 'peer outdated');
         if (mode === 'hang') {
           await new Promise<void>((resolve) => { releaseHang.current = resolve; });
           return { skipped: [] };
@@ -577,6 +578,17 @@ describe('settings store', () => {
           await updateSetting('notifyAppUpdate', refusalMode === 'auth');
           await vi.waitFor(() => expect(received).toEqual([{ notifyAppUpdate: refusalMode === 'auth' }]));
         }
+
+        // Protocol mismatch is intentionally gated; drop silently with no warn or diagnostic noise.
+        mode = 'protocol_mismatch';
+        received.length = 0;
+        warn.mockClear();
+        diagnostics.mockClear();
+        await updateSetting('notifyError', true);
+        await vi.waitFor(() => expect(received).toEqual([{ notifyError: true }]));
+        await Promise.resolve();
+        expect(warn).not.toHaveBeenCalled();
+        expect(diagnostics).not.toHaveBeenCalled();
 
         // An unresponsive mirror must never block UpdateSettings on the same backend.
         mode = 'hang';

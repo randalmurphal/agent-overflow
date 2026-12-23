@@ -33,7 +33,6 @@ var callerBoundMethods = map[string]string{
 	"ListThreadSliceAround":     "store read",
 	"SyncThreadWindow":          "store read",
 	"GetTimelineNavTicks":       "store read",
-	"SearchThreadItems":         "store read",
 	"SearchTimelineItems":       "store read",
 	"ListThreadsOnPR":           "store read and in-memory live state",
 	"ThreadToolResolve":         "store read",

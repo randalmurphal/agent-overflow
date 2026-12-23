@@ -198,16 +198,12 @@ func (a *App) writeSettingsPatch(ctx context.Context, patch map[string]any) (set
 	if a.settings == nil {
 		return settings.Settings{}, fmt.Errorf("settings service unavailable")
 	}
-	patch, stripped := settings.StripRetiredWireKeys(patch)
 	if err := a.requireSettingsTier(ctx, patch); err != nil {
 		return settings.Settings{}, err
 	}
 	caller, err := a.settingsCaller(ctx)
 	if err != nil {
 		return settings.Settings{}, err
-	}
-	if stripped > 0 && len(patch) == 0 {
-		return caller.Get(), nil
 	}
 	if err := a.refuseUnrunnableProfiles(ctx, patch); err != nil {
 		return settings.Settings{}, err

@@ -155,18 +155,28 @@ func (c *carrier) checkProtocolBeforeDial(ctx context.Context) error {
 			}
 		}
 		// Backoff elapsed: re-probe /healthz to see if the peer upgraded.
+		// Any failure (including deviceclient.ErrPeerStarting) or absent
+		// verified health keeps the mismatch verdict intact so a dial never
+		// slips past ProtocolPeerOutdated / ProtocolSelfOutdated.
 		if err := c.client.Probe(ctx); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			// Keep the mismatch verdict intact and advance the backoff window
-			// so a down mismatched peer does not spin /healthz on every call.
+			// so a down or starting mismatched peer does not spin /healthz.
 			if mismatch := c.recordProtocol(peerVer, peerRel); mismatch != nil {
 				return mismatch
 			}
 			return nil
 		}
-		if mismatch := c.recordHealthFromClient(); mismatch != nil {
+		info, ok := c.client.LastHealth()
+		if !ok {
+			if mismatch := c.recordProtocol(peerVer, peerRel); mismatch != nil {
+				return mismatch
+			}
+			return nil
+		}
+		if mismatch := c.recordProtocol(info.ProtocolVersion, info.Version); mismatch != nil {
 			return mismatch
 		}
 		return nil

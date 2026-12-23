@@ -120,7 +120,6 @@ function readyPane(overrides: Partial<Thread> = {}): ReturnType<typeof createThr
     interactive: { approvals: [], userInputs: [] },
     todo: null,
   }));
-  setBindingMock('AutoResumeThread', async () => {});
   setBindingMock('ListRecentTurns', async () => []);
   setBindingMock('ListThreadSliceAround', async () => ({
     items: [],

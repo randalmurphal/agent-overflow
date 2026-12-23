@@ -62,13 +62,7 @@ const BINDINGS_FILE = '/src/lib/stores/bindings.ts';
 const GAP_CLASSIFIER = '/src/lib/stores/eventsTransportGap.ts';
 
 /** Methods that stay bound with no caller in the scanned clients. */
-const UNCALLED_METHODS: Readonly<Record<string, string>> = {
-  AutoResumeThread:
-    'no-op retained for older client wire compatibility (internal/app/app_session_bindings.go); '
-    + 'current clients no longer send this redundant RPC on thread switch',
-  GetThreadUserMessageTicks:
-    'retained for older client wire compatibility; current clients use GetTimelineNavTicks + GetTimelineUserMessageTicks',
-};
+const UNCALLED_METHODS: Readonly<Record<string, string>> = {};
 
 /** Channels that stay registered with no subscriber in the scanned clients. */
 const UNSUBSCRIBED_CHANNELS: Readonly<Record<string, string>> = {

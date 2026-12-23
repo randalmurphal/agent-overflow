@@ -1,6 +1,6 @@
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { hasScope } from '../transport/scopes';
-import { DisconnectedError, TransportError, type TransportHello } from '../transport/wsClient';
+import { DisconnectedError, TransportError, isProtocolMismatchError, type TransportHello } from '../transport/wsClient';
 // Each computer owns a settings snapshot and save queue. This frontend owns
 // its presentation preferences, overlaid on every computer's projection.
 import { installLowPowerModeReader } from '../utils/reducedMotion';
@@ -93,6 +93,7 @@ function isTransientMirrorFailure(error: unknown): boolean {
   return error instanceof TransportError && TRANSIENT_MIRROR_CODES.has(error.code);
 }
 
+//ao:compat-expire v0.1.2
 const PERMANENT_MIGRATION_CODES = new Set([
   'method_error',
   'bad_params',
@@ -147,6 +148,11 @@ function flushMirror(backend: BackendKey): void {
           // Transient transport drop: preserve newest values for reconnect retry.
           if (isTransientMirrorFailure(err)) {
             held.pending = { ...next, ...held.pending };
+            return;
+          }
+          // A protocol-mismatched peer is intentionally gated; computerHydration
+          // re-mirrors on compatible reconnect, so drop silently without noise.
+          if (isProtocolMismatchError(err)) {
             return;
           }
           // Any non-transient refusal (auth, scope, step-up, validation, method error):
@@ -276,6 +282,7 @@ function hiddenModelsMigratedKey(backend: BackendKey): string {
   return backend ? `${HIDDEN_MODELS_MIGRATED_KEY}:${backend}` : HIDDEN_MODELS_MIGRATED_KEY;
 }
 
+//ao:compat-expire v0.1.2
 async function migrateLegacyHiddenModels(backend: BackendKey, saved: Settings): Promise<Settings> {
   const marker = hiddenModelsMigratedKey(backend);
   if (readStorageValue(marker) === '1') return saved;

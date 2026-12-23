@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('a backend that publishes provider:sends_pending', () => {
-  beforeEach(() => __setTransportHelloForTest(hello(['sends-pending.v1']), 'gpu'));
+  beforeEach(() => __setTransportHelloForTest(hello([]), 'gpu'));
 
   it('reads the running bridge from the backend, not a queue mirror the echo never empties', () => {
     strandFlushedEntry('remote');
@@ -173,7 +173,7 @@ describe('a backend that publishes provider:sends_pending', () => {
     });
 
     it('drops the answer of a computer the thread moved away from during the call', async () => {
-      __setTransportHelloForTest(hello(['sends-pending.v1'], 'laptop-launch', 'laptop'), 'laptop');
+      __setTransportHelloForTest(hello([], 'laptop-launch', 'laptop'), 'laptop');
       try {
         const { queued, reply } = holdRegistration();
         noteThread('remote', 'laptop', 2);
@@ -188,7 +188,7 @@ describe('a backend that publishes provider:sends_pending', () => {
 
     it('orders against the launch the backend runs now', async () => {
       frame(false, 40);
-      __setTransportHelloForTest(hello(['sends-pending.v1'], 'launch-2'), 'gpu');
+      __setTransportHelloForTest(hello([], 'launch-2'), 'gpu');
       const { queued, reply } = holdRegistration();
       reply(wire('send-1', { pending: true, sequence: 1 }));
       await queued;
@@ -265,7 +265,7 @@ describe('a backend that publishes provider:sends_pending', () => {
 
     const read = beginSendsPendingRead();
     noteThread('remote', 'laptop', 3);
-    __setTransportHelloForTest(hello(['sends-pending.v1'], 'laptop-launch', 'laptop'), 'laptop');
+    __setTransportHelloForTest(hello([], 'laptop-launch', 'laptop'), 'laptop');
     try {
       expect(getThreadStatus('remote')).toBe('idle');
       // A read of the former owner that was in flight cannot restore it.

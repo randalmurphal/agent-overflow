@@ -145,19 +145,6 @@ func (a *App) StartProviderLogin(
 	return a.providerAccounts.StartProviderLogin(providerName, method)
 }
 
-// GetProviderLoginState is how a client that just mounted, or just
-// reconnected, rejoins a sign-in that is already running. It never fails: a
-// provider with nothing in flight is idle.
-//
-//ao:scope access:admin
-//ao:route home
-func (a *App) GetProviderLoginState(providerName string) provideraccountapp.LoginState {
-	if a.providerAccounts == nil {
-		return provideraccountapp.IdleLoginState(providerName)
-	}
-	return a.providerAccounts.ProviderLoginState(providerName)
-}
-
 // ListActiveProviderLogins returns only the non-terminal in-progress login
 // flows among providers in a single round trip so boot/reconnect hydration
 // avoids issuing one RPC per provider when nothing is active.
