@@ -30,8 +30,14 @@ import {
 } from '../../stores/sendQueue.svelte';
 import {
   getActiveTurn,
+  hasPendingSend,
   projectSendResolved,
   projectSendStarted,
+  projectTurnCompleted,
+  projectTurnStarted,
+  projectTurnStopping,
+  projectTurnStopRequested,
+  settleTurnStopRequest,
 } from '../../stores/threadStatuses.svelte';
 import {
   enterCreateBranchMode,
@@ -2071,6 +2077,50 @@ describe('<Composer>', () => {
         payloadId: 'payload-1',
       }),
     }));
+  });
+
+  it('offers no plan action while a stopped turn is still open', async () => {
+    const pane = await buildPane(makeTestThread(), [
+      makeItem({
+        id: 'plan-1',
+        kind: 'tool_call',
+        payloadKind: 'proposed_plan',
+        payloadId: 'payload-1',
+        payloadMeta: JSON.stringify({ title: 'Plan', preview: '# Plan' }),
+        turnIndex: 0,
+        itemIndex: 0,
+        updatedAt: 1,
+      }),
+    ]);
+    const draft = await buildDraft();
+    setBindingMock('ListProposedPlanComments', async () => []);
+    const send = setBindingMock('SendMessageWithOptions', async () => makeTestThread());
+    const create = setBindingMock('CreateThread', async () => makeTestThread({ id: 'thread-2' }));
+
+    const { getByTestId, findByText, queryByText, queryByTestId } = render(Composer, { props: { pane, draft } });
+    await findByText('Implement');
+    // The menu stays open across the Stop, so its action has to refuse too.
+    await fireEvent.click(getByTestId('composer-send-menu'));
+    const inNewThread = await findByText('Implement in new thread');
+
+    projectTurnStarted('thread-1', 'refine', 1, 1);
+    settleTurnStopRequest('thread-1', projectTurnStopRequested('thread-1'));
+    projectTurnStopping('thread-1', 'refine');
+    await fireEvent.click(inNewThread);
+    await tick();
+    expect(getActiveTurn('thread-1')).toBeNull();
+    expect(queryByText('Implement')).toBeNull();
+    expect(queryByTestId('composer-send-menu')).toBeNull();
+    expect(getByTestId('composer-send')).toBeDisabled();
+    await fireEvent.click(getByTestId('composer-send'));
+    expect(send).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(hasPendingSend('thread-1')).toBe(false);
+
+    projectTurnCompleted('thread-1', 'refine', { aborted: true });
+    await findByText('Implement');
+    await fireEvent.click(getByTestId('composer-send'));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
   });
 
   it('prepares a pending worktree before implementing the current plan', async () => {
