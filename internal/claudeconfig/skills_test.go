@@ -3,6 +3,7 @@ package claudeconfig
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +43,42 @@ func TestListSkills_UserAndProjectTiers(t *testing.T) {
 	}
 	if skills[0].Description != "Deploys this project." {
 		t.Fatalf("description = %q", skills[0].Description)
+	}
+}
+
+// A skill directory may be a link, as shared skill folders are, in every
+// tier. A link that resolves to no directory does not fail the listing.
+func TestListSkills_FollowsLinkedDirectories(t *testing.T) {
+	f := newPluginFixture(t, "", "")
+	workspace := t.TempDir()
+	shared := t.TempDir()
+	writeSkill(t, shared, "review", "---\nname: review\n---\n")
+	writeSkill(t, shared, "unnamed", "No frontmatter.\n")
+	writeSkill(t, f.home, "ordinary", "---\nname: ordinary\n---\n")
+
+	userSkills := filepath.Join(f.home, "skills")
+	projectSkills := filepath.Join(workspace, ".claude", "skills")
+	if err := os.MkdirAll(projectSkills, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	for link, target := range map[string]string{
+		filepath.Join(userSkills, "review"):    filepath.Join(shared, "skills", "review"),
+		filepath.Join(userSkills, "dangling"):  filepath.Join(shared, "missing"),
+		filepath.Join(userSkills, "loop"):      filepath.Join(userSkills, "loop"),
+		filepath.Join(userSkills, "file"):      filepath.Join(shared, "skills", "review", "SKILL.md"),
+		filepath.Join(projectSkills, "linked"): filepath.Join(shared, "skills", "unnamed"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+	}
+
+	skills, err := f.store.ListSkills(workspace)
+	if err != nil {
+		t.Fatalf("ListSkills: %v", err)
+	}
+	if got := strings.Join(skillNames(skills), ","); got != "linked,ordinary,review" {
+		t.Fatalf("names = %q, want linked,ordinary,review", got)
 	}
 }
 

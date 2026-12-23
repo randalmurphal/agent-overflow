@@ -48,9 +48,10 @@ const skillFrontmatterLimit = 64 * 1024
 // precedence the CLI applies. Plugin skills are namespaced
 // `<plugin>:<skill>`, so they cannot collide with either.
 //
-// Per-skill problems (malformed frontmatter) skip that skill, mirroring
-// the CLI not loading it. Missing directories are normal empty answers;
-// any other filesystem error is surfaced.
+// Per-skill problems (malformed frontmatter, a link that does not
+// resolve) skip that skill, mirroring the CLI not loading it. Missing
+// directories are normal empty answers; any other filesystem error is
+// surfaced.
 func (s *Store) ListSkills(workspacePath string) ([]Skill, error) {
 	byName := make(map[string]Skill)
 	if err := collectSkillDir(filepath.Join(s.configDir, "skills"), SkillScopeUser, "", byName); err != nil {
@@ -100,9 +101,9 @@ func (s *Store) pluginSkills(workspacePath string) ([]Skill, error) {
 }
 
 // collectSkillDir scans one skills directory: each subdirectory holding
-// a SKILL.md contributes one skill, overwriting a same-named entry from
-// an earlier (lower-precedence) call. namePrefix qualifies plugin
-// skills as `<plugin>:<skill>`.
+// a SKILL.md, or link to one, contributes one skill, overwriting a
+// same-named entry from an earlier (lower-precedence) call. pluginName
+// qualifies plugin skills as `<plugin>:<skill>`.
 func collectSkillDir(dir, scope, pluginName string, byName map[string]Skill) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -112,10 +113,17 @@ func collectSkillDir(dir, scope, pluginName string, byName map[string]Skill) err
 		return err
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		skillDir := filepath.Join(dir, entry.Name())
+		if entry.Type()&fs.ModeSymlink != 0 {
+			// The CLI follows links to directories. One that resolves to no
+			// directory holds no skill.
+			if info, err := os.Stat(skillDir); err != nil || !info.IsDir() {
+				continue
+			}
+		} else if !entry.IsDir() {
 			continue
 		}
-		skill, ok, err := readSkillFile(filepath.Join(dir, entry.Name(), "SKILL.md"), entry.Name())
+		skill, ok, err := readSkillFile(filepath.Join(skillDir, "SKILL.md"), entry.Name())
 		if err != nil {
 			return err
 		}
