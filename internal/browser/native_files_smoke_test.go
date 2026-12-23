@@ -143,12 +143,15 @@ func TestNativeEngineRealFiles(t *testing.T) {
 			relativeTo(t, outside, filepath.Join(other, "s.css")), relativeTo(t, outside, filepath.Join(other, "s.js")), smokeFileURL(picture), linked, linked)))
 		var got string
 		const want = `["img","kept","script"] rgb(1, 2, 3)`
-		for end := time.Now().Add(10 * time.Second); got != want && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		defer func() {
+			if got != want {
+				t.Logf("the page used %s, want %s", got, want)
+			}
+		}()
+		waitfor.Within(t, 10*time.Second, "the page to use the other folder's files", func() bool {
 			got = eval(t, id, `JSON.stringify(got.slice().sort()) + " " + getComputedStyle(document.body).color`)
-		}
-		if got != want {
-			t.Errorf("the page used %s, want %s", got, want)
-		}
+			return got == want
+		})
 
 		before := smokePopups(ctx, t, manager, access, id)
 		eval(t, id, `String(window.open(document.getElementById("link").href))`)

@@ -248,7 +248,7 @@ func TestNativePageOpsEndScriptsOfAReplacedDocument(t *testing.T) {
 
 		crossed := run(script)
 		ops.documentReplaced()
-		time.Sleep(100 * time.Millisecond)
+		<-time.After(100 * time.Millisecond)
 		close(view.answer)
 		if err := <-crossed; err != nil {
 			t.Fatalf("a script that answered as the document changed = %v", err)
