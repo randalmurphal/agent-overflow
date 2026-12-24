@@ -306,86 +306,75 @@ func waitSessionReplaced(t *testing.T, a *App, threadID, old string) string {
 	return token
 }
 
-// Codex and agy fix a thread's MCP servers when it starts, so a live
+// Codex fixes a thread's MCP servers when it starts, so a live
 // session the thread may now give the tools to is restarted once it is
 // quiet, and the new session lists and answers them. Losing eligibility
 // needs no restart, and neither does regaining it, since the session still
-// holds the server.
-func TestRemoteToolsReachALiveCodexOrAgySessionAtItsNextQuietRestart(t *testing.T) {
+// holds the server. agy's sessions: TestAgyRemoteToolsOutliveTheOptOutOnly.
+func TestRemoteToolsReachALiveCodexSessionAtItsNextQuietRestart(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
-	for _, name := range []provider.ProviderKind{provider.Codex, provider.Agy} {
-		t.Run(string(name), func(t *testing.T) {
-			t.Parallel()
-			a, _ := setupE2EApp(t)
-			attachFileAccountStoresForTest(t, a)
-			ctx, cancel := context.WithCancel(context.Background())
-			a.appCtx = ctx
-			t.Cleanup(func() { cancel(); a.remoteMCP.wg.Wait(); _ = a.remoteMCPServer().Close() })
-			a.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
-			peer := remoteToolsPeer(t, a, t.TempDir())
-			logPath := filepath.Join(t.TempDir(), "wire.log")
-			binary, key, model := writeLoggingCodexBinary(t, logPath), "codexBinaryPath", "gpt-5"
-			lastURL := lastThreadStartMCPURL
-			if name == provider.Agy {
-				binary, key, model = writeSharedPoolAgyBinary(t, logPath), "agyBinaryPath", "gemini-3.1-pro-high"
-				lastURL = lastSessionNewMCPURL
-			}
-			if _, err := a.settings.Update(map[string]any{key: binary}); err != nil {
-				t.Fatal(err)
-			}
-			thread, err := createTestThread(t, a, string(name), t.TempDir(), model, "chat")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := a.startSessionTakingLock(context.Background(), thread.ID); err != nil {
-				t.Fatal(err)
-			}
-			sess, _ := a.sessionManager().get(thread.ID)
-			if lastURL(t, logPath, remoteMCPName) != "" {
-				t.Fatal("a session started with no enabled computer got the remote tools")
-			}
-			if !a.remoteToolsMatchSession(thread.ID, sess) {
-				t.Fatal("an ineligible session without the tools asked for a restart")
-			}
-			a.startRemoteMCPRefresh()
+	a, _ := setupE2EApp(t)
+	attachFileAccountStoresForTest(t, a)
+	ctx, cancel := context.WithCancel(context.Background())
+	a.appCtx = ctx
+	t.Cleanup(func() { cancel(); a.remoteMCP.wg.Wait(); _ = a.remoteMCPServer().Close() })
+	a.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
+	peer := remoteToolsPeer(t, a, t.TempDir())
+	logPath := filepath.Join(t.TempDir(), "wire.log")
+	if _, err := a.settings.Update(map[string]any{"codexBinaryPath": writeLoggingCodexBinary(t, logPath)}); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := createTestThread(t, a, string(provider.Codex), t.TempDir(), "gpt-5", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	sess, _ := a.sessionManager().get(thread.ID)
+	if lastThreadStartMCPURL(t, logPath, remoteMCPName) != "" {
+		t.Fatal("a session started with no enabled computer got the remote tools")
+	}
+	if !a.remoteToolsMatchSession(thread.ID, sess) {
+		t.Fatal("an ineligible session without the tools asked for a restart")
+	}
+	a.startRemoteMCPRefresh()
 
-			setAgentAccess(t, a, peer, true)
-			if a.remoteToolsMatchSession(thread.ID, sess) {
-				t.Fatal("an eligible session without the tools did not ask for a restart")
-			}
-			a.signalRemotePeers()
-			token := waitSessionReplaced(t, a, thread.ID, sess.Token)
-			url := lastURL(t, logPath, remoteMCPName)
-			if url == "" || !a.remoteMCPServer().HoldsSession(thread.ID, token) {
-				t.Fatal("the quiet restart did not register the remote tools")
-			}
-			if !remoteToolsListed(t, url) {
-				t.Fatal("the restarted session lists no remote tools")
-			}
-			remoteMCPCall(t, url, "remote_jobs", map[string]any{}, false)
+	setAgentAccess(t, a, peer, true)
+	if a.remoteToolsMatchSession(thread.ID, sess) {
+		t.Fatal("an eligible session without the tools did not ask for a restart")
+	}
+	a.signalRemotePeers()
+	token := waitSessionReplaced(t, a, thread.ID, sess.Token)
+	url := lastThreadStartMCPURL(t, logPath, remoteMCPName)
+	if url == "" || !a.remoteMCPServer().HoldsSession(thread.ID, token) {
+		t.Fatal("the quiet restart did not register the remote tools")
+	}
+	if !remoteToolsListed(t, url) {
+		t.Fatal("the restarted session lists no remote tools")
+	}
+	remoteMCPCall(t, url, "remote_jobs", map[string]any{}, false)
 
-			// Losing the opt-in empties the list at once. A job already
-			// started stays inspectable (a new run is refused per computer),
-			// and the thread's own switch refuses every call.
-			setAgentAccess(t, a, peer, false)
-			if remoteToolsListed(t, url) {
-				t.Fatal("tools still listed after the opt-in ended")
-			}
-			remoteMCPCall(t, url, "remote_jobs", map[string]any{}, false)
-			a.remoteMCPServer().SetThreadEnabled(thread.ID, false)
-			remoteMCPCall(t, url, "remote_jobs", map[string]any{}, true)
-			a.remoteMCPServer().SetThreadEnabled(thread.ID, true)
-			live, _ := a.sessionManager().get(thread.ID)
-			if !a.remoteToolsMatchSession(thread.ID, live) {
-				t.Fatal("losing eligibility asked for a restart")
-			}
-			setAgentAccess(t, a, peer, true)
-			remoteMCPCall(t, url, "remote_jobs", map[string]any{}, false)
-			if live, _ := a.sessionManager().get(thread.ID); live.Token != token {
-				t.Fatal("regaining eligibility restarted a session that holds the tools")
-			}
-		})
+	// Losing the opt-in empties the list at once. A job already
+	// started stays inspectable (a new run is refused per computer),
+	// and the thread's own switch refuses every call.
+	setAgentAccess(t, a, peer, false)
+	if remoteToolsListed(t, url) {
+		t.Fatal("tools still listed after the opt-in ended")
+	}
+	remoteMCPCall(t, url, "remote_jobs", map[string]any{}, false)
+	a.remoteMCPServer().SetThreadEnabled(thread.ID, false)
+	remoteMCPCall(t, url, "remote_jobs", map[string]any{}, true)
+	a.remoteMCPServer().SetThreadEnabled(thread.ID, true)
+	live, _ := a.sessionManager().get(thread.ID)
+	if !a.remoteToolsMatchSession(thread.ID, live) {
+		t.Fatal("losing eligibility asked for a restart")
+	}
+	setAgentAccess(t, a, peer, true)
+	remoteMCPCall(t, url, "remote_jobs", map[string]any{}, false)
+	if live, _ := a.sessionManager().get(thread.ID); live.Token != token {
+		t.Fatal("regaining eligibility restarted a session that holds the tools")
 	}
 }
 

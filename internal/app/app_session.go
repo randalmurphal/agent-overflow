@@ -478,7 +478,7 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 	if account != nil && provider.CapabilitiesForProvider(t.Provider).SessionProcessHoldsAccount {
 		releaseHold = account.HoldForSession()
 	}
-	newSess, err := a.spawnProviderSession(ctx, threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, onEvent)
+	newSess, err := a.spawnProviderSession(ctx, threadID, sessionToken, t, home, account, opts, browserServers, agent, mem, place, scope, onEvent)
 	if err != nil {
 		if releaseHold != nil {
 			releaseHold()
@@ -562,6 +562,8 @@ func (a *App) startSessionNowHolding(ctx context.Context, threadID string, held 
 			// The fresh session launched with today's prompt, which clears any
 			// prompt change flag; a save that landed while it spawned flags it.
 			a.reconcileStalePromptSession(threadID)
+			// So does a change of what tools the thread gets.
+			a.refreshAgyMCP(threadID)
 
 			// A session-death restore can requeue messages instead of restoring
 			// them to the draft (failed stale-row cleanup, R11-1). Every other
@@ -765,6 +767,7 @@ func (a *App) spawnProviderSession(
 	agent standingAgentSession,
 	mem sessionMemory,
 	place subThreadPlace,
+	scope sessionScope,
 	onEvent func(provider.ProviderEvent),
 ) (session, error) {
 	// liveness is initialized once and attached to whichever provider
@@ -785,10 +788,14 @@ func (a *App) spawnProviderSession(
 	// What the session appends to its system prompt (app_agent_guide.go) is
 	// spawn-only on every provider: it rides the Config, not the options
 	// bundle, so the reconciler never queues a restart for it and a change
-	// lands at the next start or resume.
-	prompts, err := a.sessionPromptsFor(t, mcpServers, agent.Block, place)
-	if err != nil {
-		return session{}, err
+	// lands at the next start or resume. An agy session's names its servers
+	// as its process has them, so it is composed once they are attached.
+	var prompts sessionPrompts
+	if !provider.CapabilitiesForProvider(t.Provider).SharesMCPConnections {
+		prompts, err = a.sessionPromptsFor(t, a.sessionToolServersFor(threadID, mcpServers, place), agent.Block)
+		if err != nil {
+			return session{}, err
+		}
 	}
 	appSettings := a.currentSettings()
 
@@ -1036,8 +1043,9 @@ func (a *App) spawnProviderSession(
 			}
 		}
 		readOnly := readOnlyAgySession(t.Provider, opts.RuntimeMode)
-		conn, releaseConn, poolKey, err := a.acquireAgyConn(
+		conn, releaseConn, poolKey, err := a.acquireAgyConnFor(
 			a.lifeCtx(),
+			opts.Resume,
 			threadID,
 			binary,
 			opts.WorkDir,
@@ -1048,6 +1056,17 @@ func (a *App) spawnProviderSession(
 		if err != nil {
 			return session{}, err
 		}
+		mcp, err := a.attachAgyMCP(conn, t, sessionToken, opts.RuntimeMode, place, scope, mcpServers)
+		if err == nil {
+			prompts, err = a.sessionPromptsFor(t, mcp.guide, agent.Block)
+		}
+		if err != nil {
+			releaseConn()
+			return session{}, err
+		}
+		flavor := agy.NewFlavor(a.agyAppDataDir())
+		flavor.MCPServers = mcp.names
+		flavor.ReadOnlyGate = readOnly
 		sessCfg := acp.SessionConfig{
 			WorkDir:               opts.WorkDir,
 			ResumeSessionID:       opts.Resume,
@@ -1059,12 +1078,11 @@ func (a *App) spawnProviderSession(
 			AppendSystemPrompt:    prompts.withServerGuides,
 			AdditionalDirectories: mem.Dirs,
 			DisabledTools:         opts.DisabledTools,
-			MCPServers:            agy.TranslateMCPServers(mcpServers),
-			Flavor:                agy.NewFlavor(a.agyAppDataDir()),
+			MCPServers:            agy.TranslateMCPServers(mcp.servers),
+			Flavor:                flavor,
 			ChunkWindowForTest:    a.agyChunkWindowForTest,
 		}
 		if readOnly {
-			sessCfg.Flavor.(*agy.Flavor).ReadOnlyGate = true
 			sessCfg.AccessGuard = acp.AccessGuard{
 				Refuses: func(name string) bool { return !agy.ReadOnlyVerdictFor(name).Allow },
 				Denied:  agy.ReadOnlyGateDenied,
@@ -1084,6 +1102,9 @@ func (a *App) spawnProviderSession(
 		if err != nil {
 			return session{}, err
 		}
+		if err := a.bindAgyMCP(conn, sess.SessionID(), threadID, sessionToken); err != nil {
+			return session{}, errors.Join(err, sess.Close())
+		}
 		// agy's memory hook and turn-end check find the thread by the id
 		// agy gave the session, which takes no send before both routes are
 		// published.
@@ -1094,6 +1115,7 @@ func (a *App) spawnProviderSession(
 		return session{
 			MemoryUndelivered:    route.publish(conn, threadID, sess.SessionID(), mem),
 			TurnEndUnavailable:   turnEndErr,
+			MCPCatalogs:          mcp.catalogs,
 			Provider:             string(provider.Agy),
 			Token:                sessionToken,
 			CredentialGeneration: accountSelection.Generation,

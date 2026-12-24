@@ -131,6 +131,27 @@ func (a *App) acquireAgyConn(
 	return rawConn.(*acp.Conn), release, key, nil
 }
 
+// acquireAgyConnFor is acquireAgyConn for a session that resumes the agy
+// session resume, "" for a new one. A process that may still run an earlier
+// opening of that session is drained and another one started: a tool call
+// the earlier opening makes would name the same conversation.
+func (a *App) acquireAgyConnFor(
+	ctx context.Context,
+	resume, threadID, binary, workDir string,
+	env provider.EnvInput,
+	accountSelection *providerAccountSelection,
+	readOnly bool,
+) (*acp.Conn, func(), string, error) {
+	for {
+		conn, release, key, err := a.acquireAgyConn(ctx, threadID, binary, workDir, env, accountSelection, readOnly)
+		if err != nil || resume == "" || !conn.SessionLingers(resume) {
+			return conn, release, key, err
+		}
+		a.sessionManager().runtime.Connections().DrainConn(conn)
+		release()
+	}
+}
+
 // borrowAgyConnForCurrentAccount borrows a warm pooled *acp.Conn ONLY when its
 // full pool identity (resolved binary + file identity + active account ID +
 // account generation + canonical home + session process env) matches the

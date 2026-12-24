@@ -82,12 +82,10 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 // the thread row without a restart. Returns true when the session now
 // matches the row (or there is no session to reconcile: the next lazy
 // start reads the row directly); false when only a restart can converge.
-// A change can apply live and still return false: agy keeps the MCP
-// servers it started with, so a runtime mode the session's read-only tools
-// no longer suit (readonlyToolsMatchSession) is recorded as applied and
-// converged by a restart once the thread is quiet. A Codex or agy session
-// missing ao-remote-tools the thread may now use converges the same way
-// (remoteToolsMatchSession).
+// A change can apply live and still return false: a Codex session missing
+// ao-remote-tools the thread may now use (remoteToolsMatchSession), and an
+// agy session whose tools are no longer the ones the thread gets
+// (agyMCPMatchesSession), converge by a restart once the thread is quiet.
 //
 // One apply at a time per thread (configApplyLocks): the body is a
 // read-modify-write over session.LaunchOptions, and two concurrent reconciles
@@ -267,7 +265,10 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 	}
 
 	a.sessionManager().updateLaunchOpts(threadID, sess.Token, opts)
-	return a.readonlyToolsMatchSession(threadID, sess, opts.RuntimeMode) && a.remoteToolsMatchSession(threadID, sess)
+	if provider.CapabilitiesForProvider(sess.Provider).SharesMCPConnections {
+		return a.agyMCPMatchesSession(thread, sess, opts.RuntimeMode)
+	}
+	return a.remoteToolsMatchSession(threadID, sess)
 }
 
 // liveClaudeReconcileConcurrency bounds one settings-driven sweep. Each
@@ -394,7 +395,7 @@ func (a *App) threadTurnInFlight(threadID string) bool {
 // schedulePendingConfigReconnect arms the per-thread deferred-restart
 // watcher. Idempotent: a second config change while one is pending folds
 // into the same watcher, which reconciles against the latest thread row
-// when it fires.
+// when it fires, and again when the change came during that.
 func (a *App) schedulePendingConfigReconnect(threadID string) {
 	if a.shuttingDown.Load() {
 		return
@@ -415,10 +416,19 @@ func (a *App) clearPendingConfigReconnect(threadID string) {
 // then restarts its session so the pending config takes effect. It re-runs
 // the live-apply check right before restarting: if the session died and a
 // fresh one spawned from the new row (or a newer change became
-// live-appliable), the restart is skipped.
+// live-appliable), the restart is skipped. Messages that wait for the
+// restart themselves keep the thread busy, so while it is, the watcher sends
+// them once the restart is safe (flushHeldForReplyTools).
 func (a *App) pendingConfigReconnectWatcher(threadID string) {
-	defer a.clearPendingConfigReconnect(threadID)
-	defer a.clearContextPending(threadID)
+	runtime := a.sessionManager().runtime
+	finished := false
+	defer func() {
+		// Once finished, the mark and the banner are the next watcher's.
+		if !finished {
+			a.clearContextPending(threadID)
+			a.clearPendingConfigReconnect(threadID)
+		}
+	}()
 	ctx := a.lifeCtx()
 	// A settings write can arrive after spawn read its options and before
 	// registration. Diff the registered session once startup settles.
@@ -431,12 +441,13 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 		if ctx.Err() != nil || a.shuttingDown.Load() {
 			return
 		}
-		if !a.hasActiveSession(threadID) {
-			// No live session: the next lazy start reads the thread row
-			// with the new config. Nothing to restart.
-			return
-		}
-		if !a.threadConfigBusy(threadID) {
+		runtime.CheckPendingConfigReconnect(threadID)
+		// No live session: the next lazy start reads the thread row with
+		// the new config. Nothing to restart.
+		done := !a.hasActiveSession(threadID)
+		switch {
+		case done:
+		case !a.threadConfigBusy(threadID):
 			if a.pendingConfigReconnectLockForTest != nil {
 				a.pendingConfigReconnectLockForTest(threadID)
 			}
@@ -444,13 +455,19 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 			if err != nil {
 				return
 			}
-			done := ctx.Err() != nil || a.shuttingDown.Load() || a.fireDeferredConfigReconnectLockedCtx(ctx, threadID)
+			done = ctx.Err() != nil || a.shuttingDown.Load() || a.fireDeferredConfigReconnectLockedCtx(ctx, threadID)
 			unlock()
-			if done {
-				return
-			}
-		} else {
+		default:
 			a.showContextPending(threadID, !a.threadTurnInFlight(threadID))
+			a.flushHeldForReplyTools(threadID)
+		}
+		if done {
+			// Before Finish: after it, the next watcher may show its own.
+			a.clearContextPending(threadID)
+			finished = !runtime.FinishPendingConfigReconnect(threadID)
+		}
+		if finished {
+			return
 		}
 		select {
 		case <-ticker.C:

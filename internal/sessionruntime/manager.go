@@ -81,10 +81,12 @@ type Manager struct {
 	mu     sync.RWMutex
 	closed bool
 
-	sessions                            map[string]Entry
-	starting                            map[string]*Start
-	reconnecting                        map[string]bool
-	autoReconnectAttempted              map[string]bool
+	sessions               map[string]Entry
+	starting               map[string]*Start
+	reconnecting           map[string]bool
+	autoReconnectAttempted map[string]bool
+	// pendingConfigReconnects has the threads a config watcher runs for, and
+	// whether a check was asked for since the watcher's last.
 	pendingConfigReconnects             map[string]bool
 	configReconnectPollIntervalOverride time.Duration
 	configReconnectQuietWindowOverride  time.Duration
@@ -614,16 +616,38 @@ func (m *Manager) ClearAutoReconnect(threadID string) {
 	m.mu.Unlock()
 }
 
+// BeginPendingConfigReconnect asks for threadID's session to be checked
+// against its configuration. It reports whether the caller must start the
+// watcher; false means a watcher runs already and will check again.
 func (m *Manager) BeginPendingConfigReconnect(threadID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.pendingConfigReconnects[threadID] {
-		return false
-	}
+	_, running := m.pendingConfigReconnects[threadID]
 	m.pendingConfigReconnects[threadID] = true
-	return true
+	return !running
 }
 
+// CheckPendingConfigReconnect marks everything asked for so far as covered
+// by the check the watcher is about to make.
+func (m *Manager) CheckPendingConfigReconnect(threadID string) {
+	m.mu.Lock()
+	m.pendingConfigReconnects[threadID] = false
+	m.mu.Unlock()
+}
+
+// FinishPendingConfigReconnect ends the watcher, unless something was asked
+// for since its last check: then it reports true and the watcher goes on.
+func (m *Manager) FinishPendingConfigReconnect(threadID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pendingConfigReconnects[threadID] {
+		return true
+	}
+	delete(m.pendingConfigReconnects, threadID)
+	return false
+}
+
+// ClearPendingConfigReconnect ends the watcher whatever was asked for.
 func (m *Manager) ClearPendingConfigReconnect(threadID string) {
 	m.mu.Lock()
 	delete(m.pendingConfigReconnects, threadID)
@@ -633,7 +657,8 @@ func (m *Manager) ClearPendingConfigReconnect(threadID string) {
 func (m *Manager) PendingConfigReconnect(threadID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.pendingConfigReconnects[threadID]
+	_, running := m.pendingConfigReconnects[threadID]
+	return running
 }
 
 func (m *Manager) ConfigReconnectOverrides() (time.Duration, time.Duration) {

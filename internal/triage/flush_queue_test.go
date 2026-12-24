@@ -840,3 +840,39 @@ func TestEndSessionKeepsFlushReservation(t *testing.T) {
 		t.Fatalf("got %d calls, want 2", calls)
 	}
 }
+
+// A held message is woken once for each time it was put off, and its hold
+// goes when it is withdrawn. A message that is not held is never woken.
+func TestHeldFlushItemIsWokenOnce(t *testing.T) {
+	router, _, _ := newTestRouter(t)
+	rec := &recordingDispatcher{}
+	router.SetFlushDispatcher(rec.dispatch)
+	putOff := func(id string) {
+		item := makeQueueItem(id, id)
+		item.Held = true
+		router.ReturnFlushItems("t1", []QueuedFlushItem{item})
+	}
+	router.RegisterQueueItem("t1", makeQueueItem("queue:plain", "plain"))
+	if router.HasHeldFlushItems("t1") || router.TakeHeldFlushWake("t1") {
+		t.Fatal("a message that is not held was woken")
+	}
+	putOff("queue:withdrawn")
+	router.RemoveQueuedFlushItem("t1", "queue:withdrawn")
+	if router.HasHeldFlushItems("t1") || router.TakeHeldFlushWake("t1") {
+		t.Fatal("a withdrawn message left its hold")
+	}
+	for wake := 1; wake <= 2; wake++ {
+		putOff("queue:held")
+		if !router.HasHeldFlushItems("t1") || !router.TakeHeldFlushWake("t1") {
+			t.Fatalf("wake %d: the held message was not woken", wake)
+		}
+		calls := rec.snapshot()
+		if len(calls) != wake || calls[wake-1].Items[0].ID != "queue:held" || calls[wake-1].Items[0].Held {
+			t.Fatalf("wake %d dispatched %+v", wake, calls)
+		}
+		router.SettleFlushGroup("t1", calls[wake-1].Items)
+		if router.TakeHeldFlushWake("t1") {
+			t.Fatalf("wake %d was taken twice", wake)
+		}
+	}
+}

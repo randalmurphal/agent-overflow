@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"agent-overflow/internal/browser"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflowtools"
 )
 
@@ -15,7 +17,9 @@ import (
 // session can carry (the tracker tools are not offered to agy)
 // safely under agy's 20,000-token customization_token_budget (estimated at
 // ceil(bytes/3)): every one of their tools is marked always-load, so agy
-// loads them all eagerly. A posts session carries the posts tools too.
+// loads them all eagerly. A posts session carries the posts tools too. Each
+// tool carries its server's name on agy, counted at its longest: every
+// variant's name, on a read-only process that is the tenth of its kind.
 func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 	t.Parallel()
 	threadShape := threadtools.Shape{
@@ -29,20 +33,27 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 	}
 	workflowCaller := workflowtools.Caller{MaxWaitSeconds: 150}
 	threadTools := threadtools.New(nil).Tools(threadShape)
+	reducedWorkflow := workflowtools.Caller{Phase: true, Grants: []string{string(def.GrantStartRun)}, ReadOnly: true}.Variant()
+	if reducedWorkflow == "" {
+		t.Fatal("a phase with one grant has the full tool list")
+	}
 
 	type serverSpec struct {
 		name         string
+		variant      string
 		tools        []map[string]any
 		instructions string
 	}
 	servers := []serverSpec{
 		{
 			name:         threadMCPName,
+			variant:      threadtools.ToolList{Leaf: true, Paired: true, Assistants: true}.Variant(),
 			tools:        threadTools,
 			instructions: threadtools.New(nil).Instructions(threadShape),
 		},
 		{
 			name:         workflowMCPName,
+			variant:      reducedWorkflow,
 			tools:        workflowtools.New(nil).Tools(workflowCaller),
 			instructions: workflowtools.New(nil).Instructions(workflowCaller),
 		},
@@ -82,7 +93,10 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 
 	for _, srv := range servers {
 		rawBytes := 0
-		agyBytes := len(fmt.Sprintf("# %s_00000000\nEager:\n", srv.name))
+		name := agy.NewMCPServerName(srv.name, srv.variant, true)
+		name.Slot = 10
+		wireName := name.String()
+		agyBytes := len(fmt.Sprintf("# %s\nEager:\n", wireName))
 		for _, tool := range srv.tools {
 			totalTools++
 			name, _ := tool["name"].(string)
@@ -100,11 +114,11 @@ func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 				t.Errorf("%s/%s schema is %d bytes, over per-tool cap %d", srv.name, name, len(raw), maxSingleToolBytes)
 			}
 
-			// Mirror agy's eager FunctionDeclaration payload (fingerprinted server
-			// name prefix + description preamble + parameters schema) and <mcp_servers> line.
+			// Mirror agy's eager FunctionDeclaration payload (server name
+			// prefix + description preamble + parameters schema) and <mcp_servers> line.
 			agyDecl, err := json.Marshal(map[string]any{
-				"name":        fmt.Sprintf("mcp_%s_00000000_%s", srv.name, name),
-				"description": fmt.Sprintf("This is a tool from the %s_00000000 MCP server.\n%s", srv.name, desc),
+				"name":        fmt.Sprintf("mcp_%s_%s", wireName, name),
+				"description": fmt.Sprintf("This is a tool from the %s MCP server.\n%s", wireName, desc),
 				"parameters":  tool["inputSchema"],
 			})
 			if err != nil {

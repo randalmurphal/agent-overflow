@@ -12,7 +12,9 @@ import (
 // outlives the call.
 func TestReadOnlyPermissionAnswersWithoutAsking(t *testing.T) {
 	t.Parallel()
-	f := aoSessionFlavor("")
+	f := flavorWithServers("", []MCPServerName{
+		NewMCPServerName("ao-thread-tools", "", true), NewMCPServerName("ao-workflow-tools", "", true),
+	})
 	f.ReadOnlyGate = true
 	opts := []acp.PermissionOption{
 		{OptionID: "always", Name: "Always allow", Kind: "allow_always"},
@@ -32,12 +34,13 @@ func TestReadOnlyPermissionAnswersWithoutAsking(t *testing.T) {
 	if cls := classify("read_file", opts[:1]); cls.Action != acp.PermissionAutoDeny {
 		t.Errorf("read_file offered only allow_always: action=%v option=%q, want AutoDeny", cls.Action, cls.OptionID)
 	}
-	if cls := classify("mcp_ao-thread-tools_thread_reply", opts); cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
+	if cls := classify("mcp_ao-thread-tools-ro_thread_reply", opts); cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
 		t.Errorf("thread_reply: action=%v option=%q, want AutoAllow/once", cls.Action, cls.OptionID)
 	}
 	for _, name := range []string{
 		"write_file", "edit_file", "run_command", "ask_question", "interaction_ask",
-		"call_mcp_tool", "mcp_github_create_issue", "mcp_ao-workflow-tools_memory_add",
+		"call_mcp_tool", "mcp_github_create_issue", "mcp_ao-workflow-tools-ro_memory_add",
+		"mcp_ao-thread-tools-ro-2_thread_reply", "mcp_ao-readonly-tools_grep",
 		"mcp_read_file", "", "something_new",
 	} {
 		if cls := classify(name, opts); cls.Action != acp.PermissionAutoDeny || cls.OptionID != "no" {

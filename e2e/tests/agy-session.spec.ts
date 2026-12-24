@@ -62,3 +62,40 @@ test('agy thread switches via model picker, runs ACP turns across reconnect, and
   await agyTab.click();
   await expect(page.getByRole('heading', { name: 'Antigravity' })).toBeVisible();
 });
+
+// Two threads run on agy processes of their own, so the app names their
+// servers apart. Each call still runs as the thread that made it, and the
+// timeline shows the server by the app's name.
+test('agy threads call the thread tools as themselves on processes that run at once', async ({ harness }) => {
+  await harness.rpc('HarnessSetScenario', {
+    provider: 'agy',
+    scenario: {
+      version: 1,
+      name: 'agy-thread-tools',
+      provider: 'agy',
+      afterTurns: 'repeatLast',
+      turns: [{ steps: [{ mcpCall: { server: 'ao-thread-tools', tool: 'thread_search', args: {} } }] }],
+    },
+  });
+  const titles = ['First agy caller', 'Second agy caller'];
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: 'agy-thread-tools', repo: {}, threads: titles.map((title) => ({ title, provider: 'claude' })) }],
+  });
+  const { threadIds } = seed.projects[0];
+  for (const threadId of threadIds) {
+    await harness.rpc('UpdateThreadModelSelection', threadId, 'agy', 'gemini-4-neon');
+    const answer = harness.awaitMcpResult({ server: 'ao-thread-tools', tool: 'thread_search' });
+    await harness.send(threadId, 'who am I?');
+    const { report } = await answer;
+    expect(report.isError ?? false, report.result).toBe(false);
+    const { rows } = JSON.parse(report.result ?? '') as { rows: Array<{ thread_id: string; self?: boolean }> };
+    expect(rows.filter((row) => row.self).map((row) => row.thread_id)).toEqual([threadId]);
+    await expect
+      .poll(async () => {
+        const items = await harness.items<Item & { toolName?: string; status?: string; meta?: string }>(threadId, true);
+        const row = items.find((item) => item.toolName === 'MCP/thread_search');
+        return row && { status: row.status, server: (JSON.parse(row.meta ?? '{}') as { mcp?: { server?: string } }).mcp?.server };
+      })
+      .toEqual({ status: 'completed', server: 'ao-thread-tools' });
+  }
+});

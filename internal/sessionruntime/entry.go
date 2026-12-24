@@ -34,6 +34,10 @@ type Entry struct {
 	PoolKey       string
 	LaunchOptions provider.SessionOptions
 	Liveness      *Liveness
+	// MCPCatalogs is the AO MCP servers an agy session was opened with, by
+	// AO's own names, and which tool list each has (agy.MCPServerName's
+	// variant). agy cannot change them on an open session.
+	MCPCatalogs map[string]string
 	// MemoryPlan is the memory the session's SessionStart hook delivers,
 	// which a compaction delivers again; nil for none.
 	MemoryPlan *memory.Plan

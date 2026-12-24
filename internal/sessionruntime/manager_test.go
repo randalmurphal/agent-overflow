@@ -216,3 +216,25 @@ func TestConcurrentActivityAndSnapshot(t *testing.T) {
 		t.Fatalf("active turns = %d, want 0", got)
 	}
 }
+
+// A change asked for after the config watcher's last check keeps the
+// watcher running; one asked for before it does not.
+func TestConfigWatcherSeesAChangeMadeAfterItsLastCheck(t *testing.T) {
+	t.Parallel()
+	m := New()
+	if !m.BeginPendingConfigReconnect("t") || m.BeginPendingConfigReconnect("t") {
+		t.Fatal("want one watcher for two changes")
+	}
+	m.CheckPendingConfigReconnect("t")
+	m.BeginPendingConfigReconnect("t")
+	if !m.FinishPendingConfigReconnect("t") {
+		t.Fatal("the change made after the check was dropped")
+	}
+	m.CheckPendingConfigReconnect("t")
+	if m.FinishPendingConfigReconnect("t") || m.PendingConfigReconnect("t") {
+		t.Fatal("the watcher did not end")
+	}
+	if !m.BeginPendingConfigReconnect("t") {
+		t.Fatal("the next change started no watcher")
+	}
+}

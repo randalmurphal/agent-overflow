@@ -36,6 +36,14 @@ MountHooks serves one handler under HooksPath, for provider hook commands
 such as the posts turn-end check (`internal/postshook`). Its requests pass
 the same admission and a body bound; the handler authenticates them.
 
+`shared.go` is the second way in, for a provider that connects once for all
+its sessions (agy): OpenShared gives a process one URL and a bearer for one
+fixed tool list, and the caller's CallResolver names the session behind each
+call from the params the provider wrote. Discovery there reads no grant; a
+call runs on the grant ShareThread moved to that endpoint. A call that
+resolves to no such grant, or whose session is no longer the live one, is
+refused with `mcp_session_inactive`, never given to another session.
+
 Capability lifetime is documented on RegisterThread, RevokeThread,
 UnregisterThread and Retire. Close cannot be followed by another listener
 start. Tool handlers run outside the registry mutex; they must independently

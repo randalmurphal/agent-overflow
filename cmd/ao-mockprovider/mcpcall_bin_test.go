@@ -41,6 +41,7 @@ type mcpTestServer struct {
 	mu        sync.Mutex
 	callArgs  json.RawMessage
 	callTool  string
+	callMeta  map[string]any
 	gotHeader string
 	// initialized records the handshake the client must complete before
 	// tools/call.
@@ -68,6 +69,13 @@ func (s *mcpTestServer) wasListed() bool {
 	return s.listed
 }
 
+// lastCallMeta is the _meta of the last tools/call.
+func (s *mcpTestServer) lastCallMeta() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.callMeta
+}
+
 func (s *mcpTestServer) snapshot() (tool string, args string, header string, initialized bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,6 +93,7 @@ func (s *mcpTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		Params struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			Meta      map[string]any  `json:"_meta"`
 		} `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -113,7 +122,7 @@ func (s *mcpTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, req.ID, `{"tools":[{"name":"json_ok"},{"name":"sse_ok"},{"name":"tool_refuses"}]}`)
 	case "tools/call":
 		s.mu.Lock()
-		s.callTool, s.callArgs = req.Params.Name, req.Params.Arguments
+		s.callTool, s.callArgs, s.callMeta = req.Params.Name, req.Params.Arguments, req.Params.Meta
 		s.mu.Unlock()
 		s.answerCall(w, r, req.ID, req.Params.Name)
 	default:

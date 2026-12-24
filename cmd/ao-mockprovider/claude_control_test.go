@@ -263,10 +263,10 @@ func TestSetMCPServersReconcilesOnlyThePushedSet(t *testing.T) {
 	if payload != `{"added":["pushed"],"errors":{},"removed":[]}` {
 		t.Fatalf("first push answered %s", payload)
 	}
-	if _, ok := a.mcpTarget("pushed"); !ok {
+	if _, ok := a.mcpTarget(nil, "pushed"); !ok {
 		t.Fatal("pushed server is not callable")
 	}
-	if _, ok := a.mcpTarget("spawned"); !ok {
+	if _, ok := a.mcpTarget(nil, "spawned"); !ok {
 		t.Fatal("spawn server was lost")
 	}
 	payload, err = a.setMCPServers(json.RawMessage(`{"subtype":"mcp_set_servers","servers":{}}`))
@@ -276,10 +276,10 @@ func TestSetMCPServersReconcilesOnlyThePushedSet(t *testing.T) {
 	if payload != `{"added":[],"errors":{},"removed":["pushed"]}` {
 		t.Fatalf("empty push answered %s", payload)
 	}
-	if _, ok := a.mcpTarget("pushed"); ok {
+	if _, ok := a.mcpTarget(nil, "pushed"); ok {
 		t.Fatal("removed server is still callable")
 	}
-	if _, ok := a.mcpTarget("spawned"); !ok {
+	if _, ok := a.mcpTarget(nil, "spawned"); !ok {
 		t.Fatal("an empty push removed a spawn server")
 	}
 	if _, err := a.setMCPServers(json.RawMessage(`{"subtype":"mcp_set_servers"}`)); err == nil {

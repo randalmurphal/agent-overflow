@@ -144,7 +144,7 @@ func TestAgentGuideForHonorsTheSettingAndSkipsWorkflowThreads(t *testing.T) {
 	t.Cleanup(func() { _ = app.threadMCPServer().Close() })
 	thread, _ := remoteMCPThread(t, app, string(provider.Claude))
 
-	guide, err := app.agentGuideFor(thread, nil)
+	guide, err := app.agentGuideFor(thread, sessionToolServers{})
 	if err != nil {
 		t.Fatalf("agentGuideFor: %v", err)
 	}
@@ -154,14 +154,14 @@ func TestAgentGuideForHonorsTheSettingAndSkipsWorkflowThreads(t *testing.T) {
 
 	tui := thread
 	tui.Provider = string(provider.ClaudeTUI)
-	if guide, err := app.agentGuideFor(tui, nil); err != nil || guide != agentGuideRendering {
+	if guide, err := app.agentGuideFor(tui, sessionToolServers{}); err != nil || guide != agentGuideRendering {
 		t.Fatalf("claude-tui guide = %q, %v; want the rendering paragraph", guide, err)
 	}
 
 	if _, err := app.settings.Update(map[string]any{"agentGuideEnabled": false}); err != nil {
 		t.Fatalf("disable guide: %v", err)
 	}
-	if guide, err := app.agentGuideFor(thread, nil); err != nil || guide != "" {
+	if guide, err := app.agentGuideFor(thread, sessionToolServers{}); err != nil || guide != "" {
 		t.Fatalf("guide with the setting off = %q, %v; want none", guide, err)
 	}
 	if _, err := app.settings.Update(map[string]any{"agentGuideEnabled": true}); err != nil {
@@ -172,7 +172,7 @@ func TestAgentGuideForHonorsTheSettingAndSkipsWorkflowThreads(t *testing.T) {
 	if _, ok, err := app.deriveCallerScope(phase); err != nil || ok {
 		t.Fatalf("unattached workflow thread scope: ok=%t err=%v; the fixture must not resolve a phase", ok, err)
 	}
-	if guide, err := app.agentGuideFor(phase, nil); err != nil || guide != "" {
+	if guide, err := app.agentGuideFor(phase, sessionToolServers{}); err != nil || guide != "" {
 		t.Fatalf("workflow thread guide = %q, %v; want none", guide, err)
 	}
 }
@@ -190,7 +190,7 @@ func TestCodexDeveloperInstructionsComposeTheGuides(t *testing.T) {
 		threadMCPName:         map[string]any{"url": "http://127.0.0.1/threads/" + token},
 	}
 
-	got := app.serverGuidesPrompt(thread.ID, "APP GUIDE", registered, subThreadPlace{})
+	got := app.sessionToolServersFor(thread.ID, registered, subThreadPlace{}).guidesPrompt("APP GUIDE")
 	want := strings.Join([]string{
 		"APP GUIDE",
 		appbrowser.Instructions(),
@@ -201,15 +201,15 @@ func TestCodexDeveloperInstructionsComposeTheGuides(t *testing.T) {
 	}
 
 	app.browser.mcp.SetThreadEnabled(thread.ID, false)
-	if got := app.serverGuidesPrompt(thread.ID, "APP GUIDE", registered, subThreadPlace{}); strings.Contains(got, appbrowser.Instructions()) {
+	if got := app.sessionToolServersFor(thread.ID, registered, subThreadPlace{}).guidesPrompt("APP GUIDE"); strings.Contains(got, appbrowser.Instructions()) {
 		t.Error("browser guide composed while the thread's browser switch is off")
 	}
 
-	if got := app.serverGuidesPrompt(thread.ID, "", nil, subThreadPlace{}); got != "" {
+	if got := app.sessionToolServersFor(thread.ID, nil, subThreadPlace{}).guidesPrompt(""); got != "" {
 		t.Fatalf("nothing on and no app guide, yet developer instructions = %q", got)
 	}
 	app.browser.mcp.SetThreadEnabled(thread.ID, true)
-	if got := app.serverGuidesPrompt(thread.ID, "", registered, subThreadPlace{}); !strings.HasPrefix(got, appbrowser.Instructions()) {
+	if got := app.sessionToolServersFor(thread.ID, registered, subThreadPlace{}).guidesPrompt(""); !strings.HasPrefix(got, appbrowser.Instructions()) {
 		t.Fatalf("with the app guide off the server guides must still ride alone; got %q", got)
 	}
 }

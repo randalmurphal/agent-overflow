@@ -240,8 +240,9 @@ same lock as a session start's registration, so a replaced session never
 takes its successor's grant. Codex and Antigravity fix a thread's servers when it starts (a
 Codex `config/mcpServer/reload` re-reads the account's `config.toml` and keeps
 an unchanged inline server, and ACP has no add), so such a session is
-restarted once it is quiet, as a runtime mode change does for
-`ao-readonly-tools`. Losing eligibility empties the tool list at once and
+restarted once it is quiet. An agy session that has the server keeps it after
+the last opt-in ends, and is restarted without it when the conversation's
+toggle is turned off. Losing eligibility empties the tool list at once and
 cancels the conversation's parked remote waits; a read-only session's calls
 are refused. Claude's background-task threshold variable and the agent guide's
 line are spawn-only and follow at the next start. Thread toggles survive

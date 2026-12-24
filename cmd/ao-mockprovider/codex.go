@@ -973,7 +973,7 @@ func (a *codexAdapter) noteMCPServers(params json.RawMessage) {
 // mcpTarget resolves a configured server. Codex carries its MCP wiring in
 // the thread/start params, so a call before the handshake finds nothing,
 // which an mcpCall step frames as a failed call rather than a hang.
-func (a *codexAdapter) mcpTarget(name string) (mcpTarget, bool) {
+func (a *codexAdapter) mcpTarget(_ scenario.Vars, name string) (mcpTarget, bool) {
 	a.mu.Lock()
 	spec, ok := a.mcpServers[name]
 	a.mu.Unlock()

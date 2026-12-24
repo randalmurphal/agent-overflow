@@ -98,7 +98,7 @@ func (a *App) agentGuideServersOn(threadID string, registered map[string]any) ma
 // agentGuideFor is the guide one session carries, or "" when the setting
 // is off, the thread is a workflow session, or the provider is not one the
 // guide reaches.
-func (a *App) agentGuideFor(thread store.Thread, registered map[string]any) (string, error) {
+func (a *App) agentGuideFor(thread store.Thread, servers sessionToolServers) (string, error) {
 	if !provider.CapabilitiesForProvider(thread.Provider).SupportsAppendSystemPrompt {
 		return "", nil
 	}
@@ -112,7 +112,34 @@ func (a *App) agentGuideFor(thread store.Thread, registered map[string]any) (str
 	if thread.Mode == threadmode.ModeWorkflow {
 		return "", nil
 	}
-	return agentGuideText(a.agentGuideServersOn(thread.ID, registered)), nil
+	guide := agentGuideText(servers.on)
+	for name, wireName := range servers.wireNames {
+		guide = strings.ReplaceAll(guide, "`"+name+"`", "`"+wireName+"`")
+	}
+	return guide, nil
+}
+
+// sessionToolServers is what a session's prompt says about its tool
+// servers.
+type sessionToolServers struct {
+	// on names the app-managed servers the session has tools from.
+	on map[string]bool
+	// wireNames maps a server to the name the provider was given for it,
+	// where that is not the server's own.
+	wireNames map[string]string
+	// threadGuide and workflowGuide render the guides that depend on the
+	// session.
+	threadGuide, workflowGuide func() string
+}
+
+// sessionToolServersFor describes the servers a session of threadID is
+// registered with, each under its own name.
+func (a *App) sessionToolServersFor(threadID string, registered map[string]any, place subThreadPlace) sessionToolServers {
+	return sessionToolServers{
+		on:            a.agentGuideServersOn(threadID, registered),
+		threadGuide:   func() string { return a.threadToolsServer().Instructions(a.threadToolsShape(threadID, place)) },
+		workflowGuide: func() string { return a.workflowToolsInstructions(threadID) },
+	}
 }
 
 // sessionPrompts is what one session appends to its provider's system
@@ -134,8 +161,8 @@ type sessionPrompts struct {
 // (AssistantBlockInMemoryHook). Memory rides a SessionStart hook instead (app_memory.go), so an
 // edit to it leaves the prompt, and the provider's prompt cache, as they
 // were.
-func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agentBlock string, place subThreadPlace) (sessionPrompts, error) {
-	guide, err := a.agentGuideFor(t, registered)
+func (a *App) sessionPromptsFor(t store.Thread, servers sessionToolServers, agentBlock string) (sessionPrompts, error) {
+	guide, err := a.agentGuideFor(t, servers)
 	if err != nil {
 		return sessionPrompts{}, err
 	}
@@ -144,19 +171,19 @@ func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agent
 	}
 	prompts := sessionPrompts{claudeAppend: joinPromptParts(guide, t.SpawnInstructions)}
 	if provider.CapabilitiesForProvider(t.Provider).HidesMCPInstructions {
-		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place), t.SpawnInstructions)
+		prompts.withServerGuides = joinPromptParts(servers.guidesPrompt(guide), t.SpawnInstructions)
 	}
 	return prompts, nil
 }
 
-// serverGuidesPrompt composes the app guide, then the guide of each on
-// server that Claude would read from the MCP handshake instead. Neither
-// Codex nor agy shows a server's `instructions` to the model (agy only
-// writes them to a file in its app data directory), so this is the only
-// way those guides reach it. Empty when nothing applies, and Codex then
-// omits the field so the cwd's configured instructions stand unchanged.
-func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[string]any, place subThreadPlace) string {
-	on := a.agentGuideServersOn(threadID, registered)
+// guidesPrompt composes the app guide, then the guide of each on server
+// that Claude would read from the MCP handshake instead. Codex shows a
+// server's `instructions` to no model, and agy is given none
+// (threadmcp.Server.OpenShared), so this is the only way those guides reach
+// either. Empty when nothing applies, and Codex then omits the field so the
+// cwd's configured instructions stand unchanged.
+func (s sessionToolServers) guidesPrompt(appGuide string) string {
+	on := s.on
 	parts := make([]string, 0, 3)
 	if appGuide != "" {
 		parts = append(parts, appGuide)
@@ -165,10 +192,10 @@ func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[strin
 		parts = append(parts, appbrowser.Instructions())
 	}
 	if on[threadMCPName] {
-		parts = append(parts, a.threadToolsServer().Instructions(a.threadToolsShape(threadID, place)))
+		parts = append(parts, s.threadGuide())
 	}
 	if on[workflowMCPName] {
-		parts = append(parts, a.workflowToolsInstructions(threadID))
+		parts = append(parts, s.workflowGuide())
 	}
 	if on[trackerMCPName] {
 		parts = append(parts, trackertools.Instructions)

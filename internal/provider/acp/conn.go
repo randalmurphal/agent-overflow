@@ -211,6 +211,9 @@ type Conn struct {
 	routesMu sync.Mutex
 	sessions map[string]*Session
 	replays  map[string]*replayCapture
+	// lingering is the sessions the server may still run although nothing
+	// here uses them (SessionLingers).
+	lingering map[string]struct{}
 
 	closing atomic.Bool
 	// guardFailed is set once a session on the process ran a call its
@@ -241,6 +244,7 @@ func newConn(parent context.Context, proc *provider.Process) *Conn {
 		pendingOnResponse:  make(map[int64]func(rawLine []byte)),
 		sessions:           make(map[string]*Session),
 		replays:            make(map[string]*replayCapture),
+		lingering:          make(map[string]struct{}),
 		done:               make(chan struct{}),
 		readDone:           make(chan struct{}),
 	}
@@ -772,7 +776,29 @@ func (c *Conn) closeRemoteSession(sessionID string, timeout time.Duration) error
 	ctx, cancel := context.WithTimeout(c.opCtx, timeout)
 	defer cancel()
 	_, err := c.sendRequest(ctx, "session/close", SessionCloseParams{SessionID: sessionID})
+	c.setLingering(sessionID, !sessionCloseConfirmed(err))
 	return err
+}
+
+func (c *Conn) setLingering(sessionID string, lingers bool) {
+	c.routesMu.Lock()
+	defer c.routesMu.Unlock()
+	if lingers {
+		c.lingering[sessionID] = struct{}{}
+	} else {
+		delete(c.lingering, sessionID)
+	}
+}
+
+// SessionLingers reports whether the server may still run a session that
+// ended here: its session/close was not confirmed, or a session/resume of it
+// was given up on without an answer. A tool call of the earlier run could
+// then arrive under the id after the session is resumed on this Conn.
+func (c *Conn) SessionLingers(sessionID string) bool {
+	c.routesMu.Lock()
+	defer c.routesMu.Unlock()
+	_, ok := c.lingering[sessionID]
+	return ok
 }
 
 // discardRemoteSession closes a session nothing will use again. A server
@@ -781,7 +807,7 @@ func (c *Conn) closeRemoteSession(sessionID string, timeout time.Duration) error
 // until the subprocess exits, which is logged.
 func (c *Conn) discardRemoteSession(sessionID string) {
 	err := c.closeRemoteSession(sessionID, defaultCloseTimeout)
-	if err == nil || IsMethodNotFound(err) || IsSessionNotFound(err) || c.opCtx.Err() != nil {
+	if sessionCloseConfirmed(err) || IsMethodNotFound(err) || c.opCtx.Err() != nil {
 		return
 	}
 	slog.Warn("acp: close discarded session", "provider", c.providerName, "session_id", sessionID, "error", err)

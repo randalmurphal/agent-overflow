@@ -33,6 +33,7 @@ import {
 import {
   awaitToolAnswer,
   awaitTurnCompleted,
+  awaitTurnInterrupted,
   setScenario,
   threadToolsScenario,
 } from './thread-tools-helpers.js';
@@ -209,7 +210,7 @@ test('interrupting a prompt the CLI does not echo keeps it above its output and 
   await waitForGate(harness, 'hold');
   await expect(page.getByText('Looking through the log first.')).toBeVisible();
   await page.getByRole('button', { name: 'Interrupt current turn', exact: true }).click();
-  await awaitTurnCompleted(harness, threadId);
+  await awaitTurnInterrupted(harness, threadId);
   await expectIdle(page);
 
   await send(page, 'g');

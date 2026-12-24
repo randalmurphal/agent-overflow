@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,10 +16,7 @@ import (
 	"agent-overflow/internal/agyconfig"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
-	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/stringsx"
-	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/workflowtools"
 )
 
 // Flavor implements acp.Flavor for Google Antigravity (`agy acp`).
@@ -32,6 +30,10 @@ type Flavor struct {
 	// decides every call (readonly_gate.go): its permission requests get the
 	// gate's verdict too.
 	ReadOnlyGate bool
+	// MCPServers are the AO servers the session was given, by the names agy
+	// has for them. A call to any other name is never approved as AO's. Nil
+	// for a flavor that reads a recorded conversation.
+	MCPServers []MCPServerName
 
 	subagentMu            sync.Mutex
 	subagentNextClaimID   uint64
@@ -50,7 +52,7 @@ type Flavor struct {
 	// auto-approval so a third-party server can never spoof an AO tool. A
 	// flavor whose session registered no AO server auto-approves none.
 	mcpTrustMu             sync.Mutex
-	registeredAOMCP        map[string]bool
+	registeredAOMCP        map[MCPServerName]bool
 	collidingThirdPartyMCP bool
 
 	// bgLookupMu guards negative stat-based caching of empty live
@@ -141,7 +143,7 @@ func (f *Flavor) NormalizeToolStart(u *acp.ToolCallUpdate) acp.NormalizedToolSta
 	rawIn := u.EffectiveInput()
 	rawName := strings.TrimSpace(u.Name)
 
-	if server, tool, ok := parseAgyMCPToolName(rawName); ok {
+	if server, tool, ok := f.mcpToolCall(rawName); ok {
 		norm.ToolName = "MCP/" + tool
 		norm.ItemType = "MCP/" + tool
 		if norm.ExtraMeta == nil {
@@ -772,33 +774,6 @@ func normalizeMCPPrefix(name string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "_")
 }
 
-// trustedAOMCPServer is an AO server whose known tools this flavor approves
-// without a prompt, and which of them a read-only session may call.
-type trustedAOMCPServer struct {
-	name         string
-	isKnown      func(tool string) bool
-	runsReadOnly func(tool string) bool
-}
-
-// trustedAOMCPServers is the one list of auto-approved AO servers: session
-// registration, collision detection and approval all read it. A read-only
-// session may call every thread tool, as on Claude and Codex (see
-// threadtools.ToolNames).
-var trustedAOMCPServers = []trustedAOMCPServer{
-	{threadtools.MCPServerName, threadtools.IsKnownTool, threadtools.IsKnownTool},
-	{workflowtools.MCPServerName, workflowtools.IsKnownTool, workflowtools.RunsReadOnly},
-	{readonlytools.MCPServerName, readonlytools.IsKnownTool, readonlytools.RunsReadOnly},
-}
-
-func lookupTrustedAOMCPServer(name string) (trustedAOMCPServer, bool) {
-	for _, server := range trustedAOMCPServers {
-		if server.name == name {
-			return server, true
-		}
-	}
-	return trustedAOMCPServer{}, false
-}
-
 // isAOMCPNameOrPrefix reports whether name, in either wire spelling, equals,
 // extends or prefixes a trusted AO server's name, so a server of that name
 // could be confused with it in agy's single-underscore tool names.
@@ -807,7 +782,10 @@ func isAOMCPNameOrPrefix(name string) bool {
 	if norm == "" {
 		return false
 	}
-	for _, server := range trustedAOMCPServers {
+	for _, server := range aoMCPServers {
+		if !server.trusted() {
+			continue
+		}
 		trusted := normalizeMCPPrefix(server.name)
 		if strings.HasPrefix(norm, trusted) || strings.HasPrefix(trusted, norm) {
 			return true
@@ -817,17 +795,7 @@ func isAOMCPNameOrPrefix(name string) bool {
 }
 
 func (f *Flavor) recordSessionMCPTrust(servers []acp.MCPServerConfig) {
-	reg := make(map[string]bool, len(trustedAOMCPServers))
-	colliding := false
-	for _, s := range servers {
-		trimmed := strings.TrimSpace(s.Name)
-		if _, ok := lookupTrustedAOMCPServer(trimmed); ok {
-			colliding = colliding || reg[trimmed]
-			reg[trimmed] = true
-		} else if isAOMCPNameOrPrefix(s.Name) {
-			colliding = true
-		}
-	}
+	reg, colliding := f.registeredMCPServers(servers)
 	if !colliding && f.AppDataDir != "" {
 		// Check user's global mcp_config.json for ANY third-party server whose
 		// normalized name matches or prefixes a trusted AO server's
@@ -855,16 +823,17 @@ func (f *Flavor) recordSessionMCPTrust(servers []acp.MCPServerConfig) {
 	f.mcpTrustMu.Unlock()
 }
 
-// isTrustedAOMCPTool reports whether rawName is a known tool of an AO
-// coordination server this session registered, with no third-party server
-// able to spoof it; with readOnlyOnly, also that the tool changes nothing.
+// isTrustedAOMCPTool reports whether rawName is a tool of an AO server this
+// session registered, under the exact name it was given and in the tool list
+// that name stands for, with no third-party server able to spoof it; with
+// readOnlyOnly, also that a read-only session may call it.
 func (f *Flavor) isTrustedAOMCPTool(rawName string, readOnlyOnly bool) bool {
-	server, tool, ok := parseAgyMCPToolName(strings.TrimSpace(rawName))
-	if !ok {
+	call, ok := parseMCPToolCallName(strings.TrimSpace(rawName))
+	if !ok || !call.ours || call.renamed {
 		return false
 	}
 	f.mcpTrustMu.Lock()
-	registered := f.registeredAOMCP[server]
+	registered := f.registeredAOMCP[call.ao]
 	colliding := f.collidingThirdPartyMCP
 	f.mcpTrustMu.Unlock()
 	if !registered || colliding {
@@ -873,8 +842,22 @@ func (f *Flavor) isTrustedAOMCPTool(rawName string, readOnlyOnly bool) bool {
 		// disables automatic approval; require explicit user approval instead.
 		return false
 	}
-	trusted, ok := lookupTrustedAOMCPServer(server)
-	return ok && trusted.isKnown(tool) && (!readOnlyOnly || trusted.runsReadOnly(tool))
+	server, ok := lookupAOMCPServer(call.ao.Server)
+	return ok && server.trusted() && server.hasTool(call.ao.Variant, call.tool) && (!readOnlyOnly || server.runsReadOnly(call.tool))
+}
+
+// mcpToolCall takes an MCP tool call's name apart for its row. A live
+// session's row shows one of AO's own names only for a server the session
+// was given; a recorded conversation's, for any name AO writes.
+func (f *Flavor) mcpToolCall(rawName string) (server, tool string, ok bool) {
+	call, ok := parseMCPToolCallName(rawName)
+	if !ok {
+		return "", "", false
+	}
+	if call.ours && (f.MCPServers == nil || slices.Contains(f.MCPServers, call.ao)) {
+		return call.ao.Server, call.tool, true
+	}
+	return call.server, call.tool, true
 }
 
 // selectAllowOption picks the option that approves one AO tool call. Under
@@ -1363,80 +1346,6 @@ func extractLocationOrInputPath(u *acp.ToolCallUpdate, rawIn json.RawMessage, ke
 		}
 	}
 	return ""
-}
-
-// knownAOMCPServers lists AO's own loopback MCP servers in both wire
-// spellings (agy may replace hyphens with underscores) so single-underscore
-// `mcp_<server>_<tool>` names split cleanly even when server names contain
-// hyphens or underscores. The trusted servers plus the browser and remote
-// tools, which are always prompted for.
-var knownAOMCPServers = func() []struct{ wire, server string } {
-	names := []string{"ao-browser-tools", "ao-remote-tools"}
-	for _, server := range trustedAOMCPServers {
-		names = append(names, server.name)
-	}
-	out := make([]struct{ wire, server string }, 0, 2*len(names))
-	for _, name := range names {
-		out = append(out, struct{ wire, server string }{name, name}, struct{ wire, server string }{strings.ReplaceAll(name, "-", "_"), name})
-	}
-	return out
-}()
-
-// isAgyMCPFingerprint reports whether s is agy's 8-hex-char server-name
-// disambiguation suffix from cli/acp/mcp.Fingerprint (e.g. "997288b7").
-func isAgyMCPFingerprint(s string) bool {
-	if len(s) != 8 {
-		return false
-	}
-	for i := 0; i < 8; i++ {
-		c := s[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-// parseAgyMCPToolName parses both `mcp__<server>__<tool>` and agy's
-// single-underscore `mcp_<server>_<tool>` tool names, stripping agy's
-// `_<8-hex>` server-name fingerprint suffix on known AO loopback servers.
-func parseAgyMCPToolName(name string) (server, tool string, ok bool) {
-	if strings.HasPrefix(name, "mcp__") {
-		rest := name[len("mcp__"):]
-		if sep := strings.Index(rest, "__"); sep > 0 && sep+2 < len(rest) {
-			srv, tl := rest[:sep], rest[sep+2:]
-			for _, known := range knownAOMCPServers {
-				if srv == known.wire {
-					return known.server, tl, true
-				}
-				prefix := known.wire + "_"
-				if strings.HasPrefix(srv, prefix) && isAgyMCPFingerprint(srv[len(prefix):]) {
-					return known.server, tl, true
-				}
-			}
-			return srv, tl, true
-		}
-		return "", "", false
-	}
-	if !strings.HasPrefix(name, "mcp_") {
-		return "", "", false
-	}
-	rest := name[len("mcp_"):]
-	for _, known := range knownAOMCPServers {
-		prefix := known.wire + "_"
-		if strings.HasPrefix(rest, prefix) && len(rest) > len(prefix) {
-			tail := rest[len(prefix):]
-			if len(tail) > 9 && tail[8] == '_' && isAgyMCPFingerprint(tail[:8]) {
-				tail = tail[9:]
-			}
-			return known.server, tail, true
-		}
-	}
-	sep := strings.IndexByte(rest, '_')
-	if sep <= 0 || sep+1 >= len(rest) {
-		return "", "", false
-	}
-	return rest[:sep], rest[sep+1:], true
 }
 
 func extractConversationID(rawOut json.RawMessage, content string) string {

@@ -187,6 +187,11 @@ type Capabilities struct {
 	// appended prompt a conversation opened with across a resume (agy). The
 	// appended prompt then leaves them out.
 	AssistantBlockInMemoryHook bool
+	// SharesMCPConnections says a process of the provider connects to an MCP
+	// server once for all its sessions and fixes an open session's servers
+	// (agy). The app then gives a process shared endpoints named for their
+	// tool lists, and reopens a session whose tools changed.
+	SharesMCPConnections bool
 	// MaxMCPWaitSeconds caps wait_seconds on AO's built-in MCP tools when the
 	// provider enforces a shorter per-call timeout that AO cannot raise via
 	// session config (for example, agy 1.5.16's hardcoded 180s MCP call
@@ -349,6 +354,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsWorkflowMCP:        true,
 			SupportsAppendSystemPrompt: true,
 			HidesMCPInstructions:       true,
+			SharesMCPConnections:       true,
 			// agy 1.5.16 hardcodes a 180s MCP tool call timeout when ACP
 			// session/new has no timeoutSeconds override; keep 30s headroom
 			// so AO returns a backgrounded receipt before agy aborts the call.

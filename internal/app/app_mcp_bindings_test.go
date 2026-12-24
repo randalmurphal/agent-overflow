@@ -14,6 +14,8 @@ func TestSetThreadMcpServerEnabledCoversEveryAppManagedServer(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	thread, _ := remoteMCPThread(t, app, string(provider.Agy))
+	// A running session would be reopened for the switches.
+	app.sessionManager().take(thread.ID)
 	for _, name := range appManagedMCPServers {
 		if err := app.SetThreadMcpServerEnabled(t.Context(), thread.ID, name, true); errors.Is(err, errNoManagedSwitch) {
 			t.Errorf("%s: %v", name, err)

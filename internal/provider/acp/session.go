@@ -477,6 +477,10 @@ func (c *Conn) open(
 		}
 	}
 	if err != nil {
+		var refused *RPCError
+		if resuming && !errors.As(err, &refused) {
+			c.setLingering(cfg.ResumeSessionID, true)
+		}
 		cleanupOpen(false, cfg.ResumeSessionID)
 		return nil, err
 	}
@@ -2497,7 +2501,7 @@ func (s *Session) Close() error {
 		// one to a process that exited, or one the connection aborted, which
 		// makes it kill the process. No session is left there to close.
 		gone := errors.Is(closeErr, provider.ErrProcessExited) || errors.Is(closeErr, provider.ErrStdinWriteAborted)
-		if closeErr != nil && !gone && !IsMethodNotFound(closeErr) && !IsSessionNotFound(closeErr) {
+		if !sessionCloseConfirmed(closeErr) && !gone && !IsMethodNotFound(closeErr) {
 			err = closeErr
 		} else if IsMethodNotFound(closeErr) && cancelErr != nil {
 			err = fmt.Errorf("acp: close could not cancel in-flight prompt (session/close unsupported): %w", cancelErr)

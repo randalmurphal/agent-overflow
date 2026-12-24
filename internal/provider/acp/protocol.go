@@ -93,6 +93,22 @@ func IsSessionNotFound(err error) bool {
 		strings.Contains(msg, "unknown session")
 }
 
+// sessionCloseConfirmed reports whether err, the outcome of a session/close,
+// says the server no longer runs the session: it closed it, or it knows no
+// such session. IsSessionNotFound is wider: it also takes a session the
+// server could not read, which can still be running.
+func sessionCloseConfirmed(err error) bool {
+	if err == nil {
+		return true
+	}
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	msg := strings.ToLower(rpcErr.Message)
+	return rpcErr.Code == ErrCodeResourceNotFnd || strings.Contains(msg, "session not found") || strings.Contains(msg, "unknown session")
+}
+
 // ClientCapabilities is sent on initialize.
 type ClientCapabilities struct {
 	FS       *FSCapabilities `json:"fs,omitempty"`

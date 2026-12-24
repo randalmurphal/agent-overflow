@@ -888,6 +888,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			// Clear the write before checking the rows again so a
 			// withdrawal can win before the refused group returns.
 			back := slices.Clone(requeue)
+			for i := range back {
+				back[i].Held = errors.Is(err, errFlushAwaitsReplyTools)
+			}
 			for _, unattempted := range groups[i+1:] {
 				back = append(back, unattempted...)
 			}
@@ -1377,6 +1380,15 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	}
 	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		return nil, false, requeue, "", err
+	}
+	var sendIDs []string
+	for _, member := range members {
+		sendIDs = append(append(sendIDs, member.payload.SendID), member.payload.JoinedSendIDs...)
+	}
+	if held, err := a.attachReplyToolsLocked(thread, sendIDs); err != nil {
+		return nil, false, requeue, "", err
+	} else if held {
+		return nil, false, requeue, "", errFlushAwaitsReplyTools
 	}
 	var demandModels []string
 	for _, member := range members {

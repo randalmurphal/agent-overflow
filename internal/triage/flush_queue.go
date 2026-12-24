@@ -79,6 +79,11 @@ type QueuedFlushItem struct {
 	// handed the message out (dispatchHeadLocked): a handoff that outlived a
 	// teardown or a recovery carries an older one than the thread's.
 	DispatchGeneration uint64
+	// Held marks a message whose last attempt the app put off until the
+	// session can take it, which no turn boundary may announce. The app's
+	// next wake sends it (TakeHeldFlushWake). The mark goes where the message
+	// goes, so a withdrawal or a teardown leaves none behind.
+	Held bool
 	// Immediate ends a drain. Claude joins a fresh admission with
 	// preceding held messages, never with a later admission.
 	Immediate bool
@@ -217,6 +222,33 @@ type ConsumedSend struct {
 // whether this call started a handoff. A busy head records the opportunity.
 func (r *Router) FlushQueuedItems(threadID string) bool {
 	return r.tryFlushQueue(threadID, "")
+}
+
+// HasHeldFlushItems reports whether a waiting message is Held.
+func (r *Router) HasHeldFlushItems(threadID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.threadStateIfPresent(threadID)
+	return st != nil && slices.ContainsFunc(st.queuedFlushItems, func(item QueuedFlushItem) bool { return item.Held })
+}
+
+// TakeHeldFlushWake offers the queue to the dispatcher when a waiting message
+// is Held, and clears the marks: only an attempt that puts a message off again
+// earns another wake. It reports whether there was one to take.
+func (r *Router) TakeHeldFlushWake(threadID string) bool {
+	r.mu.Lock()
+	taken := false
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		for i := range st.queuedFlushItems {
+			taken = taken || st.queuedFlushItems[i].Held
+			st.queuedFlushItems[i].Held = false
+		}
+	}
+	r.mu.Unlock()
+	if taken {
+		r.FlushQueuedItems(threadID)
+	}
+	return taken
 }
 
 // RegisterQueueItem appends a queued user message to the per-thread

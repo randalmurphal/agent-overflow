@@ -28,13 +28,15 @@ func TestReadOnlySessionsAdmitEveryThreadToolOnEveryProvider(t *testing.T) {
 		t.Errorf("Codex thread tools entry = %v, want every tool approved", codex)
 	}
 	flavor := agy.NewFlavor("")
-	flavor.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: threadMCPName}}})
+	server := agy.NewMCPServerName(threadMCPName, threadtools.ToolList{Assistants: true}.Variant(), true)
+	flavor.ReadOnlyGate, flavor.MCPServers = true, []agy.MCPServerName{server}
+	flavor.BuildSessionMeta(acp.SessionConfig{MCPServers: []acp.MCPServerConfig{{Name: server.String()}}})
 	for _, name := range threadtools.ToolNames {
 		if ok, err := path.Match(ThreadToolsAllowedTool, "mcp__"+threadMCPName+"__"+name); err != nil || !ok {
 			t.Errorf("Claude allowlist %q does not admit %s", ThreadToolsAllowedTool, name)
 		}
 		cls := flavor.ClassifyPermission("t", "turn", "req", acp.RequestPermissionParams{
-			ToolCall: acp.ToolCallUpdate{ToolCallID: "c", Name: "mcp_" + threadMCPName + "_" + name},
+			ToolCall: acp.ToolCallUpdate{ToolCallID: "c", Name: "mcp_" + server.String() + "_" + name},
 			Options:  []acp.PermissionOption{{OptionID: "once", Kind: "allow_once"}, {OptionID: "deny", Kind: "reject_once"}},
 		}, acp.PolicyDenyMutating)
 		if cls.Action != acp.PermissionAutoAllow {
@@ -116,9 +118,9 @@ func agyThreadWithConversation(t *testing.T, app *App) store.Thread {
 }
 
 // writeAskReplyAgyBinary is an agy whose turn asks permission for
-// mcp_ao-thread-tools_thread_reply, in the single-underscore form agy uses,
-// and calls the tool over the session's ao-thread-tools URL with the token
-// the prompt names when the answer is allow_once.
+// mcp_ao-thread-tools-ro_thread_reply, in the single-underscore form agy uses,
+// and calls the tool over the session's ao-thread-tools-ro server with the
+// token the prompt names when the answer is allow_once.
 func writeAskReplyAgyBinary(t *testing.T, logPath string) string {
 	t.Helper()
 	options := `{"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"gemini-3.1-pro-high","options":[{"value":"gemini-3.1-pro-high","name":"Gemini 3.1 Pro (High)"}]}],"modes":{"currentModeId":"auto","availableModes":[{"id":"ask","name":"Ask"},{"id":"auto","name":"Auto"}]}}`
@@ -129,8 +131,11 @@ reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$LOG_FILE"
   id=$(/bin/echo "$line" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
-  found=$(/bin/echo "$line" | /usr/bin/grep -o '"name":"ao-thread-tools","url":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f8)
-  if [ -n "$found" ]; then url="$found"; fi
+  found=$(/bin/echo "$line" | /usr/bin/grep -o '"name":"ao-thread-tools-ro","url":"[^"]*","headers":\[{"name":"Authorization","value":"[^"]*"' | /usr/bin/head -1)
+  if [ -n "$found" ]; then
+    url=$(/bin/echo "$found" | /usr/bin/cut -d'"' -f8)
+    auth=$(/bin/echo "$found" | /usr/bin/cut -d'"' -f18)
+  fi
   if [ -z "$id" ]; then continue; fi
   if /bin/echo "$line" | /usr/bin/grep -q '"method":"initialize"'; then
     reply "$id" '{"protocolVersion":1,"agentInfo":{"name":"antigravity-mock","version":"1.5.28"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"resume":{},"close":{}}}}'
@@ -141,7 +146,7 @@ while IFS= read -r line; do
   elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"'; then
     sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
     tok=$(/bin/echo "$line" | /usr/bin/grep -o 'thread_reply with token [0-9a-f-]*' | /usr/bin/head -1 | /usr/bin/awk '{print $4}')
-    printf '{"jsonrpc":"2.0","id":9000,"method":"session/request_permission","params":{"sessionId":"%s","toolCall":{"toolCallId":"call-reply","name":"mcp_ao-thread-tools_thread_reply","title":"thread_reply","kind":"other","status":"pending"},"options":[{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}\n' "$sid"
+    printf '{"jsonrpc":"2.0","id":9000,"method":"session/request_permission","params":{"sessionId":"%s","toolCall":{"toolCallId":"call-reply","name":"mcp_ao-thread-tools-ro_thread_reply","title":"thread_reply","kind":"other","status":"pending"},"options":[{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}\n' "$sid"
     answer=""
     while IFS= read -r resp; do
       printf '%s\n' "$resp" >> "$LOG_FILE"
@@ -154,8 +159,8 @@ while IFS= read -r line; do
       # A streamable HTTP MCP client: the call's result is the stream's
       # message event, and the client goes on without waiting for the
       # stream to close.
-      exec 3< <(/usr/bin/curl -sN -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-        --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread_reply","arguments":{"token":"'"$tok"'","text":"three attempts"}}}' "$url")
+      exec 3< <(/usr/bin/curl -sN -X POST -H 'Content-Type: application/json' -H "Authorization: $auth" -H 'Accept: application/json, text/event-stream' \
+        --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"antigravity.google/conversation_id":"'"$sid"'","antigravity.google/root_conversation_id":"'"$sid"'"},"name":"thread_reply","arguments":{"token":"'"$tok"'","text":"three attempts"}}}' "$url")
       while IFS= read -r -u 3 event; do
         printf 'mcp: %s\n' "$event" >> "$LOG_FILE"
         case "$event" in data:*) break ;; esac
