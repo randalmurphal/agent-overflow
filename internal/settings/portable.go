@@ -38,6 +38,7 @@ var portableKeys = []string{
 // notPortable names every other user-tier key and why it stays on its
 // computer. The reasons are for review; they never reach a caller.
 var notPortable = map[string]string{
+	"contextPreferences": "window sizes depend on the installed models",
 	// Model availability varies per computer.
 	"claudeHiddenModels": "model availability varies per computer",
 	"codexHiddenModels":  "model availability varies per computer",

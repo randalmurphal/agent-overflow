@@ -3231,6 +3231,8 @@ describe('setupEventListeners', () => {
       usedTokens: 2048,
       maxTokens: 200000,
       contextPercent: 1.024,
+      autoCompactPercent: 90,
+      autoCompactTokenLimit: 180000,
     });
     expect(pane.contextWindow).toEqual({
       usedTokens: 2048,

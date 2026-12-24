@@ -146,6 +146,33 @@ func (f *switchFixture) awaitTurnEnd(t *testing.T, index int) {
 	awaitThreadTurnEnd(t, f.app, f.caller.ID, index)
 }
 
+// The provider opens a turn before it acknowledges the first message.
+// Wait for both so a pause or switch sees only the intended pending work.
+func sendConfirmedHeldTurn(t *testing.T, a *App, threadID, text string) {
+	t.Helper()
+	item, err := a.sendClientMessage(t.Context(), threadID, text, pageSendOptions(uuid.NewString()), admitPerson, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the provider to confirm the held turn's opening message", func() bool {
+		if a.triageRouter().HasPendingSendForThread(threadID) {
+			return false
+		}
+		row, found, err := a.store.GetThreadItem(threadID, item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found {
+			return false
+		}
+		turn, active, err := a.store.GetActiveTurn(threadID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return active && turn.TurnIndex == row.TurnIndex
+	})
+}
+
 // awaitThreadTurnEnd waits until threadID's turn index has ended and the
 // thread has nothing running or pending.
 func awaitThreadTurnEnd(t *testing.T, a *App, threadID string, index int) {
@@ -553,13 +580,7 @@ func TestASessionSwitchRefusesBeforeItStopsAnything(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "hold", pageSendOptions(uuid.NewString())); err != nil {
-			t.Fatal(err)
-		}
-		waitfor.Until(t, "the turn to run", func() bool {
-			_, active, err := f.app.store.GetActiveTurn(f.caller.ID)
-			return err == nil && active
-		})
+		sendConfirmedHeldTurn(t, f.app, f.caller.ID, "hold")
 		f.refused(t, nextThreadSession{Provider: string(provider.Codex), Model: "gpt-5.4"}, "a turn is running")
 		if err := os.WriteFile(gate, nil, 0o600); err != nil {
 			t.Fatal(err)

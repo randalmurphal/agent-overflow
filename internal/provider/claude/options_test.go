@@ -645,7 +645,7 @@ func TestBuildArgsCanMergeFirstPartyMCPWithNativeDiscovery(t *testing.T) {
 	}
 }
 
-func TestBuildArgsAutoCompactClampsAbove90(t *testing.T) {
+func TestBuildArgsAutoCompactClampsAbove100(t *testing.T) {
 	// Direct Config construction bypasses ConfigFromOptions's upstream
 	// normalizer so we exercise inlineSettingsForCLI's defensive clamp
 	// directly. A future regression that drops the clamp (or changes
@@ -653,7 +653,7 @@ func TestBuildArgsAutoCompactClampsAbove90(t *testing.T) {
 	cfg := Config{Reaper: procutiltest.Reaper(), AutoCompactPercent: 150}
 	args := buildArgs(cfg, "", "")
 	joined := strings.Join(args, " ")
-	want := `"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"90"`
+	want := `"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"100"`
 	if !strings.Contains(joined, want) {
 		t.Fatalf("AutoCompactPercent=150 should render as %q, got %v", want, args)
 	}

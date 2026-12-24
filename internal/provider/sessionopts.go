@@ -1,5 +1,7 @@
 package provider
 
+import "agent-overflow/internal/provider/contextpolicy"
+
 // ReasoningEffort identifies a provider reasoning tier. Claude exposes
 // low/medium/high plus model-specific top tiers; Codex exposes its native
 // none/minimal/low/medium/high/xhigh/max/ultra/persistent set through app-server model
@@ -113,6 +115,8 @@ type ClaudeCrossSession struct {
 // own Config. Keeps the translation out of app.go and makes it testable
 // without spawning a subprocess.
 type SessionOptions struct {
+	Context       *contextpolicy.Resolution
+	ContextLimits contextpolicy.Limits
 	// Provider is the provider identifier (claude/codex). Copied from
 	// the thread so the per-provider translator can assert it's looking
 	// at the right bundle.
@@ -379,4 +383,11 @@ func normalizeAutoCompactPercent(percent int) int {
 // reject bad inputs before issuing a CreateThread.
 func IsValidAutoCompactPercent(percent int) bool {
 	return percent >= 0 && percent <= 90
+}
+
+func (o SessionOptions) AgyCompactValue() string {
+	if o.Context == nil {
+		return ""
+	}
+	return o.Context.Send.AgyValue()
 }

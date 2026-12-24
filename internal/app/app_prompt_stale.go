@@ -32,9 +32,9 @@ import (
 // promptStaleMessage is the banner text.
 const promptStaleMessage = "The system prompt for this thread changed. Restart the session to use it."
 
-// appPromptStaleState is the set of flagged threads. Process-local: the flag
+// sessionBannerState is the set of flagged threads. Process-local: the flag
 // describes a running subprocess and dies with the process.
-type appPromptStaleState struct {
+type sessionBannerState struct {
 	// mu serializes every reconcile, dismissal and withdrawal end to end,
 	// emission included, so two triggers racing cannot publish an enter and
 	// a withdraw in the opposite order from the state they leave behind.
@@ -44,11 +44,11 @@ type appPromptStaleState struct {
 	// increasing without a per-thread map, and a revision is never reused,
 	// so a dismissal of one change can never hide a later one.
 	revision int
-	stale    map[string]promptStaleEntry
+	stale    map[string]sessionBannerEntry
 }
 
-// promptStaleEntry is one flagged thread.
-type promptStaleEntry struct {
+// sessionBannerEntry is one flagged thread.
+type sessionBannerEntry struct {
 	provider string
 	// token is the session the flag describes.
 	token string
@@ -61,11 +61,10 @@ type promptStaleEntry struct {
 	dismissed int
 }
 
-func (e promptStaleEntry) visible() bool { return e.revision != e.dismissed }
+func (e sessionBannerEntry) visible() bool { return e.revision != e.dismissed }
 
-// promptStaleVerdict is one live thread's answer: whether its session runs
-// a prompt other than what its next start would use, and that next prompt.
-type promptStaleVerdict struct {
+// A banner is tied to one provider session and its next configuration.
+type bannerVerdict struct {
 	provider string
 	token    string
 	next     string
@@ -91,13 +90,13 @@ func (a *App) reconcileStalePromptSessions() {
 		if !ok {
 			continue
 		}
-		a.applyPromptStaleVerdictLocked(threadID, verdict)
+		ps.applyLocked(a, threadID, verdict, providerstatus.KindPromptStale, promptStaleMessage)
 	}
 	for threadID, flagged := range ps.stale {
 		if current, ok := live[threadID]; ok && current.Token == flagged.token {
 			continue
 		}
-		a.withdrawPromptStaleLocked(threadID, flagged)
+		ps.withdrawLocked(a, threadID, flagged, providerstatus.KindPromptStale)
 	}
 }
 
@@ -115,7 +114,7 @@ func (a *App) reconcileStalePromptSession(threadID string) {
 	entry, live := a.sessionManager().get(threadID)
 	if !live {
 		if flagged, ok := ps.stale[threadID]; ok {
-			a.withdrawPromptStaleLocked(threadID, flagged)
+			ps.withdrawLocked(a, threadID, flagged, providerstatus.KindPromptStale)
 		}
 		return
 	}
@@ -123,21 +122,21 @@ func (a *App) reconcileStalePromptSession(threadID string) {
 	if !ok {
 		return
 	}
-	a.applyPromptStaleVerdictLocked(threadID, verdict)
+	ps.applyLocked(a, threadID, verdict, providerstatus.KindPromptStale, promptStaleMessage)
 }
 
 // promptStaleVerdict answers one live session. ok is false when the thread
 // row cannot be read; the flag is then left as it was, with a log line, and
 // the next trigger retries.
-func (a *App) promptStaleVerdict(threadID string, entry session, snapshot settings.Settings) (promptStaleVerdict, bool) {
+func (a *App) promptStaleVerdict(threadID string, entry session, snapshot settings.Settings) (bannerVerdict, bool) {
 	thread, err := a.store.GetThread(threadID)
 	if err != nil {
 		log.Printf("thread %s: prompt change check: load thread: %v", threadID, err)
-		return promptStaleVerdict{}, false
+		return bannerVerdict{}, false
 	}
 	// The override is matched by provider and model, which no model list
 	// changes, so the row is read as saved.
-	verdict := promptStaleVerdict{provider: entry.Provider, token: entry.Token}
+	verdict := bannerVerdict{provider: entry.Provider, token: entry.Token}
 	launch := entry.LaunchOptions
 	// Match skips an entry whose text is empty, which is also what an entry
 	// whose file has a Problem loads as: neither is an override.
@@ -148,14 +147,11 @@ func (a *App) promptStaleVerdict(threadID string, entry session, snapshot settin
 	return verdict, true
 }
 
-// applyPromptStaleVerdictLocked moves one thread's flag to the verdict and
-// emits the transition. Caller holds promptStale.mu.
-func (a *App) applyPromptStaleVerdictLocked(threadID string, verdict promptStaleVerdict) {
-	ps := &a.promptStale
+func (ps *sessionBannerState) applyLocked(a *App, threadID string, verdict bannerVerdict, kind, message string) {
 	flagged, had := ps.stale[threadID]
 	if !verdict.stale {
 		if had {
-			a.withdrawPromptStaleLocked(threadID, flagged)
+			ps.withdrawLocked(a, threadID, flagged, kind)
 		}
 		return
 	}
@@ -163,39 +159,34 @@ func (a *App) applyPromptStaleVerdictLocked(threadID string, verdict promptStale
 		return
 	}
 	ps.revision++
-	next := promptStaleEntry{
+	next := sessionBannerEntry{
 		provider: verdict.provider,
 		token:    verdict.token,
 		next:     verdict.next,
 		revision: ps.revision,
 	}
 	if ps.stale == nil {
-		ps.stale = make(map[string]promptStaleEntry, 1)
+		ps.stale = make(map[string]sessionBannerEntry, 1)
 	}
 	ps.stale[threadID] = next
 	a.emitProviderStatus(providerstatus.Event{
 		Provider:   next.provider,
-		Kind:       providerstatus.KindPromptStale,
+		Kind:       kind,
 		ThreadID:   threadID,
-		Message:    promptStaleMessage,
+		Message:    message,
 		Actionable: true,
 		Revision:   next.revision,
 	})
 }
 
-// withdrawPromptStaleLocked drops one thread's flag and withdraws its banner.
-// Caller holds promptStale.mu.
-func (a *App) withdrawPromptStaleLocked(threadID string, flagged promptStaleEntry) {
-	delete(a.promptStale.stale, threadID)
-	if len(a.promptStale.stale) == 0 {
-		a.promptStale.stale = nil
+func (ps *sessionBannerState) withdrawLocked(a *App, threadID string, flagged sessionBannerEntry, kind string) {
+	delete(ps.stale, threadID)
+	if len(ps.stale) == 0 {
+		ps.stale = nil
 	}
-	a.emitSessionBannerWithdraw(threadID, flagged.provider, providerstatus.KindPromptStale)
+	a.emitSessionBannerWithdraw(threadID, flagged.provider, kind)
 }
 
-// emitSessionBannerWithdraw withdraws one kind of thread-scoped session
-// banner: "ready" is the clear signal, and WithdrawKind names the banner, so
-// a pane showing both session banners drops only this one.
 func (a *App) emitSessionBannerWithdraw(threadID, providerName, kind string) {
 	a.emitProviderStatus(providerstatus.Event{
 		Provider:     providerName,
@@ -205,12 +196,8 @@ func (a *App) emitSessionBannerWithdraw(threadID, providerName, kind string) {
 	})
 }
 
-// withdrawPromptStaleForEndedSession withdraws a thread's banner when the
-// session that earned it has left the session map, at the moment it leaves
-// rather than at the next trigger: a dead session shows no banner. A flag
-// whose session is still live (a credential-only disconnect) is kept.
-func (a *App) withdrawPromptStaleForEndedSession(threadID string) {
-	ps := &a.promptStale
+func (ps *sessionBannerState) ended(a *App, threadID, kind string) {
+
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	flagged, ok := ps.stale[threadID]
@@ -220,14 +207,11 @@ func (a *App) withdrawPromptStaleForEndedSession(threadID string) {
 	if current, live := a.sessionManager().get(threadID); live && current.Token == flagged.token {
 		return
 	}
-	a.withdrawPromptStaleLocked(threadID, flagged)
+	ps.withdrawLocked(a, threadID, flagged, kind)
 }
 
-// promptStaleRevision answers GetThreadLiveState: whether the thread's
-// banner shows, and its revision. A dismissed banner, or one whose session
-// has been replaced since the flag was set, does not show.
-func (a *App) promptStaleRevision(threadID string) (bool, int) {
-	ps := &a.promptStale
+func (ps *sessionBannerState) shown(a *App, threadID string) (bool, int) {
+
 	ps.mu.Lock()
 	flagged, ok := ps.stale[threadID]
 	ps.mu.Unlock()
@@ -240,12 +224,8 @@ func (a *App) promptStaleRevision(threadID string) (bool, int) {
 	return true, flagged.revision
 }
 
-// dismissPromptStale records the user's dismissal of the thread's current
-// revision and withdraws the banner. A no-op when no banner shows. The
-// withdraw is emitted under the same lock as every enter, so it cannot land
-// after the enter of a later revision.
-func (a *App) dismissPromptStale(threadID string) {
-	ps := &a.promptStale
+func (ps *sessionBannerState) dismiss(a *App, threadID, kind string) {
+
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	flagged, ok := ps.stale[threadID]
@@ -254,7 +234,11 @@ func (a *App) dismissPromptStale(threadID string) {
 	}
 	flagged.dismissed = flagged.revision
 	ps.stale[threadID] = flagged
-	a.emitSessionBannerWithdraw(threadID, flagged.provider, providerstatus.KindPromptStale)
+	a.emitSessionBannerWithdraw(threadID, flagged.provider, kind)
+}
+
+func (a *App) promptStaleRevision(threadID string) (bool, int) {
+	return a.promptStale.shown(a, threadID)
 }
 
 // DismissSessionBanner hides a thread's session banner of one kind until
@@ -271,7 +255,9 @@ func (a *App) DismissSessionBanner(threadID, kind string) error {
 	}
 	switch kind {
 	case providerstatus.KindPromptStale:
-		a.dismissPromptStale(threadID)
+		a.promptStale.dismiss(a, threadID, kind)
+	case providerstatus.KindContextPending:
+		a.contextPending.dismiss(a, threadID, kind)
 	case providerstatus.KindBinaryStale:
 		a.dismissBinaryStale(threadID)
 	default:

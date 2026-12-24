@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/chatmodel"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
 	"agent-overflow/internal/threadmode"
@@ -59,6 +60,18 @@ func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefau
 		a.chatModelProfileMu.Unlock()
 		return ThreadDefaults{}, err
 	}
+	var choice *contextpolicy.Preference
+	if update.ContextWindow > 0 {
+		l := provider.ContextLimits(a.poolModels().contextWindowOptionsForModel(profile.Provider, profile.Model))
+		if l.Max > 0 && provider.CapabilitiesForProvider(profile.Provider).ContextControl != provider.FixedWindow {
+			p, err := provider.WindowChoice(profile.Provider, update.ContextWindow, l)
+			if err != nil {
+				a.chatModelProfileMu.Unlock()
+				return ThreadDefaults{}, err
+			}
+			choice = &p
+		}
+	}
 	profile.UpdatedAt = time.Now().UnixMilli()
 	err = a.store.UpsertChatModelProfile(profile)
 	if err != nil {
@@ -85,6 +98,7 @@ func (a *App) UpdateNewThreadDefaults(ctx context.Context, update NewThreadDefau
 		ReasoningEffort:  profile.ReasoningEffort,
 		FastMode:         profile.FastMode,
 		ContextWindow:    profile.ContextWindow,
+		ContextOverride:  choice,
 		RuntimeMode:      profile.RuntimeMode,
 		Branch:           branch,
 		WorkspacePath:    project.Path,

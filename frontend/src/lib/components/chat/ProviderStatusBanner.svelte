@@ -7,6 +7,7 @@
     DismissUnsavedThreadRows,
     GetProviderStatuses,
     ReconnectSession,
+    RestartForContext,
   } from '../../stores/bindings';
   import type { SessionBannerKind } from '../../types/events';
   import { userFacingError } from '../../utils/userFacingError';
@@ -107,6 +108,7 @@
       case 'version_too_old':
       case 'unauthenticated':
       case 'binary_stale':
+      case 'context_pending':
       case 'prompt_stale':
         return 'bg-warning/15 border-warning/30 text-warning';
       default:
@@ -122,6 +124,7 @@
   // row, and the next change raises it again.
   let dismissing = $state<Partial<Record<SessionBannerKind, boolean>>>({});
   function sessionBannerMessage(status: ProviderStatusEvent): string {
+    if (status.kind === 'context_pending') return 'Context settings will apply when background work finishes. Restarting stops that work.';
     if (status.kind === 'prompt_stale') return 'System prompt changed. Restart the session to use it.';
     return binaryStaleMessage(status);
   }
@@ -191,6 +194,7 @@
           || `${label} not found at the configured path.`;
       }
       case 'binary_stale':
+      case 'context_pending':
       case 'prompt_stale':
         return sessionBannerMessage(providerStatus);
       case 'version_too_old':
@@ -239,11 +243,12 @@
     await startProviderLogin(status.provider, backend);
   }
 
-  async function handleReconnect() {
+  async function handleReconnect(contextRevision?: number | MouseEvent) {
     if (!pane.threadId || reconnecting || operateUngranted) return;
     reconnecting = true;
     try {
-      await ReconnectSession(pane.threadId);
+      if (typeof contextRevision === 'number') await RestartForContext(pane.threadId, contextRevision);
+      else await ReconnectSession(pane.threadId);
       // Only the session row resolves; an orthogonal error's row stays.
       pane.clearPaneError('session');
       // Re-pull from the backend even on success. The backend's
@@ -368,7 +373,7 @@
           {sessionBannerMessage(banner)}
         </p>
         <button
-          onclick={handleReconnect}
+          onclick={() => handleReconnect(kind === 'context_pending' ? (banner.revision ?? 0) : undefined)}
           disabled={reconnecting || operateUngranted}
           title={grantBlockedTitle(operateGrant)}
           data-testid="provider-status-restart"

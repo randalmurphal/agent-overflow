@@ -161,10 +161,7 @@ export interface ProviderDefinition {
   badgeClass: string;
   installActionLabel: string;
   textGenerationEffortOptions: ProviderEffortOption[];
-  contextLabels: {
-    standard: string;
-    extended: string;
-  };
+  contextControl: 'capacity' | 'compactWindow' | 'fixed';
   // Another provider this one is spawned through: same binary, same auth,
   // same model catalog. A dependent provider is only available when its
   // parent is too (`providerIsEnabled`), and its enable toggle renders
@@ -225,10 +222,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       { value: 'xhigh', label: 'xHigh' },
       { value: 'max', label: 'Max' },
     ],
-    contextLabels: {
-      standard: '200k',
-      extended: '1m',
-    },
+    contextControl: 'compactWindow',
     settings: {
       enabledKey: 'claudeEnabled',
       pathKey: 'claudeBinaryPath',
@@ -284,10 +278,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       { value: 'ultra', label: 'Ultra' },
       { value: 'persistent', label: 'Persistent' },
     ],
-    contextLabels: {
-      standard: '272k',
-      extended: '1m',
-    },
+    contextControl: 'capacity',
     settings: {
       enabledKey: 'codexEnabled',
       pathKey: 'codexBinaryPath',
@@ -352,10 +343,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       { value: 'xhigh', label: 'xHigh' },
       { value: 'max', label: 'Max' },
     ],
-    contextLabels: {
-      standard: '200k',
-      extended: '1m',
-    },
+    contextControl: 'compactWindow',
     settings: {
       enabledKey: 'claudeTuiEnabled',
       pathKey: 'claudeBinaryPath',
@@ -405,10 +393,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       { value: 'high', label: 'High' },
       { value: 'xhigh', label: 'xHigh' },
     ],
-    contextLabels: {
-      standard: '1m',
-      extended: '1m',
-    },
+    contextControl: 'fixed',
     settings: {
       enabledKey: 'agyEnabled',
       pathKey: 'agyBinaryPath',
@@ -430,7 +415,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
     features: {
       accounts: true,
       multiAccount: false,
-      autoCompact: false,
+      autoCompact: true,
       promptOverrides: true,
       disabledTools: false,
       textGeneration: true,

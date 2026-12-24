@@ -643,6 +643,7 @@ describe('<ModelProviderMenu>', () => {
         model: 'claude-opus-4-7',
         reasoningEffort: 'high',
         contextWindow: 200_000,
+        contextOverride: {window: 'tokens', size: 200_000},
         fastMode: true,
       }),
     );

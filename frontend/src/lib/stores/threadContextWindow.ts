@@ -1,9 +1,7 @@
-import { threadMachine } from './attachedBackends.svelte';
-import { getProviderDefinition, providerHasFeature } from '../providers/catalog';
 import type { ContextWindow } from '../types/events';
 import type { Thread } from '../types/models';
 import { parseJsonObject } from '../utils/parseJsonObject';
-import { getSettings } from './settings.svelte';
+
 import { createStore } from '../utils/store.svelte';
 
 interface PersistedTokenUsage {
@@ -116,33 +114,29 @@ export function seedContextWindow(nextThread: Thread | null): ContextWindow | nu
   const raw = live !== undefined ? live.trim() : nextThread?.lastTokenUsage?.trim();
   if (!raw) {
     if (!nextThread?.contextWindow) return null;
-    return normalizeContextWindowForThread({
+    return normalizeContextWindow({
       usedTokens: 0,
-      maxTokens: nextThread.contextWindow,
+      maxTokens: 0,
       usedPercentage: 0,
-    }, nextThread);
+    });
   }
 
   const parsed = parsePersistedTokenUsage(raw);
   if (!parsed || typeof parsed.usedTokens !== 'number') return null;
-  return normalizeContextWindowForThread({
+  return normalizeContextWindow({
     usedTokens: parsed.usedTokens,
     maxTokens: parsed.maxTokens,
     usedPercentage: parsed.contextPercent,
     autoCompactPercent: parsed.autoCompactPercent,
     autoCompactTokenLimit: parsed.autoCompactTokenLimit,
     exceeded: parsed.exceeded,
-  }, nextThread);
+  });
 }
 
-export function normalizeContextWindowForThread(
+export function normalizeContextWindow(
   data: ContextWindow,
-  nextThread: Thread | null,
 ): ContextWindow {
-  const maxTokens = data.maxTokens || nextThread?.contextWindow || 0;
-  const percent = nextThread
-    ? activeAutoCompactPercent(nextThread, maxTokens)
-    : (data.autoCompactPercent ?? 0);
+  const maxTokens = data.maxTokens || 0;
   // The Go side computes UsedPercentage with a provider-aware formula
   // (Codex subtracts a 12000-token baseline; see
   // `internal/provider/usage.go:ComputeContextPercent`). Trust the wire
@@ -160,12 +154,8 @@ export function normalizeContextWindowForThread(
     maxTokens,
     usedPercentage,
     ...(data.exceeded ? { exceeded: true } : {}),
-    ...(percent > 0 ? {
-      autoCompactPercent: percent,
-      autoCompactTokenLimit: maxTokens > 0
-        ? Math.floor(maxTokens * percent / 100)
-        : data.autoCompactTokenLimit,
-    } : {}),
+    ...(data.autoCompactPercent ? {autoCompactPercent: data.autoCompactPercent} : {}),
+    ...(data.autoCompactTokenLimit ? {autoCompactTokenLimit: data.autoCompactTokenLimit} : {}),
   };
 }
 
@@ -174,29 +164,4 @@ function clampPercentage(value: number): number {
   if (value < 0) return 0;
   if (value > 100) return 100;
   return value;
-}
-
-export function activeAutoCompactPercent(
-  nextThread: Thread,
-  effectiveContextWindow: number = nextThread.contextWindow ?? 0,
-): number {
-  if (!providerHasFeature(nextThread.provider, 'autoCompact')) {
-    return 0;
-  }
-  // Per-thread override wins when set (chat-meter edit flow). Otherwise
-  // fall back to the per-provider Settings value, then the absolute 90%
-  // safety default if Settings hasn't been loaded yet.
-  const isExtended = effectiveContextWindow >= 1_000_000;
-  const override = isExtended
-    ? nextThread.autoCompactExtendedPercent ?? 0
-    : nextThread.autoCompactStandardPercent ?? 0;
-  if (override > 0) return override;
-
-  const settings = getSettings(threadMachine(nextThread.id, nextThread.projectId));
-  const providerSettings = getProviderDefinition(nextThread.provider)?.settings;
-  const compactKey = isExtended
-    ? providerSettings?.extendedCompactKey
-    : providerSettings?.standardCompactKey;
-  const providerSetting = compactKey ? settings[compactKey] : 0;
-  return providerSetting > 0 ? providerSetting : 90;
 }

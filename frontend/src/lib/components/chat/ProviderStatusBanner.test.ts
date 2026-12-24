@@ -165,6 +165,25 @@ describe('<ProviderStatusBanner>', () => {
     });
   });
 
+  it('requires the displayed context revision to restart with native work running', async () => {
+    const pane = await buildPane(makeThread({ id: 'thread-1', provider: 'codex' }));
+    const restart = setBindingMock('RestartForContext', async () => {});
+    const reconnect = setBindingMock('ReconnectSession', async () => {});
+    vi.spyOn(pane, 'refreshFromBackend').mockResolvedValue();
+    emitWailsEvent('provider:status', {
+      kind: 'context_pending',
+      provider: 'codex',
+      threadId: 'thread-1',
+      actionable: true,
+      revision: 7,
+    } as ProviderStatusEvent);
+    const { getByTestId } = render(ProviderStatusBanner, { props: { pane } });
+    expect(getByTestId('provider-status-banner').textContent).toContain('Restarting stops that work');
+    await fireEvent.click(getByTestId('provider-status-restart'));
+    expect(restart).toHaveBeenCalledWith('thread-1', 7);
+    expect(reconnect).not.toHaveBeenCalled();
+  });
+
   // The provider CLI was replaced under a live session. Warning severity,
   // and the action is the existing reconnect — nothing is broken, the
   // session is just pinned to the binary it started on.

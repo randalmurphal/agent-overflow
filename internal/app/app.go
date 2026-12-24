@@ -40,6 +40,7 @@ import (
 	"agent-overflow/internal/projectapp"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/providerdiscoveryapp"
 	"agent-overflow/internal/providerlifecycleapp"
@@ -624,6 +625,7 @@ type App struct {
 	// unreadableModels logs the listed models a provider's version rule
 	// cannot read, once per change (app_settings.go).
 	unreadableModels unreadableModelLog
+	codexWindows     codex.WindowCatalog
 	// providerBinaries is the provider-binary upgrade watcher's concern
 	// (`app_provider_binary_watch.go`): the last version each binary
 	// reported and the live threads flagged stale against it. Zero value
@@ -632,7 +634,8 @@ type App struct {
 	// promptStale is the set of live threads whose settings-level system
 	// prompt would differ at their next session start
 	// (app_prompt_stale.go).
-	promptStale appPromptStaleState
+	promptStale    sessionBannerState
+	contextPending sessionBannerState
 	// unsavedRows is the per-thread list of error and notice rows the store
 	// refused, delivered live instead (app_unsaved_rows.go).
 	unsavedRows appUnsavedRowState

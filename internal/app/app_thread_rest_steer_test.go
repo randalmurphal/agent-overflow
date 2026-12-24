@@ -154,13 +154,7 @@ func steerIntoRunningAgyTurn(t *testing.T, a *App) steeredThread {
 		t.Fatal(err)
 	}
 	a.triageRouter().SetFlushDispatcher(a.enqueueFlushDispatch)
-	if _, err := a.SendMessageWithOptions(ctx, thread.ID, "please hold the turn", pageSendOptions(uuid.NewString())); err != nil {
-		t.Fatal(err)
-	}
-	waitfor.Until(t, "the held turn to open", func() bool {
-		turns, err := a.store.ListRecentTurns(thread.ID, 1)
-		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
-	})
+	sendConfirmedHeldTurn(t, a, thread.ID, "please hold the turn")
 	if _, err := a.sendMessageWithOptions(ctx, thread.ID, steerText, sendMessageOptions{SendID: uuid.NewString(), Admission: admitQueueing}); err != nil {
 		t.Fatal(err)
 	}

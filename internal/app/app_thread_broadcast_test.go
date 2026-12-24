@@ -397,7 +397,13 @@ func TestThreadMutationsBroadcastTheChangedRow(t *testing.T) {
 		if _, err := app.UpdateThreadContextWindow(thread.ID, before.ContextWindow); err != nil {
 			t.Fatalf("UpdateThreadContextWindow(same): %v", err)
 		}
-		broadcasts.expectSilence("restating the context window a thread already carries")
+		// Pinning the native value changes inheritance once.
+		broadcasts.expectRow(triage.ThreadActionFull, thread.ID)
+		broadcasts.reset()
+		if _, err := app.UpdateThreadContextWindow(thread.ID, before.ContextWindow); err != nil {
+			t.Fatal(err)
+		}
+		broadcasts.expectSilence("restating an explicit window")
 
 		// The thread starts on its model's 1M default; 200k is the change.
 		if _, err := app.UpdateThreadContextWindow(thread.ID, 200000); err != nil {

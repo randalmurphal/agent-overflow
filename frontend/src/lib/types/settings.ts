@@ -607,6 +607,7 @@ export interface BackendSettings {
    * never produces 0, so the value is always 1..90. Per-thread overrides
    * (Thread.autoCompactStandardPercent / …Extended) win when set.
    */
+  contextPreferences?: Record<string, import('../../../bindings/agent-overflow/internal/provider/contextpolicy/models').Preference>;
   claudeAutoCompactStandardPercent: number;
   claudeAutoCompactExtendedPercent: number;
   codexAutoCompactStandardPercent: number;

@@ -67,7 +67,7 @@ type LiveUpdate struct {
 // a fresh thread records its SessionRef after EventInit, so those fields
 // legitimately drift from LaunchOptions and are excluded from the comparison.
 func PlanLiveUpdate(from, to provider.SessionOptions) (LiveUpdate, bool) {
-	if from.WorkDir != to.WorkDir ||
+	if from.AgyCompactValue() != to.AgyCompactValue() || from.WorkDir != to.WorkDir ||
 		from.SystemPrompt != to.SystemPrompt ||
 		!slices.Equal(from.DisabledTools, to.DisabledTools) {
 		return LiveUpdate{}, false

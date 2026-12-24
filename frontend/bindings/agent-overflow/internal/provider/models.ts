@@ -329,6 +329,7 @@ export enum CatalogProvenance {
  * (or a tier free to be inserted) without silently moving the default.
  */
 export class ContextWindowOption {
+    "usablePercent"?: number;
     "tokens": number;
     "label": string;
     "tier": string;

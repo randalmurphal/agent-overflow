@@ -35,10 +35,11 @@ const (
 // catalog entry carries exactly one. That keeps the picker free to reorder
 // (or a tier free to be inserted) without silently moving the default.
 type ContextWindowOption struct {
-	Tokens  int    `json:"tokens"`
-	Label   string `json:"label"`
-	Tier    string `json:"tier"`
-	Default bool   `json:"default,omitempty"`
+	UsablePercent int    `json:"usablePercent,omitempty"`
+	Tokens        int    `json:"tokens"`
+	Label         string `json:"label"`
+	Tier          string `json:"tier"`
+	Default       bool   `json:"default,omitempty"`
 }
 
 // ReasoningEffortOption describes one selectable reasoning tier for a model.
@@ -260,7 +261,7 @@ var CodexModels = []ModelInfo{
 		Name:             "GPT 5.4",
 		Provider:         "codex",
 		Capabilities:     []string{ModelCapabilityFastMode},
-		ContextWindows:   codexExtendedContextOptions(),
+		ContextWindows:   CodexWindowOptions(CodexStandardContextWindow, CodexExtendedContextWindow, 95),
 		ReasoningEfforts: codexEffortOptions("xhigh"),
 	},
 	{
@@ -436,6 +437,14 @@ func ValidateModelID(providerName, model string, offered []ModelInfo) error {
 // ContextWindowOptionsForModel returns the selectable context windows for a
 // provider/model pair. The returned slice is owned by the caller.
 func ContextWindowOptionsForModel(providerName, model string) []ContextWindowOption {
+	if providerName == string(Codex) {
+		switch model {
+		case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra":
+			return CodexWindowOptions(272000, 872000, 95)
+		case "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra":
+			return CodexWindowOptions(500000, 872000, 95)
+		}
+	}
 	if candidate, ok := FindModel(providerName, model); ok {
 		return append([]ContextWindowOption(nil), candidate.ContextWindows...)
 	}
@@ -859,15 +868,6 @@ func codex56ContextOptions() []ContextWindowOption {
 		Tier:    ContextTierStandard,
 		Default: true,
 	}}
-}
-
-// codexExtendedContextOptions starts new threads on 1M, as every model that
-// offers it does; 272k stays selectable.
-func codexExtendedContextOptions() []ContextWindowOption {
-	return []ContextWindowOption{
-		{Tokens: CodexStandardContextWindow, Label: "272k", Tier: ContextTierStandard},
-		{Tokens: CodexExtendedContextWindow, Label: "1m", Tier: ContextTierExtended, Default: true},
-	}
 }
 
 func codexSparkContextOptions() []ContextWindowOption {

@@ -284,6 +284,7 @@ var (
 // variables are always cleared, and the store flag follows the store the
 // account manager reads, with SSH_CONNECTION set beside it.
 var (
+	AgyAutoCompactEnv        = reserve("agy", "AGY_CLI_AUTO_COMPACT_OVERRIDE", "")
 	AgyGeminiHomeEnv         = reserve("agy", "GEMINI_HOME", "Agent Overflow manages Antigravity's home isolation")
 	AgyAppDataDirEnv         = reserve("agy", "AGY_APP_DATA_DIR", "Agent Overflow manages Antigravity's app data directory")
 	AgyForceFileStorageEnv   = reserve("agy", "AGY_ACP_FORCE_FILE_STORAGE", "Agent Overflow controls Antigravity's credential storage isolation")

@@ -83,6 +83,17 @@ func UserSettingsPath(configDir string) string {
 	return filepath.Join(configDir, "settings.json")
 }
 
+func settingsPaths(configDir, workDir string) []string {
+	paths := []string{UserSettingsPath(configDir)}
+	if workDir != "" {
+		paths = append(paths,
+			filepath.Join(workDir, ".claude", "settings.json"),
+			filepath.Join(workDir, ".claude", "settings.local.json"),
+		)
+	}
+	return paths
+}
+
 // ReadCleanupPeriod resolves `cleanupPeriodDays` as a CLI started in workDir
 // with configuration directory configDir does: the user file, then the workspace's project and local
 // files, a later one that sets the key winning. An empty workDir resolves
@@ -92,15 +103,8 @@ func UserSettingsPath(configDir string) string {
 // or sets a value the CLI rejects. A caller must then send no override,
 // because any value it sent could shorten the real one.
 func ReadCleanupPeriod(configDir, workDir string) (CleanupPeriod, error) {
-	paths := []string{UserSettingsPath(configDir)}
-	if workDir != "" {
-		paths = append(paths,
-			filepath.Join(workDir, ".claude", "settings.json"),
-			filepath.Join(workDir, ".claude", "settings.local.json"),
-		)
-	}
 	period := CleanupPeriod{Days: DefaultCleanupPeriodDays}
-	for _, path := range paths {
+	for _, path := range settingsPaths(configDir, workDir) {
 		days, set, err := readCleanupPeriodFile(path)
 		if err != nil {
 			return CleanupPeriod{}, err

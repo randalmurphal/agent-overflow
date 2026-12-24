@@ -223,11 +223,20 @@ func (s *Session) configuredDeveloperInstructions(ctx context.Context) (string, 
 	var response struct {
 		Config struct {
 			DeveloperInstructions string `json:"developer_instructions"`
+			Window                int    `json:"model_context_window"`
+			Tokens                int    `json:"model_auto_compact_token_limit"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &response); err != nil {
 		return "", fmt.Errorf("codex: decode config/read for developer instructions: %w", err)
 	}
+	s.mu.Lock()
+	if !s.contextRead {
+		s.nativeContext.Window = response.Config.Window
+		s.nativeContext.Tokens = response.Config.Tokens
+		s.contextRead = true
+	}
+	s.mu.Unlock()
 	return strings.TrimSpace(response.Config.DeveloperInstructions), nil
 }
 

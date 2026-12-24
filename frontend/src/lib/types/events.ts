@@ -379,13 +379,13 @@ export type ProviderStatusKind =
   // edited, or an entry toggled, rescoped or removed). Same shape and
   // lifecycle as `binary_stale`: thread-scoped, restart is the action,
   // withdrawn when the session restarts or ends.
-  | 'prompt_stale';
+  | 'prompt_stale' | 'context_pending';
 
 /**
  * The thread-scoped kinds a pane keeps side by side, each its own banner
  * row with Restart and Dismiss. Both can be true of one session at once.
  */
-export type SessionBannerKind = 'binary_stale' | 'prompt_stale';
+export type SessionBannerKind = 'binary_stale' | 'prompt_stale' | 'context_pending';
 
 export interface ProviderStatusEvent {
   /**
@@ -404,7 +404,7 @@ export interface ProviderStatusEvent {
     // session outliving the binary it started on. Carried in the same union
     // so the banner branches on one vocabulary.
     | 'binary_stale'
-    | 'prompt_stale';
+    | 'prompt_stale' | 'context_pending';
   message?: string;
   version?: string;
   actionable: boolean;

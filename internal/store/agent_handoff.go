@@ -181,9 +181,9 @@ func (s *Store) HandOffAssistant(oldThreadID, newThreadID string, now int64) (ha
 // while the successor was being created is kept. The successor has no
 // history yet, so its provider may still change.
 const handOffSettingsSQL = `UPDATE threads SET (provider, model, reasoning_effort, fast_mode, context_window,
-	auto_compact_standard_percent, auto_compact_extended_percent, runtime_mode) =
+	auto_compact_standard_percent, auto_compact_extended_percent, context_override, runtime_mode) =
 	(SELECT provider, model, reasoning_effort, fast_mode, context_window,
-	   auto_compact_standard_percent, auto_compact_extended_percent, runtime_mode FROM threads WHERE id = ?1)
+	   auto_compact_standard_percent, auto_compact_extended_percent, context_override, runtime_mode FROM threads WHERE id = ?1)
 	WHERE id = ?2`
 
 // RetargetThreadReceipt points a receipt that waits in `accepted` on a

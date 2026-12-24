@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
@@ -19,8 +21,6 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/usermessage"
 	"agent-overflow/internal/workgroup"
-
-	"go.opentelemetry.io/otel/metric"
 )
 
 // ErrUnhandledEventKind is returned by Handle when the switch lands in its
@@ -42,8 +42,9 @@ type TurnMetrics struct {
 
 // Router classifies provider events and routes them.
 type Router struct {
-	store *store.Store
-	emit  func(eventchan.Event) // wraps app.emit
+	store          *store.Store
+	sessionContext func(string) (provider.SessionOptions, bool)
+	emit           func(eventchan.Event) // wraps app.emit
 	// announcer builds the router's thread:updated row frames
 	// (RouterConfig.Announcer).
 	announcer *ThreadAnnouncer
@@ -252,7 +253,8 @@ func (r *Router) routePrompt(threadID string) *provider.PromptRoute {
 // handles its first event. Every field but Store and Emit is optional; a
 // nil one disables what it names.
 type RouterConfig struct {
-	Store *store.Store
+	SessionContext func(string) (provider.SessionOptions, bool)
+	Store          *store.Store
 	// Emit publishes the router's events (app.emit's funnel).
 	Emit func(eventchan.Event)
 	// Announcer builds the router's thread:updated row frames. The App
@@ -365,6 +367,7 @@ type RouterConfig struct {
 func NewRouter(cfg RouterConfig) *Router {
 	r := &Router{
 		store:                      cfg.Store,
+		sessionContext:             cfg.SessionContext,
 		emit:                       cfg.Emit,
 		announcer:                  cfg.Announcer,
 		telemetry:                  newTurnTelemetry(cfg.Telemetry),

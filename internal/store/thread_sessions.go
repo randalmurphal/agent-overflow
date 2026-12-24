@@ -658,11 +658,11 @@ func (s *Store) startNextSessionTx(tx *sql.Tx, w *cardWrite, live LiveSession, n
 		return LiveSession{}, Item{}, nil, fmt.Errorf("store: move the provider figure of %s to its closed session: %w", id, err)
 	}
 	if _, err := tx.Exec(`UPDATE threads SET provider = ?, model = ?, reasoning_effort = ?, fast_mode = ?, context_window = ?,
-	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?,
+	    auto_compact_standard_percent = ?, auto_compact_extended_percent = ?, context_override = CASE WHEN model = ? AND provider = ? THEN context_override ELSE '' END,
 	    session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = '', last_token_usage = '', live_todo = ''
 	  WHERE id = ?`,
 		next.Provider, next.Model, next.ReasoningEffort, boolToInt(next.FastMode), next.ContextWindow,
-		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, id); err != nil {
+		next.AutoCompactStandardPercent, next.AutoCompactExtendedPercent, next.Model, next.Provider, id); err != nil {
 		return LiveSession{}, Item{}, nil, fmt.Errorf("store: start the next session of %s: %w", id, err)
 	}
 	started, err := liveSessionQ(tx, id)

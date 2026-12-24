@@ -77,7 +77,7 @@ import { createStore } from '../utils/store.svelte';
 import { reviewSubjectForPane, type ReviewSubject } from './reviewOpenIntent';
 import { createThreadPaneTurns } from './threadPaneTurns.svelte';
 import {
-  normalizeContextWindowForThread,
+  normalizeContextWindow,
   sameContextWindow,
   seedContextWindow,
 } from './threadContextWindow';
@@ -413,7 +413,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
   // display order. Each is raised and withdrawn by name by the backend's
   // `provider:status` pushes and cleared wholesale when the session ends.
   let sessionBanners: ProviderStatusEvent[] = $state.raw([]);
-  const SESSION_BANNER_ORDER: readonly SessionBannerKind[] = ['prompt_stale', 'binary_stale'];
+  const SESSION_BANNER_ORDER: readonly SessionBannerKind[] = ['context_pending', 'prompt_stale', 'binary_stale'];
   function setSessionBanner(kind: SessionBannerKind, status: ProviderStatusEvent | null): void {
     const rest = sessionBanners.filter((banner) => banner.kind !== kind);
     if (!status) {
@@ -542,6 +542,17 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     },
     // Same set-only contract: 0 means the snapshot does not flag the
     // thread, which says nothing about a push in flight.
+    hydrateContextBanner: (revision) => {
+      if (!thread || revision <= 0) return;
+      setSessionBanner('context_pending', {
+        provider: thread.provider,
+        status: 'context_pending',
+        kind: 'context_pending',
+        threadId: thread.id,
+        revision,
+        actionable: true,
+      });
+    },
     hydratePromptStaleBanner: (revision) => {
       if (!thread || revision <= 0) return;
       setSessionBanner('prompt_stale', {
@@ -1472,7 +1483,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
     syncRenderedFlushRows,
 
     setContextWindow(data: ContextWindow): void {
-      contextWindow = normalizeContextWindowForThread(data, thread);
+      contextWindow = normalizeContextWindow(data);
     },
 
     clearContextWindow(): void {

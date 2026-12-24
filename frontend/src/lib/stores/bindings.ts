@@ -74,6 +74,10 @@ export {
   UpdateThreadReasoningEffort,
   UpdateThreadFastMode,
   UpdateThreadContextWindow,
+  GetThreadContext,
+  SetThreadContext,
+  GetProviderContext,
+  RestartForContext,
   UpdateThreadRuntimeMode,
   UpdateThreadBranch,
   UpdateThreadWorkspace,
@@ -1014,6 +1018,7 @@ export interface CreateThreadOptions {
   // compile; the union is the canonical set (see types/settings.ts).
   reasoningEffort?: ReasoningEffort | string;
   fastMode?: boolean | null;
+  contextOverride?: import('../../../bindings/agent-overflow/internal/provider/contextpolicy/models').Preference | null;
   contextWindow?: number;
   autoCompactStandardPercent?: number | null;
   autoCompactExtendedPercent?: number | null;
@@ -1098,6 +1103,7 @@ export interface ThreadDefaults {
   model: string;
   reasoningEffort: string;
   fastMode: boolean;
+  contextOverride?: import('../../../bindings/agent-overflow/internal/provider/contextpolicy/models').Preference | null;
   contextWindow: number;
   runtimeMode: string;
   branch: string;

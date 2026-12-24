@@ -145,6 +145,21 @@ func emitValue(v reflect.Value, indent string) string {
 		return strconv.FormatFloat(v.Float(), 'g', -1, 64)
 	case reflect.String:
 		return tsString(v.String())
+	case reflect.Map:
+		if v.Type().Key().Kind() != reflect.String {
+			panic("settings: expected string map keys")
+		}
+		if v.Len() == 0 {
+			return "{}"
+		}
+		keys := v.MapKeys()
+		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+		inner := indent + "  "
+		var entries []string
+		for _, k := range keys {
+			entries = append(entries, inner+tsKey(k.String())+": "+emitValue(v.MapIndex(k), inner)+",")
+		}
+		return "{\n" + strings.Join(entries, "\n") + "\n" + indent + "}"
 	case reflect.Slice, reflect.Array:
 		// A nil slice emits [], not null: the frontend's merge treats the
 		// absent list as empty and every consumer indexes into it.

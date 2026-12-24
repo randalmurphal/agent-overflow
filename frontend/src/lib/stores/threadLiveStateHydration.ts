@@ -83,6 +83,7 @@ export interface ThreadLiveStateHydrationOptions {
    * prompt, 0 otherwise. Set-only like the binary leg.
    */
   hydratePromptStaleBanner(revision: number): void;
+  hydrateContextBanner(revision: number): void;
 }
 
 export interface LiveStateFetchResult {
@@ -215,6 +216,7 @@ export function createThreadLiveStateHydration(
       snapshot.sessionCliVersion ?? '',
       snapshot.installedCliVersion ?? '',
     );
+    options.hydrateContextBanner(snapshot.contextPendingRevision ?? 0);
     options.hydratePromptStaleBanner(snapshot.promptStale ? (snapshot.promptStaleRevision ?? 1) : 0);
   }
 

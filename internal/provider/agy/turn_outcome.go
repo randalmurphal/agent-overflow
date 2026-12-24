@@ -36,6 +36,7 @@ var (
 	reQuotaExhausted     = regexp.MustCompile(`(?i)QUOTA_EXHAUSTED|quota\s+exhausted`)
 	reResourceExhausted  = regexp.MustCompile(`(?i)RESOURCE_EXHAUSTED|\b429\b|rate\s*limit`)
 	reInvalidThinkingSig = regexp.MustCompile(`(?i)INVALID_THINKING_SIGNATURE|invalid\s+thinking\s+signature`)
+	reContextBudget      = regexp.MustCompile(`(?i)maxMessageTokens must be positive|no messages fit within the context token budget`)
 	reUpstreamServerErr  = regexp.MustCompile(`(?i)\b50[0234]\b|INTERNAL|UNAVAILABLE|DEADLINE_EXCEEDED`)
 	reMidTurnNotFound    = regexp.MustCompile(`(?i)\b404\b|NOT_FOUND`)
 	reHumanReadableASCII = regexp.MustCompile(`[ -~]{6,}`)
@@ -210,6 +211,15 @@ func classifyErrorStepPayload(raw []byte) *acp.PromptOutcomeOverride {
 	}
 
 	switch {
+	case reContextBudget.MatchString(text):
+		return &acp.PromptOutcomeOverride{
+			ErrorMessage: "Antigravity couldn’t fit this message alongside instructions and tools. If Auto-compact is set low, raise or reset it in the context meter or Settings → Antigravity. Otherwise, shorten the message.",
+			Failure: &provider.FailureMeta{
+				Class:    provider.FailureFatal,
+				Boundary: provider.FailureBoundaryTurn,
+				Code:     "context_budget",
+			},
+		}
 	case reQuotaExhausted.MatchString(text) || reResourceExhausted.MatchString(text):
 		return &acp.PromptOutcomeOverride{
 			ErrorMessage: text,

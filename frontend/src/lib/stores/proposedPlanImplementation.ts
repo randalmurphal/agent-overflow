@@ -141,6 +141,7 @@ export async function implementProposedPlanInNewThread(
       reasoningEffort: sourceThread.reasoningEffort ?? '',
       fastMode: sourceThread.fastMode ?? null,
       contextWindow: sourceThread.contextWindow ?? 0,
+      contextOverride: sourceThread.contextOverride ?? {},
       runtimeMode: sourceThread.runtimeMode ?? '',
       title,
       // Start from the source workspace so LOCAL-base worktree intent can

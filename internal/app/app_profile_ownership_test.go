@@ -153,8 +153,8 @@ func TestUserProfileControlRemembersOnlySelectedFields(t *testing.T) {
 					_, err = f.app.UpdateThreadRuntimeMode(t.Context(), thread.ID, "approval-required")
 					profile.RuntimeMode = "approval-required"
 				case "context":
-					_, err = f.app.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{ContextWindow: 1000000, AutoCompactStandardPercent: 63, AutoCompactExtendedPercent: 73})
-					profile.ContextWindow, profile.AutoCompactStandardPercent, profile.AutoCompactExtendedPercent = 1000000, 63, 73
+					_, err = f.app.UpdateThreadContextWindow(thread.ID, 1000000)
+
 				case "model":
 					_, err = f.app.UpdateThreadModelSelection(t.Context(), thread.ID, thread.Provider, thread.Model)
 				}
@@ -168,6 +168,12 @@ func TestUserProfileControlRemembersOnlySelectedFields(t *testing.T) {
 				profile.UpdatedAt = got.UpdatedAt
 				assertSavedProfile(t, f.app, profile)
 				latest, err := f.app.store.LatestChatModelProfile()
+				if control == "context" {
+					if err != nil || latest.Model != other.Model {
+						t.Fatalf("thread context changed selected profile: %+v, %v", latest, err)
+					}
+					return
+				}
 				if err != nil || latest != got {
 					t.Fatalf("user control did not remember the selected model: %+v, %v", latest, err)
 				}
@@ -245,7 +251,7 @@ func TestConcurrentUserControlsPreserveIndependentPreferences(t *testing.T) {
 				case 2:
 					_, err = f.app.UpdateThreadRuntimeMode(t.Context(), threads[i].ID, "read-only")
 				case 3:
-					_, err = f.app.updateThreadContextSettings(threads[i].ID, ContextSettingsUpdate{ContextWindow: 1000000, AutoCompactStandardPercent: 63, AutoCompactExtendedPercent: 73})
+					_, err = f.app.UpdateThreadContextWindow(threads[i].ID, 1000000)
 				}
 				results <- err
 			}()
@@ -262,7 +268,7 @@ func TestConcurrentUserControlsPreserveIndependentPreferences(t *testing.T) {
 		}
 		want := base
 		want.ReasoningEffort, want.FastMode, want.RuntimeMode = "low", true, "read-only"
-		want.ContextWindow, want.AutoCompactStandardPercent, want.AutoCompactExtendedPercent, want.UpdatedAt = 1000000, 63, 73, got.UpdatedAt
+		want.UpdatedAt = got.UpdatedAt
 		assertSavedProfile(t, f.app, want)
 	}
 }

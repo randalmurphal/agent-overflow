@@ -703,6 +703,13 @@ export interface PipelineUpdatedEvent {
   seq: number;
 }
 
+export interface Preference {
+  window?: string;
+  size?: number;
+  compact?: string;
+  value?: number;
+}
+
 export interface PreviewOffer {
   threadId: string;
   seq: number;
@@ -971,6 +978,7 @@ export interface ThreadAgentRowChange {
 }
 
 export interface ThreadDefaults {
+  contextOverride?: Preference | null;
   provider: string;
   model: string;
   reasoningEffort: string;

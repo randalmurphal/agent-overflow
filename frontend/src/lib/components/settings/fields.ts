@@ -3,7 +3,7 @@
 //
 // Every `SettingsField` takes a `SettingsFieldId` from this list and stamps it
 // on its root as `data-settings-field`; blocks that are not a plain labelled
-// row (radio groups, the accounts list, the auto-compact sliders) stamp the
+// row (radio groups, the accounts list, the context controls) stamp the
 // same attribute themselves. Search matches against this list and reveals
 // the match by that attribute, so a control is findable exactly when it is
 // registered here.
@@ -129,9 +129,9 @@ const PROVIDER_FIELDS = [
   },
   {
     slug: 'auto-compact',
-    heading: 'Context window',
-    label: 'Auto-compact',
-    hint: 'Trigger compaction at this percent of the live context window.',
+    heading: 'Context management',
+    label: 'Context management',
+    hint: 'Choose a context window and when to compact by provider or model.',
     keywords: ['context', 'compaction', 'threshold', 'standard window', 'extended window'],
     feature: 'autoCompact',
   },

@@ -76,7 +76,7 @@ import {
 } from './threadStatuses.svelte';
 import { isTemporarilyUnavailableError } from './transportStatus.svelte';
 import {
-  normalizeContextWindowForThread,
+  normalizeContextWindow,
   seedContextWindow,
 } from './threadContextWindow';
 import {
@@ -1324,7 +1324,7 @@ export function createThreadSwitchLoad(
         if (row) options.setThread(row);
         options.setContextWindow(
           currentContextWindow
-            ? normalizeContextWindowForThread(currentContextWindow, applied)
+            ? normalizeContextWindow(currentContextWindow)
             : seedContextWindow(applied),
         );
       }

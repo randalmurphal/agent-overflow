@@ -3,13 +3,11 @@ package app
 import (
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"agent-overflow/internal/chatmodel"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/triage"
 )
 
 type ContextSettingsProfile struct {
@@ -19,14 +17,6 @@ type ContextSettingsProfile struct {
 	ContextWindow              int                            `json:"contextWindow"`
 	AutoCompactStandardPercent int                            `json:"autoCompactStandardPercent"`
 	AutoCompactExtendedPercent int                            `json:"autoCompactExtendedPercent"`
-}
-
-type ContextSettingsUpdate struct {
-	Provider                   string `json:"provider"`
-	Model                      string `json:"model"`
-	ContextWindow              int    `json:"contextWindow"`
-	AutoCompactStandardPercent int    `json:"autoCompactStandardPercent"`
-	AutoCompactExtendedPercent int    `json:"autoCompactExtendedPercent"`
 }
 
 //ao:scope settings:read
@@ -67,57 +57,23 @@ func (a *App) GetContextSettings(providerName, model string) (ContextSettingsPro
 	}, nil
 }
 
-// updateThreadContextSettings validates and persists a thread's context
-// window and auto-compact thresholds, then restarts its session when the
-// change affects it. UpdateThreadContextWindow is its bound entry.
-func (a *App) updateThreadContextSettings(threadID string, update ContextSettingsUpdate) (store.Thread, error) {
-	if a.store == nil {
-		return store.Thread{}, fmt.Errorf("update thread context settings: store unavailable")
-	}
+// updateWindowChoice is the composer shortcut. Preserve compaction independently.
+func (a *App) updateWindowChoice(threadID string, tokens int) (store.Thread, error) {
 	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}
 	defer unlock()
-	thread, err := a.store.GetThread(threadID)
+	t, err := a.store.GetThread(threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}
-
-	update.Provider = thread.Provider
-	update.Model = thread.Model
-	if _, _, err := chatmodel.ValidateContextUpdate(a.poolModels().contextWindowOptionsForModel(update.Provider, update.Model), update.Provider, update.Model, update.ContextWindow, update.AutoCompactStandardPercent, update.AutoCompactExtendedPercent); err != nil {
-		return store.Thread{}, err
-	}
-
-	_, changed, err := a.store.UpdateContextSettings(threadID, update.ContextWindow, update.AutoCompactStandardPercent, update.AutoCompactExtendedPercent)
+	l := a.threadLimits(t)
+	pref := a.contextLayers(a.settings.Get(), t, l).Thread
+	choice, err := provider.WindowChoice(t.Provider, tokens, l)
 	if err != nil {
 		return store.Thread{}, err
 	}
-	// Clear the persisted token-usage snapshot and notify the frontend
-	// that the meter is no longer authoritative. The new context-window
-	// max would otherwise be paired with stale `usedTokens` from the
-	// previous setting until the next session emits a fresh reading
-	// (and shrinking the window from 1M to 200k would briefly render
-	// usage as a wildly wrong percentage). The session restart below
-	// brings the new state online; once a turn runs the meter is
-	// authoritative again.
-	if err := a.store.ClearLastTokenUsage(threadID); err != nil {
-		log.Printf("updateThreadContextSettings: clear last token usage: %v", err)
-	}
-	a.emit(provider.UsageChannel.With(provider.UsageEvent{
-		Action:   "reset",
-		ThreadID: threadID,
-	}))
-	refreshed, err := a.restartSessionIfAffected(threadID, "contextSettings")
-	if err != nil {
-		return store.Thread{}, err
-	}
-	profileErr := a.rememberChatModelProfileFields(refreshed, func(profile *store.ChatModelProfile) {
-		profile.ContextWindow = refreshed.ContextWindow
-		profile.AutoCompactStandardPercent = refreshed.AutoCompactStandardPercent
-		profile.AutoCompactExtendedPercent = refreshed.AutoCompactExtendedPercent
-	})
-	a.announceThreadIfChanged(triage.ThreadActionFull, refreshed.ID, changed)
-	return refreshed, profileErr
+	pref.Window, pref.Size = choice.Window, choice.Size
+	return a.setContextLocked(t, pref)
 }

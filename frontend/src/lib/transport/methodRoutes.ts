@@ -197,6 +197,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	4070214921: 'thread', // GetPayloadPreview
 	2990267520: 'selected', // GetProjectNewThreadDefaults
 	471350242: 'project', // GetProjectWorktreeSetup
+	503005001: 'home', // GetProviderContext
 	3829328996: 'home', // GetProviderStatuses
 	2744542956: 'selected', // GetProviderUpdateNotes
 	563257916: 'selected', // GetProviderUpdates
@@ -215,6 +216,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2000462111: 'home', // GetThemeFiles
 	1098302047: 'thread', // GetThread
 	2599465033: 'thread', // GetThreadAgentRows
+	2143431238: 'thread', // GetThreadContext
 	3852033265: 'thread', // GetThreadContextUsage
 	3362481473: 'selected', // GetThreadDefaults
 	1969869112: 'thread', // GetThreadItem
@@ -462,6 +464,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1279729209: 'workspace', // ResolveForgeFacts
 	1919237704: 'thread', // RespondToApproval
 	1071592868: 'thread', // RespondToUserInput
+	3082839010: 'thread', // RestartForContext
 	3141913084: 'home', // RestartToUpdate
 	3386497005: 'home', // RestoreAccessDevice
 	1113976056: 'thread', // ResyncLiveCode
@@ -522,6 +525,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2230720062: 'home', // SetProviderAccountAutoSwitch
 	2118904465: 'home', // SetProviderCustomEnvVar
 	719170063: 'home', // SetPushSenderCredential
+	2740159002: 'thread', // SetThreadContext
 	2514763466: 'home', // SetThreadGroup
 	1041195811: 'thread', // SetThreadMcpServerEnabled
 	3112222989: 'thread', // SetThreadPinGroup

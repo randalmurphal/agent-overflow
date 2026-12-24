@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/store"
 )
 
@@ -349,3 +350,18 @@ func TestAgyContextWindowDisablesAutoCompactThreshold(t *testing.T) {
 // Compile-time guard so the imports stay flagged as used even if a test
 // is removed.
 var _ = json.RawMessage{}
+
+func TestContextLiveSessionUsesNominalThresholdAndMeasuredWindow(t *testing.T) {
+	router, st, emissions := newTestRouter(t)
+	createCodexThread(t, st, "context-live")
+	router.sessionContext = func(id string) (provider.SessionOptions, bool) {
+		return provider.SessionOptions{Provider: "codex", Context: &contextpolicy.Resolution{Window: 872000, Percent: 30, Tokens: 261600}}, true
+	}
+	if err := router.persistAndEmitContextWindow("context-live", provider.ContextWindow{UsedTokens: 125000, MaxTokens: 828400}); err != nil {
+		t.Fatal(err)
+	}
+	got := filterEmissions(emissions.snapshot(), "provider:usage")[0].data.(provider.UsageEvent)
+	if got.MaxTokens != 828400 || got.AutoCompactTokenLimit != 261600 || got.AutoCompactPercent != 30 {
+		t.Fatalf("usage %+v", got)
+	}
+}

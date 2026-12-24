@@ -198,6 +198,9 @@ func (a *App) buildSessionOptions(models modelScope, t store.Thread) (provider.S
 	// reconciler — is what keeps a config diff from flapping between a resolved
 	// and an unresolved tier for the same thread.
 	opts.FastModeTierID = models.fastModeTierIDForModel(t.Provider, t.Model)
+	if err := a.resolveSessionContext(t, settings, &opts); err != nil {
+		return provider.SessionOptions{}, err
+	}
 
 	if provider.CapabilitiesForProvider(t.Provider).KeysTaskListBySession {
 		live, err := a.store.LiveSession(t.ID)
@@ -1027,6 +1030,11 @@ func (a *App) spawnProviderSession(
 	case string(provider.Agy):
 		binary := a.providerBinaryPath(t.Provider)
 		env := a.sessionProcessEnv(t.Provider)
+		if opts.Context != nil {
+			if value := opts.Context.Send.AgyValue(); value != "" {
+				env = env.Pin(provider.AgyAutoCompactEnv, value)
+			}
+		}
 		readOnly := readOnlyAgySession(t.Provider, opts.RuntimeMode)
 		conn, releaseConn, poolKey, err := a.acquireAgyConn(
 			a.lifeCtx(),

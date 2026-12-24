@@ -58,7 +58,7 @@ func (a *App) MoveDraftToThread(ctx context.Context, threadID, destinationThread
 	}
 	if sourceThread.Provider != targetThread.Provider || sourceThread.Model != targetThread.Model ||
 		sourceThread.Mode != targetThread.Mode || sourceThread.ReasoningEffort != targetThread.ReasoningEffort ||
-		sourceThread.FastMode != targetThread.FastMode || sourceThread.ContextWindow != targetThread.ContextWindow ||
+		sourceThread.FastMode != targetThread.FastMode || sourceThread.ContextWindow != targetThread.ContextWindow || sourceThread.ContextOverride != targetThread.ContextOverride ||
 		sourceThread.RuntimeMode != targetThread.RuntimeMode ||
 		sourceThread.AutoCompactStandardPercent != targetThread.AutoCompactStandardPercent ||
 		sourceThread.AutoCompactExtendedPercent != targetThread.AutoCompactExtendedPercent {

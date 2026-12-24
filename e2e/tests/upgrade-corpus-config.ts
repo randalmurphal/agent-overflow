@@ -1009,6 +1009,7 @@ export const coverageAllowlist: CoverageAllowance[] = [
   { table: 'usage_pending', reason: 'token usage the provider reports; the mock reports none' },
   { table: 'thread_tallies', columns: ['tokens'], reason: "the tokens a thread spent itself, counted from the own usage the provider reports with a turn's settlement; the mock reports none" },
   { table: 'provider_thread_cost', reason: 'cost the provider reports; the mock reports none' },
+  { table: 'threads', columns: ['context_override'], reason: 'thread-specific context settings (v200) are inherited in the upgrade scenarios' },
   { table: 'threads', columns: ['live_todo'], reason: 'a TodoWrite list, which no library scenario emits' },
   { table: 'workflow_provider_usage_scopes', reason: 'a workflow run parked on a provider usage limit' },
   { table: 'workflow_provider_usage_attention', reason: 'a workflow run parked on a provider usage limit' },

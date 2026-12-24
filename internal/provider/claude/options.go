@@ -193,8 +193,28 @@ func ConfigFromOptions(opts provider.SessionOptions) Config {
 		autoCompactPercent = opts.AutoCompactPercent
 	}
 
+	modelWindow := contextWindow
+	explicitWindow := false
+	if r := opts.Context; r != nil {
+		contextWindow = r.Send.Window
+		modelWindow = opts.ContextLimits.Base
+		if contextWindow > 0 {
+			modelWindow = provider.ClaudeStandardContextWindow
+		}
+		if contextWindow > provider.ClaudeStandardContextWindow {
+			modelWindow = provider.ClaudeExtendedContextWindow
+		}
+		autoCompactPercent = r.Send.Percent
+		explicitWindow = contextWindow > 0
+		// The CLI only consults the percentage after resolving a window.
+		// If a native window already exists, leave its source in control.
+		if autoCompactPercent > 0 && !explicitWindow && r.WindowSource == "" {
+			contextWindow = r.Window
+		}
+	}
 	return Config{
-		Model:                claudeModelForContextWindow(model, contextWindow),
+		ExplicitWindow:       explicitWindow,
+		Model:                claudeModelForContextWindow(model, modelWindow),
 		WorkDir:              opts.WorkDir,
 		TaskListID:           opts.TaskListID,
 		Resume:               opts.Resume,
@@ -857,41 +877,26 @@ func TurnEndReminder(reason string) ([]byte, error) {
 	return json.Marshal(map[string]string{"decision": "block", "reason": reason})
 }
 
+// ContextEnv is the context portion of the CLI's inline settings for both
+// Claude surfaces. Each omitted key keeps its native settings source.
+func ContextEnv(cfg Config) map[string]string {
+	env := map[string]string{}
+	if cfg.AutoCompactPercent > 0 {
+		env[claudeAutoCompactPctEnv] = strconv.Itoa(min(cfg.AutoCompactPercent, 100))
+	}
+	if cfg.ContextWindow > 0 && (cfg.ExplicitWindow || cfg.AutoCompactPercent > 0) {
+		env[claudeAutoCompactWindowEnv] = strconv.Itoa(cfg.ContextWindow)
+	}
+	return env
+}
+
 // inlineSettingsEnvForCLI builds the `env` half of the block. Returns nil
 // — not an empty map — when nothing is set, so `omitempty` can drop the
 // key: several argv tests assert the fastMode-only rendering carries no
 // `"env"` at all, and that assertion is what catches accidental leakage
 // from unrelated state.
 func inlineSettingsEnvForCLI(cfg Config) map[string]string {
-	env := map[string]string{}
-	if cfg.AutoCompactPercent > 0 {
-		// Defense in depth: upstream `provider.normalizeAutoCompactPercent`
-		// already clamps to ≤90, but `Config.AutoCompactPercent` is a
-		// public field a future caller could populate directly without
-		// going through `ConfigFromOptions`. The clamp here keeps the
-		// rendered CLI flag honest regardless of how `cfg` was built.
-		percent := cfg.AutoCompactPercent
-		if percent > 90 {
-			percent = 90
-		}
-		env[claudeAutoCompactPctEnv] = strconv.Itoa(percent)
-		// Claude Code ≥2.1.201 only runs auto-compact when an explicit
-		// auto-compact window resolves (env var, SDK option, statsig
-		// experiment, or a hardcoded model table that covers only
-		// claude-sonnet-5). Without one of those the pct override above
-		// is dead code inside the CLI — the should-compact check bails
-		// before reading it and the session runs to the hard blocking
-		// limit uncompacted. Sending the thread's context window as
-		// CLAUDE_CODE_AUTO_COMPACT_WINDOW opens that gate
-		// deterministically; the CLI clamps the value to [100k, 1M] and
-		// takes min(model max, value), so passing the resolved window
-		// straight through is safe. Verified against claude 2.1.201
-		// (spike: pct=1 never compacts without this var, compacts
-		// immediately with it, on both 200k and 1m windows).
-		if cfg.ContextWindow > 0 {
-			env[claudeAutoCompactWindowEnv] = strconv.Itoa(cfg.ContextWindow)
-		}
-	}
+	env := ContextEnv(cfg)
 	// Subagent fan-out caps. Both are `int({min:1, digitsOnly:true})` on
 	// the CLI side (2.1.237), so ZERO is unsendable by construction and
 	// means "let the binary decide" — the concurrency default is 20 and

@@ -122,6 +122,7 @@ var tierByKey = map[string]Tier{
 	"codexHiddenModels":                TierUser,
 	"agyHiddenModels":                  TierUser,
 	"worktreeBranchPrefix":             TierUser,
+	"contextPreferences":               TierUser,
 	"claudeAutoCompactStandardPercent": TierUser,
 	"claudeAutoCompactExtendedPercent": TierUser,
 	"codexAutoCompactStandardPercent":  TierUser,

@@ -206,13 +206,13 @@ func (a *App) nextAssistantThread(ctx context.Context, threadID string) (store.T
 	// meanwhile is kept.
 	standardPercent, extendedPercent := old.AutoCompactStandardPercent, old.AutoCompactExtendedPercent
 	opts := CreateThreadOptions{
-		Title:                      old.Title,
-		Provider:                   old.Provider,
-		Model:                      old.Model,
-		Mode:                       string(threadmode.ModeChat),
-		ReasoningEffort:            old.ReasoningEffort,
-		FastMode:                   &old.FastMode,
-		ContextWindow:              old.ContextWindow,
+		Title:           old.Title,
+		Provider:        old.Provider,
+		Model:           old.Model,
+		Mode:            string(threadmode.ModeChat),
+		ReasoningEffort: old.ReasoningEffort,
+		FastMode:        &old.FastMode,
+		ContextWindow:   old.ContextWindow, ContextOverride: &old.ContextOverride,
 		AutoCompactStandardPercent: &standardPercent,
 		AutoCompactExtendedPercent: &extendedPercent,
 		RuntimeMode:                old.RuntimeMode,

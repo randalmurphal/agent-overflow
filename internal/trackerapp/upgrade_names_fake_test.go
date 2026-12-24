@@ -80,6 +80,7 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		s.sqlOnStore(t, `ALTER TABLE threads DROP COLUMN context_override`)
 		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN unconfirmed_send`)
 		s.sqlOnStore(t, `ALTER TABLE flush_queue_items DROP COLUMN dispatch_item_id`)
 		s.sqlOnStore(t, `ALTER TABLE thread_drafts DROP COLUMN next_session`)

@@ -3,6 +3,7 @@ package claudetui
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 
@@ -216,7 +217,15 @@ func hookSettingsJSON(cfg Config) (string, error) {
 	}
 	if cfg.NativeMemoryOff {
 		block["autoMemoryEnabled"] = false
-		block["env"] = claude.NativeMemoryOffEnv(true)
+	}
+	env := claude.NativeMemoryOffEnv(cfg.NativeMemoryOff)
+	if env == nil {
+		env = cfg.ContextEnv
+	} else {
+		maps.Copy(env, cfg.ContextEnv)
+	}
+	if len(env) > 0 {
+		block["env"] = env
 	}
 	if permissions := claude.AccessPermissions(cfg.AccessDirs, cfg.ReadFiles, cfg.DisallowedTools); permissions != nil {
 		block["permissions"] = permissions

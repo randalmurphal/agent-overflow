@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/windowgeom"
 )
 
@@ -378,19 +379,13 @@ type Settings struct {
 	// Trimmed and length-capped at validation.
 	CommitMessageStyleCustom string `json:"commitMessageStyleCustom"`
 
-	// Auto-compact thresholds, percent-of-window. Per provider per tier;
-	// model-agnostic by design (the user picks model + active window via
-	// the composer's pickers, not via Settings). At session start the
-	// resolved threshold is `thread.AutoCompactPercent || settings.<...>`,
-	// so editing the slider applies live to the next turn on existing
-	// threads unless the user has set a per-thread override.
-	//
-	// Range 1..90; load-time sanitization clamps out-of-range values to
-	// the default (90) rather than rejecting the file.
-	ClaudeAutoCompactStandardPercent int `json:"claudeAutoCompactStandardPercent"`
-	ClaudeAutoCompactExtendedPercent int `json:"claudeAutoCompactExtendedPercent"`
-	CodexAutoCompactStandardPercent  int `json:"codexAutoCompactStandardPercent"`
-	CodexAutoCompactExtendedPercent  int `json:"codexAutoCompactExtendedPercent"`
+	// ContextPreferences is keyed by provider or provider/model. The older
+	// tier percentages apply until the first explicit compaction edit.
+	ContextPreferences               map[string]contextpolicy.Preference `json:"contextPreferences"`
+	ClaudeAutoCompactStandardPercent int                                 `json:"claudeAutoCompactStandardPercent"`
+	ClaudeAutoCompactExtendedPercent int                                 `json:"claudeAutoCompactExtendedPercent"`
+	CodexAutoCompactStandardPercent  int                                 `json:"codexAutoCompactStandardPercent"`
+	CodexAutoCompactExtendedPercent  int                                 `json:"codexAutoCompactExtendedPercent"`
 
 	// Account auto-switch, for every provider (accountautoswitch.go).
 	// AccountAutoSwitchStrategy is the order the pool prefers when switching,

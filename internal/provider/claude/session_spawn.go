@@ -221,26 +221,10 @@ type Config struct {
 	BasePermissionMode string
 	InteractionMode    provider.InteractionMode
 	MaxTurns           int
-	// AutoCompactPercent is the autocompact threshold (1-90) the CLI
-	// should use for this session, or 0 to inherit Claude's default.
-	// Values >90 are clamped to 90 by `inlineSettingsForCLI` (matches
-	// the upstream `normalizeAutoCompactPercent` contract and Claude's
-	// own buffer-based cap). Threaded through `--settings '{"env":
-	// {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":...}}'` rather than the
-	// subprocess env because Claude Code reapplies its own
-	// `~/.claude/settings.json` `env` block over inherited values
-	// during init (managedEnv.ts → applySafeConfigEnvironmentVariables);
-	// the `flagSettings` source ranks above `userSettings` so the
-	// inline env here wins. Verified against claude 2.1.118.
+	// Zero leaves the corresponding inline setting to Claude.
 	AutoCompactPercent int
-	// ContextWindow is the thread's resolved context window in tokens
-	// (200000 or 1000000). When AutoCompactPercent is set, it is also
-	// rendered into the `--settings` env block as
-	// CLAUDE_CODE_AUTO_COMPACT_WINDOW — on claude ≥2.1.201 auto-compact
-	// is gated on an explicitly resolved auto-compact window, and
-	// without this var the pct override is silently ignored (see
-	// inlineSettingsForCLI). Zero omits the var.
-	ContextWindow int
+	ContextWindow      int
+	ExplicitWindow     bool
 	// Env carries per-session environment variables Claude Code does NOT
 	// override at startup. NewSession fills in AO's defaults for names
 	// the caller left unset (withClaudeSessionEnvDefaults: the
