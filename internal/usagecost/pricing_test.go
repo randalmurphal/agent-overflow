@@ -21,7 +21,8 @@ func TestPublishedStandardRates(t *testing.T) {
 		"claude-fable-5": 81, "claude-fable-5-1": 80.25,
 		"claude-fable-5-2": 64.2, "claude-mythos-5-2": 64.2,
 		"claude-mythos-5-1": 80.25, "claude-opus-4-1": 121.5,
-		"claude-opus-5-5": 32.2, "claude-sonnet-5-5": 16.2,
+		"claude-opus-5-6": 32.2, "claude-opus-5-5": 32.2,
+		"claude-sonnet-5-6": 16.1, "claude-sonnet-5-5": 16.2,
 		"claude-opus-4-6": 40.5, "claude-sonnet-5": 16.2,
 		"claude-sonnet-4-6": 24.3, "claude-haiku-5-5": 0.81,
 		"claude-haiku-4-5": 8.1,
@@ -62,6 +63,7 @@ func TestPublishedGeminiRates(t *testing.T) {
 		want  float64
 	}{
 		{"gemini-4-neon", nov24, 18.15},
+		{"gemini-helium", nov24, 9.075},
 		{"gemini-4-hydrogen", nov24, 9.075},
 		{"gemini-4-carbon", nov24, 12.1},
 		{"gemini-4-carbon", dec1, 24.2},
@@ -70,6 +72,7 @@ func TestPublishedGeminiRates(t *testing.T) {
 		{"gemini-3.8-flash", nov24, 4.575},
 		{"gemini-3.8-flash", jan1, 9.15},
 		{"gemini-4-neon-high", nov24, 18.15},
+		{"gemini-helium-high", nov24, 9.075},
 		{"gemini-4-hydrogen-tiered-xhigh", nov24, 9.075},
 	} {
 		got, ok := Price(c.model, c.at, 1_000_000, 1_000_000, 1_000_000, 0)
