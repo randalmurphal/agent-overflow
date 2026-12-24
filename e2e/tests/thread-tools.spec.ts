@@ -36,6 +36,7 @@ import {
   awaitGate,
   awaitToolAnswer,
   awaitTurnCompleted,
+  awaitTurnInterrupted,
   bigItemFixture,
   bigThreadFixture,
   expectEffortsPerModel,
@@ -3592,7 +3593,7 @@ test('cancelling a request blocked on an approval clears the prompt in the sideb
     (ev) => ev.action === 'resolve' && ev.requestId === pending.request!.requestId,
     20_000,
   );
-  const targetDone = awaitTurnCompleted(harness, target);
+  const targetDone = awaitTurnInterrupted(harness, target);
   await harness.send(caller, 'stop it');
 
   interface CancelReport {

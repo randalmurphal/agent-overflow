@@ -778,22 +778,40 @@ export function bigItemFixture(tag: string, title: string): BigItemFixture {
 }
 
 /**
- * Wait for one thread's turn to settle.
+ * Wait for one thread's turn to finish.
  *
  * A thread that is still working refuses the next send, so a test that
  * drives several turns waits here between them. The thread id matters:
  * a harness shared by a whole spec file carries the completions of every
  * earlier test, and an unfiltered wait would consume one of those and
  * send into a turn that is still open.
+ *
+ * A turn a Stop, an archive or a session death cut off reports a completion
+ * too, marked aborted. This wait passes it over: a test that ended a held
+ * turn would otherwise take that event for the next turn's and go on while
+ * the next turn runs. `awaitTurnInterrupted` waits for the cut.
  */
 export async function awaitTurnCompleted(
   harness: HarnessApp,
   threadID: string,
   timeoutMs = 120_000,
 ): Promise<void> {
-  await harness.waitForEvent<{ threadId?: string }>(
+  await harness.waitForEvent<{ threadId?: string; aborted?: boolean }>(
     'provider:turn_completed',
-    (data) => data.threadId === threadID,
+    (data) => data.threadId === threadID && !data.aborted,
+    timeoutMs,
+  );
+}
+
+/** Wait for a Stop, an archive or a session death to cut one thread's turn off. */
+export async function awaitTurnInterrupted(
+  harness: HarnessApp,
+  threadID: string,
+  timeoutMs = 120_000,
+): Promise<void> {
+  await harness.waitForEvent<{ threadId?: string; aborted?: boolean }>(
+    'provider:turn_completed',
+    (data) => data.threadId === threadID && data.aborted === true,
     timeoutMs,
   );
 }
