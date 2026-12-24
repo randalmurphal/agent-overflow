@@ -7,6 +7,7 @@ import (
 	"agent-overflow/internal/provider/contextpolicy"
 	"agent-overflow/internal/providerstatus"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func seedPendingNativeWork(t *testing.T) (*App, string, chan string, int) {
@@ -80,6 +81,19 @@ func TestContextPendingOnlyAfterTurnWithNativeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRestart(t, started, id)
+}
+
+func TestContextPendingFollowsTheReconnectWatcher(t *testing.T) {
+	app, id, started, _ := seedPendingNativeWork(t)
+	visible := func() bool { shown, _ := app.contextPending.shown(app, id); return shown }
+	app.clearContextPending(id)
+	waitfor.Until(t, "the watcher to offer the restart", visible)
+	now := time.Now().UnixMilli()
+	if _, err := app.store.AppendItem(store.Item{ID: "done", ThreadID: id, TurnIndex: 1, ItemIndex: 1, Kind: "tool_completion", Role: "assistant", Status: "completed", CompletionOf: "task", ToolName: "Bash", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	waitRestart(t, started, id)
+	waitfor.Until(t, "the watcher to withdraw the offer", func() bool { return !visible() })
 }
 
 func TestContextAppliesBeforeImmediateSend(t *testing.T) {
