@@ -1,7 +1,9 @@
 package agy
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"unicode"
 	"unicode/utf8"
 )
@@ -143,4 +145,107 @@ func isPrintableProtoText(data []byte) bool {
 		return false
 	}
 	return true
+}
+
+// readProtoBytesField reads the last top-level length-delimited field with
+// targetField from a protobuf wire message (matching proto3 singular-field
+// last-wins semantics). Returns (nil, false, nil) when buf is empty or omits
+// targetField, and an error when buf is not a valid protobuf message.
+func readProtoBytesField(buf []byte, targetField uint64) ([]byte, bool, error) {
+	if len(buf) == 0 {
+		return nil, false, nil
+	}
+	if len(buf) > maxProtoParseBytes {
+		return nil, false, errors.New("protobuf message exceeds size limit")
+	}
+	var found []byte
+	var ok bool
+	if !walkProtoFieldsChecked(buf, func(fieldNum uint64, wireType byte, _ uint64, data []byte) {
+		if fieldNum == targetField && wireType == protoWireBytes {
+			found = data
+			ok = true
+		}
+	}) {
+		return nil, false, errors.New("corrupt protobuf message")
+	}
+	return found, ok, nil
+}
+
+// replaceProtoBytesField replaces every top-level length-delimited occurrence
+// of targetField in buf with replacement while preserving all other fields
+// byte-for-byte. If buf is empty or does not contain targetField (or already
+// matches replacement), changed is false and buf is returned unchanged.
+func replaceProtoBytesField(buf []byte, targetField uint64, replacement []byte) (out []byte, changed bool, err error) {
+	if len(buf) == 0 {
+		return buf, false, nil
+	}
+	if len(buf) > maxProtoParseBytes {
+		return nil, false, errors.New("protobuf message exceeds size limit")
+	}
+	var rebuilt bytes.Buffer
+	rebuilt.Grow(len(buf) + len(replacement))
+	i := 0
+	fields := 0
+	for i < len(buf) {
+		fieldStart := i
+		tag, n := binary.Uvarint(buf[i:])
+		if n <= 0 {
+			return nil, false, errors.New("corrupt protobuf message")
+		}
+		i += n
+		fieldNum := tag >> 3
+		wireType := byte(tag & 7)
+		if fieldNum == 0 || fieldNum > maxProtoFieldNum {
+			return nil, false, errors.New("corrupt protobuf message")
+		}
+		switch wireType {
+		case protoWireVarint:
+			_, m := binary.Uvarint(buf[i:])
+			if m <= 0 {
+				return nil, false, errors.New("corrupt protobuf message")
+			}
+			i += m
+			rebuilt.Write(buf[fieldStart:i])
+		case protoWireFixed64:
+			if i+8 > len(buf) {
+				return nil, false, errors.New("corrupt protobuf message")
+			}
+			i += 8
+			rebuilt.Write(buf[fieldStart:i])
+		case protoWireBytes:
+			length, m := binary.Uvarint(buf[i:])
+			if m <= 0 || length > uint64(len(buf)-i-m) {
+				return nil, false, errors.New("corrupt protobuf message")
+			}
+			payloadStart := i + m
+			payloadEnd := payloadStart + int(length)
+			i = payloadEnd
+			if fieldNum == targetField && !bytes.Equal(buf[payloadStart:payloadEnd], replacement) {
+				var header [2 * binary.MaxVarintLen64]byte
+				k := binary.PutUvarint(header[:], tag)
+				k += binary.PutUvarint(header[k:], uint64(len(replacement)))
+				rebuilt.Write(header[:k])
+				rebuilt.Write(replacement)
+				changed = true
+			} else {
+				rebuilt.Write(buf[fieldStart:payloadEnd])
+			}
+		case protoWireFixed32:
+			if i+4 > len(buf) {
+				return nil, false, errors.New("corrupt protobuf message")
+			}
+			i += 4
+			rebuilt.Write(buf[fieldStart:i])
+		default:
+			return nil, false, errors.New("corrupt protobuf message")
+		}
+		fields++
+	}
+	if fields == 0 {
+		return nil, false, errors.New("corrupt protobuf message")
+	}
+	if !changed {
+		return buf, false, nil
+	}
+	return rebuilt.Bytes(), true, nil
 }

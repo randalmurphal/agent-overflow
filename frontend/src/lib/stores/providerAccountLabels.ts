@@ -89,6 +89,7 @@ export function providerAccountLoginExpiry(
   const expiresAt = account.refreshTokenExpiresAt ?? 0;
   if (expiresAt <= 0) return null;
   if (expiresAt <= now) return { text: 'Login expired', urgent: true, expired: true };
+  if (account.needsLogin) return null;
   const remaining = expiresAt - now;
   if (remaining > EXPIRY_NOTICE_DAYS * DAY_MS) return null;
   return {

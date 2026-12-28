@@ -427,6 +427,9 @@ type CredentialState struct {
 	// sign-out husk, and holds a login whose OAuth session has not ended. All
 	// three are the same state to the user: sign in again.
 	Usable bool
+	// SignedOut reports that the credential holds the provider's own sign-out
+	// husk rather than being missing from disk or Keychain.
+	SignedOut bool
 	// LoginExpiresAt is when that login stops working, in epoch milliseconds,
 	// or 0 when the bytes name no deadline. It is reported whether or
 	// not the account is usable: an expired account's card exists to say WHEN
@@ -454,11 +457,11 @@ func (c *Credentials) InspectCredential(
 	if len(snapshot.Bytes()) == 0 {
 		return CredentialState{}, nil
 	}
+	if c.credentialSignedOut(providerName, snapshot.Bytes()) {
+		return CredentialState{SignedOut: true}, nil
+	}
 	state := CredentialState{
 		LoginExpiresAt: c.CredentialLoginExpiresAt(providerName, snapshot.Bytes()),
-	}
-	if c.credentialSignedOut(providerName, snapshot.Bytes()) {
-		return state, nil
 	}
 	state.Usable = !c.CredentialLoginExpired(providerName, snapshot.Bytes(), time.Now())
 	return state, nil

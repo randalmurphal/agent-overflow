@@ -1209,7 +1209,10 @@ file-copied: the source is opened read-only and snapshotted with
 Nothing is ever opened writable on the source side. The TARGET copy is
 then scrubbed of everything resume- or identity-shaped: each thread's
 `session_ref` / `pending_fork_session_ref` / `pending_fork_resume_at`,
-`thread_import_state`'s source ids (rows kept, identity emptied), and
+`thread_import_state`'s source ids (rows kept, identity emptied),
+`store_meta`'s `backend_id` and `replica_generation` (reminted to fresh
+UUIDs so a keyless clone never collides with the source computer's
+`own_devices` identity), and
 `ui_state` wholesale, that last one being the stale client-scoped restore
 state `HarnessReset` already had to fix once (and, since the settings
 residency split, the copied instance's user and device settings tiers —

@@ -1098,6 +1098,13 @@ func (a *App) spawnProviderSession(
 			releaseConn()
 			route.close()
 		}
+		if opts.Resume != "" {
+			if repaired, repairErr := agy.RepairClonedRootConversationID(a.lifeCtx(), a.agyAppDataDir(), opts.Resume); repairErr != nil {
+				log.Printf("agy: inspect conversation %s root_conversation_id: %v", opts.Resume, repairErr)
+			} else if repaired {
+				log.Printf("agy: repaired stale root_conversation_id on cloned conversation %s", opts.Resume)
+			}
+		}
 		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, release)
 		if err != nil {
 			return session{}, err

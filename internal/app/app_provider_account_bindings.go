@@ -21,6 +21,10 @@ type ManagedProviderAccount struct {
 	// quota history are still the user's record of that account, and
 	// refreshTokenExpiresAt tells the card which of those states it is in.
 	NeedsLogin bool `json:"needsLogin"`
+	// SignedOut reports that the provider replaced the credential with its own
+	// sign-out husk (for example Claude on invalid_grant), distinguishing a
+	// provider sign-out from missing credentials.
+	SignedOut bool `json:"signedOut,omitempty"`
 	// SignInRequired is set only by SwitchProviderAccount, and only when the
 	// switch was DECLINED because the target's login had already expired: the
 	// call succeeds, nothing was activated, and the card is to show that the
@@ -278,7 +282,7 @@ func managedProviderAccount(account provideraccountapp.ManagedAccount) ManagedPr
 	return ManagedProviderAccount{
 		Account: account.Account, Active: account.Active,
 		Generation: account.Generation, NeedsLogin: account.NeedsLogin,
-		SignInRequired: account.SignInRequired, AutoSwitch: account.AutoSwitch,
-		PendingReset: account.PendingReset,
+		SignedOut: account.SignedOut, SignInRequired: account.SignInRequired,
+		AutoSwitch: account.AutoSwitch, PendingReset: account.PendingReset,
 	}
 }

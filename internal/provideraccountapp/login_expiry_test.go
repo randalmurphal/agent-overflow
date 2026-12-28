@@ -210,6 +210,57 @@ func TestListingReportsAnExpiredLoginFromTheCredential(t *testing.T) {
 	}
 }
 
+// A Claude sign-out husk carrying a still-future refreshTokenExpiresAt must
+// report SignedOut + NeedsLogin without leaking a future countdown deadline.
+func TestListingReportsSignedOutHuskWithoutFutureExpiry(t *testing.T) {
+	manager, store, credentials := newTestManager(t)
+	claudeName := string(provider.Claude)
+	futureAt := time.Now().Add(2 * 24 * time.Hour)
+	seedClaudeAccounts(
+		t, manager, store, credentials,
+		claudeLogin("current", futureAt),
+		"other", claudeLogin("other", time.Now().Add(10*24*time.Hour)),
+	)
+	// Persist the pre-sign-out future expiry in metadata, then overwrite the
+	// canonical credential with Claude's blanked invalid_grant husk carrying
+	// that same future refreshTokenExpiresAt.
+	if _, err := store.UpsertAndActivate(provideraccounts.Account{
+		ID:                    "current",
+		Provider:              claudeName,
+		Email:                 "current@example.com",
+		RefreshTokenExpiresAt: futureAt.UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	husk := fmt.Sprintf(
+		`{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"refreshTokenExpiresAt":%d}}`,
+		futureAt.UnixMilli(),
+	)
+	if err := credentials.WriteNativeCredentialForTest(claudeName, []byte(husk)); err != nil {
+		t.Fatal(err)
+	}
+
+	accounts, err := manager.ListProviderAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current *ManagedAccount
+	for i := range accounts {
+		if accounts[i].ID == "current" {
+			current = &accounts[i]
+		}
+	}
+	if current == nil {
+		t.Fatalf("listing = %+v, want current listed", accounts)
+	}
+	if !current.NeedsLogin || !current.SignedOut {
+		t.Fatalf("current = {NeedsLogin:%v SignedOut:%v}, want both true", current.NeedsLogin, current.SignedOut)
+	}
+	if current.RefreshTokenExpiresAt != 0 {
+		t.Fatalf("current RefreshTokenExpiresAt = %d, want 0 for a signed-out husk with future deadline", current.RefreshTokenExpiresAt)
+	}
+}
+
 // Boot, recheck, and transfer validation all reach the canonical probe. None
 // of them may spawn the CLI onto an expired login: the probe IS a refresh, and
 // the refresh is what destroys the credential. newTestManager's poisoned

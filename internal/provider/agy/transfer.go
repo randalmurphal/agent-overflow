@@ -215,8 +215,17 @@ func rewriteTransferTrajectoryMeta(ctx context.Context, dstPath, newTrajID, newS
 	}
 	defer func() { _ = dstDB.Close() }()
 
-	if _, err := dstDB.ExecContext(ctx, `UPDATE trajectory_meta SET trajectory_id = ?, cascade_id = ?`, newTrajID, newSessionID); err != nil {
-		return fmt.Errorf("agy transfer copy: rewrite trajectory_meta: %w", err)
+	tx, err := dstDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("agy transfer copy: begin identity tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := rewriteClonedConversationIdentity(tx, newTrajID, newSessionID); err != nil {
+		return fmt.Errorf("agy transfer copy: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("agy transfer copy: commit identity tx: %w", err)
 	}
 	return nil
 }

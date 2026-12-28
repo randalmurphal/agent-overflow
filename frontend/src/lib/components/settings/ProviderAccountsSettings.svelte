@@ -520,7 +520,9 @@
                 </span>
               {:else if account.needsLogin}
                 <span class="mt-0.5 block pl-4 text-[0.6875rem] text-fg-hint">
-                  {#if multiAccount}
+                  {#if account.signedOut}
+                    {providerLabel} signed out of this account.
+                  {:else if multiAccount}
                     Its saved {providerLabel} credentials are gone.
                   {:else}
                     {providerLabel} requires sign-in.

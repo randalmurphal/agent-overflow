@@ -117,6 +117,7 @@ func seedFakeConversationDB(t *testing.T, appDataDir, sessionID string) string {
 
 	stmts := []string{
 		`CREATE TABLE trajectory_meta (trajectory_id TEXT, cascade_id TEXT)`,
+		`CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY DEFAULT "main", data BLOB)`,
 		`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, error_details BLOB, step_payload BLOB)`,
 		`CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)`,
 		`CREATE TABLE executor_metadata (idx INTEGER PRIMARY KEY, data BLOB)`,
@@ -128,6 +129,14 @@ func seedFakeConversationDB(t *testing.T, appDataDir, sessionID string) string {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatalf("exec %s: %v", s, err)
 		}
+	}
+	var metaBlob []byte
+	metaBlob = appendProtoBytesField(metaBlob, 3, []byte("09a90a48-3128-4df4-9a23-4e1c1550768b"))
+	metaBlob = appendProtoBytesField(metaBlob, trajectoryMetadataRootConversationField, []byte(sessionID))
+	metaBlob = appendProtoBytesField(metaBlob, 18, []byte("default-cli-project"))
+	metaBlob = appendProtoVarintField(metaBlob, 25, 1)
+	if _, err := db.Exec(`INSERT INTO trajectory_metadata_blob (id, data) VALUES ('main', ?)`, metaBlob); err != nil {
+		t.Fatalf("insert trajectory_metadata_blob: %v", err)
 	}
 	for _, row := range []struct {
 		idx      int
@@ -214,6 +223,17 @@ func TestForkConversationSlicesAndVerifiesSchema(t *testing.T) {
 	}
 	if cascadeID != dstID || trajID == "orig-traj" {
 		t.Fatalf("trajectory_meta not rewritten: traj=%q cascade=%q dst=%q", trajID, cascadeID, dstID)
+	}
+	var blob []byte
+	if err := dstDB.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&blob); err != nil {
+		t.Fatal(err)
+	}
+	rootID, ok, err := readProtoBytesField(blob, trajectoryMetadataRootConversationField)
+	if err != nil || !ok || string(rootID) != dstID {
+		t.Fatalf("trajectory_metadata_blob root_conversation_id = (%q, %v, %v), want %q", rootID, ok, err, dstID)
+	}
+	if proj, ok, err := readProtoBytesField(blob, 18); err != nil || !ok || string(proj) != "default-cli-project" {
+		t.Fatalf("trajectory_metadata_blob sibling field 18 = (%q, %v, %v), want default-cli-project", proj, ok, err)
 	}
 
 	// Schema guard must reject an incompatible DB without producing a corrupt clone.
@@ -528,6 +548,18 @@ func TestAgyTransferSnapshotCopyAndValidate(t *testing.T) {
 	if len(validated) != 2 {
 		t.Fatalf("validated = %+v, want 2 files", validated)
 	}
+	copiedDB, err := sql.Open("sqlite", dstDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = copiedDB.Close() }()
+	var copiedBlob []byte
+	if err := copiedDB.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&copiedBlob); err != nil {
+		t.Fatal(err)
+	}
+	if rootID, ok, err := readProtoBytesField(copiedBlob, trajectoryMetadataRootConversationField); err != nil || !ok || string(rootID) != copied1.SessionID {
+		t.Fatalf("copied trajectory_metadata_blob root_conversation_id = (%q, %v, %v), want %q", rootID, ok, err, copied1.SessionID)
+	}
 
 	// Mismatched cascade_id must fail validation.
 	wrongID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -536,6 +568,69 @@ func TestAgyTransferSnapshotCopyAndValidate(t *testing.T) {
 	}
 	if _, err := ValidateStagedTransferFiles(context.Background(), stageDir, wrongID); err == nil {
 		t.Fatal("ValidateStagedTransferFiles unexpectedly accepted mismatched cascade_id")
+	}
+}
+
+func TestRepairClonedRootConversationID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	appDataDir := t.TempDir()
+
+	// Healthy DB where root_conversation_id already equals sessionID is a read-only no-op.
+	const healthyID = "11111111-1111-4111-8111-111111111111"
+	seedFakeConversationDB(t, appDataDir, healthyID)
+	repaired, err := RepairClonedRootConversationID(ctx, appDataDir, healthyID)
+	if err != nil || repaired {
+		t.Fatalf("RepairClonedRootConversationID(healthy) = (%v, %v), want (false, nil)", repaired, err)
+	}
+
+	// Pre-existing cloned DB whose cascade_id was updated but field 6 still holds the source ID.
+	const clonedID = "22222222-2222-4222-8222-222222222222"
+	const staleSourceID = "33333333-3333-4333-8333-333333333333"
+	clonedPath := seedFakeConversationDB(t, appDataDir, clonedID)
+	db, err := sql.Open("sqlite", clonedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staleBlob []byte
+	staleBlob = appendProtoBytesField(staleBlob, 3, []byte("09a90a48-3128-4df4-9a23-4e1c1550768b"))
+	staleBlob = appendProtoBytesField(staleBlob, trajectoryMetadataRootConversationField, []byte(staleSourceID))
+	staleBlob = appendProtoBytesField(staleBlob, 18, []byte("default-cli-project"))
+	if _, err := db.Exec(`UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'`, staleBlob); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	repaired, err = RepairClonedRootConversationID(ctx, appDataDir, clonedID)
+	if err != nil || !repaired {
+		t.Fatalf("RepairClonedRootConversationID(stale) = (%v, %v), want (true, nil)", repaired, err)
+	}
+	// Verify field 6 is now clonedID and sibling fields are intact.
+	checkDB, err := sql.Open("sqlite", clonedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = checkDB.Close() }()
+	var fixedBlob []byte
+	if err := checkDB.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&fixedBlob); err != nil {
+		t.Fatal(err)
+	}
+	if rootID, ok, err := readProtoBytesField(fixedBlob, trajectoryMetadataRootConversationField); err != nil || !ok || string(rootID) != clonedID {
+		t.Fatalf("repaired root_conversation_id = (%q, %v, %v), want %q", rootID, ok, err, clonedID)
+	}
+	if proj, ok, err := readProtoBytesField(fixedBlob, 18); err != nil || !ok || string(proj) != "default-cli-project" {
+		t.Fatalf("repaired sibling field 18 = (%q, %v, %v), want default-cli-project", proj, ok, err)
+	}
+	// Second run is a no-op.
+	repaired, err = RepairClonedRootConversationID(ctx, appDataDir, clonedID)
+	if err != nil || repaired {
+		t.Fatalf("RepairClonedRootConversationID(second run) = (%v, %v), want (false, nil)", repaired, err)
+	}
+
+	// Missing DB is a clean no-op.
+	repaired, err = RepairClonedRootConversationID(ctx, appDataDir, "44444444-4444-4444-8444-444444444444")
+	if err != nil || repaired {
+		t.Fatalf("RepairClonedRootConversationID(missing) = (%v, %v), want (false, nil)", repaired, err)
 	}
 }
 

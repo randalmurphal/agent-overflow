@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -14,6 +15,13 @@ import (
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
+
+// trajectoryMetadataRootConversationField is field 6 (root_conversation_id) of
+// agy's trajectory_metadata_blob protobuf (row id = "main"), verified against
+// agy 1.6.2. agy reads this field on session/resume to populate
+// antigravity.google/root_conversation_id in MCP tool call metadata and
+// rootConversationId in PreInvocation and Stop hook inputs.
+const trajectoryMetadataRootConversationField uint64 = 6
 
 // cortexStepTypeUserInput is agy's CORTEX_STEP_TYPE_USER_INPUT enum value.
 // Verified against live agy 1.5.14 conversations/<id>.db (`steps.step_type`).
@@ -186,14 +194,158 @@ func rewriteClonedConversationDB(dstPath, newSessionID string, cutIdx int, cutTa
 	}
 
 	newTrajID := uuid.NewString()
-	if _, err := tx.Exec(`UPDATE trajectory_meta SET trajectory_id = ?, cascade_id = ?`, newTrajID, newSessionID); err != nil {
-		return fmt.Errorf("agy fork: rewrite trajectory_meta: %w", err)
+	if err := rewriteClonedConversationIdentity(tx, newTrajID, newSessionID); err != nil {
+		return fmt.Errorf("agy fork: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("agy fork: commit cloned conversation: %w", err)
 	}
 	return nil
+}
+
+type sqlQueryExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// rewriteClonedConversationIdentity updates both trajectory_meta and
+// trajectory_metadata_blob.root_conversation_id (field 6) so a cloned
+// conversation runs as its own top-level root instead of inheriting its
+// source conversation's root_conversation_id.
+func rewriteClonedConversationIdentity(q sqlQueryExecer, newTrajID, newSessionID string) error {
+	if _, err := q.Exec(`UPDATE trajectory_meta SET trajectory_id = ?, cascade_id = ?`, newTrajID, newSessionID); err != nil {
+		return fmt.Errorf("rewrite trajectory_meta: %w", err)
+	}
+	_, err := rewriteTrajectoryMetadataRoot(q, newSessionID)
+	return err
+}
+
+func rewriteTrajectoryMetadataRoot(q sqlQueryExecer, sessionID string) (bool, error) {
+	hasBlob, err := tableExists(q, "trajectory_metadata_blob")
+	if err != nil {
+		return false, fmt.Errorf("check table trajectory_metadata_blob: %w", err)
+	}
+	if !hasBlob {
+		return false, nil
+	}
+	var data []byte
+	if err := q.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&data); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read trajectory_metadata_blob: %w", err)
+	}
+	rewritten, changed, err := replaceProtoBytesField(data, trajectoryMetadataRootConversationField, []byte(sessionID))
+	if err != nil {
+		return false, fmt.Errorf("rewrite trajectory_metadata_blob root_conversation_id: %w", err)
+	}
+	if !changed {
+		return false, nil
+	}
+	if _, err := q.Exec(`UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'`, rewritten); err != nil {
+		return false, fmt.Errorf("update trajectory_metadata_blob: %w", err)
+	}
+	return true, nil
+}
+
+// RepairClonedRootConversationID fixes previously cloned conversation databases
+// whose trajectory_meta.cascade_id matches sessionID while
+// trajectory_metadata_blob still holds an older source root_conversation_id.
+// Healthy conversations only perform a read-only check and never open a writer.
+func RepairClonedRootConversationID(ctx context.Context, appDataDir, sessionID string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(appDataDir) == "" || !isSafeConversationID(sessionID) {
+		return false, nil
+	}
+	dbPath, err := conversationDBPath(appDataDir, sessionID)
+	if err != nil {
+		return false, nil
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	needsRepair, err := conversationNeedsRootIDRepair(ctx, dbPath, sessionID)
+	if err != nil || !needsRepair {
+		return false, err
+	}
+	rwDB, err := sql.Open("sqlite", sqliteFileDSN(dbPath, "_pragma=busy_timeout(5000)"))
+	if err != nil {
+		return false, fmt.Errorf("open conversation %s for root_conversation_id repair: %w", sessionID, err)
+	}
+	defer func() { _ = rwDB.Close() }()
+
+	tx, err := rwDB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin root_conversation_id repair tx for %s: %w", sessionID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var cascadeID string
+	if err := tx.QueryRowContext(ctx, `SELECT cascade_id FROM trajectory_meta LIMIT 1`).Scan(&cascadeID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read trajectory_meta for %s: %w", sessionID, err)
+	}
+	if strings.TrimSpace(cascadeID) != sessionID {
+		return false, nil
+	}
+	changed, err := rewriteTrajectoryMetadataRoot(tx, sessionID)
+	if err != nil || !changed {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit root_conversation_id repair for %s: %w", sessionID, err)
+	}
+	return true, nil
+}
+
+func conversationNeedsRootIDRepair(ctx context.Context, dbPath, sessionID string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	roDB, err := openConversationDBReadOnly(dbPath)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = roDB.Close() }()
+
+	hasMeta, err := tableExists(roDB, "trajectory_meta")
+	if err != nil || !hasMeta {
+		return false, err
+	}
+	hasBlob, err := tableExists(roDB, "trajectory_metadata_blob")
+	if err != nil || !hasBlob {
+		return false, err
+	}
+	var cascadeID string
+	if err := roDB.QueryRowContext(ctx, `SELECT cascade_id FROM trajectory_meta LIMIT 1`).Scan(&cascadeID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if strings.TrimSpace(cascadeID) != sessionID {
+		return false, nil
+	}
+	var data []byte
+	if err := roDB.QueryRowContext(ctx, `SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&data); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	rootID, ok, err := readProtoBytesField(data, trajectoryMetadataRootConversationField)
+	if err != nil || !ok || len(rootID) == 0 {
+		return false, err
+	}
+	return string(rootID) != sessionID, nil
 }
 
 // copyForkBrainArtifacts copies regular companion files (plans, uploaded media,

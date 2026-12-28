@@ -26,6 +26,10 @@ type ManagedAccount struct {
 	// quota history are still the user's record of that account, and
 	// RefreshTokenExpiresAt tells the card which of those states it is in.
 	NeedsLogin bool `json:"needsLogin"`
+	// SignedOut reports that the provider replaced the credential with its own
+	// sign-out husk (for example Claude on invalid_grant), distinguishing a
+	// provider sign-out from missing credentials.
+	SignedOut bool `json:"signedOut,omitempty"`
 	// SignInRequired is set only by SwitchProviderAccount, and only when the
 	// switch was DECLINED because the target's login has expired. The call
 	// succeeds so the answer can carry this: nothing is broken, the account
@@ -76,8 +80,11 @@ func (m *Manager) ListProviderAccounts() ([]ManagedAccount, error) {
 			out[i].Active,
 		)
 		out[i].NeedsLogin = !state.Usable || (IsSingleAccountProvider(out[i].Provider) && m.isSingleAccountAuthRequired(out[i].Provider))
+		out[i].SignedOut = state.SignedOut
 		if state.LoginExpiresAt > 0 {
 			out[i].RefreshTokenExpiresAt = state.LoginExpiresAt
+		} else if out[i].NeedsLogin && out[i].RefreshTokenExpiresAt > now.UnixMilli() {
+			out[i].RefreshTokenExpiresAt = 0
 		}
 	}
 	if out == nil {
