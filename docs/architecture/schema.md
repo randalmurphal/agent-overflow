@@ -110,7 +110,7 @@ the kept history of a deleted one.
 | `workflow_provider_usage_scopes`, `workflow_provider_usage_attention` | Durable attribution and notification ownership for provider-usage parks. They do not decide provider admission. |
 | `scratch_threads` | Where an ephemeral `scratch` fork came from: source thread, the mode a Keep promotion returns it to, and the request it answers. The thread itself carries only mode `scratch`, which is hidden and refused by `threadmode.ValidateSet` in both directions; `PromoteScratchThread` is the only exit. Deleting the thread cascades the row. |
 | `ui_state` | Opaque user/device settings plus legacy frontend-state migration buckets. `internal/settings` owns key meaning and scope derivation. |
-| `push_tokens`, `push_sender` | Push destinations and sender credentials used by remote notification delivery. |
+| `push_grants`, `push_revision` | Session-bound revocable push relay grants and E2EE keys per paired phone, plus the monotonic revision counter (`push_revision`, skipped by snapshot restore) used to order push alerts and retractions across transports (v201). |
 | `store_meta` | One row containing stable `backend_id` and history-lineage `replica_generation`. Restore preserves the former and remints the latter. |
 | `deferred_migration_failures` | One row per migration whose deferred phase last ran with failed items: count, first error and time. Read only above the `PRAGMA user_version` watermark; a clean run clears it. Restore takes the snapshot's rows with the snapshot's watermark ([sqlite-store.md](sqlite-store.md#deferred-phases)). |
 

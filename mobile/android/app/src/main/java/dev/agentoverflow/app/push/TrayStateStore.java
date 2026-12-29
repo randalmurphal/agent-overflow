@@ -14,21 +14,20 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Persistent per-tag revision and retraction-tombstone ledger for
- * {@link TrayNotifier}.
+ * Process-wide persistent per-tag revision ledger for {@link TrayNotifier}.
  *
- * <p>FCM does not guarantee delivery order. Storing the highest seen monotonic
- * revision per {@code <backend>|<id>} tag (bounded by expiry and a hard entry
- * cap) ensures a late raise cannot resurrect a retracted alert and an older
- * retraction cannot cancel a newer alert on the same slot.
+ * <p>Holds one monitor across revision checks and {@link TrayNotifier.Tray}
+ * post/cancel calls so concurrent FCM and Capacitor threads cannot interleave
+ * a stale raise after a newer retraction.
  */
 final class TrayStateStore {
 
     private static final String PREFS = "dev.agentoverflow.app.push.tray_state";
     private static final String KEY_STATE = "entries_json";
     private static final int MAX_ENTRIES = 512;
-    /** Minimum tombstone retention when a retraction carries no explicit expiry. */
     private static final long DEFAULT_TOMBSTONE_MS = 3_600_000L;
+
+    private static volatile TrayStateStore INSTANCE;
 
     interface KV {
         String get(String key);
@@ -71,12 +70,10 @@ final class TrayStateStore {
 
     private static final class Entry {
         final long rev;
-        final boolean retracted;
         final long expiresAt;
 
-        Entry(long rev, boolean retracted, long expiresAt) {
+        Entry(long rev, long expiresAt) {
             this.rev = rev;
-            this.retracted = retracted;
             this.expiresAt = expiresAt;
         }
     }
@@ -87,22 +84,54 @@ final class TrayStateStore {
         this.kv = kv;
     }
 
-    static TrayStateStore forContext(Context context) {
-        return new TrayStateStore(new PrefsKV(context));
+    static TrayStateStore getInstance(Context context) {
+        TrayStateStore current = INSTANCE;
+        if (current != null) {
+            return current;
+        }
+        synchronized (TrayStateStore.class) {
+            if (INSTANCE == null) {
+                INSTANCE = new TrayStateStore(new PrefsKV(context));
+            }
+            return INSTANCE;
+        }
     }
 
     /**
-     * Checks whether an action for {@code tag} at {@code rev} should be
-     * applied, updating the persisted high-water mark when accepted.
-     *
-     * <p>Rules:
-     * <ul>
-     *   <li>Expired non-retraction presentations ({@code expiresAt > 0 && nowMs > expiresAt}) are dropped.</li>
-     *   <li>If {@code rev > 0} and {@code rev <= stored.rev}, the message is stale/reordered and dropped.</li>
-     *   <li>Unversioned live-socket retractions ({@code retract && rev == 0}) are always accepted to clear the tray immediately without lowering the stored revision.</li>
-     * </ul>
+     * Atomically checks revision/expiry, updates the persisted high-water mark,
+     * and applies {@code tray.post} or {@code tray.cancel} under one monitor so
+     * an older raise can never overtake a newer retraction.
      */
-    synchronized boolean accept(String tag, long rev, boolean retract, long expiresAtMs, long nowMs) {
+    synchronized void applyLocked(
+            TrayNotifier.Tray tray,
+            TrayNotifier.Action action,
+            boolean foreground,
+            long nowMs) {
+        if (!acceptLocked(action.tag, action.rev, action.retract, action.expiresAt, nowMs)) {
+            return;
+        }
+        if (action.retract) {
+            tray.cancel(action.tag);
+            return;
+        }
+        if (foreground) {
+            return;
+        }
+        tray.post(action.presentation);
+    }
+
+    /** Atomically cancels active tray notifications and clears revision state for a detached backend. */
+    synchronized void clearBackendLocked(AndroidTray tray, String backendId) {
+        if (backendId == null || backendId.isEmpty()) {
+            return;
+        }
+        if (tray != null) {
+            tray.cancelForBackend(backendId);
+        }
+        clearBackend(backendId);
+    }
+
+    private boolean acceptLocked(String tag, long rev, boolean retract, long expiresAtMs, long nowMs) {
         if (!retract && expiresAtMs > 0 && nowMs > expiresAtMs) {
             return false;
         }
@@ -116,13 +145,12 @@ final class TrayStateStore {
 
         long keepRev = rev > 0 ? rev : (existing != null ? existing.rev : 0L);
         long keepExp = expiresAtMs > 0 ? expiresAtMs : nowMs + DEFAULT_TOMBSTONE_MS;
-        entries.put(tag, new Entry(keepRev, retract, keepExp));
+        entries.put(tag, new Entry(keepRev, keepExp));
         enforceCap(entries);
         save(entries);
         return true;
     }
 
-    /** Removes all revision/tombstone entries belonging to a detached backend. */
     synchronized void clearBackend(String backendId) {
         if (backendId == null || backendId.isEmpty()) {
             return;
@@ -177,14 +205,10 @@ final class TrayStateStore {
                 String tag = keys.next();
                 JSONObject item = obj.optJSONObject(tag);
                 if (item != null) {
-                    out.put(tag, new Entry(
-                            item.optLong("r", 0L),
-                            item.optBoolean("x", false),
-                            item.optLong("e", 0L)));
+                    out.put(tag, new Entry(item.optLong("r", 0L), item.optLong("e", 0L)));
                 }
             }
         } catch (JSONException ignored) {
-            // Corrupt state starts clean rather than crashing push delivery.
         }
         return out;
     }
@@ -195,7 +219,6 @@ final class TrayStateStore {
             for (Map.Entry<String, Entry> e : entries.entrySet()) {
                 JSONObject item = new JSONObject();
                 item.put("r", e.getValue().rev);
-                item.put("x", e.getValue().retracted);
                 item.put("e", e.getValue().expiresAt);
                 obj.put(e.getKey(), item);
             }

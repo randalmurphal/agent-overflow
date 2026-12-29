@@ -109,5 +109,9 @@ func TestCrossLanguageVector(t *testing.T) {
 	if got != env {
 		t.Fatalf("roundtrip = %+v, want %+v", got, env)
 	}
-	t.Logf("CROSS_LANG_VECTOR=%s", ct)
+	// Pinned bit-for-bit against mobile/android/.../push/PushCryptoTest.java.
+	const wantVector = "oaKjpKWmp6ipqqusXc3xTc5kEk3nGpBKdrakAQf2ThUDaGWlzr1VMQdzArh3ppzZgRRl3vBf1ZSwCiSEwFXwjVJJvYdF9TYAg0IQIp0HXWZsxFk-7f7pA5_ieNekd036Srwq-HnJ163GvWU8F70vAMIKGB2lxDsqLOfJQp1UOVdGCF7sC-0f4SmNoHNppPbwCwhhenxOPR9UQP_yNNeLYJIt2jDUGpDBYTAi3f8u6slI8WmTP9PVxDdowMwFsBP6nzmTvPb_FHQXir9jWZkfnQ9TX8pilqvhJTrJVEDlFRRo_U_eS7MlrzvQzkuHQddp9SjaRUh3lw8"
+	if ct != wantVector {
+		t.Fatalf("cross-language vector drifted:\ngot:  %s\nwant: %s", ct, wantVector)
+	}
 }

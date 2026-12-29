@@ -2931,6 +2931,12 @@ review-fix commit after them):
   creates there. `firebase-messaging` is pinned at 25.1.2, the newest
   this box could see with the registry unreachable; re-check on the Mac.
 
+*(Superseded by the push relay redesign: BYO Firebase credentials,
+`push_sender`/`push_tokens`, and the background socket alert presenter are
+replaced by `cmd/ao-push-relay`, session-bound `push_grants` with per-grant
+AES-256-GCM E2EE, FCM FIDs, and monotonic revision-ordered tray reduction. See
+[docs/architecture/push-relay.md](../architecture/push-relay.md).)*
+
 ## 10. Multi-backend clients
 
 Decide the **seams** in phase 1, not a speculative store rewrite.

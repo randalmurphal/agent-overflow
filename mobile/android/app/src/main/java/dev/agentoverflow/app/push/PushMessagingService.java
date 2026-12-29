@@ -11,23 +11,27 @@ import com.google.firebase.messaging.RemoteMessage;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Receives all FCM data-only messages on Android:
+ * Receives FCM FID lifecycle callbacks and data-only messages on Android:
  * <ol>
- *   <li>Relay enrollment/rotation silent verification challenges ({@code type=verify}).</li>
- *   <li>End-to-end encrypted notification envelopes ({@code v=1, gid, ct}).</li>
+ *   <li>{@link #onRegistered(String)} receives the Firebase Installation ID (FID)
+ *       when {@code firebase_messaging_installation_id_enabled=true} and initiates
+ *       relay enrollment/rotation on a background executor.</li>
+ *   <li>{@link #onMessageReceived(RemoteMessage)} handles silent relay verification
+ *       nonces ({@code type=verify}) and E2EE notification envelopes ({@code v=1, gid, ct}).</li>
  * </ol>
- *
- * <p>E2EE push is the single background alert producer on Android. Decrypted
- * envelopes pass through {@link TrayNotifier} + {@link TrayStateStore} for
- * monotonic revision/expiry gating and 3-channel routing.
  */
 public class PushMessagingService extends FirebaseMessagingService {
 
     private static final String TAG = "AOPush";
     static final String PREFS = "dev.agentoverflow.app.push";
-    static final String KEY_ADDRESS = "address";
+    static final String KEY_FID = "fid";
+
+    /** Shared background executor so network calls never block FCM's short callback window. */
+    static final ExecutorService RELAY_IO = Executors.newSingleThreadExecutor();
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage message) {
@@ -35,17 +39,21 @@ public class PushMessagingService extends FirebaseMessagingService {
         if (data == null || data.isEmpty()) {
             return;
         }
-        PushRelayClient relay = PushRelayClient.forContext(this);
+        final Context appCtx = getApplicationContext();
+        final PushRelayClient relay = PushRelayClient.getInstance(appCtx);
+
         if ("verify".equals(data.get("type"))) {
-            String requestId = data.get("rid");
-            String nonce = data.get("n");
-            try {
-                if (relay.handleVerificationPush(requestId, nonce)) {
-                    PushPlugin.notifyEnrollmentChanged();
+            final String requestId = data.get("rid");
+            final String nonce = data.get("n");
+            RELAY_IO.execute(() -> {
+                try {
+                    if (relay.handleVerificationPush(requestId, nonce, System.currentTimeMillis())) {
+                        PushPlugin.notifyEnrollmentChanged();
+                    }
+                } catch (IOException e) {
+                    Log.w(TAG, "push verification confirmation failed", e);
                 }
-            } catch (IOException e) {
-                Log.w(TAG, "push verification confirmation failed", e);
-            }
+            });
             return;
         }
 
@@ -54,32 +62,43 @@ public class PushMessagingService extends FirebaseMessagingService {
         }
         String grantId = data.get("gid");
         String ciphertext = data.get("ct");
-        String envelopeJson = relay.decryptForGrant(grantId, ciphertext);
-        if (envelopeJson == null) {
+        PushRelayClient.DecryptedEnvelope decrypted = relay.decryptForGrant(grantId, ciphertext);
+        if (decrypted == null) {
             return;
         }
-        TrayNotifier.Action action = TrayNotifier.readEnvelope(envelopeJson);
-        TrayNotifier notifier = new TrayNotifier(new AndroidTray(this), TrayStateStore.forContext(this));
+        TrayNotifier.Action action = TrayNotifier.readEnvelope(decrypted.json, decrypted.ownerBackendId);
+        TrayNotifier notifier = new TrayNotifier(new AndroidTray(appCtx), TrayStateStore.getInstance(appCtx));
         notifier.apply(action, PushPlugin.appIsForeground(), System.currentTimeMillis());
     }
 
     @Override
-    public void onNewToken(@NonNull String token) {
-        rememberAddress(this, token);
-        PushRelayClient relay = PushRelayClient.forContext(this);
-        try {
-            relay.startChallengeIfNeeded("android", token);
-        } catch (IOException e) {
-            Log.w(TAG, "push address rotation challenge failed", e);
-        }
+    public void onRegistered(@NonNull String fid) {
+        final Context appCtx = getApplicationContext();
+        rememberFid(appCtx, fid);
+        RELAY_IO.execute(() -> {
+            try {
+                boolean confirmed = PushRelayClient.getInstance(appCtx)
+                        .startChallengeIfNeeded("android", fid, System.currentTimeMillis(), false);
+                if (confirmed) {
+                    PushPlugin.notifyEnrollmentChanged();
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "push FID enrollment challenge failed", e);
+            }
+        });
     }
 
-    static void rememberAddress(Context context, String address) {
-        prefs(context).edit().putString(KEY_ADDRESS, address).apply();
+    @Override
+    public void onUnregistered(@NonNull String fid) {
+        rememberFid(getApplicationContext(), "");
     }
 
-    static String rememberedAddress(Context context) {
-        return prefs(context).getString(KEY_ADDRESS, "");
+    static void rememberFid(Context context, String fid) {
+        prefs(context).edit().putString(KEY_FID, fid == null ? "" : fid).apply();
+    }
+
+    static String rememberedFid(Context context) {
+        return prefs(context).getString(KEY_FID, "");
     }
 
     private static SharedPreferences prefs(Context context) {

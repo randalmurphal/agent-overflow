@@ -393,6 +393,7 @@ func restoreSkipsTable(table string) bool {
 	switch table {
 	case "thread_transfers", "thread_transfer_sessions", "remote_jobs", "remote_watches",
 		"thread_requests", "thread_request_receipts", "thread_receipt_nudges", "thread_owner_ops", "spawn_revisions",
+		"push_revision",
 		"tracker_time_entries", "activity_spans", "thread_days",
 		"workflow_remote_dispatches", "workflow_remote_receipts":
 		return true

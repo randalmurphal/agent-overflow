@@ -1,6 +1,7 @@
 package dev.agentoverflow.app.push;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
@@ -17,16 +18,12 @@ import com.google.firebase.messaging.FirebaseMessaging;
 
 import java.io.IOException;
 import java.security.GeneralSecurityException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Capacitor plugin bridging Android push enrollment, per-backend grant
- * provisioning/revocation, live-socket retractions, and tap routing.
- *
- * <p>Background alert presentation lives solely in {@link PushMessagingService}
- * (E2EE push); there is no JS {@code present} method.
+ * Capacitor plugin bridging Android FID push enrollment, per-backend grant
+ * provisioning/revocation, live-socket retractions, and authenticated tap
+ * routing.
  */
 @CapacitorPlugin(
         name = "Push",
@@ -38,7 +35,6 @@ public class PushPlugin extends Plugin {
     static final String NOTIFICATIONS = "notifications";
     private static final AtomicBoolean FOREGROUND = new AtomicBoolean(false);
     private static volatile PushPlugin live;
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
 
     static boolean appIsForeground() {
         return FOREGROUND.get();
@@ -57,7 +53,7 @@ public class PushPlugin extends Plugin {
     @Override
     public void load() {
         live = this;
-        pendingTap = tapFrom(getActivity() == null ? null : getActivity().getIntent());
+        pendingTap = tapFrom(getContext(), getActivity() == null ? null : getActivity().getIntent());
     }
 
     @Override
@@ -71,7 +67,8 @@ public class PushPlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         FOREGROUND.set(true);
-        IO.execute(() -> PushRelayClient.forContext(getContext()).flushPendingRevokes());
+        Context appCtx = getContext().getApplicationContext();
+        PushMessagingService.RELAY_IO.execute(() -> PushRelayClient.getInstance(appCtx).flushPendingRevokes());
     }
 
     @Override
@@ -81,7 +78,7 @@ public class PushPlugin extends Plugin {
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
-        JSObject tap = tapFrom(intent);
+        JSObject tap = tapFrom(getContext(), intent);
         if (tap != null) {
             notifyListeners("tap", tap);
         }
@@ -106,52 +103,64 @@ public class PushPlugin extends Plugin {
     }
 
     /**
-     * Ensures this installation has an active FCM address confirmed with the
-     * push relay. On keyless dev builds (no {@code google-services.json}),
-     * resolves {@code {configured: false, enrolled: false}}.
+     * Ensures this installation has an active FCM FID confirmed with the push
+     * relay. Uses {@code FirebaseMessaging.register()} (required by
+     * firebase-messaging 25.1.3 when {@code firebase_messaging_installation_id_enabled=true});
+     * the FID arrives via {@link PushMessagingService#onRegistered(String)}
+     * and fires {@code enrollmentChanged} once confirmed.
      */
     @PluginMethod
     public void ensureEnrolled(PluginCall call) {
-        if (FirebaseApp.getApps(getContext()).isEmpty()) {
+        Context appCtx = getContext().getApplicationContext();
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
             JSObject answer = new JSObject();
             answer.put("configured", false);
             answer.put("enrolled", false);
             call.resolve(answer);
             return;
         }
+        boolean force = Boolean.TRUE.equals(call.getBoolean("forceReconfirm", false));
+        String fid = PushMessagingService.rememberedFid(appCtx);
+        if (fid != null && !fid.isEmpty()) {
+            PushMessagingService.RELAY_IO.execute(() -> {
+                try {
+                    boolean confirmed = PushRelayClient.getInstance(appCtx)
+                            .startChallengeIfNeeded("android", fid, System.currentTimeMillis(), force);
+                    JSObject answer = new JSObject();
+                    answer.put("configured", true);
+                    answer.put("enrolled", confirmed);
+                    call.resolve(answer);
+                } catch (IOException e) {
+                    call.reject(e.getMessage());
+                }
+            });
+            return;
+        }
+        // Trigger FCM FID registration; PushMessagingService.onRegistered will
+        // run the relay challenge and emit `enrollmentChanged` once confirmed.
         FirebaseMessaging.getInstance()
-                .getToken()
+                .register()
                 .addOnCompleteListener(task -> {
                     if (!task.isSuccessful()) {
                         Exception cause = task.getException();
-                        call.reject(cause == null ? "no push address" : cause.getMessage());
+                        call.reject(cause == null ? "FCM registration failed" : cause.getMessage());
                         return;
                     }
-                    String address = task.getResult();
-                    PushMessagingService.rememberAddress(getContext(), address);
-                    IO.execute(() -> {
-                        try {
-                            boolean confirmed = PushRelayClient.forContext(getContext())
-                                    .startChallengeIfNeeded("android", address);
-                            JSObject answer = new JSObject();
-                            answer.put("configured", true);
-                            answer.put("enrolled", confirmed);
-                            call.resolve(answer);
-                        } catch (IOException e) {
-                            call.reject(e.getMessage());
-                        }
-                    });
+                    JSObject answer = new JSObject();
+                    answer.put("configured", true);
+                    answer.put("enrolled", false);
+                    call.resolve(answer);
                 });
     }
 
-    /** Provisions (or returns existing) per-backend relay grant + Keystore-wrapped E2EE key. */
     @PluginMethod
     public void provisionGrant(PluginCall call) {
         String backendId = call.getString("backendId", "");
-        IO.execute(() -> {
+        Context appCtx = getContext().getApplicationContext();
+        PushMessagingService.RELAY_IO.execute(() -> {
             try {
-                PushRelayClient.GrantProvision prov =
-                        PushRelayClient.forContext(getContext()).provisionGrant(backendId);
+                PushRelayClient.GrantProvision prov = PushRelayClient.getInstance(appCtx)
+                        .provisionGrant(backendId, System.currentTimeMillis());
                 JSObject answer = new JSObject();
                 answer.put("platform", prov.platform);
                 answer.put("grantId", prov.grantId);
@@ -165,22 +174,24 @@ public class PushPlugin extends Plugin {
     }
 
     /**
-     * Immediately wipes the local grant key, cancels tray notifications for
-     * {@code backendId}, clears its revision state, and revokes the grant at
-     * the push relay (with offline retry).
+     * Strict revoke order:
+     * 1) Synchronously wipe local grant key + queue relay DELETE (prevents any
+     *    concurrent FCM push from decrypting after this call).
+     * 2) Atomically cancel active tray entries and clear revision state under
+     *    the tray lock.
+     * 3) Flush relay DELETE asynchronously on the IO executor.
      */
     @PluginMethod
     public void revokeGrant(PluginCall call) {
         String backendId = call.getString("backendId", "");
-        new AndroidTray(getContext()).cancelForBackend(backendId);
-        TrayStateStore.forContext(getContext()).clearBackend(backendId);
-        IO.execute(() -> {
-            PushRelayClient.forContext(getContext()).revokeGrant(backendId);
-            call.resolve();
-        });
+        Context appCtx = getContext().getApplicationContext();
+        PushRelayClient relay = PushRelayClient.getInstance(appCtx);
+        relay.revokeLocalKeyAndQueue(backendId);
+        TrayStateStore.getInstance(appCtx).clearBackendLocked(new AndroidTray(appCtx), backendId);
+        PushMessagingService.RELAY_IO.execute(relay::flushPendingRevokes);
+        call.resolve();
     }
 
-    /** Withdraws one tray notification by {@code <backend>|<id>} tag (live socket clear). */
     @PluginMethod
     public void retract(PluginCall call) {
         String id = call.getString("id", "");
@@ -188,9 +199,10 @@ public class PushPlugin extends Plugin {
             call.reject("a retraction needs an id");
             return;
         }
+        Context appCtx = getContext().getApplicationContext();
         TrayNotifier notifier = new TrayNotifier(
-                new AndroidTray(getContext()),
-                TrayStateStore.forContext(getContext()));
+                new AndroidTray(appCtx),
+                TrayStateStore.getInstance(appCtx));
         notifier.apply(TrayNotifier.Action.retraction(id, 0L, 0L), false, System.currentTimeMillis());
         call.resolve();
     }
@@ -208,8 +220,17 @@ public class PushPlugin extends Plugin {
         return answer;
     }
 
-    private static JSObject tapFrom(Intent intent) {
-        if (intent == null) {
+    /**
+     * Validates that the tap intent carries this installation's private tap
+     * secret so external apps cannot forge navigation intents to exported
+     * {@code MainActivity}.
+     */
+    private static JSObject tapFrom(Context context, Intent intent) {
+        if (context == null || intent == null) {
+            return null;
+        }
+        String suppliedSecret = intent.getStringExtra(AndroidTray.EXTRA_TAP_SECRET);
+        if (suppliedSecret == null || !suppliedSecret.equals(AndroidTray.tapSecret(context))) {
             return null;
         }
         String target = intent.getStringExtra(AndroidTray.EXTRA_TARGET);

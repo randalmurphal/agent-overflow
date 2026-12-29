@@ -246,7 +246,6 @@ func TestFCMProviderSendsFIDAndDetectsTypedUnregisteredOnly(t *testing.T) {
 		endpoint: ts.URL,
 		tokens:   oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "adc-tok", Expiry: time.Now().Add(time.Hour)}),
 		client:   ts.Client(),
-		useFID:   true,
 	}
 
 	status = http.StatusOK

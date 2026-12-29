@@ -38,6 +38,7 @@ type Server struct {
 	now      func() time.Time
 	logf     func(string, ...any)
 
+	ipAdmissionLimit      *windowLimiter
 	challengeIPLimit      *windowLimiter
 	challengeAddressLimit *windowLimiter
 	challengeGlobalLimit  *windowLimiter
@@ -51,6 +52,7 @@ func NewServer(store Store, provider Provider) *Server {
 		provider:              provider,
 		now:                   time.Now,
 		logf:                  log.Printf,
+		ipAdmissionLimit:      newWindowLimiter(time.Minute, 120, 8192),
 		challengeIPLimit:      newWindowLimiter(time.Minute, 10, 4096),
 		challengeAddressLimit: newWindowLimiter(time.Minute, 3, 4096),
 		challengeGlobalLimit:  newWindowLimiter(time.Minute, 200, 4),
@@ -90,7 +92,9 @@ type challengeResp struct {
 func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 	now := s.now().UTC()
 	ip := clientIP(r)
-	if !s.challengeGlobalLimit.Allow(challengeGlobalKey, now) || !s.challengeIPLimit.Allow(ip, now) {
+	// Enforce per-IP limit BEFORE global budget so a single abusive IP cannot
+	// exhaust the global challenge bucket for other users.
+	if !s.challengeIPLimit.Allow(ip, now) || !s.challengeGlobalLimit.Allow(challengeGlobalKey, now) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
 		return
 	}
@@ -115,8 +119,22 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nonce, err := randomToken(24)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		return
+	}
+	expiresAt := now.Add(challengeTTL)
+	pending := PendingChallenge{
+		RequestID: req.RequestID,
+		NonceHash: sha256Hex(nonce),
+		Platform:  req.Platform,
+		Address:   req.Address,
+		ExpiresAt: expiresAt,
+	}
+
 	var (
-		inst       Installation
+		instID     string
 		mgmtSecret string
 	)
 	if req.InstallationID != "" {
@@ -139,7 +157,18 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
-		inst = existing
+		// Partial CAS update of pending+updatedAt only so a concurrent confirm
+		// or MarkAddressDead is never reverted.
+		if err := s.store.BeginChallenge(r.Context(), existing.ID, pending, now); err != nil {
+			if errors.Is(err, errConflict) {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "conflict"})
+				return
+			}
+			s.logf("relay: challenge store failed: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+			return
+		}
+		instID = existing.ID
 	} else {
 		id, err := randomToken(18)
 		if err != nil {
@@ -152,34 +181,23 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mgmtSecret = secret
-		inst = Installation{
+		instID = id
+		// Unconfirmed installations get short challengeTTL expiry (not 180d)
+		// until proof of receipt succeeds in ConfirmChallenge.
+		inst := Installation{
 			ID:             id,
 			MgmtSecretHash: sha256Hex(secret),
+			Pending:        &pending,
+			UpdatedAt:      now,
+			ExpiresAt:      expiresAt,
+		}
+		if err := s.store.CreateUnconfirmedInstallation(r.Context(), inst); err != nil {
+			s.logf("relay: challenge create failed: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+			return
 		}
 	}
 
-	nonce, err := randomToken(24)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-		return
-	}
-	expiresAt := now.Add(challengeTTL)
-	inst.Pending = &PendingChallenge{
-		RequestID: req.RequestID,
-		NonceHash: sha256Hex(nonce),
-		Platform:  req.Platform,
-		Address:   req.Address,
-		ExpiresAt: expiresAt,
-	}
-	inst.UpdatedAt = now
-	if inst.ExpiresAt.Before(now.Add(24 * time.Hour)) {
-		inst.ExpiresAt = now.Add(installationTTL)
-	}
-	if err := s.store.PutInstallation(r.Context(), inst); err != nil {
-		s.logf("relay: challenge store failed: %v", err)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
-		return
-	}
 	if err := s.provider.SendVerification(r.Context(), req.Platform, req.Address, req.RequestID, nonce); err != nil {
 		if errors.Is(err, ErrUnsupportedPlatform) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_platform"})
@@ -194,7 +212,7 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, challengeResp{
-		InstallationID: inst.ID,
+		InstallationID: instID,
 		MgmtSecret:     mgmtSecret,
 		ExpiresAt:      expiresAt.UnixMilli(),
 	})
@@ -209,9 +227,15 @@ type confirmReq struct {
 type confirmResp struct {
 	InstallationID string `json:"installationId"`
 	AddressGen     int64  `json:"addressGen"`
+	ExpiresAt      int64  `json:"expiresAt"`
 }
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
+	now := s.now().UTC()
+	if !s.ipAdmissionLimit.Allow(clientIP(r), now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+		return
+	}
 	bearer := bearerToken(r)
 	if bearer == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -242,7 +266,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	confirmed, err := s.store.ConfirmChallenge(r.Context(), req.InstallationID, req.RequestID, sha256Hex(req.Nonce), s.now().UTC())
+	confirmed, err := s.store.ConfirmChallenge(r.Context(), req.InstallationID, req.RequestID, sha256Hex(req.Nonce), now)
 	if errors.Is(err, errConflict) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "challenge_mismatch"})
 		return
@@ -255,6 +279,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, confirmResp{
 		InstallationID: confirmed.ID,
 		AddressGen:     confirmed.AddressGen,
+		ExpiresAt:      confirmed.ExpiresAt.UnixMilli(),
 	})
 }
 
@@ -269,6 +294,11 @@ type createGrantResp struct {
 }
 
 func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
+	now := s.now().UTC()
+	if !s.ipAdmissionLimit.Allow(clientIP(r), now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+		return
+	}
 	bearer := bearerToken(r)
 	if bearer == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -311,13 +341,11 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
-	now := s.now().UTC()
 	grant := Grant{
 		ID:             grantID,
 		InstallationID: inst.ID,
 		SendSecretHash: sha256Hex(sendSecret),
 		CreatedAt:      now,
-		LastUsedAt:     now,
 		ExpiresAt:      now.Add(grantTTL),
 	}
 	if err := s.store.CreateGrant(r.Context(), grant, maxGrantsPerInstallation); err != nil {
@@ -337,6 +365,11 @@ func (s *Server) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteGrant(w http.ResponseWriter, r *http.Request) {
+	now := s.now().UTC()
+	if !s.ipAdmissionLimit.Allow(clientIP(r), now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+		return
+	}
 	bearer := bearerToken(r)
 	if bearer == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -357,8 +390,6 @@ func (s *Server) handleDeleteGrant(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 		return
 	}
-	// Either the host (holding sendSecret) or the phone (holding mgmtSecret
-	// for the owning installation) may revoke the grant.
 	authorized := secretMatchesHash(bearer, grant.SendSecretHash)
 	if !authorized {
 		inst, err := s.store.GetInstallation(r.Context(), grant.InstallationID)
@@ -383,10 +414,14 @@ type sendReq struct {
 	Priority   string `json:"priority"`
 	TTLSeconds int    `json:"ttlSeconds"`
 	Payload    string `json:"payload"`
-	CollapseID string `json:"collapseId,omitempty"`
 }
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	now := s.now().UTC()
+	if !s.ipAdmissionLimit.Allow(clientIP(r), now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"status": "retry", "error": "rate_limited"})
+		return
+	}
 	bearer := bearerToken(r)
 	if bearer == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -401,15 +436,8 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if req.GrantID == "" || len(req.GrantID) > maxIDBytes ||
 		(req.Priority != "high" && req.Priority != "normal") ||
 		req.TTLSeconds < minSendTTLSeconds || req.TTLSeconds > maxSendTTLSeconds ||
-		req.Payload == "" || len(req.Payload) > maxPayloadBytes ||
-		len(req.CollapseID) > 64 {
+		req.Payload == "" || len(req.Payload) > maxPayloadBytes {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
-		return
-	}
-
-	now := s.now().UTC()
-	if !s.sendGrantLimit.Allow(req.GrantID, now) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"status": "retry", "error": "rate_limited"})
 		return
 	}
 
@@ -427,13 +455,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
+	// Charge per-grant and per-installation quotas ONLY AFTER authentication so
+	// unauthenticated junk grant IDs cannot fill the bounded grant bucket map.
+	if !s.sendGrantLimit.Allow(grant.ID, now) || !s.sendInstallLimit.Allow(grant.InstallationID, now) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"status": "retry", "error": "rate_limited"})
+		return
+	}
 	if now.After(grant.ExpiresAt) {
 		_ = s.store.DeleteGrant(r.Context(), grant.ID)
 		writeJSON(w, http.StatusGone, map[string]string{"status": "grant_gone"})
-		return
-	}
-	if !s.sendInstallLimit.Allow(grant.InstallationID, now) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"status": "retry", "error": "rate_limited"})
 		return
 	}
 
@@ -459,7 +489,6 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		Priority:   req.Priority,
 		TTLSeconds: req.TTLSeconds,
 		Payload:    req.Payload,
-		CollapseID: req.CollapseID,
 	})
 	if errors.Is(err, ErrAddressGone) {
 		if markErr := s.store.MarkAddressDead(r.Context(), inst.ID, inst.AddressGen, now); markErr != nil {
@@ -533,12 +562,17 @@ func randomToken(numBytes int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
+// clientIP extracts the client IP appended by Cloud Run's load balancer (the
+// rightmost entry in X-Forwarded-For, because untrusted callers control the
+// leftmost entries). Falls back to RemoteAddr when no header is present.
 func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		if first, _, ok := strings.Cut(fwd, ","); ok {
-			return strings.TrimSpace(first)
+	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
+		parts := strings.Split(fwd, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if candidate := strings.TrimSpace(parts[i]); candidate != "" {
+				return candidate
+			}
 		}
-		return strings.TrimSpace(fwd)
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {

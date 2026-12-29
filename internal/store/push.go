@@ -105,6 +105,27 @@ func (s *Store) UpsertPushGrantForSession(
 	return nil
 }
 
+// DeletePushGrantForSession forgets a device's push grant ONLY when it is
+// bound to sessionID, preventing a delayed unregister from an older session
+// from deleting a replacement session's grant. Returns the removed row so the
+// caller can best-effort relinquish it at the relay.
+func (s *Store) DeletePushGrantForSession(sessionID, deviceID string) (PushGrant, bool, error) {
+	var g PushGrant
+	err := s.db.QueryRow(
+		`DELETE FROM push_grants
+		  WHERE device_id = ? AND session_id = ?
+		 RETURNING device_id, session_id, platform, grant_id, send_secret, enc_key, updated_at`,
+		deviceID, sessionID,
+	).Scan(&g.DeviceID, &g.SessionID, &g.Platform, &g.GrantID, &g.SendSecret, &g.EncKey, &g.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PushGrant{}, false, nil
+	}
+	if err != nil {
+		return PushGrant{}, false, fmt.Errorf("store: delete push grant for session: %w", err)
+	}
+	return g, true, nil
+}
+
 // DeletePushGrant forgets one device's push grant and returns the removed row
 // (if any) so the caller can best-effort relinquish it at the relay.
 func (s *Store) DeletePushGrant(deviceID string) (PushGrant, bool, error) {

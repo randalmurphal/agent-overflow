@@ -32,7 +32,6 @@ type DeliveryRequest struct {
 	Priority   string // "high" or "normal"
 	TTLSeconds int
 	Payload    string // base64url AES-256-GCM ciphertext
-	CollapseID string // optional opaque collapse identifier (used on APNs)
 }
 
 // Provider delivers verification challenges and opaque encrypted push envelopes
@@ -83,13 +82,12 @@ func (r *RouterProvider) SendPayload(ctx context.Context, req DeliveryRequest) e
 
 // FCMProvider sends data-only messages through Firebase Cloud Messaging HTTP
 // v1 using Cloud Run's attached GCP service account (ADC, zero static JSON
-// key files). Uses Firebase Installation IDs (`message.fid`) by default,
-// matching firebase-messaging 25.1.3+ FID registration.
+// key files) and Firebase Installation IDs (`message.fid`), matching
+// firebase-messaging 25.1.3+ FID registration (`register()` / `onRegistered`).
 type FCMProvider struct {
 	endpoint string
 	tokens   oauth2.TokenSource
 	client   *http.Client
-	useFID   bool
 }
 
 func NewFCMProvider(projectID string, tokens oauth2.TokenSource) *FCMProvider {
@@ -98,7 +96,6 @@ func NewFCMProvider(projectID string, tokens oauth2.TokenSource) *FCMProvider {
 		endpoint: endpoint,
 		tokens:   tokens,
 		client:   &http.Client{Timeout: 10 * time.Second},
-		useFID:   true,
 	}
 }
 
@@ -107,8 +104,7 @@ type fcmEnvelope struct {
 }
 
 type fcmMessage struct {
-	FID     string            `json:"fid,omitempty"`
-	Token   string            `json:"token,omitempty"`
+	FID     string            `json:"fid"`
 	Data    map[string]string `json:"data"`
 	Android fcmAndroidConfig  `json:"android"`
 }
@@ -119,7 +115,8 @@ type fcmAndroidConfig struct {
 }
 
 func (f *FCMProvider) SendVerification(ctx context.Context, _, address, requestID, nonce string) error {
-	msg := fcmMessage{
+	return f.send(ctx, fcmMessage{
+		FID: address,
 		Data: map[string]string{
 			"v":    "1",
 			"type": "verify",
@@ -130,9 +127,7 @@ func (f *FCMProvider) SendVerification(ctx context.Context, _, address, requestI
 			Priority: "high",
 			TTL:      "120s",
 		},
-	}
-	f.setTarget(&msg, address)
-	return f.send(ctx, msg)
+	})
 }
 
 func (f *FCMProvider) SendPayload(ctx context.Context, req DeliveryRequest) error {
@@ -144,7 +139,8 @@ func (f *FCMProvider) SendPayload(ctx context.Context, req DeliveryRequest) erro
 	if ttl <= 0 {
 		ttl = 3600
 	}
-	msg := fcmMessage{
+	return f.send(ctx, fcmMessage{
+		FID: req.Address,
 		Data: map[string]string{
 			"v":   "1",
 			"gid": req.GrantID,
@@ -154,17 +150,7 @@ func (f *FCMProvider) SendPayload(ctx context.Context, req DeliveryRequest) erro
 			Priority: priority,
 			TTL:      strconv.Itoa(ttl) + "s",
 		},
-	}
-	f.setTarget(&msg, req.Address)
-	return f.send(ctx, msg)
-}
-
-func (f *FCMProvider) setTarget(msg *fcmMessage, address string) {
-	if f.useFID {
-		msg.FID = address
-	} else {
-		msg.Token = address
-	}
+	})
 }
 
 func (f *FCMProvider) send(ctx context.Context, msg fcmMessage) error {

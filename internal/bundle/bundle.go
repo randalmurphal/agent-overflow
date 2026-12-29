@@ -65,8 +65,9 @@ import (
 // **Bump it when a seam needs native code or manifest support an older APK lacks**, in the same
 // change that adds the seam. Never for a web-only change: a bump costs
 // every phone below it its updates until the person installs a new APK.
-// Build 10 makes the system camera visible to WebView image capture.
-const MinShellBuild = 10
+// Build 10019 switches Android push to relay grants + E2EE + FCM FIDs and
+// replaces PushPlugin's JS contract (`ensureEnrolled`/`provisionGrant`/`revokeGrant`).
+const MinShellBuild = 10019
 
 // ParseShellBuild reads `mobile/shell-build.txt`: the Android `versionCode`
 // of the APK released alongside this backend's release. The root package

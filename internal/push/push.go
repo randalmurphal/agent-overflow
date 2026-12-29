@@ -73,6 +73,7 @@ type Envelope struct {
 	Rev       int64       `json:"rev"`
 	ExpiresAt int64       `json:"exp"`
 	Retract   bool        `json:"retract,omitempty"`
+	Silent    bool        `json:"silent,omitempty"`
 	Title     string      `json:"title,omitempty"`
 	Body      string      `json:"body,omitempty"`
 	Target    string      `json:"target,omitempty"`
@@ -139,6 +140,7 @@ func MessageFor(
 			return Message{}, fmt.Errorf("push: encode notification target: %w", err)
 		}
 		env.Computer = computerName
+		env.Silent = send.Silent
 		env.Title = send.Title
 		env.Body = send.Body
 		env.Target = target

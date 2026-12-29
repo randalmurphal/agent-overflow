@@ -283,3 +283,45 @@ func TestNextPushRevisionIsStrictlyMonotonic(t *testing.T) {
 		t.Fatalf("revisions = %d, %d; want 1, 2", r1, r2)
 	}
 }
+
+func TestDeletePushGrantForSessionPreservesReplacementSessionGrant(t *testing.T) {
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	sess1 := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+	sess2 := newTestSession("sess-2-"+device.ID, owner, device, key, 10_000)
+	sess2.Scopes = []string{"threads:read"}
+	if err := createSession(s.db, sess2); err != nil {
+		t.Fatalf("createSession sess2: %v", err)
+	}
+	if err := s.UpsertPushGrantForSession(sess2.ID, device.ID, "android", "g-2", "s-2", testEncKey(2), 200); err != nil {
+		t.Fatalf("UpsertPushGrantForSession sess2: %v", err)
+	}
+	// Delayed unregister from sess1 must not delete sess2's grant.
+	if _, removed, err := s.DeletePushGrantForSession(sess1.ID, device.ID); err != nil || removed {
+		t.Fatalf("DeletePushGrantForSession(sess1) = (%t, %v), want (false, nil)", removed, err)
+	}
+	if got, removed, err := s.DeletePushGrantForSession(sess2.ID, device.ID); err != nil || !removed || got.GrantID != "g-2" {
+		t.Fatalf("DeletePushGrantForSession(sess2) = (%+v, %t, %v)", got, removed, err)
+	}
+}
+
+func TestMigrationV201DropsLegacyPushTablesAndCreatesPushGrants(t *testing.T) {
+	db := migrateThrough(t, 200)
+	// Verify v200 had push_tokens and push_sender.
+	var legacy int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('push_tokens','push_sender')`).Scan(&legacy); err != nil || legacy != 2 {
+		t.Fatalf("legacy push tables at v200 = %d, %v; want 2", legacy, err)
+	}
+	migrateFromThrough(t, db, 200, 201)
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('push_tokens','push_sender')`).Scan(&legacy); err != nil || legacy != 0 {
+		t.Fatalf("legacy push tables after v201 = %d, %v; want 0", legacy, err)
+	}
+	var next int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('push_grants','push_revision')`).Scan(&next); err != nil || next != 2 {
+		t.Fatalf("new push tables after v201 = %d, %v; want 2", next, err)
+	}
+	var rev int64
+	if err := db.QueryRow(`SELECT rev FROM push_revision WHERE id = 1`).Scan(&rev); err != nil || rev != 0 {
+		t.Fatalf("initial push_revision = %d, %v; want 0", rev, err)
+	}
+}

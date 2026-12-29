@@ -5,7 +5,9 @@ const seam = vi.hoisted(() => ({
   bridge: null as unknown,
   pinned: null as string | null,
   backends: [] as { id: string; home: boolean; name: string }[],
+  identities: new Map<string, { backendId: string }>(),
   backendListeners: new Set<() => void>(),
+  identityListeners: new Set<() => void>(),
   registered: [] as {
     backend: string | null;
     platform: string;
@@ -19,6 +21,14 @@ const seam = vi.hoisted(() => ({
 
 vi.mock('./plugins', () => ({
   pushPlugin: async () => seam.bridge,
+}));
+
+vi.mock('../transport/backendIdentity', () => ({
+  getBackendIdentity: (key: string) => seam.identities.get(key) ?? null,
+  onBackendIdentity: (listener: () => void) => {
+    seam.identityListeners.add(listener);
+    return () => seam.identityListeners.delete(listener);
+  },
 }));
 
 vi.mock('../stores/bindings', () => ({
@@ -156,7 +166,11 @@ beforeEach(() => {
     { id: '', home: true, name: 'desk' },
     { id: 'laptop', home: false, name: 'laptop' },
   ];
+  seam.identities.clear();
+  seam.identities.set('', { backendId: 'uuid-home' });
+  seam.identities.set('laptop', { backendId: 'uuid-laptop' });
   seam.backendListeners.clear();
+  seam.identityListeners.clear();
   seam.registered = [];
   seam.unregistered = [];
   seam.unreachable.clear();
@@ -170,11 +184,11 @@ afterEach(() => {
 });
 
 describe('startPushRegistration', () => {
-  it('provisions a distinct grant and E2EE key for every attached backend', async () => {
+  it('provisions a distinct grant and E2EE key keyed by real backend UUID', async () => {
     await startPushRegistration();
     expect(seam.registered).toEqual([
-      { backend: '', platform: 'android', grantId: 'grant-home', sendSecret: 'sec-home', encKey: 'key-home' },
-      { backend: 'laptop', platform: 'android', grantId: 'grant-laptop', sendSecret: 'sec-laptop', encKey: 'key-laptop' },
+      { backend: '', platform: 'android', grantId: 'grant-uuid-home', sendSecret: 'sec-uuid-home', encKey: 'key-uuid-home' },
+      { backend: 'laptop', platform: 'android', grantId: 'grant-uuid-laptop', sendSecret: 'sec-uuid-laptop', encKey: 'key-uuid-laptop' },
     ]);
     expect(__pushEnrolledForTest()).toBe(true);
   });
@@ -211,13 +225,31 @@ describe('startPushRegistration', () => {
     await startPushRegistration();
     seam.registered = [];
     seam.backends = [...seam.backends, { id: 'server', home: false, name: 'server' }];
+    seam.identities.set('server', { backendId: 'uuid-server' });
     for (const listener of seam.backendListeners) listener();
     await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
-    expect(seam.registered.map((row) => row.grantId)).toEqual(['grant-home', 'grant-laptop', 'grant-server']);
+    expect(seam.registered.map((row) => row.grantId)).toEqual(['grant-uuid-home', 'grant-uuid-laptop', 'grant-uuid-server']);
 
     seam.registered = [];
     for (const listener of bridge.listeners.enrollmentChanged) listener();
     await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
+
+    // Re-pairing or reconnecting publishes identity on a new session -> re-registers.
+    seam.registered = [];
+    for (const listener of seam.identityListeners) listener();
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
+  });
+
+  it('retries enrollment when backend identity arrives after offline boot failure', async () => {
+    bridge.enrollment = new Error('offline');
+    await startPushRegistration();
+    expect(__pushEnrolledForTest()).toBe(false);
+    expect(seam.registered).toEqual([]);
+
+    bridge.enrollment = { configured: true, enrolled: true };
+    for (const listener of seam.identityListeners) listener();
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(2));
+    expect(__pushEnrolledForTest()).toBe(true);
   });
 
   it('keeps registering other backends when one is unreachable', async () => {
@@ -232,21 +264,36 @@ describe('startPushRegistration', () => {
     expect(__pushEnrolledForTest()).toBe(false);
     expect(bridge.removals).toBe(1);
     expect(seam.backendListeners.size).toBe(0);
+    expect(seam.identityListeners.size).toBe(0);
   });
 });
 
 describe('unregisterPushFrom', () => {
-  it('revokes natively (relay + local key) and calls UnregisterPushGrant on the backend', async () => {
+  it('dispatches UnregisterPushGrant synchronously before awaiting native revoke and revokes by UUID', async () => {
     await startPushRegistration();
-    await unregisterPushFrom('laptop');
-    expect(bridge.revokedBackends).toEqual(['laptop']);
+    let releaseRevoke!: () => void;
+    const revokePending = new Promise<void>((resolve) => {
+      releaseRevoke = resolve;
+    });
+    const origRevoke = bridge.revokeGrant.bind(bridge);
+    bridge.revokeGrant = async (opts) => {
+      await revokePending;
+      return origRevoke(opts);
+    };
+
+    const done = unregisterPushFrom('laptop');
+    // Before revokeGrant finishes (and before the caller's synchronous socket close),
+    // UnregisterPushGrant has already been issued.
     expect(seam.unregistered).toEqual(['laptop']);
+    releaseRevoke();
+    await done;
+    expect(bridge.revokedBackends).toEqual(['uuid-laptop']);
   });
 
   it('still revokes natively even when the backend is unreachable', async () => {
     seam.unreachable.add('laptop');
     await expect(unregisterPushFrom('laptop')).resolves.toBeUndefined();
-    expect(bridge.revokedBackends).toEqual(['laptop']);
+    expect(bridge.revokedBackends).toEqual(['uuid-laptop']);
     expect(seam.unregistered).toEqual([]);
   });
 });

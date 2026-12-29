@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.service.notification.StatusBarNotification;
 
@@ -15,20 +16,38 @@ import dev.agentoverflow.app.MainActivity;
 import dev.agentoverflow.app.R;
 
 /**
- * The Android platform half of {@link TrayNotifier}: creates the three
- * notification channels, builds collision-free tap PendingIntents (keyed by
- * unique data URI rather than 32-bit hash alone), posts, cancels, and clears
- * active notifications for a detached backend.
+ * Android platform renderer for {@link TrayNotifier}: manages the three
+ * notification channels (deleting the retired single channel), authenticates
+ * tap PendingIntents with a per-install secret (preventing external apps from
+ * injecting navigation extras into exported {@link MainActivity}), uses unique
+ * data URIs per tag, honors producer-quiet silent notices, and clears active
+ * notifications on backend detach.
  */
 public final class AndroidTray implements TrayNotifier.Tray {
 
     static final String EXTRA_TARGET = "dev.agentoverflow.app.push.TARGET";
     static final String EXTRA_ID = "dev.agentoverflow.app.push.ID";
+    static final String EXTRA_TAP_SECRET = "dev.agentoverflow.app.push.TAP_SECRET";
+    private static final String LEGACY_CHANNEL_ID = "agent-overflow";
+    private static final String TAP_PREFS = "dev.agentoverflow.app.push.tap";
+    private static final String KEY_TAP_SECRET = "secret";
 
     private final Context context;
 
     AndroidTray(Context context) {
         this.context = context.getApplicationContext();
+    }
+
+    static synchronized String tapSecret(Context context) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(TAP_PREFS, Context.MODE_PRIVATE);
+        String existing = prefs.getString(KEY_TAP_SECRET, "");
+        if (existing != null && !existing.isEmpty()) {
+            return existing;
+        }
+        String fresh = PushCrypto.randomToken(24);
+        prefs.edit().putString(KEY_TAP_SECRET, fresh).apply();
+        return fresh;
     }
 
     @Override
@@ -41,11 +60,10 @@ public final class AndroidTray implements TrayNotifier.Tray {
 
         Intent tap = new Intent(context, MainActivity.class);
         tap.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        // Unique data URI per full <backend>|<id> tag guarantees distinct
-        // PendingIntent identity without relying on 32-bit hashCode alone.
         tap.setData(Uri.parse("ao-notify://tap/" + Uri.encode(presentation.tag)));
         tap.putExtra(EXTRA_TARGET, presentation.target);
         tap.putExtra(EXTRA_ID, presentation.tag);
+        tap.putExtra(EXTRA_TAP_SECRET, tapSecret(context));
         PendingIntent pending = PendingIntent.getActivity(
                 context,
                 0,
@@ -63,6 +81,9 @@ public final class AndroidTray implements TrayNotifier.Tray {
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .setPriority(priority);
+        if (presentation.silent) {
+            builder.setSilent(true);
+        }
         if (presentation.computer != null && !presentation.computer.isEmpty()) {
             builder.setSubText(presentation.computer);
         }
@@ -82,7 +103,6 @@ public final class AndroidTray implements TrayNotifier.Tray {
         }
     }
 
-    /** Immediately clears every active tray notification belonging to {@code backendId}. */
     void cancelForBackend(String backendId) {
         if (backendId == null || backendId.isEmpty()) {
             return;
@@ -104,7 +124,6 @@ public final class AndroidTray implements TrayNotifier.Tray {
                 }
             }
         } catch (RuntimeException ignored) {
-            // Best-effort cleanup if the platform refuses active notification queries.
         }
     }
 
@@ -112,16 +131,14 @@ public final class AndroidTray implements TrayNotifier.Tray {
         return (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
     }
 
-    /**
-     * Channel used for notifications posted outside push (e.g.
-     * {@code update.PackageReplacedReceiver}).
-     */
     public static String channel(NotificationManager manager) {
         ensureChannels(manager);
         return TrayNotifier.CHANNEL_PROBLEMS;
     }
 
     static void ensureChannels(NotificationManager manager) {
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID);
+
         NotificationChannel needsYou = new NotificationChannel(
                 TrayNotifier.CHANNEL_NEEDS_YOU,
                 "Needs you",

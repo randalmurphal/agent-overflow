@@ -830,6 +830,8 @@ const DROPPED_SINCE_WAKE_CARRIER: MigrationException[] = [
     .map((table) => ({ version: 154, table, dropped: true, reason: 'v154 removes discussions and the workflow scheduler' })),
   ...['payload_snapshot_chunks', 'payload_snapshot_edits', 'payload_snapshot_refs', 'payload_snapshots']
     .map((table) => ({ version: 184, table, dropped: true, reason: 'v184 drops retired payload_snapshot tables' })),
+  ...['push_tokens', 'push_sender']
+    .map((table) => ({ version: 201, table, dropped: true, reason: 'v201 replaces push_tokens and push_sender with session-bound E2EE push_grants' })),
 ];
 
 test('the release upgrade check classifies a boot recovery on a snapshot older than the rules', async () => {

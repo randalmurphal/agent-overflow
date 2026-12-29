@@ -138,30 +138,41 @@ replacement broadcast need a device or emulator.
 
 ## Push notifications
 
-The shell uses its own data-message plugin because presentation and retraction
-must share one identity across push delivery and the live socket.
+The shell uses its own data-message plugin because alerts are E2EE encrypted
+through the push relay and retractions share one revision-ordered reducer across
+push delivery and live socket clears.
 
-- `TrayNotifier` owns notification identity and decisions without Android
-  dependencies; both push and in-app paths use it.
-- `AndroidTray` owns only Android channel, builder, cancel, and launch-intent
-  operations.
-- `PushMessagingService` receives data messages and token changes.
-- `PushPlugin` owns permission, token exposure, foreground state, presentation,
-  retraction, and tap delivery to the web layer.
+- `PushRelayClient` owns process-wide installation enrollment (FCM FIDs via
+  `FirebaseMessaging.register()` / `onRegistered`), silent verification-nonce
+  confirmation, per-backend revocable relay grants, Keystore-wrapped E2EE keys,
+  and offline-resilient revocation.
+- `TrayNotifier` + `TrayStateStore` own notification identity, per-tag monotonic
+  revision/expiry gating, grant-to-backend isolation, and 3-channel routing
+  (`ao-needs-you`, `ao-finished`, `ao-problems`) without Android dependencies.
+- `AndroidTray` owns only Android channel, builder, cancel, and signed
+  launch-intent operations (guarded by a per-install tap secret).
+- `PushMessagingService` receives FCM data messages (`verify` nonces and
+  encrypted `ao-push-v1` payloads) and FID rotation callbacks (`onRegistered`),
+  handing relay HTTP off the short FCM callback window.
+- `PushPlugin` owns permission, enrollment/grant provisioning, revocation,
+  foreground state, socket retraction, and tap delivery to the web layer.
 - Drop presentation while the app is foregrounded, where the socket path already
-  presents it. Never drop retraction.
+  renders UI. Never drop retraction.
 - The stable tray tag is `<backendId>|<notificationId>` in every implementation.
   Keep PendingIntent identity derived from that tag.
 - Carry the notification target as opaque JSON through Java. Parse it only in
   the frontend. Handle both warm `onNewIntent` and cold-start intents, retaining
   a cold tap until the page consumes it.
 - Request notification permission only after the app lock first passes. Unpair
-  and backend removal unregister over the connection before detaching it.
+  and backend removal dispatch `UnregisterPushGrant` synchronously over the
+  connection before detaching it, alongside immediate local key wipe and relay
+  grant revocation.
 
-`mobile/android/app/google-services.json` is optional and gitignored. The APK and
-JVM tests must build without it. Real Firebase delivery is an explicit manual
-emulator case selected by `AO_ANDROID_PUSH_CREDENTIAL`; automatic tests prove
-only composition, registration, redaction, and tray behavior.
+`mobile/android/app/google-services.json` is optional and gitignored for local
+dev builds (required in release workflows). The APK and JVM tests must build
+without it. Real push delivery is an explicit manual emulator case selected by
+`AO_ANDROID_PUSH_RELAY_URL`; automatic tests prove composition, E2EE,
+enrollment, revocation, and tray behavior.
 
 ## Local data and identity
 

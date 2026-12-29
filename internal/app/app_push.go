@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -146,20 +147,25 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	}
 
 	for i, grant := range grants {
+		// Re-fetch current authorized row after revision write and after any
+		// previous blocking send so revocations, sender swaps, or mid-flight
+		// grant rotations use fresh authority and credentials.
 		if i > 0 {
 			curSender, curGen := a.currentPushSenderState()
 			if curSender == nil || curGen != gen {
 				return
 			}
-			liveGrants, liveErr := a.store.LivePushGrants(a.pushNowMs())
-			if liveErr != nil {
-				a.recordPushFailure(gen, "", send.Kind, fmt.Errorf("read push registrations: %w", liveErr))
-				return
-			}
-			if !pushGrantStillLive(liveGrants, grant.DeviceID, grant.GrantID) {
-				continue
-			}
 		}
+		liveGrants, liveErr := a.store.LivePushGrants(a.pushNowMs())
+		if liveErr != nil {
+			a.recordPushFailure(gen, "", send.Kind, fmt.Errorf("read push registrations: %w", liveErr))
+			return
+		}
+		fresh, ok := findPushGrant(liveGrants, grant.DeviceID)
+		if !ok {
+			continue
+		}
+		grant = fresh
 		if send.Retract && !a.shouldSendPushRetract(grant.DeviceID, send.ID) {
 			continue
 		}
@@ -185,13 +191,13 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	}
 }
 
-func pushGrantStillLive(grants []store.PushGrant, deviceID, grantID string) bool {
+func findPushGrant(grants []store.PushGrant, deviceID string) (store.PushGrant, bool) {
 	for _, g := range grants {
-		if g.DeviceID == deviceID && g.GrantID == grantID {
-			return true
+		if g.DeviceID == deviceID {
+			return g, true
 		}
 	}
-	return false
+	return store.PushGrant{}, false
 }
 
 // shouldSendPushRetract suppresses frequent thread: retractions (turn start,
@@ -247,6 +253,7 @@ func (a *App) clearPushDelivered(deviceID, sendID string) {
 		return
 	}
 	delete(tracker.ids, sendID)
+	tracker.order = slices.DeleteFunc(tracker.order, func(id string) bool { return id == sendID })
 	if len(tracker.ids) == 0 && !tracker.overflowed {
 		delete(a.push.delivered, deviceID)
 	}
@@ -289,10 +296,10 @@ func (a *App) sendOnePush(sender push.Sender, gen uint64, grant store.PushGrant,
 			a.notePushSuccess(gen, grant.DeviceID)
 		}
 	case errors.Is(err, push.ErrAddressSuspended):
-		// The phone's FCM/APNs address went stale, but the grant itself is
-		// still valid and resumes automatically once the phone re-confirms
-		// its address at the relay. Keep the row and clear any fatal fault.
-		a.notePushSuccess(gen, grant.DeviceID)
+		// Keep the grant row intact (the phone will re-confirm its address at
+		// the relay), but surface a visible warning so Settings never reports
+		// silent failure as healthy.
+		a.recordPushFailure(gen, grant.DeviceID, send.Kind, errors.New("phone push address needs refresh; open Agent Overflow on that phone"))
 	default:
 		a.recordPushFailure(gen, grant.DeviceID, send.Kind, err)
 	}
@@ -467,11 +474,11 @@ func decodePushEncKey(encoded string) ([]byte, error) {
 //ao:scope session
 //ao:route home
 func (a *App) UnregisterPushGrant(ctx context.Context) error {
-	_, device, err := a.callerPushDevice(ctx)
+	sessionID, device, err := a.callerPushDevice(ctx)
 	if err != nil {
 		return err
 	}
-	removedGrant, removed, err := a.store.DeletePushGrant(device.ID)
+	removedGrant, removed, err := a.store.DeletePushGrantForSession(sessionID, device.ID)
 	if err != nil {
 		return err
 	}

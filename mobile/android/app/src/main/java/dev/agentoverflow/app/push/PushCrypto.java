@@ -149,13 +149,27 @@ final class PushCrypto {
             }
             byte[] iv = Arrays.copyOfRange(combined, 1, 1 + ivLen);
             byte[] sealed = Arrays.copyOfRange(combined, 1 + ivLen, combined.length);
-            SecretKey master = getOrCreateMasterKey();
+            SecretKey master = getExistingMasterKey();
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, master, new GCMParameterSpec(GCM_TAG_BITS, iv));
             return cipher.doFinal(sealed);
         }
 
-        private static SecretKey getOrCreateMasterKey() throws GeneralSecurityException {
+        private static SecretKey getExistingMasterKey() throws GeneralSecurityException {
+            try {
+                KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
+                ks.load(null);
+                KeyStore.Entry entry = ks.getEntry(MASTER_KEY_ALIAS, null);
+                if (entry instanceof KeyStore.SecretKeyEntry) {
+                    return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+                }
+                throw new GeneralSecurityException("push master key missing");
+            } catch (java.io.IOException e) {
+                throw new GeneralSecurityException("load AndroidKeyStore", e);
+            }
+        }
+
+        private static synchronized SecretKey getOrCreateMasterKey() throws GeneralSecurityException {
             try {
                 KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
                 ks.load(null);

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,17 +55,23 @@ type Grant struct {
 	InstallationID string
 	SendSecretHash string
 	CreatedAt      time.Time
-	LastUsedAt     time.Time
 	ExpiresAt      time.Time
 }
 
 // Store persists relay installations and grants. Production uses
-// FirestoreStore; tests use MemoryStore.
+// FirestoreStore; unit tests cover both MemoryStore and FirestoreStore.
 type Store interface {
 	GetInstallation(ctx context.Context, id string) (Installation, error)
-	PutInstallation(ctx context.Context, inst Installation) error
+	// CreateUnconfirmedInstallation inserts a brand-new unconfirmed
+	// installation document (fails with errConflict if it already exists).
+	CreateUnconfirmedInstallation(ctx context.Context, inst Installation) error
+	// BeginChallenge updates ONLY `pending` and `updatedAt` under a CAS
+	// precondition so it can never overwrite a concurrent ConfirmChallenge or
+	// MarkAddressDead.
+	BeginChallenge(ctx context.Context, id string, pending PendingChallenge, now time.Time) error
 	// ConfirmChallenge atomically verifies pending challenge match and promotes
-	// the verified platform/address while incrementing AddressGen.
+	// the verified platform/address while incrementing AddressGen and extending
+	// ExpiresAt to installationTTL.
 	ConfirmChallenge(ctx context.Context, id, requestID, nonceHash string, now time.Time) (Installation, error)
 	// MarkAddressDead marks AddressDead=true ONLY when current AddressGen
 	// matches attemptedGen, so a late UNREGISTERED for an older address never
@@ -74,7 +81,6 @@ type Store interface {
 	GetGrant(ctx context.Context, id string) (Grant, error)
 	CreateGrant(ctx context.Context, grant Grant, maxPerInstall int) error
 	DeleteGrant(ctx context.Context, id string) error
-	TouchGrant(ctx context.Context, id string, now time.Time) error
 }
 
 // MemoryStore is an in-memory Store implementation with strict concurrency
@@ -106,14 +112,31 @@ func (m *MemoryStore) GetInstallation(_ context.Context, id string) (Installatio
 	return inst, nil
 }
 
-func (m *MemoryStore) PutInstallation(_ context.Context, inst Installation) error {
+func (m *MemoryStore) CreateUnconfirmedInstallation(_ context.Context, inst Installation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, exists := m.installations[inst.ID]; exists {
+		return errConflict
+	}
 	if inst.Pending != nil {
 		cp := *inst.Pending
 		inst.Pending = &cp
 	}
 	m.installations[inst.ID] = inst
+	return nil
+}
+
+func (m *MemoryStore) BeginChallenge(_ context.Context, id string, pending PendingChallenge, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[id]
+	if !ok {
+		return errNotFound
+	}
+	cp := pending
+	inst.Pending = &cp
+	inst.UpdatedAt = now
+	m.installations[id] = inst
 	return nil
 }
 
@@ -192,18 +215,6 @@ func (m *MemoryStore) DeleteGrant(_ context.Context, id string) error {
 	return nil
 }
 
-func (m *MemoryStore) TouchGrant(_ context.Context, id string, now time.Time) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	g, ok := m.grants[id]
-	if !ok {
-		return nil
-	}
-	g.LastUsedAt = now
-	m.grants[id] = g
-	return nil
-}
-
 // FirestoreStore talks directly to Firestore REST API v1 using GCP Application
 // Default Credentials (no static JSON key file, zero extra Go dependencies).
 type FirestoreStore struct {
@@ -270,6 +281,26 @@ func (f *FirestoreStore) do(ctx context.Context, method, rawURL string, body any
 	return resp.StatusCode, respBytes, nil
 }
 
+// isFirestoreConflict detects Firestore REST precondition/CAS conflicts.
+// Google's gRPC FAILED_PRECONDITION maps to HTTP 400 with status
+// "FAILED_PRECONDITION" (in addition to 409 ALREADY_EXISTS / ABORTED and 412).
+func isFirestoreConflict(status int, body []byte) bool {
+	if status == http.StatusConflict || status == http.StatusPreconditionFailed {
+		return true
+	}
+	if status == http.StatusBadRequest {
+		var errEnv struct {
+			Error struct {
+				Status string `json:"status"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &errEnv) == nil && errEnv.Error.Status == "FAILED_PRECONDITION" {
+			return true
+		}
+	}
+	return false
+}
+
 type fsDoc struct {
 	Name       string           `json:"name,omitempty"`
 	Fields     map[string]fsVal `json:"fields"`
@@ -325,28 +356,30 @@ func getTime(m map[string]fsVal, k string) time.Time {
 	return time.Time{}
 }
 
+func encodePending(p *PendingChallenge) fsVal {
+	if p == nil {
+		return fsNull()
+	}
+	return fsVal{MapValue: &fsMapVal{Fields: map[string]fsVal{
+		"requestId": fsStr(p.RequestID),
+		"nonceHash": fsStr(p.NonceHash),
+		"platform":  fsStr(p.Platform),
+		"address":   fsStr(p.Address),
+		"expiresAt": fsTime(p.ExpiresAt),
+	}}}
+}
+
 func encodeInstallation(inst Installation) fsDoc {
-	fields := map[string]fsVal{
+	return fsDoc{Fields: map[string]fsVal{
 		"mgmtSecretHash": fsStr(inst.MgmtSecretHash),
 		"platform":       fsStr(inst.Platform),
 		"address":        fsStr(inst.Address),
 		"addressGen":     fsInt(inst.AddressGen),
 		"addressDead":    fsBool(inst.AddressDead),
+		"pending":        encodePending(inst.Pending),
 		"updatedAt":      fsTime(inst.UpdatedAt),
 		"expiresAt":      fsTime(inst.ExpiresAt),
-	}
-	if inst.Pending != nil {
-		fields["pending"] = fsVal{MapValue: &fsMapVal{Fields: map[string]fsVal{
-			"requestId": fsStr(inst.Pending.RequestID),
-			"nonceHash": fsStr(inst.Pending.NonceHash),
-			"platform":  fsStr(inst.Pending.Platform),
-			"address":   fsStr(inst.Pending.Address),
-			"expiresAt": fsTime(inst.Pending.ExpiresAt),
-		}}}
-	} else {
-		fields["pending"] = fsNull()
-	}
-	return fsDoc{Fields: fields}
+	}}
 }
 
 func decodeInstallation(id string, doc fsDoc) Installation {
@@ -396,24 +429,59 @@ func (f *FirestoreStore) GetInstallation(ctx context.Context, id string) (Instal
 	return inst, err
 }
 
-func (f *FirestoreStore) PutInstallation(ctx context.Context, inst Installation) error {
-	status, _, err := f.do(ctx, http.MethodPatch, f.docURL("installations", inst.ID), encodeInstallation(inst))
+func (f *FirestoreStore) CreateUnconfirmedInstallation(ctx context.Context, inst Installation) error {
+	u := f.docURL("installations", inst.ID) + "?currentDocument.exists=false"
+	status, body, err := f.do(ctx, http.MethodPatch, u, encodeInstallation(inst))
 	if err != nil {
 		return err
 	}
+	if isFirestoreConflict(status, body) {
+		return errConflict
+	}
 	if status < 200 || status >= 300 {
-		return fmt.Errorf("firestore put installation: status %d", status)
+		return fmt.Errorf("firestore create installation: status %d", status)
 	}
 	return nil
 }
 
-func (f *FirestoreStore) patchInstallationIfUnchanged(ctx context.Context, inst Installation, updateTime string) error {
-	u := f.docURL("installations", inst.ID) + "?currentDocument.updateTime=" + url.QueryEscape(updateTime)
-	status, _, err := f.do(ctx, http.MethodPatch, u, encodeInstallation(inst))
+func (f *FirestoreStore) BeginChallenge(ctx context.Context, id string, pending PendingChallenge, now time.Time) error {
+	_, updateTime, err := f.getInstallationDoc(ctx, id)
 	if err != nil {
 		return err
 	}
-	if status == http.StatusPreconditionFailed || status == http.StatusConflict {
+	doc := fsDoc{Fields: map[string]fsVal{
+		"pending":   encodePending(&pending),
+		"updatedAt": fsTime(now),
+	}}
+	u := f.docURL("installations", id) +
+		"?updateMask.fieldPaths=pending&updateMask.fieldPaths=updatedAt&currentDocument.updateTime=" +
+		url.QueryEscape(updateTime)
+	status, body, err := f.do(ctx, http.MethodPatch, u, doc)
+	if err != nil {
+		return err
+	}
+	if isFirestoreConflict(status, body) {
+		return errConflict
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("firestore begin challenge: status %d", status)
+	}
+	return nil
+}
+
+func (f *FirestoreStore) patchInstallationIfUnchanged(ctx context.Context, inst Installation, updateTime string, fields ...string) error {
+	var q strings.Builder
+	q.WriteString("?currentDocument.updateTime=")
+	q.WriteString(url.QueryEscape(updateTime))
+	for _, field := range fields {
+		q.WriteString("&updateMask.fieldPaths=")
+		q.WriteString(url.QueryEscape(field))
+	}
+	status, body, err := f.do(ctx, http.MethodPatch, f.docURL("installations", inst.ID)+q.String(), encodeInstallation(inst))
+	if err != nil {
+		return err
+	}
+	if isFirestoreConflict(status, body) {
 		return errConflict
 	}
 	if status < 200 || status >= 300 {
@@ -440,31 +508,37 @@ func (f *FirestoreStore) ConfirmChallenge(ctx context.Context, id, requestID, no
 	inst.Pending = nil
 	inst.UpdatedAt = now
 	inst.ExpiresAt = now.Add(installationTTL)
-	if err := f.patchInstallationIfUnchanged(ctx, inst, updateTime); err != nil {
+	if err := f.patchInstallationIfUnchanged(ctx, inst, updateTime,
+		"platform", "address", "addressGen", "addressDead", "pending", "updatedAt", "expiresAt"); err != nil {
 		return Installation{}, err
 	}
 	return inst, nil
 }
 
 func (f *FirestoreStore) MarkAddressDead(ctx context.Context, id string, attemptedGen int64, now time.Time) error {
-	inst, updateTime, err := f.getInstallationDoc(ctx, id)
-	if errors.Is(err, errNotFound) {
-		return nil
-	}
-	if err != nil {
+	// Retry once on CAS conflict so a concurrent BeginChallenge (which changes
+	// updateTime without changing AddressGen) does not suppress marking a dead
+	// address, while a concurrent rotation (which increments AddressGen) wins.
+	for range 2 {
+		inst, updateTime, err := f.getInstallationDoc(ctx, id)
+		if errors.Is(err, errNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if inst.AddressGen != attemptedGen || inst.AddressDead {
+			return nil
+		}
+		inst.AddressDead = true
+		inst.UpdatedAt = now
+		err = f.patchInstallationIfUnchanged(ctx, inst, updateTime, "addressDead", "updatedAt")
+		if errors.Is(err, errConflict) {
+			continue
+		}
 		return err
 	}
-	if inst.AddressGen != attemptedGen || inst.AddressDead {
-		return nil
-	}
-	inst.AddressDead = true
-	inst.UpdatedAt = now
-	err = f.patchInstallationIfUnchanged(ctx, inst, updateTime)
-	if errors.Is(err, errConflict) {
-		// Concurrent address rotation won; do not overwrite the new generation.
-		return nil
-	}
-	return err
+	return nil
 }
 
 func (f *FirestoreStore) GetGrant(ctx context.Context, id string) (Grant, error) {
@@ -487,29 +561,43 @@ func (f *FirestoreStore) GetGrant(ctx context.Context, id string) (Grant, error)
 		InstallationID: getStr(doc.Fields, "installationId"),
 		SendSecretHash: getStr(doc.Fields, "sendSecretHash"),
 		CreatedAt:      getTime(doc.Fields, "createdAt"),
-		LastUsedAt:     getTime(doc.Fields, "lastUsedAt"),
 		ExpiresAt:      getTime(doc.Fields, "expiresAt"),
 	}, nil
 }
 
 func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerInstall int) error {
-	// Count active grants for this installation using runQuery before inserting.
+	// Filter expired grants in the query itself so delayed Firestore TTL
+	// deletion never causes expired grants to crowd out the active cap.
 	queryURL := fmt.Sprintf("%s/projects/%s/databases/%s/documents:runQuery",
 		f.baseURL, url.PathEscape(f.projectID), url.PathEscape(f.database))
 	queryBody := map[string]any{
 		"structuredQuery": map[string]any{
 			"from": []map[string]any{{"collectionId": "grants"}},
 			"where": map[string]any{
-				"fieldFilter": map[string]any{
-					"field": map[string]any{"fieldPath": "installationId"},
-					"op":    "EQUAL",
-					"value": fsStr(grant.InstallationID),
+				"compositeFilter": map[string]any{
+					"op": "AND",
+					"filters": []map[string]any{
+						{
+							"fieldFilter": map[string]any{
+								"field": map[string]any{"fieldPath": "installationId"},
+								"op":    "EQUAL",
+								"value": fsStr(grant.InstallationID),
+							},
+						},
+						{
+							"fieldFilter": map[string]any{
+								"field": map[string]any{"fieldPath": "expiresAt"},
+								"op":    "GREATER_THAN",
+								"value": fsTime(grant.CreatedAt),
+							},
+						},
+					},
 				},
 			},
 			"select": map[string]any{
 				"fields": []map[string]any{{"fieldPath": "expiresAt"}},
 			},
-			"limit": maxPerInstall + 1,
+			"limit": maxPerInstall,
 		},
 	}
 	status, raw, err := f.do(ctx, http.MethodPost, queryURL, queryBody)
@@ -538,13 +626,15 @@ func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerIns
 		"installationId": fsStr(grant.InstallationID),
 		"sendSecretHash": fsStr(grant.SendSecretHash),
 		"createdAt":      fsTime(grant.CreatedAt),
-		"lastUsedAt":     fsTime(grant.LastUsedAt),
 		"expiresAt":      fsTime(grant.ExpiresAt),
 	}}
 	u := f.docURL("grants", grant.ID) + "?currentDocument.exists=false"
-	status, _, err = f.do(ctx, http.MethodPatch, u, doc)
+	status, body, err := f.do(ctx, http.MethodPatch, u, doc)
 	if err != nil {
 		return err
+	}
+	if isFirestoreConflict(status, body) {
+		return errConflict
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("firestore create grant: status %d", status)
@@ -561,17 +651,4 @@ func (f *FirestoreStore) DeleteGrant(ctx context.Context, id string) error {
 		return nil
 	}
 	return fmt.Errorf("firestore delete grant: status %d", status)
-}
-
-func (f *FirestoreStore) TouchGrant(ctx context.Context, id string, now time.Time) error {
-	u := f.docURL("grants", id) + "?updateMask.fieldPaths=lastUsedAt&currentDocument.exists=true"
-	doc := fsDoc{Fields: map[string]fsVal{"lastUsedAt": fsTime(now)}}
-	status, _, err := f.do(ctx, http.MethodPatch, u, doc)
-	if err != nil {
-		return err
-	}
-	if status == http.StatusNotFound || (status >= 200 && status < 300) {
-		return nil
-	}
-	return fmt.Errorf("firestore touch grant: status %d", status)
 }

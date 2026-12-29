@@ -231,6 +231,13 @@ func TestGrantGoneDeletesConditionallyAndAddressSuspendedKeepsGrant(t *testing.T
 	if len(live) != 1 || live[0].GrantID != "grant-b" {
 		t.Fatalf("live grants = %+v, want grant-a deleted and grant-b preserved on ErrAddressSuspended", live)
 	}
+	status, err := app.GetPushSenderStatus()
+	if err != nil {
+		t.Fatalf("GetPushSenderStatus: %v", err)
+	}
+	if !strings.Contains(status.LastError, "refresh") {
+		t.Fatalf("LastError = %q, want visible refresh notice on ErrAddressSuspended", status.LastError)
+	}
 
 	// Late ErrGrantGone for an old grant does not delete a newly rotated grant.
 	if err := app.RegisterPushGrant(callFrom(phoneA.ID, false), "android", "grant-old", "sec-old", testPushKeyB64(2)); err != nil {

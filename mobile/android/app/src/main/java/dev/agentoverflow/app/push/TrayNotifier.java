@@ -4,21 +4,16 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Pure-JVM notification reducer for Android: maps decrypted E2EE push
- * envelopes to one of three Android notification channels, enforces monotonic
- * per-tag revisions and expiry via {@link TrayStateStore}, drops foreground
- * presentations while never dropping retractions, and delegates rendering to
- * {@link Tray}.
+ * Pure-JVM notification reducer for Android: validates grant-to-backend
+ * ownership, maps decrypted E2EE push envelopes onto three Android
+ * notification channels, preserves producer-quiet silent flags, and applies
+ * revision/expiry gating atomically with tray operations via
+ * {@link TrayStateStore}.
  */
 final class TrayNotifier {
 
-    /** High-importance channel for approvals, questions, attention flags, and workflow pauses. */
     static final String CHANNEL_NEEDS_YOU = "ao-needs-you";
-
-    /** Default-importance channel for completed turns. */
     static final String CHANNEL_FINISHED = "ao-finished";
-
-    /** Default-importance channel for errors, sign-out notices, and app updates. */
     static final String CHANNEL_PROBLEMS = "ao-problems";
 
     interface Tray {
@@ -33,9 +28,9 @@ final class TrayNotifier {
         final String computer;
         final String kind;
         final String channelId;
+        final boolean silent;
         final String title;
         final String body;
-        /** The tap route as an opaque JSON document, forwarded untouched. */
         final String target;
 
         Presentation(
@@ -44,6 +39,7 @@ final class TrayNotifier {
                 String computer,
                 String kind,
                 String channelId,
+                boolean silent,
                 String title,
                 String body,
                 String target) {
@@ -52,6 +48,7 @@ final class TrayNotifier {
             this.computer = computer;
             this.kind = kind;
             this.channelId = channelId;
+            this.silent = silent;
             this.title = title;
             this.body = body;
             this.target = target;
@@ -86,7 +83,6 @@ final class TrayNotifier {
         return backend.isEmpty() ? id : backend + "|" + id;
     }
 
-    /** Maps a {@code notify.Kind} wire string to one of the three Android channels. */
     static String channelForKind(String kind) {
         if (kind == null) {
             return CHANNEL_PROBLEMS;
@@ -104,12 +100,18 @@ final class TrayNotifier {
         }
     }
 
-    /**
-     * Parses a decrypted E2EE envelope JSON document (matching Go
-     * {@code internal/push.Envelope}) into an {@link Action}, or returns
-     * {@code null} when malformed or missing an id.
-     */
     static Action readEnvelope(String json) {
+        return readEnvelope(json, "");
+    }
+
+    /**
+     * Parses a decrypted E2EE envelope JSON document. When
+     * {@code expectedBackendId} is non-empty (normal grant-bound push),
+     * rejects any envelope claiming a different {@code backend} or
+     * {@code target.backendId} so one paired computer cannot forge or retract
+     * notifications belonging to another computer.
+     */
+    static Action readEnvelope(String json, String expectedBackendId) {
         if (json == null || json.isEmpty()) {
             return null;
         }
@@ -123,19 +125,30 @@ final class TrayNotifier {
                 return null;
             }
             String backend = text(obj.optString("backend", ""));
+            if (expectedBackendId != null && !expectedBackendId.isEmpty() && !expectedBackendId.equals(backend)) {
+                return null;
+            }
             String tag = tagFor(backend, id);
             long rev = obj.optLong("rev", 0L);
             long exp = obj.optLong("exp", 0L);
             if (obj.optBoolean("retract", false)) {
                 return Action.retraction(tag, rev, exp);
             }
+            String target = text(obj.optString("target", ""));
+            if (expectedBackendId != null && !expectedBackendId.isEmpty() && !target.isEmpty()) {
+                JSONObject targetObj = new JSONObject(target);
+                String targetBackend = text(targetObj.optString("backendId", ""));
+                if (!targetBackend.isEmpty() && !expectedBackendId.equals(targetBackend)) {
+                    return null;
+                }
+            }
             String kind = text(obj.optString("kind", ""));
             String computer = text(obj.optString("computer", ""));
+            boolean silent = obj.optBoolean("silent", false);
             String title = text(obj.optString("title", ""));
             String body = text(obj.optString("body", ""));
-            String target = text(obj.optString("target", ""));
             return Action.presentation(
-                    new Presentation(tag, backend, computer, kind, channelForKind(kind), title, body, target),
+                    new Presentation(tag, backend, computer, kind, channelForKind(kind), silent, title, body, target),
                     rev,
                     exp);
         } catch (JSONException e) {
@@ -155,17 +168,15 @@ final class TrayNotifier {
         if (action == null) {
             return;
         }
-        if (stateStore != null && !stateStore.accept(action.tag, action.rev, action.retract, action.expiresAt, nowMs)) {
+        if (stateStore != null) {
+            stateStore.applyLocked(tray, action, foreground, nowMs);
             return;
         }
         if (action.retract) {
             tray.cancel(action.tag);
-            return;
+        } else if (!foreground) {
+            tray.post(action.presentation);
         }
-        if (foreground) {
-            return;
-        }
-        tray.post(action.presentation);
     }
 
     private static String text(String value) {

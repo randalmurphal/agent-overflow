@@ -104,6 +104,23 @@ public class TrayNotifierTest {
     }
 
     @Test
+    public void preservesSilentFlagAndRejectsCrossBackendGrantSpoofing() {
+        String silentJson = "{\"v\":1,\"id\":\"app-update\",\"backend\":\"be-1\",\"computer\":\"MacBook\",\"kind\":\"app-update\",\"rev\":1,\"exp\":"
+                + FUTURE + ",\"silent\":true,\"title\":\"App update\",\"body\":\"Updated\",\"target\":\"{\\\"kind\\\":\\\"none\\\"}\"}";
+        TrayNotifier.Action silent = TrayNotifier.readEnvelope(silentJson, "be-1");
+        assertTrue(silent != null && silent.presentation != null && silent.presentation.silent);
+
+        // Grant owned by be-1 must NOT accept an envelope claiming backend be-2.
+        String wrongBackend = envelope("thread:1", "be-2", "turn-complete", 2, FUTURE, false, "Spoof");
+        assertNull(TrayNotifier.readEnvelope(wrongBackend, "be-1"));
+
+        // Grant owned by be-1 must NOT accept a target.backendId redirecting to be-2.
+        String wrongTarget = "{\"v\":1,\"id\":\"thread:1\",\"backend\":\"be-1\",\"computer\":\"MacBook\",\"kind\":\"turn-complete\",\"rev\":3,\"exp\":"
+                + FUTURE + ",\"title\":\"Spoof\",\"body\":\"Completed\",\"target\":\"{\\\"kind\\\":\\\"thread\\\",\\\"threadId\\\":\\\"t-1\\\",\\\"backendId\\\":\\\"be-2\\\"}\"}";
+        assertNull(TrayNotifier.readEnvelope(wrongTarget, "be-1"));
+    }
+
+    @Test
     public void ignoresMalformedOrVersionlessEnvelope() {
         assertNull(TrayNotifier.readEnvelope(""));
         assertNull(TrayNotifier.readEnvelope("{\"v\":2,\"id\":\"x\"}"));

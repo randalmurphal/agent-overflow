@@ -1886,11 +1886,10 @@ test('a real push crosses the relay and Google and lands in the tray', async ({ 
     )
     .toContain(`thread:${threadId}`);
 
-  // The phrase is one of `notify.KindPhrase`'s six, never thread content:
-  // §9's redaction rule, observed on the far side of Google.
+  // E2EE decryption on the phone restores the real thread title and body.
   const dump = (await device.shell('dumpsys notification --noredact')).toString();
-  expect(dump).toContain('Turn complete');
-  expect(dump).not.toContain('Real push thread');
+  expect(dump).toContain('Real push thread');
+  expect(dump).toContain('Completed');
 });
 
 // ---------------------------------------------------------------------
