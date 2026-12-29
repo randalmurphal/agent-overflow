@@ -1,7 +1,7 @@
 // What reads "the assistant's answer" in a posts turn: the response pill
-// goes on the turn's last post, wherever it sits; folded prose and an
-// async question card are never the answer; the nav rail preview shows
-// the last post.
+// goes on the turn's last post when it sits directly below a run, as on
+// ordinary prose; folded prose and an async question card are never the
+// answer; the nav rail preview shows the last post.
 import { describe, expect, it } from 'vitest';
 import type { Item } from '../../types/models';
 import { makeItem } from '../../../test/helpers/chat';
@@ -10,6 +10,7 @@ import {
   itemTurnIndexKey,
   type ActivityRunNode,
   type ActivityRunChild,
+  type TimelineNode,
 } from '../../utils/subagentGrouping';
 import { timelineRowDecorations } from './timelineRows';
 import { turnPreview } from './messageNavRail';
@@ -48,12 +49,17 @@ const folded = (id: string, index: number) => leaf(id, index, { kind: 'assistant
 const posted = (id: string, index: number) => leaf(id, index, { kind: 'assistant_text', posts: 2 });
 
 describe('the response pill in a posts turn', () => {
-  it('goes on the last of several posts, even after another post', () => {
+  it('goes on the post directly below the run', () => {
+    const decorations = timelineRowDecorations([run([tool('t1', 1), folded('a1', 2)]), posted('p1', 3)], null);
+    expect(decorations.responsePillIndexes).toEqual(new Set([1]));
+    expect(decorations.responseDividerIndexes).toEqual(new Set([1]));
+  });
+
+  it('leaves a post after a post without a divider or a pill', () => {
     const nodes = [run([tool('t1', 1), folded('a1', 2)]), posted('p1', 3), posted('p2', 4)];
     const decorations = timelineRowDecorations(nodes, null);
-    expect(decorations.responsePillIndexes).toEqual(new Set([2]));
-    // The pill rides its divider; the first post keeps its plain one.
-    expect(decorations.responseDividerIndexes).toEqual(new Set([1, 2]));
+    expect(decorations.responsePillIndexes).toEqual(new Set());
+    expect(decorations.responseDividerIndexes).toEqual(new Set([1]));
   });
 
   it('never goes on folded prose or a question card, even when the turn has no post', () => {
@@ -84,6 +90,36 @@ describe('the response pill in a posts turn', () => {
     const decorations = timelineRowDecorations([run([leaf('t1', 1, { kind: 'tool_call' })]), plain('a1', 2), plain('a2', 3)], null);
     expect(decorations.responsePillIndexes).toEqual(new Set());
     expect(decorations.responseDividerIndexes).toEqual(new Set([1]));
+  });
+});
+
+// A divider that mounts or unmounts when the turn settles moves the
+// response under the reader while its text is still revealing.
+describe('turn settlement', () => {
+  const user = leaf('u1', 0, { kind: 'user_text', role: 'user' });
+  const plain = (id: string, index: number) => leaf(id, index, { kind: 'assistant_text' });
+  const postsRun = run([tool('t1', 1), folded('f1', 2)]);
+  const plainRun = run([leaf('t1', 1, { kind: 'tool_call', toolName: 'Bash' })]);
+  const markedPost = leaf('p2', 4, { kind: 'assistant_text', posts: 2, discardedBy: 'record' });
+
+  it.each<{ shape: string; nodes: TimelineNode[]; dividers: number[]; pills: number[]; discarded?: string }>([
+    { shape: 'user, post', nodes: [user, posted('p1', 3)], dividers: [], pills: [] },
+    { shape: 'run, post', nodes: [postsRun, posted('p1', 3)], dividers: [1], pills: [1] },
+    { shape: 'run, post, post', nodes: [postsRun, posted('p1', 3), posted('p2', 4)], dividers: [1], pills: [] },
+    { shape: 'user, post, post', nodes: [user, posted('p1', 3), posted('p2', 4)], dividers: [], pills: [] },
+    { shape: 'run, post, post discarded in the window', nodes: [postsRun, posted('p1', 3), posted('p2', 4)], dividers: [1], pills: [1], discarded: 'p2' },
+    { shape: 'run, post, post served discarded', nodes: [postsRun, posted('p1', 3), markedPost], dividers: [1], pills: [1] },
+    { shape: 'user, prose', nodes: [user, plain('a1', 3)], dividers: [], pills: [] },
+    { shape: 'run, prose', nodes: [plainRun, plain('a1', 3)], dividers: [1], pills: [1] },
+    { shape: 'run, prose, prose', nodes: [plainRun, plain('a1', 3), plain('a2', 4)], dividers: [1], pills: [] },
+  ])('changes only the pill, never the dividers: $shape', ({ nodes, dividers, pills, discarded }) => {
+    const ids = new Set(discarded ? [discarded] : []);
+    const open = timelineRowDecorations(nodes, 1, itemTurnIndexKey, nodes, ids);
+    const settled = timelineRowDecorations(nodes, null, itemTurnIndexKey, nodes, ids);
+    expect(settled.responseDividerIndexes).toEqual(open.responseDividerIndexes);
+    expect(settled.responseDividerIndexes).toEqual(new Set(dividers));
+    expect(open.responsePillIndexes).toEqual(new Set());
+    expect(settled.responsePillIndexes).toEqual(new Set(pills));
   });
 });
 

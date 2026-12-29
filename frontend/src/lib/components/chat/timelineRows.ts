@@ -5,7 +5,7 @@ import {
   type TimelineNode,
 } from '../../utils/subagentGrouping';
 import { isCommandAgentResult } from '../../utils/commandAgentResult';
-import { isOutputRow, isPostRow } from '../../utils/postsRows';
+import { isOutputRow } from '../../utils/postsRows';
 
 export interface TimelineRowDecorationSets {
   toolTextBoundaryIndexes: ReadonlySet<number>;
@@ -28,11 +28,11 @@ function isResponseRow(item: Item, discarded: ReadonlySet<string>): boolean {
  * A response divider goes on a response directly below an activity run,
  * whatever turn the run belongs to: a turn the provider starts (a
  * background-task wake) has no user row, and the completion that woke it
- * stays in the previous turn. Only the pill reads turns.
+ * stays in the previous turn. A post follows the same rule as ordinary prose.
  *
- * A posts turn's last post carries the divider and its pill wherever it
- * sits: posts can follow one another, and the turn's answer is its last
- * post, not the first one after the run.
+ * Only the pill reads turns. A turn that settles may put the pill in a
+ * divider already on screen, but never adds or removes a divider: that would
+ * move the response while its text is still revealing.
  *
  * Turn identity is an INPUT, not `item.turnIndex` read in place: the
  * surface decides what a "turn" is (`ThreadPane.timelineTurns`). The chat
@@ -72,12 +72,9 @@ export function timelineRowDecorations(
     }
 
     if (node.kind !== 'leaf' || !isResponseRow(node.item, discarded)) continue;
-    const final = finalResponseIds.has(node.item.id);
-    const responseDivider = nodes[index - 1]?.kind === 'activity_run'
-      || (final && isPostRow(node.item));
-    if (responseDivider) {
+    if (nodes[index - 1]?.kind === 'activity_run') {
       responseDividerIndexes.add(index);
-      if (final) {
+      if (finalResponseIds.has(node.item.id)) {
         responsePillIndexes.add(index);
       }
     }

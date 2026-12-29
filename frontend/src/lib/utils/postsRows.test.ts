@@ -3,7 +3,6 @@ import { makeItem } from '../../test/helpers/chat';
 import {
   inPostsTurn,
   isOutputRow,
-  isPostRow,
   isPostsFoldedMember,
   postsMetaFacts,
 } from './postsRows';
@@ -24,7 +23,6 @@ describe('the posts reading of a row', () => {
       for (const meta of ['', '{', { posts: true }, { posts: true, post: { id: 'p' } }]) {
         expect(inPostsTurn(prose(posts, meta))).toBe(false);
         expect(isOutputRow(prose(posts, meta), NONE)).toBe(true);
-        expect(isPostRow(prose(posts, meta))).toBe(false);
         expect(isPostsFoldedMember(prose(posts, meta))).toBe(false);
       }
     }
@@ -35,7 +33,6 @@ describe('the posts reading of a row', () => {
     for (const item of [prose(1), prose(1, ''), image]) {
       expect(inPostsTurn(item)).toBe(true);
       expect(isOutputRow(item, NONE)).toBe(false);
-      expect(isPostRow(item)).toBe(false);
       expect(isPostsFoldedMember(item)).toBe(true);
       expect(isActivityRunMemberRow(item)).toBe(true);
     }
@@ -46,7 +43,6 @@ describe('the posts reading of a row', () => {
       const post = prose(2, meta);
       expect(inPostsTurn(post)).toBe(true);
       expect(isOutputRow(post, NONE)).toBe(true);
-      expect(isPostRow(post)).toBe(true);
       expect(isPostsFoldedMember(post)).toBe(false);
       expect(isActivityRunMemberRow(post)).toBe(false);
     }
@@ -56,7 +52,6 @@ describe('the posts reading of a row', () => {
     const post = prose(2);
     expect(isOutputRow({ ...post, discardedBy: 'record' }, NONE)).toBe(false);
     expect(isOutputRow(post, new Set([post.id]))).toBe(false);
-    expect(isPostRow({ ...post, discardedBy: 'record' })).toBe(true);
     // An ordinary answer is the answer until another follows it.
     expect(isOutputRow({ ...prose(0), discardedBy: 'record' }, new Set([post.id]))).toBe(true);
   });
