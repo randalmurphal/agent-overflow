@@ -1,10 +1,10 @@
 {
 	"fixed": {
-		"file_version": "0.0.22"
+		"file_version": "0.1.0"
 	},
 	"info": {
 		"0000": {
-			"ProductVersion": "0.0.22",
+			"ProductVersion": "0.1.0",
 			"CompanyName": "Agent Overflow",
 			"FileDescription": "Desktop app for using coding agents with a shared UX",
 			"LegalCopyright": "(c) 2026, Randy Murphy",
