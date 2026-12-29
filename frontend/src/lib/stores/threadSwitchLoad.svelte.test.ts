@@ -901,4 +901,58 @@ describe('threadSwitchLoad', () => {
       }
     });
   });
+
+  it('supersedes an in-flight tail refresh when the reader scrolls up before commit', async () => {
+    const initial = [
+      makeItem({ id: 'old-1', threadId: 't-read', turnIndex: 0, itemIndex: 0 }),
+      makeItem({ id: 'old-2', threadId: 't-read', turnIndex: 1, itemIndex: 0 }),
+    ];
+    const pane = createThreadPane();
+    let visibleIds: Set<string> | null = null;
+    const scrollController = {
+      observe: vi.fn(),
+      visibleTimelineItemIds: () => visibleIds,
+    } as unknown as Parameters<typeof pane.attachScrollController>[0];
+    pane.attachScrollController(scrollController);
+    setBindingMock('ListThreadSliceAround', async () => ({
+      items: initial,
+      oldestTurnIndex: 0,
+      hasMore: false,
+      hasMoreNewer: false,
+    }));
+    await pane.switchThread(makeThread({ id: 't-read' }));
+
+    const anchors: string[] = [];
+    let releaseFirstRefresh!: (page: unknown) => void;
+    setBindingMock('ListThreadSliceAround', (_threadId: string, anchor: string) => {
+      anchors.push(anchor);
+      if (anchors.length === 1) {
+        return new Promise((resolve) => { releaseFirstRefresh = resolve; });
+      }
+      return Promise.resolve({
+        items: [initial[0]!, initial[1]!],
+        oldestTurnIndex: 0,
+        hasMore: false,
+        hasMoreNewer: true,
+      });
+    });
+
+    const refreshPromise = pane.refreshFromBackend();
+    await vi.waitFor(() => expect(anchors).toEqual(['']));
+
+    // Reader scrolls up to 'old-1' while the tail refresh RPC is in flight.
+    visibleIds = new Set(['old-1']);
+    releaseFirstRefresh({
+      items: [makeItem({ id: 'new-tail', threadId: 't-read', turnIndex: 50, itemIndex: 0 })],
+      oldestTurnIndex: 50,
+      hasMore: true,
+      hasMoreNewer: false,
+    });
+    await refreshPromise;
+
+    // Tail page was superseded instead of evicting 'old-1'; rerun anchored on 'old-1'.
+    expect(anchors).toEqual(['', 'old-1']);
+    expect(pane.items.some((item) => item.id === 'old-1')).toBe(true);
+    pane.clear();
+  });
 });

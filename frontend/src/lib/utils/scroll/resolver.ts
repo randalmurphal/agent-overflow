@@ -6,17 +6,40 @@
 // the exact-arrival write suppression in the controller.
 export const ARRIVAL_DISTANCE_PX = 1;
 
-/** Recovery is the only growth boundary allowed to skip a large glide.
- * Compare content growth, not viewport shrinkage (e.g. the keyboard). */
+// Maximum distance a resume or reconnect catch-up glides instead of snapping
+// cleanly to the bottom (~4-6 lines, capped at 25% of the usable viewport).
+export const CATCHUP_GLIDE_MAX_PX = 160;
+export const CATCHUP_GLIDE_MAX_VIEWPORT_RATIO = 0.25;
+
+export function catchupGlideLimitPx(viewport: number): number {
+  if (viewport <= 0) return 0;
+  return Math.min(CATCHUP_GLIDE_MAX_PX, viewport * CATCHUP_GLIDE_MAX_VIEWPORT_RATIO);
+}
+
+/**
+ * Decide how a following surface lands after a reconnect or background-resume
+ * catch-up epoch settles. Requires either content growth or structural/chase
+ * change so pure viewport shrinkage (e.g. the keyboard) never glides. Glides
+ * only when the measured distance to the bottom fits within a few lines;
+ * snaps cleanly for larger distances or reduced motion.
+ */
 export function resolveReconnectCatchup(input: {
   eligible: boolean;
   growth: number;
   distance: number;
   viewport: number;
   reducedMotion: boolean;
+  hadChange?: boolean;
 }): 'none' | 'snap' | 'glide' {
-  if (!input.eligible || input.viewport <= 0 || input.growth <= 0 || input.distance <= ARRIVAL_DISTANCE_PX) return 'none';
-  return input.growth > input.viewport || input.reducedMotion ? 'snap' : 'glide';
+  if (
+    !input.eligible
+    || input.viewport <= 0
+    || (input.growth <= 0 && !input.hadChange)
+    || input.distance <= ARRIVAL_DISTANCE_PX
+  ) return 'none';
+  return input.distance > catchupGlideLimitPx(input.viewport) || input.reducedMotion
+    ? 'snap'
+    : 'glide';
 }
 
 // Auto-follow landing band: a down gesture that asked for more travel than

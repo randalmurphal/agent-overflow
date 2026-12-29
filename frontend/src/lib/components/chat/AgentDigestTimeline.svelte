@@ -109,6 +109,10 @@
   const receiverLabels = $derived(subagentDisplayLabels(view?.pane.structuralItems ?? [], view?.pane.thread?.provider));
   let windowOwner = $derived(view ? {
     get lastLiveContentAt() { return live ? view?.pane.lastLiveContentAt : undefined; },
+    get hasMoreNewer() { return view?.pane.hasMoreNewer ?? false; },
+    get threadId() { return view?.pane.threadId ?? null; },
+    get projectId() { return view?.pane.thread?.projectId ?? null; },
+    get timelineRevision() { return view?.pane.timelineRevision; },
     attach: view.pane.attachScrollController,
     detach: view.pane.detachScrollController,
     itemIds(node: DigestNode): Iterable<string> {

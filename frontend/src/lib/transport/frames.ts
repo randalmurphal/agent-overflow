@@ -83,10 +83,12 @@ export interface ServerReplayFrame {
 }
 
 // Server keepalive heartbeat (internal/transport/conn.go keepalive
-// loop). Carries no payload; its arrival — like any frame's — refreshes
-// the staleness watchdog and settles any in-flight resume probe.
+// loop), or an ordered delivery-boundary echo carrying the client ping's
+// `id`. Its arrival — like any frame's — refreshes the staleness watchdog
+// and settles any in-flight resume probe.
 export interface ServerPingFrame {
   type: 'ping';
+  id?: string;
 }
 
 // Server hello: the first frame on every connection
@@ -273,7 +275,7 @@ export interface ClientPresenceFrame {
 }
 
 export type ClientFrame =
-  | { type: 'ping' }
+  | { type: 'ping'; id?: string }
   | ClientRPCFrame
   | ClientReplayFrame
   | ClientWatchFrame

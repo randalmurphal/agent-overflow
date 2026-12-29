@@ -30,7 +30,12 @@ import {
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { harnessInterval } from '../transport/harnessMode';
 import { protocolMismatchFromHello, sameProtocolMismatch } from '../transport/protocol';
+import { BANNER_STALL_MS } from '../pageTiming';
+import { nowMs } from '../utils/clock';
+import type { Lifetime } from '../utils/lifetime';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { ensureAppForegroundDomWatch, isAppForeground, onAppForegroundChange } from './appForeground';
+import { isBackendResyncing, onBackendRecovery } from './transportRecovery';
 import {
   DisconnectedError,
   TransportError,
@@ -109,10 +114,129 @@ const backendStatusListeners = store.registry(new Set<BackendStatusListener>());
 // screen. The composer does not wait: a message cannot be sent the moment
 // the computer is unreachable. The transport refuses calls on the same
 // measure (transport/wsClient.ts UNREACHABLE_SETTLE_MS).
-export { UNREACHABLE_SETTLE_MS };
+export { UNREACHABLE_SETTLE_MS, BANNER_STALL_MS };
 const unreachableSettled = createKeyedSignalRegistry<boolean>(false);
 /** Each computer's armed settle timer, as its release. */
 const settleTimers = store.collection(new Map<BackendKey, () => void>());
+
+// Per-backend foreground no-progress gate for transient connection banners
+// (`checking`, `syncing`, `reconnecting`, `disconnected`, and paired outages
+// returning from background). Inbound progress updates only `lastProgressAt`;
+// one timer per not-current backend rechecks that timestamp at its deadline so
+// active transfers neither allocate timers per frame nor wake Svelte.
+interface BannerStallTracker {
+  lastProgressAt: number;
+  // Distinguishes an uninterrupted wait from one where progress arrived, so
+  // timer-only fake clocks (where nowMs does not advance with setTimeout) still
+  // trip after one full wait without per-frame timer reallocation.
+  progressDuringWait: boolean;
+  cancelTimer: (() => void) | null;
+}
+const bannerStalled = createKeyedSignalRegistry<boolean>(false);
+const bannerTrackers = store.collection(new Map<BackendKey, BannerStallTracker>());
+const stallLife = store.value<Lifetime | null>(() => null);
+
+function isBackendNotCurrent(id: BackendKey, status: TransportStatusSnapshot): boolean {
+  if (status.status !== 'connected') return true;
+  if (status.checkingConnection === true) return true;
+  return isBackendResyncing(id);
+}
+
+function clearBannerStall(id: BackendKey): void {
+  const tracker = bannerTrackers.get(id);
+  if (tracker) {
+    tracker.cancelTimer?.();
+    bannerTrackers.delete(id);
+  }
+  bannerStalled.set(id, false);
+}
+
+function armBannerStallTimer(id: BackendKey, tracker: BannerStallTracker): void {
+  const life = stallLife.current;
+  if (!life || !isAppForeground() || bannerStalled.get(id)) return;
+  if (tracker.cancelTimer !== null) return;
+  const delay = Math.max(0, tracker.lastProgressAt + BANNER_STALL_MS - nowMs());
+  if (delay === 0) {
+    bannerStalled.set(id, true);
+    return;
+  }
+  tracker.progressDuringWait = false;
+  tracker.cancelTimer = life.timeout(() => {
+    tracker.cancelTimer = null;
+    if (bannerTrackers.get(id) !== tracker || !isAppForeground()) return;
+    if (tracker.progressDuringWait) {
+      const remaining = tracker.lastProgressAt + BANNER_STALL_MS - nowMs();
+      if (remaining > 0) {
+        armBannerStallTimer(id, tracker);
+        return;
+      }
+    }
+    bannerStalled.set(id, true);
+  }, delay);
+}
+
+function syncBannerStall(id: BackendKey, status = statusByBackend.get(id)): void {
+  if (!stallLife.current) return;
+  if (!isBackendNotCurrent(id, status)) {
+    clearBannerStall(id);
+    return;
+  }
+  const existing = bannerTrackers.get(id);
+  if (existing) {
+    armBannerStallTimer(id, existing);
+    return;
+  }
+  const tracker: BannerStallTracker = {
+    lastProgressAt: nowMs(),
+    progressDuringWait: false,
+    cancelTimer: null,
+  };
+  bannerTrackers.set(id, tracker);
+  armBannerStallTimer(id, tracker);
+}
+
+function noteBannerInboundProgress(id: BackendKey): void {
+  const tracker = bannerTrackers.get(id);
+  if (!tracker || bannerStalled.get(id)) return;
+  tracker.lastProgressAt = nowMs();
+  tracker.progressDuringWait = true;
+}
+
+function handleBannerForegroundChange(foreground: boolean): void {
+  const now = nowMs();
+  for (const [id, tracker] of bannerTrackers) {
+    tracker.cancelTimer?.();
+    tracker.cancelTimer = null;
+    bannerStalled.set(id, false);
+    if (foreground) {
+      tracker.lastProgressAt = now;
+      armBannerStallTimer(id, tracker);
+    }
+  }
+}
+
+/**
+ * Whether `backendId` has been disconnected, checking, or resyncing in the
+ * foreground without inbound progress for BANNER_STALL_MS, or the user
+ * explicitly pressed Retry.
+ */
+export function backendBannerStalled(backendId: BackendKey): boolean {
+  ensureAppForegroundDomWatch();
+  return bannerStalled.get(backendId);
+}
+
+/** Keep the banner visible as immediate feedback after an explicit Retry click. */
+export function markBannerRetryRequested(backendId: BackendKey): void {
+  const status = statusByBackend.get(backendId);
+  if (!isBackendNotCurrent(backendId, status)) return;
+  const tracker = bannerTrackers.get(backendId);
+  if (tracker) {
+    tracker.cancelTimer?.();
+    tracker.cancelTimer = null;
+  }
+  bannerStalled.set(backendId, true);
+}
+
 // A reset forgets every hello and settled outage, and the status of every
 // computer but home, silently: a status edge here would reach every
 // listener as a reconnect. The subscriptions stay: they follow the attached
@@ -124,6 +248,9 @@ store.onReset(() => {
   helloByBackend.reset();
   protocolMismatchByBackend.reset();
   unreachableSettled.reset();
+  for (const tracker of bannerTrackers.values()) tracker.cancelTimer?.();
+  bannerTrackers.clear();
+  bannerStalled.reset();
 });
 
 function trackReachability(id: BackendKey, next: TransportStatusSnapshot): void {
@@ -156,6 +283,7 @@ function publishBackendStatus(id: BackendKey, next: TransportStatusSnapshot): vo
   trackReachability(id, next);
   const previous = statusByBackend.get(id);
   statusByBackend.set(id, next);
+  syncBannerStall(id, next);
   if (previous.status === next.status) return;
   for (const listener of backendStatusListeners) {
     try { listener(id, next); }
@@ -206,9 +334,13 @@ function watchBackendStatus(id: BackendKey): void {
     }
     publishHello(id, next);
   });
+  const cancelProgress = client.onInboundProgress(() => {
+    noteBannerInboundProgress(id);
+  });
   backendStatusSubscriptions.set(id, () => {
     cancelStatus();
     cancelHello();
+    cancelProgress();
   });
 }
 
@@ -224,7 +356,9 @@ function syncBackendStatusSubscriptions(): void {
     backendStatusSubscriptions.delete(id);
     publishBackendStatus(id, DISCONNECTED);
     forgetReachability(id);
+    clearBannerStall(id);
     unreachableSettled.drop(id);
+    bannerStalled.drop(id);
     statusByBackend.drop(id);
     helloByBackend.drop(id);
     publishHello(id, null);
@@ -374,6 +508,38 @@ export function __setTransportStatusForTest(next: TransportStatusSnapshot): void
 
 export function __setBackendStatusForTest(id: BackendKey, next: TransportStatusSnapshot): void {
   publishBackendStatus(id, next);
+}
+
+export function __setBackendBannerStalledForTest(id: BackendKey, stalled: boolean): void {
+  const tracker = bannerTrackers.get(id);
+  if (tracker) {
+    tracker.cancelTimer?.();
+    tracker.cancelTimer = null;
+  }
+  bannerStalled.set(id, stalled);
+}
+
+const wiring = store.wiring((life) => {
+  stallLife.current = life;
+  life.add(() => {
+    stallLife.current = null;
+    for (const tracker of bannerTrackers.values()) tracker.cancelTimer = null;
+  });
+  for (const backend of attachedBackends()) {
+    syncBannerStall(backend.id);
+  }
+  life.add(onBackendRecovery((id) => {
+    syncBannerStall(id);
+  }));
+  life.add(onAppForegroundChange(handleBannerForegroundChange));
+});
+
+/**
+ * Wire banner-stall tracking to transport recovery and foreground lifecycle
+ * edges. Installed at startup by `stores/wireAppStores.ts`.
+ */
+export function wireTransportStatus(): () => void {
+  return wiring();
 }
 
 /**

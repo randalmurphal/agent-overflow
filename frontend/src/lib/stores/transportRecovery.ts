@@ -10,6 +10,7 @@ import { createStore } from '../utils/store.svelte';
 
 export type RecoveryPhase = 'start' | 'complete' | 'cancel';
 type Listener = (backend: BackendKey, phase: RecoveryPhase) => void;
+type HeldWorkObserver = (backend: BackendKey, work: Promise<unknown>) => void;
 interface Recovery {
   pending: Set<Promise<unknown>>;
   replay: Promise<void>;
@@ -23,6 +24,7 @@ const store = createStore();
 const active = store.collection(new Map<BackendKey, Recovery>());
 // Filled by surfaces and event routes while they listen.
 const listeners = store.registry(new Set<Listener>());
+const heldWorkObservers = store.registry(new Set<HeldWorkObserver>());
 // Mirrors the attached backends through the onBackendsChanged wiring below,
 // which outlives a reset: clearing it would orphan a live client's
 // subscription that nothing makes again.
@@ -125,7 +127,16 @@ export function isBackendResyncing(backend: BackendKey): boolean {
   return active.get(backend)?.resumed === true;
 }
 
+export function onHeldRecoveryWork(observer: HeldWorkObserver): () => void {
+  heldWorkObservers.add(observer);
+  return () => { heldWorkObservers.delete(observer); };
+}
+
 export function holdBackendRecovery(backend: BackendKey, work: Promise<unknown>): void {
+  for (const observer of heldWorkObservers) {
+    try { observer(backend, work); }
+    catch (err) { console.warn('transportRecovery: held work observer threw', err); }
+  }
   const pending = active.get(backend)?.pending;
   if (!pending) return;
   pending.add(work);

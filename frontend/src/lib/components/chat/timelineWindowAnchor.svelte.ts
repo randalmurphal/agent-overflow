@@ -39,10 +39,14 @@ export interface TimelineWindowAnchor {
 export function createTimelineWindowAnchor(
   options: TimelineWindowAnchorOptions,
 ): TimelineWindowAnchor {
-  // The reader is on the timeline's latest tail (no newer history unloaded),
+  // The reader owns the timeline's latest tail (no newer history unloaded),
   // so the bottom edge IS the anchor and no node has to be named to hold it.
+  // Key on ownership (`stick.owner === 'following'`), not `stick.isSticky`:
+  // a temporary follow pause (reconnect recovery, drawer drag, activity-run
+  // layout hold) suspends scroll writes without transferring ownership to the
+  // reader, so a refresh or window prune during a pause must keep the tail.
   function holdingBottom(): boolean {
-    return !options.getPane().hasMoreNewer && options.stick.isSticky;
+    return !options.getPane().hasMoreNewer && options.stick.owner === 'following';
   }
 
   function canPreserveTimelineWindow(keepsItem: (itemId: string) => boolean): boolean {
@@ -63,11 +67,11 @@ export function createTimelineWindowAnchor(
   // while holding the bottom: the tail is the anchor there, and a cut
   // keeps the newest rows without naming any.
   function visibleTimelineItemIds(): ReadonlySet<string> | null {
+    if (holdingBottom()) return null;
     const currentListRef = options.getListRef();
     const scrollEl = options.getScrollEl();
     const revealedNodes = options.getRevealedNodes();
     if (!currentListRef || !scrollEl || revealedNodes.length === 0) return null;
-    if (holdingBottom()) return null;
     const offset = currentListRef.getScrollOffset();
     const firstRaw = currentListRef.findItemIndex(offset);
     if (firstRaw < 0) return null;
@@ -102,7 +106,7 @@ export function createTimelineWindowAnchor(
     if (layout.source === 'reader') stick.beginReaderLayout();
     // A second click can supersede a hold before its measurements land.
     // Pausing motion doesn't transfer ownership to the reader.
-    const follow = stick.owner === 'following' && !options.getPane().hasMoreNewer;
+    const follow = holdingBottom();
     const anchor = !follow && layout.source === 'reader'
       ? captureTimelineTailAnchor(
           options.getRevealedNodes(), list,

@@ -1555,6 +1555,7 @@ export function createThreadSwitchLoad(
         liveStateHydrationToken,
       );
       let paged: Awaited<ReturnType<typeof ListThreadSliceAround>>;
+      let fetchedFollowingTail = false;
       try {
         const heldItems = options.getItems();
         const visibleIds = options.getScrollController()?.visibleTimelineItemIds?.() ?? null;
@@ -1563,6 +1564,7 @@ export function createThreadSwitchLoad(
         // when `hasMoreNewer` is false so a 1-row tail growth never evicts the
         // reader's visible viewport or a pinned run above the new tail page.
         const followingTail = !options.timelineWindow.hasMoreNewer && !isScrolledUp;
+        fetchedFollowingTail = followingTail;
         let anchorItemId = '';
         if (options.timelineWindow.hasMoreNewer) {
           anchorItemId = heldItems.at(-1)?.id ?? '';
@@ -1597,6 +1599,15 @@ export function createThreadSwitchLoad(
       // back to the interactive-only leg.
       const liveState = await liveStatePromise;
       if (!readIsCurrent()) return stopped();
+      // Recheck reader intent at commit time: a swipe up during a tail fetch
+      // would have its reading row evicted by a tail replacement, and a return
+      // to follow during a reader-slice fetch would install a detached window.
+      const commitVisibleIds = options.getScrollController()?.visibleTimelineItemIds?.() ?? null;
+      const commitScrolledUp = Boolean(commitVisibleIds && commitVisibleIds.size > 0);
+      if (fetchedFollowingTail && commitScrolledUp) return REFRESH_SUPERSEDED;
+      if (!fetchedFollowingTail && !options.timelineWindow.hasMoreNewer && !commitScrolledUp && paged.hasMoreNewer) {
+        return REFRESH_SUPERSEDED;
+      }
       if (liveState.error && !isPassiveConnectionFailure(liveState.error)) {
         options.setPaneError(`Could not synchronize live conversation state: ${errString(liveState.error)}`, 'general', liveState.error);
       }

@@ -3606,6 +3606,104 @@ describe('WSClient', () => {
     client.close();
   });
 
+  it('sends active lease before the tagged wake ping and resolves probeDeliveryBoundary on the matching echo', async () => {
+    vi.useFakeTimers();
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = MockWebSocket.instances[0]!;
+    ws.acceptOpen();
+    ws.pushFrame({ type: 'replay' });
+    ws.sent.length = 0;
+
+    client.setLease('background');
+    ws.sent.length = 0;
+    client.setLease('active');
+
+    expect(ws.sent[0]).toEqual({ type: 'lease', state: 'active' });
+    expect(ws.sent[1]).toMatchObject({ type: 'ping', id: expect.any(String) });
+    const pingId = (ws.sent[1] as { id: string }).id;
+
+    // A second probeDeliveryBoundary call reuses the in-flight tagged ping.
+    let resolved = false;
+    const probe = client.probeDeliveryBoundary().then(() => { resolved = true; });
+    expect(ws.sent.filter((frame) => frame.type === 'ping')).toHaveLength(1);
+
+    // An inbound event before the matching echo does not close the boundary.
+    ws.pushFrame({ type: 'event', channel: 'x', seq: 1, data: {} });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    // A mismatched ping id does not close the boundary either.
+    ws.pushFrame({ type: 'ping', id: 'other' });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    // Matching echo closes the boundary immediately.
+    ws.pushFrame({ type: 'ping', id: pingId });
+    await probe;
+    expect(resolved).toBe(true);
+    client.close();
+  });
+
+  it('ignores bare keepalives for delivery boundaries and inbound progress, and retires probes on background', async () => {
+    vi.useFakeTimers();
+    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
+    let progressCount = 0;
+    const off = client.onInboundProgress(() => { progressCount += 1; });
+    client.subscribe('x', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const ws = MockWebSocket.instances[0]!;
+    ws.acceptOpen();
+    ws.pushFrame({ type: 'replay' });
+    const baseline = progressCount;
+
+    // Bare keepalive ping, system:stats telemetry, and watermarks do not count as inbound progress.
+    ws.pushFrame({ type: 'ping' });
+    ws.pushFrame({ type: 'event', channel: 'system:stats', seq: 1, data: {} });
+    ws.pushFrame({ type: 'event', channel: 'x', seq: 1, data: null, watermark: true });
+    expect(progressCount).toBe(baseline);
+    ws.pushFrame({ type: 'event', channel: 'x', seq: 2, data: {} });
+    expect(progressCount).toBe(baseline + 1);
+
+    // A buffered bare server keepalive must NOT collapse the probe early;
+    // backlog arriving >150ms later still precedes the matching tagged echo.
+    ws.sent.length = 0;
+    let firstResolved = false;
+    const firstProbe = client.probeDeliveryBoundary(1_500).then(() => { firstResolved = true; });
+    const firstId = (ws.sent.find((f) => f.type === 'ping') as { id: string }).id;
+    ws.pushFrame({ type: 'ping' });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(firstResolved).toBe(false);
+    ws.pushFrame({ type: 'event', channel: 'x', seq: 3, data: {} });
+    expect(firstResolved).toBe(false);
+    ws.pushFrame({ type: 'ping', id: firstId });
+    await firstProbe;
+    expect(firstResolved).toBe(true);
+
+    // Backgrounding retires an in-flight probe so the next wake sends a fresh
+    // tagged ID and ignores a late echo from the earlier wake.
+    ws.sent.length = 0;
+    const retiredProbe = client.probeDeliveryBoundary(1_500);
+    const staleId = (ws.sent.find((f) => f.type === 'ping') as { id: string }).id;
+    client.setLease('background');
+    await retiredProbe;
+    ws.sent.length = 0;
+    client.setLease('active');
+    const freshId = (ws.sent.find((f) => f.type === 'ping') as { id: string }).id;
+    expect(freshId).not.toBe(staleId);
+    let secondResolved = false;
+    const secondProbe = client.probeDeliveryBoundary(1_500).then(() => { secondResolved = true; });
+    ws.pushFrame({ type: 'ping', id: staleId });
+    await Promise.resolve();
+    expect(secondResolved).toBe(false);
+    ws.pushFrame({ type: 'ping', id: freshId });
+    await secondProbe;
+    expect(secondResolved).toBe(true);
+    off();
+    client.close();
+  });
+
   it('does not force-close a remote socket while a RECENT RPC is in flight (mid-transfer guard)', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});

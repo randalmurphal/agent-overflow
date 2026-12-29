@@ -31,8 +31,15 @@ export function installBrowserLock(changed: (locked: boolean) => void): () => vo
       if (!passkeysSupported()) throw unusable;
       // The cover is up before the first manifest says whether this backend
       // offers passkeys. Connecting fetches that answer, or fails with the
-      // reason it cannot.
-      if (!passkeyOfferAnswered()) await backendById(HOME_BACKEND)?.client.ready();
+      // reason it cannot. While the cover is up the Retry button behind it is
+      // inert, so an explicit Unlock tap wakes a non-terminal reconnect ladder
+      // immediately (leaving terminal refusals untouched).
+      const home = backendById(HOME_BACKEND)?.client;
+      const status = home?.getStatus().status;
+      if (status === 'reconnecting' || status === 'disconnected') {
+        home?.triggerReconnect();
+      }
+      if (!passkeyOfferAnswered()) await home?.ready();
       if (!passkeysUsable()) throw unusable;
       const challenge = await withBackendTarget(HOME_BACKEND, () => BeginPasskeyStepUp());
       let response: string;

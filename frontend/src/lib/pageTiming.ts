@@ -74,6 +74,13 @@ export const REPLAY_TIMEOUT_MS = RPC_TIMEOUT_MS;
 export const REPLAY_RETIRED_WARNING = 'wsClient: replay did not complete; forcing reconnect';
 
 /**
+ * How long a backend may be disconnected, checking, or resyncing in the
+ * foreground with no inbound data progress before the connection banner
+ * appears (stores/transportStatus.svelte.ts).
+ */
+export const BANNER_STALL_MS = 4_000;
+
+/**
  * The shortest time between two Ctrl+wheel Interface scale steps
  * (stores/zoom.ts), so a momentum flick or a free-spinning wheel walks the
  * range instead of jumping to its edge.

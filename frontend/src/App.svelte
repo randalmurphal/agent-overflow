@@ -87,6 +87,7 @@
   import { installShellChords } from './lib/native/shellChords.svelte';
   import { startIdleMemoryTrim } from './lib/stores/idleMemoryTrim';
   import { snapAllTimelinesToReceived } from './lib/stores/eventsItemStream';
+  import { syncAppForeground } from './lib/stores/appForeground';
   import { trimColdCaches } from './lib/stores/idleCacheTrim';
   import { applyFontScale, installZoomKeybindings, installZoomWheel } from './lib/stores/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
@@ -690,17 +691,15 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     const handleVisibilityChange = () => {
       // Hiding stops requestAnimationFrame and with it every reveal, so
       // reveal what each timeline received and settle the rows that
-      // completes; their smoothers release their text. Showing again
-      // catches up whatever arrived since the last event flush, so a turn
-      // that streamed (or completed) in the background doesn't crawl in at
-      // the smoother's per-tick cap.
+      // completes; their smoothers release their text. Returning to
+      // visibility is coordinated by stores/timelineCatchup.ts so queued
+      // and wire-buffered backlog drains and snaps before scroll landing.
       if (documentHidden()) {
         flushPaneLayout();
         snapAllTimelinesToReceived();
         trimColdCaches('hidden');
-        return;
       }
-      snapAllTimelinesToReceived();
+      syncAppForeground();
     };
     life.listen(window, 'keydown', handleGlobalKeydown);
     life.listen(window, 'pagehide', flushPaneLayout);

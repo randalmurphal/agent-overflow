@@ -25,3 +25,25 @@ it('retains the visible reader range and releases it when following resumes', ()
   controller.observe('content');
   expect(stick.observe).toHaveBeenCalledExactlyOnceWith('content');
 });
+
+it('keeps visible reader ids when following the bottom of a partial window with newer history', () => {
+  let hasMoreNewer = true;
+  const stick = createUseStickToBottomController();
+  const list = { getScrollOffset: () => 20, getViewportSize: () => 30,
+    findItemIndex: (position: number) => Math.floor(position / 10) } as TimelineVirtualizerHandle;
+  const nodes = Array.from({ length: 10 }, (_, i) => [`item-${i}`]);
+  const controller = createClipWindowController({
+    stick,
+    list,
+    nodes: () => nodes,
+    itemIds: node => node,
+    hasMoreNewer: () => hasMoreNewer,
+  });
+
+  // Owner is 'following', but newer pages exist beyond this partial window.
+  expect([...controller.visibleTimelineItemIds!()!]).toEqual(['item-2', 'item-3', 'item-4']);
+
+  // Once caught up to the real tail, bottom ownership releases the reader anchor.
+  hasMoreNewer = false;
+  expect(controller.visibleTimelineItemIds!()).toBeNull();
+});

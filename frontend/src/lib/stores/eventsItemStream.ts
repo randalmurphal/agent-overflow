@@ -3,6 +3,7 @@ import { documentHidden } from '../utils/pageVisibility';
 import { noteCacheActivity } from '../utils/cacheActivity';
 import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadBackend, HOME_BACKEND } from '../transport/entityIndex';
+import type { BackendKey } from '../transport/backendKey';
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
 import { onThreadDrop } from './threads.svelte';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
@@ -33,25 +34,52 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 
 /**
  * Reveal every timeline's received streaming text at once: the root panes
- * and the registered scoped surfaces (agent panes, tray digests). For where
- * no animation frame will reveal it. While the page is hidden
- * `requestAnimationFrame` does not run, so each received chunk would
- * otherwise park in its smoother until the page shows again, and every
- * completed row's full text with it. One failure does not skip the others.
+ * and the registered scoped surfaces (agent panes, tray digests). When
+ * `shouldSnap` is supplied, only timelines whose backend matches are snapped.
+ * For where no animation frame will reveal it (hidden page, or during a
+ * wake/reconnect catch-up epoch). One failure does not skip the others.
  */
-export function snapAllTimelinesToReceived(): void {
+export function snapAllTimelinesToReceived(
+  shouldSnap?: (backend: BackendKey | undefined) => boolean,
+): void {
   for (const pane of ingestPanes()) {
+    if (shouldSnap) {
+      const owner = pane.threadId ? (threadBackend(pane.threadId) ?? HOME_BACKEND) : undefined;
+      if (!shouldSnap(owner)) continue;
+    }
     try {
       pane.snapSmoothersToReceived();
     } catch (error) {
       reportFrontendDiagnostic('Timeline reveal snap failed', errString(error));
     }
   }
-  snapTimelineSurfacesToReceived();
+  snapTimelineSurfacesToReceived(shouldSnap);
 }
 
 // Owns the event queue, the revert cuts, the flush timers and their handles.
 const store = createStore();
+interface CatchupSnapGate {
+  hasOpen(): boolean;
+  matches(backend: BackendKey): boolean;
+}
+const catchupSnapGate = store.registryCell<CatchupSnapGate | null>(() => null);
+
+/**
+ * Register the catch-up gate (stores/timelineCatchup.ts) so events flushed
+ * during a backend's open wake/reconnect catch-up epoch snap to received
+ * text instead of replaying through the word-by-word reveal smoother.
+ */
+export function registerCatchupSnapGate(gate: CatchupSnapGate): () => void {
+  catchupSnapGate.current = gate;
+  return () => {
+    if (catchupSnapGate.current === gate) catchupSnapGate.current = null;
+  };
+}
+
+/** Whether any queued item events are waiting for a flush. */
+export function hasQueuedItemEvents(): boolean {
+  return itemEventQueueStart.current < itemEventQueue.current.length;
+}
 const ITEM_EVENT_FLUSH_MAX_DELAY_MS = 50;
 export const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
 const ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS = 2_000;
@@ -763,9 +791,15 @@ export function flushItemEventQueue(): void {
     // sidebar reshuffle every chunk — so this channel now bumps nothing.
     notifyItemUpserts(notifiedUpserts);
   } finally {
-    // A hidden page runs no animation frame, so nothing would reveal what
-    // this flush delivered: present it now, and settle the rows it ended.
-    if (documentHidden()) snapAllTimelinesToReceived();
+    // A hidden page runs no animation frame, and a backend inside an open
+    // wake/reconnect catch-up epoch snaps its received backlog instead of
+    // replaying old background output through the smoother.
+    if (documentHidden()) {
+      snapAllTimelinesToReceived();
+    } else if (catchupSnapGate.current?.hasOpen()) {
+      const gate = catchupSnapGate.current;
+      snapAllTimelinesToReceived((backend) => gate.matches(backend ?? HOME_BACKEND));
+    }
     // One failed mutation/subscriber must not strand the untouched queue tail
     // after this flush cancelled both of its wakeups. The error still surfaces.
     if (itemEventQueueStart.current < itemEventQueue.current.length) scheduleItemEventFlush();

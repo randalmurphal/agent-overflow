@@ -168,16 +168,29 @@ it. A byte-limited initial page alone can be shorter than the viewport.
 Reuse only freshly read rows in a replacement. A multi-read result needs
 verification against its own digest on the next sync.
 
+`stores/timelineCatchup.ts` coalesces transport recovery (`transportRecovery`)
+and foreground return (`visibilitychange`, `resume`, persisted `pageshow`,
+and native `lease: active`) into one per-backend catch-up epoch. While an
+epoch is open, events flushed for that backend snap received text instead
+of replaying background backlog through the smoother, and a surviving open
+socket fences its prefix behind an ordered tagged `ping` echo before
+settling.
+
 `timelineReconnect.ts` listens to the backend serving this thread.
-Pause per-delivery follow for a follower. Drain the received text once,
-let the DOM update, revalidate the list on a frame, then finish recovery
-after the flush. A switch or cancelled recovery withdraws the work.
+Pause per-delivery follow for a follower without transferring ownership
+(`stick.owner === 'following'`, so refreshes and window cuts still keep
+the tail). On settle, drain the received text once, let the DOM update,
+revalidate and measure mounted rows, then land once. A switch or cancelled
+recovery withdraws the work.
 
 Catch up once only if the same elements still follow, reader input and
 escape revisions are unchanged, and width is stable within a pixel.
-`resolveReconnectCatchup` needs actual growth and a gap beyond arrival
-tolerance. Glide for growth up to one viewport. Snap for more or for
-reduced motion. A reader in history keeps their place.
+`resolveReconnectCatchup` requires content growth or a structural/chase
+change and a gap beyond arrival tolerance. Glide only when the measured
+distance is at most `min(160px, 25% of usable viewport)`; snap for more or
+for reduced motion while holding `beginContentReconciliation` through the
+newly mounted tail's row measurements. A reader in history keeps their
+place.
 
 ## Run height changes
 

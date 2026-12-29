@@ -213,6 +213,10 @@ type WatchScope struct {
 	ScopeRootID string `json:"scopeRootId"`
 }
 
+// MaxPingIDBytes caps the optional id on a client ping frame used as an
+// ordered delivery-boundary echo.
+const MaxPingIDBytes = 128
+
 // MaxRPCParams caps the number of positional parameters a single RPC
 // frame can carry. Protects against pathological inputs that would
 // otherwise drive arbitrary reflect.New allocations during decode.
@@ -222,6 +226,9 @@ const MaxRPCParams = 64
 // receiver dispatches on Type:
 //
 //   - "ping": request an immediate client-visible heartbeat, without an RPC.
+//     An optional bounded ID (at most MaxPingIDBytes) requests an ordered echo
+//     through the event pump so every event queued before the ping (including
+//     flushed background-lease deltas when active) arrives ahead of the echo.
 //   - "rpc": invoke a method. Either MethodID (preferred — matches Wails'
 //     reflection hash so generated bindings keep working) or Method (by
 //     name, used by the shim's Call.ByName fallback) MUST be set; Params
@@ -362,10 +369,10 @@ type ClientFrame struct {
 //     live pushes can interleave, so strict-order consumers buffer until it.
 //   - "session-ended": the connection's session no longer admits work.
 //     Error carries the authentication reason; the socket closes next.
-//   - "ping": server keepalive heartbeat (conn.go keepalive loop). Carries
-//     no other fields. Clients treat its arrival as a liveness signal for
-//     stale-connection detection and otherwise ignore it; consumers that
-//     switch on known types skip it for free.
+//   - "ping": server keepalive heartbeat (conn.go keepalive loop), or an
+//     ordered echo carrying the client ping's ID when the client requested a
+//     delivery boundary. Clients treat any ping arrival as a liveness signal
+//     for stale-connection detection and match IDs to close wake catch-up.
 type ServerFrame struct {
 	Type    string          `json:"type"`
 	ID      string          `json:"id,omitempty"`

@@ -151,6 +151,28 @@ describe('visibleTimelineItemIds', () => {
     expect(anchor.visibleTimelineItemIds()).toBeNull();
   });
 
+  it('stays null while bottom follow is temporarily paused (reconnect recovery or layout hold)', () => {
+    const h = makeHarness({ autoScrollInFlight: false, holdingBottom: true });
+    const recovery = h.stick.beginReconnectRecovery();
+    // Pause makes `isSticky` false without transferring ownership to the reader.
+    expect(h.stick.isSticky).toBe(false);
+    expect(h.stick.owner).toBe('following');
+    expect(h.anchor.visibleTimelineItemIds()).toBeNull();
+    expect(h.anchor.canPreserveTimelineWindow(() => false)).toBe(true);
+    recovery.cancel();
+
+    const releasePause = h.stick.pauseAutoScroll();
+    expect(h.stick.isSticky).toBe(false);
+    expect(h.anchor.visibleTimelineItemIds()).toBeNull();
+    releasePause();
+  });
+
+  it('returns visible items when hasMoreNewer is true even while owner is following', () => {
+    const h = makeHarness({ autoScrollInFlight: false, holdingBottom: true, hasMoreNewer: true });
+    expect(h.stick.owner).toBe('following');
+    expect(h.anchor.visibleTimelineItemIds()).not.toBeNull();
+  });
+
   it('reports every node the viewport spans, run members included', () => {
     const nodes = [leaf('a'), run('r', ['b', 'c', 'd']), leaf('e'), leaf('f')];
     // offset 40..140 covers nodes 1..3 (rows are 40px).

@@ -1211,6 +1211,13 @@ interface ActiveSocket {
   // RPCs at once, so the watchdog's recently-issued-call alibi applies
   // only once the socket has proven itself since the resume.
   awaitingFrameSinceResume: boolean;
+  // In-flight ordered delivery-boundary ping for wake catch-up, if any.
+  deliveryProbe: {
+    id: string;
+    promise: Promise<void>;
+    resolve: () => void;
+  } | null;
+  nextPingSeq: number;
   // Live frames buffered behind the reconnect replay, null outside it.
   replayBuffer: ReplayBuffer | null;
   replayStartedAt: number;
@@ -1394,6 +1401,7 @@ export class WSClient {
   private readonly statusHandlers = new Set<StatusHandler>();
   private readonly helloHandlers = new Set<HelloHandler>();
   private readonly replayHandlers = new Set<ReplayHandler>();
+  private readonly inboundProgressHandlers = new Set<() => void>();
   private recoveringReplay = false;
   // The most recent hello. Survives a disconnect on purpose: the same
   // backend is what the ladder is trying to reach, so clearing it would
@@ -1526,6 +1534,7 @@ export class WSClient {
   private handleLifecycleResume(source: 'visibilitychange' | 'resume' | 'online' | 'pageshow'): void {
     if (documentHidden() || this.lease === 'background') {
       this.setAwaitingFrameSinceResume(false);
+      this.retireDeliveryProbe();
       // WebView2's Resume() (Windows minimise restore) and Chrome's
       // frozen->hidden transition deliver `resume` before the page becomes
       // visible; `online` and persisted `pageshow` can also land while hidden.
@@ -1725,10 +1734,13 @@ export class WSClient {
   setLease(state: LeaseState): void {
     if (this.lease === state) return;
     this.lease = state;
-    if (state === 'active') this.resumeWatchdog();
-    else this.setAwaitingFrameSinceResume(false);
     if (this.readySocket() !== null && (this.protocolMismatch === null || this.protocolMismatch.compatibility === 'peer-outdated')) {
       this.sendFrame({ type: 'lease', state });
+    }
+    if (state === 'active') this.resumeWatchdog();
+    else {
+      this.setAwaitingFrameSinceResume(false);
+      this.retireDeliveryProbe();
     }
     this.applyLeaseToDormantLadder();
   }
@@ -1825,6 +1837,72 @@ export class WSClient {
   onReplay(handler: ReplayHandler): () => void {
     this.replayHandlers.add(handler);
     return () => { this.replayHandlers.delete(handler); };
+  }
+
+  /**
+   * Fires when meaningful inbound progress arrives (hello, events, batches,
+   * replay completion, RPC replies, or matched wake probes). Unsolicited
+   * bare keepalive pings do not fire this, so a stalled sync cannot mask
+   * itself behind heartbeats.
+   */
+  onInboundProgress(handler: () => void): () => void {
+    this.inboundProgressHandlers.add(handler);
+    return () => { this.inboundProgressHandlers.delete(handler); };
+  }
+
+  private notifyInboundProgress(): void {
+    for (const handler of this.inboundProgressHandlers) {
+      try { handler(); }
+      catch (err) { console.warn('wsClient: inbound progress handler threw', err); }
+    }
+  }
+
+  private isProgressEventEntry(entry: { channel?: unknown; watermark?: unknown } | null | undefined): boolean {
+    if (!entry || entry.watermark === true) return false;
+    return typeof entry.channel === 'string' && entry.channel !== 'system:stats';
+  }
+
+  private retireDeliveryProbe(): void {
+    const socket = this.openSocket();
+    if (!socket?.deliveryProbe) return;
+    socket.deliveryProbe.resolve();
+    socket.deliveryProbe = null;
+  }
+
+  /**
+   * Establish an ordered delivery boundary on an open, ready socket by
+   * sending a tagged ping (reusing an in-flight probe within the same wake).
+   * Resolves when the server echoes the tag through its ordered event pump,
+   * when the socket closes or backgrounds, or after `fallbackMs` (for older
+   * peers or silent links). Presentation-only: never disconnects or resets
+   * cursors.
+   */
+  probeDeliveryBoundary(fallbackMs = 1_500): Promise<void> {
+    const socket = this.readySocket();
+    if (socket === null) return Promise.resolve();
+    if (socket.deliveryProbe !== null) return socket.deliveryProbe.promise;
+    const id = `p${++socket.nextPingSeq}`;
+    let settled = false;
+    let cancelTimer: () => void = () => {};
+    let resolvePromise!: () => void;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      cancelTimer();
+      if (socket.deliveryProbe?.id === id) socket.deliveryProbe = null;
+      resolvePromise();
+    };
+    const promise = new Promise<void>((resolve) => {
+      resolvePromise = resolve;
+    });
+    cancelTimer = socket.life.timeout(finish, fallbackMs);
+    socket.deliveryProbe = {
+      id,
+      promise,
+      resolve: finish,
+    };
+    this.sendFrame({ type: 'ping', id });
+    return promise;
   }
 
   private publishReplay(phase: 'start' | 'complete' | 'cancel'): void {
@@ -2036,6 +2114,8 @@ export class WSClient {
     // A late async continuation may still hold the record; the buffered
     // replay must not outlive the socket with it.
     current.replayBuffer = null;
+    current.deliveryProbe?.resolve();
+    current.deliveryProbe = null;
     current.life.dispose();
     this.publishReplay('cancel');
     return current;
@@ -2115,7 +2195,7 @@ export class WSClient {
     socket.lastFrameAt = Date.now();
     if (socket.replayBuffer) socket.replayStartedAt = socket.lastFrameAt;
     this.setAwaitingFrameSinceResume(true);
-    if (socket.handshakeDone) this.sendFrame({ type: 'ping' });
+    if (socket.handshakeDone) void this.probeDeliveryBoundary();
   }
 
   private setAwaitingFrameSinceResume(value: boolean): void {
@@ -2608,6 +2688,8 @@ export class WSClient {
         connectedAt: 0,
         lastFrameAt: 0,
         awaitingFrameSinceResume: false,
+        deliveryProbe: null,
+        nextPingSeq: 0,
         replayBuffer: null,
         replayStartedAt: 0,
       };
@@ -3445,10 +3527,17 @@ export class WSClient {
         && frame.events.some((event) => typeof event?.channel === 'string' && this.eventAllowedUnderMismatch(event.channel) && this.shouldBufferReplayChannel(event.channel)))
     )) socket.replayBuffer.addFrameSize(wireChars);
     if (frame.type === 'ping') {
-      // Server keepalive heartbeat. The message listener already refreshed lastFrameAt.
+      // Server keepalive heartbeat or ordered delivery-boundary echo.
+      // The message listener already refreshed lastFrameAt.
+      const probe = socket.deliveryProbe;
+      if (probe !== null && typeof frame.id === 'string' && frame.id === probe.id) {
+        probe.resolve();
+        this.notifyInboundProgress();
+      }
       return;
     }
     if (frame.type === 'hello') {
+      this.notifyInboundProgress();
       this.applyHello(socket, frame);
       return;
     }
@@ -3461,6 +3550,7 @@ export class WSClient {
       return;
     }
     if (frame.type === 'rpc') {
+      this.notifyInboundProgress();
       const call = this.pending.claim(frame.id);
       if (!call) return;
       if (frame.error) {
@@ -3471,6 +3561,7 @@ export class WSClient {
       return;
     }
     if (frame.type === 'event') {
+      if (this.isProgressEventEntry(frame)) this.notifyInboundProgress();
       this.receiveEventEntry(socket, frame);
       return;
     }
@@ -3483,12 +3574,16 @@ export class WSClient {
         this.noteUnknownInput('batch-without-events');
         return;
       }
+      if (frame.events.some((evt) => this.isProgressEventEntry(evt))) {
+        this.notifyInboundProgress();
+      }
       for (const evt of frame.events) {
         this.receiveEventEntry(socket, evt);
       }
       return;
     }
     if (frame.type === 'replay') {
+      this.notifyInboundProgress();
       if (!socket.handshakeDone || this.protocolMismatch?.compatibility === 'self-outdated') return;
       const buffered = socket.replayBuffer;
       socket.replayBuffer = null;

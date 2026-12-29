@@ -1,13 +1,13 @@
-// Transport-reconnect scroll recovery for the stick-to-bottom controller.
-// While a reconnect replays missed content, a following controller pauses
-// its per-delivery follow; on finish it catches up to the bottom once, as
-// a snap or a glide (`resolveReconnectCatchup`), and only if nothing about
-// the reader's position or the viewport width changed meanwhile.
+// Transport-reconnect and background-resume scroll recovery for the
+// stick-to-bottom controller. While a catch-up epoch collects missed
+// content, a following controller pauses per-delivery follow; on finish it
+// lands once, as a snap or a short glide (`resolveReconnectCatchup`), and
+// only if nothing about the reader's position or viewport width changed.
 
 import { motionReduced } from '../reducedMotion';
 import { resolveReconnectCatchup } from './resolver';
 import type { SpringChase } from './springTypes';
-import type { BottomGeometry, ReconnectScrollRecovery } from './types';
+import type { BottomGeometry, CatchupLandingDecision, ReconnectScrollRecovery } from './types';
 
 export interface ReconnectBounds {
   height: number;
@@ -51,7 +51,7 @@ export interface ReconnectRecoveryDeps {
   pauseFollow(): () => void;
   /** Reconcile the live range after layout. */
   readBottomGeometry(): BottomGeometry;
-  spring: Pick<SpringChase, 'cancel' | 'start'>;
+  spring: Pick<SpringChase, 'cancel' | 'start' | 'isActive' | 'clearStructuralAppend' | 'consumeDocumentResume'>;
   /** Snap to `target` through the follow write path. */
   snapToBottom(target: number): void;
 }
@@ -63,11 +63,15 @@ export function createReconnectRecovery(
     const surface = deps.scrollEl();
     const content = deps.contentEl();
     const followed = deps.following();
+    const wasChasing = followed && deps.spring.isActive();
     const inputRevision = deps.inputRevision();
     const initialEscapeRevision = deps.escapeRevision();
     const before = readReconnectBounds(surface, content, deps.externalGeometry);
     const release = followed ? deps.pauseFollow() : () => {};
-    if (followed) deps.spring.cancel();
+    if (followed) {
+      deps.spring.cancel();
+      deps.spring.clearStructuralAppend();
+    }
     let done = false;
     return {
       cancel() {
@@ -75,13 +79,13 @@ export function createReconnectRecovery(
         done = true;
         release();
       },
-      finish() {
-        if (done) return;
+      finish(options?: { hadChange?: boolean }): CatchupLandingDecision {
+        if (done) return 'none';
         done = true;
         release();
-        if (!surface || surface !== deps.scrollEl() || content !== deps.contentEl() || !before) return;
+        if (!surface || surface !== deps.scrollEl() || content !== deps.contentEl() || !before) return 'none';
         const after = readReconnectBounds(surface, content, deps.externalGeometry);
-        if (!after) return;
+        if (!after) return 'none';
         const style = getComputedStyle(surface);
         const viewport = surface.clientHeight
           - (Number.parseFloat(style.paddingTop) || 0)
@@ -96,14 +100,18 @@ export function createReconnectRecovery(
           distance: target - currentTop,
           viewport,
           reducedMotion: motionReduced(),
+          hadChange: wasChasing || options?.hadChange === true,
         });
-        if (decision === 'none') return;
+        deps.spring.consumeDocumentResume();
+        if (decision === 'none') return 'none';
         if (decision === 'snap') {
           deps.spring.cancel();
+          deps.spring.clearStructuralAppend();
           deps.snapToBottom(target);
         } else {
           deps.spring.start();
         }
+        return decision;
       },
     };
   };

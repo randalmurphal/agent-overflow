@@ -890,4 +890,36 @@ describe('execution digest timeline', () => {
     expect(pane.historyRevision).toBe(mainBefore);
     expect(view.pane.historyRevision).toBe(afterInitial);
   });
+
+  it('restores a saved middle anchor without superseding when an empty mounted controller returns null visible ids', async () => {
+    const pane = await setup([root]);
+    const middle = row('middle-row', 40);
+    const view = createAgentScopeView(pane, root.id, { viewKey: 'pane:saved-anchor', openAgentPane: vi.fn() });
+    views.push(view);
+    // Reopening a long transcript: a saved anchor exists before start, and the
+    // timeline mounts its controller while loading (no rows yet -> visibleIds null).
+    setThreadScrollSnapshot(view.pane.scrollStateKey!, { kind: 'anchor', itemId: middle.id, offsetTop: 0 });
+    view.pane.attachScrollController({
+      observe: vi.fn(),
+      visibleTimelineItemIds: () => null,
+    } as unknown as Parameters<typeof view.pane.attachScrollController>[0]);
+
+    let reads = 0;
+    const anchors: string[] = [];
+    setBindingMock('SyncThreadWindow', async (_tid: string, req: { anchorItemId?: string }) => {
+      reads += 1;
+      anchors.push(req.anchorItemId ?? '');
+      return { status: 'stale', generation: 'test', page: page([middle], true, true) };
+    });
+
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    view.start();
+    await vi.waitFor(() => expect(view.pane.loading).toBe(false));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reads).toBe(1);
+    expect(anchors).toEqual([middle.id]);
+    expect(view.items.map((item) => item.id)).toEqual([middle.id]);
+    expect(view.pane.hasMoreNewer).toBe(true);
+    expect(view.pane.loading).toBe(false);
+  });
 });
