@@ -54,7 +54,12 @@ public class PushPlugin extends Plugin {
     @Override
     public void load() {
         live = this;
-        pendingTap = tapFrom(getContext(), getActivity() == null ? null : getActivity().getIntent());
+        Context ctx = getContext();
+        if (ctx != null) {
+            AndroidTray.ensureChannels(ctx);
+            AndroidTray.tapSecret(ctx);
+        }
+        pendingTap = tapFrom(ctx, getActivity() == null ? null : getActivity().getIntent());
     }
 
     @Override
@@ -212,6 +217,7 @@ public class PushPlugin extends Plugin {
     public void openNotificationSettings(PluginCall call) {
         try {
             Context appCtx = getContext().getApplicationContext();
+            AndroidTray.ensureChannels(appCtx);
             Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.getPackageName())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

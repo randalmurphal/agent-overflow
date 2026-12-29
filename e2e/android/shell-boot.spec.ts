@@ -128,6 +128,7 @@ const SHELL_ORIGIN = 'https://shell.agent-overflow.invalid';
  */
 const EXTRA_TARGET = 'dev.agentoverflow.app.push.TARGET';
 const EXTRA_ID = 'dev.agentoverflow.app.push.ID';
+const EXTRA_TAP_SECRET = 'dev.agentoverflow.app.push.TAP_SECRET';
 
 /**
  * The PIN `scripts/android-smoke.sh` sets before the run and clears after.
@@ -1597,10 +1598,33 @@ test('a notification tap opens its thread after the lock is answered', async ({
   const target = JSON.stringify({ kind: 'thread', threadId: tappedThreadId });
   const tag = `thread:${tappedThreadId}`;
 
-  // A dead process is the case: a phone woken by a push was not running.
+  // 1. An unauthenticated external intent (missing EXTRA_TAP_SECRET) must be
+  //    rejected so other apps cannot spoof navigation into exported MainActivity.
   await device.shell(`am force-stop ${SHELL_PACKAGE}`);
   await device.shell(
     `am start -n ${SHELL_ACTIVITY} --es ${EXTRA_TARGET} '${target}' --es ${EXTRA_ID} '${tag}'`,
+  );
+  const spoofed = await shellPage(device);
+  const spoofedLock = spoofed.getByTestId('app-lock');
+  await expect(spoofedLock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
+  await passCredentialPrompt(device, spoofedLock);
+  await expect(spoofed.getByTestId('thread-row').filter({ hasText: 'Tapped thread' })).toBeVisible({
+    timeout: PAIRED_MOUNT_MS,
+  });
+  await expect(spoofed.locator('html')).toHaveAttribute('data-compact-screen', 'list');
+
+  // 2. Read the installation's private tap secret (debuggable build only) and
+  //    deliver an authentic notification tap on a cold process.
+  const prefsXml = (
+    await device.shell(`run-as ${SHELL_PACKAGE} cat shared_prefs/dev.agentoverflow.app.push.tap.xml`)
+  ).toString();
+  const secretMatch = prefsXml.match(/name="secret">([^<]+)</);
+  expect(secretMatch?.[1], 'PushPlugin must persist a per-install tap secret').toBeTruthy();
+  const tapSecret = secretMatch![1];
+
+  await device.shell(`am force-stop ${SHELL_PACKAGE}`);
+  await device.shell(
+    `am start -n ${SHELL_ACTIVITY} --es ${EXTRA_TARGET} '${target}' --es ${EXTRA_ID} '${tag}' --es ${EXTRA_TAP_SECRET} '${tapSecret}'`,
   );
 
   const tapped = await shellPage(device);
@@ -1626,6 +1650,64 @@ test('a notification tap opens its thread after the lock is answered', async ({
     timeout: PAIRED_MOUNT_MS,
   });
   await expect(tapped.getByTestId('chat-header-title')).toHaveText('Tapped thread');
+});
+
+test('phone notification channels, mobile Notifications settings, and Open system settings work on Android', async ({
+  device,
+  harness,
+  page,
+}) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'shell-notif-settings',
+        repo: { commits: [{ files: { 'README.md': 'ok' } }] },
+        threads: [{ title: 'Notif settings thread', turns: [{ userText: 'hi', items: [{ kind: 'assistant_text', summary: 'ok' }] }] }],
+      },
+    ],
+  });
+  await pairAndUnlock(harness, page, device);
+  await expect(page.getByTestId('thread-row').filter({ hasText: 'Notif settings thread' })).toBeVisible({
+    timeout: PAIRED_MOUNT_MS,
+  });
+
+  // 1. All three notification channels are registered on boot with the right
+  //    importance levels, and the legacy single channel is absent.
+  const notifDump = (await device.shell('dumpsys notification --noredact')).toString();
+  expect(notifDump).toContain("mId='ao-needs-you', mName=Needs you");
+  expect(notifDump).toContain("mId='ao-finished', mName=Finished");
+  expect(notifDump).toContain("mId='ao-problems', mName=Problems & updates");
+  expect(notifDump).not.toContain("mId='agent-overflow'");
+
+  // 2. Settings -> Notifications shows mobile controls (Master, 3 categories,
+  //    hidden threads, Open system settings) and hides desktop-only controls.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+  await expect(page.getByText('Needs you', { exact: true })).toBeVisible();
+  await expect(page.getByText('Finished', { exact: true })).toBeVisible();
+  await expect(page.getByText('Problems & updates', { exact: true })).toBeVisible();
+  await expect(page.getByText('Threads not in the sidebar', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('open-phone-notification-settings')).toBeVisible();
+  await expect(page.getByText('Quiet when', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Sounds', { exact: true })).toHaveCount(0);
+
+  // 3. Tapping Open system settings opens Android's OS notification settings
+  //    activity over the app, and Back returns cleanly with no error.
+  await page.getByTestId('open-phone-notification-settings').click();
+  await expect
+    .poll(async () => focusedWindow(device), {
+      message: 'Open system settings must launch Android notification settings',
+      timeout: 15_000,
+    })
+    .not.toContain(SHELL_PACKAGE);
+  await pressBack(device);
+  await expect
+    .poll(async () => focusedWindow(device), {
+      message: 'Back must return to the Agent Overflow shell',
+      timeout: 15_000,
+    })
+    .toContain(SHELL_PACKAGE);
+  await expect(page.getByTestId('phone-notification-settings-error')).toHaveCount(0);
 });
 
 /** One event the `Speech` plugin sent the page, in arrival order. */

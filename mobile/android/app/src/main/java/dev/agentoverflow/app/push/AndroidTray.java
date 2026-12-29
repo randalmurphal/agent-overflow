@@ -136,6 +136,17 @@ public final class AndroidTray implements TrayNotifier.Tray {
         return TrayNotifier.CHANNEL_PROBLEMS;
     }
 
+    static void ensureChannels(Context context) {
+        if (context == null) {
+            return;
+        }
+        NotificationManager manager =
+                (NotificationManager) context.getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) {
+            ensureChannels(manager);
+        }
+    }
+
     static void ensureChannels(NotificationManager manager) {
         manager.deleteNotificationChannel(LEGACY_CHANNEL_ID);
 
