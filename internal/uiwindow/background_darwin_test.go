@@ -161,7 +161,12 @@ window.webkit.messageHandlers.external.postMessage("wails:runtime:ready");
 	}))
 	t.Cleanup(server.Close)
 	// AppKit caps the frame on a smaller CI display.
-	work := rect(nativeWindows.app.Screen.GetPrimary().WorkArea)
+	var primary *application.Screen
+	waitfor.Until(t, "Wails to publish the primary screen", func() bool {
+		primary = nativeWindows.app.Screen.GetPrimary()
+		return primary != nil
+	})
+	work := rect(primary.WorkArea)
 	saved := windowgeom.Geometry{Valid: true, Display: work, Width: 1280, Height: 800, X: work.X, Y: work.Y}
 	width, height := min(saved.Width, work.Width), min(saved.Height, work.Height)
 	window, flush := RestoreAndTrack(nativeWindows.app, application.WebviewWindowOptions{

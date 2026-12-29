@@ -125,6 +125,10 @@ describe('<BrowserTabStrip>', () => {
     const { view, onEmptyDoubleClick } = mount([page('a')]);
     await fireEvent.dblClick(view.getByTestId('browser-tab-strip-space'));
     expect(onEmptyDoubleClick).not.toHaveBeenCalled();
+    vi.stubGlobal('__aoMacWindowChrome', { fullscreen: true });
+    window.dispatchEvent(new Event('ao-mac-window-chrome'));
+    await fireEvent.dblClick(view.getByTestId('browser-tab-strip-space'));
+    expect(onEmptyDoubleClick).toHaveBeenCalledOnce();
   });
 
   it('toggles on a double-click of the strip\'s empty space, never of a tab or a button', async () => {

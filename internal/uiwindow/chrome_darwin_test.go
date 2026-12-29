@@ -3,24 +3,53 @@ package uiwindow
 import (
 	"strings"
 	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+type chromeProbe struct {
+	listeners  map[events.WindowEventType]func(*application.WindowEvent)
+	fullscreen bool
+	scripts    []string
+}
+
+func (w *chromeProbe) OnWindowEvent(event events.WindowEventType, fn func(*application.WindowEvent)) func() {
+	w.listeners[event] = fn
+	return func() { delete(w.listeners, event) }
+}
+
+func (w *chromeProbe) IsFullscreen() bool { return w.fullscreen }
+func (w *chromeProbe) ExecJS(js string)   { w.scripts = append(w.scripts, js) }
+
 func TestChromeFollowsLiveFullscreenOncePerChange(t *testing.T) {
-	var c macChrome
-	var scripts []string
-	exec := func(js string) { scripts = append(scripts, js) }
-	c.update(false, true, exec) // restored before the page is ready
-	if len(scripts) != 0 {
+	w := &chromeProbe{listeners: make(map[events.WindowEventType]func(*application.WindowEvent))}
+	listenMacChrome(w, func(fn func()) { fn() })
+	fire := func(event events.WindowEventType) {
+		t.Helper()
+		fn := w.listeners[event]
+		if fn == nil {
+			t.Fatalf("no listener for %v", event)
+		}
+		fn(nil)
+	}
+
+	w.fullscreen = true
+	fire(events.Common.WindowFullscreen) // restored before the page is ready
+	if len(w.scripts) != 0 {
 		t.Fatal("queued chrome for a document that is not ready")
 	}
-	c.update(true, true, exec)
-	c.update(true, true, exec) // ticket retry
-	c.update(false, true, exec)
-	c.update(false, false, exec)
-	c.update(false, false, exec)
-	c.update(false, true, exec)
-	if len(scripts) != 3 || !strings.Contains(scripts[0], "fullscreen:true") ||
-		!strings.Contains(scripts[1], "fullscreen:false") || scripts[2] != scripts[0] {
-		t.Fatalf("unexpected deliveries: %v", scripts)
+	fire(events.Common.WindowRuntimeReady)
+	fire(events.Common.WindowRuntimeReady) // ticket retry
+	fire(events.Common.WindowUnFullscreen) // delayed event, still fullscreen
+	w.fullscreen = false
+	fire(events.Common.WindowUnFullscreen)
+	w.fullscreen = true
+	fire(events.Common.WindowFullscreen)
+	fire(events.Mac.WebViewDidCommitNavigation)
+	fire(events.Common.WindowRuntimeReady)
+	if len(w.scripts) != 4 || !strings.Contains(w.scripts[0], "fullscreen:true") ||
+		!strings.Contains(w.scripts[1], "fullscreen:false") || w.scripts[2] != w.scripts[0] || w.scripts[3] != w.scripts[0] {
+		t.Fatalf("unexpected deliveries: %v", w.scripts)
 	}
 }

@@ -1,6 +1,6 @@
 import { createLifetime } from '../utils/lifetime';
 import { postToHostBridge } from './hostBridge';
-import { hasMacIntegratedChrome } from './macWindowChrome.svelte';
+import { hasMacIntegratedChrome, isMacFullscreen } from './macWindowChrome.svelte';
 
 const controls = [
   'button', 'a', 'input', 'textarea', 'select', '[role="button"]', '[role="menuitem"]',
@@ -10,6 +10,7 @@ const controls = [
 
 function eligible(event: MouseEvent): boolean {
   return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey
+    && event.clientX >= 5 && event.clientX <= window.innerWidth - 5
     && event.clientY >= 4 && event.clientY < 52
     && event.target instanceof Element && !event.target.closest(controls);
 }
@@ -17,7 +18,7 @@ function eligible(event: MouseEvent): boolean {
 // App's effect owns one set of listeners for the top document. AppKit
 // needs a live primary-button drag event, not the initial click.
 export function installMacWindowDrag(): (() => void) | undefined {
-  if (!hasMacIntegratedChrome() || window !== window.top) return;
+  if (!hasMacIntegratedChrome() || isMacFullscreen() || window !== window.top) return;
   const life = createLifetime();
   let armed = false;
   const clear = () => { armed = false; };

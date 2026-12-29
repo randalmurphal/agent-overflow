@@ -57,6 +57,18 @@ export function clampStripScrollLeft(el: HTMLElement, left: number): number {
   return Math.max(0, Math.min(maxScrollLeft, left));
 }
 
+// The scroll positions that align a slot to either edge. CSS reserves the
+// part of the strip under the Mac corner. When a pane cannot fit beside
+// that corner, keep its title reachable from either direction, including
+// repeated reveals. The first pane already pads its own header.
+export function paneScrollEdges(host: HTMLElement, slot: HTMLElement): Record<PaneRevealAlignment, number> {
+  const inset = Number.parseFloat(getComputedStyle(host).scrollPaddingInlineStart) || 0;
+  const left = slot.offsetLeft;
+  const start = Math.max(0, left - inset);
+  const end = left + slot.offsetWidth - host.clientWidth;
+  return { start, end: inset ? Math.min(start, end) : end };
+}
+
 // The glide is self-owned rather than native
 // scrollIntoView({ behavior: 'smooth' }): browsers restart an interrupted
 // smooth scrollIntoView from stale animation bookkeeping, so chained reveals
@@ -164,10 +176,6 @@ export function createPaneStripReveal(options: PaneStripRevealOptions): PaneStri
     frame = paneStripRevealFrames.request(step);
   }
 
-  function alignedLeft(el: HTMLElement, paneEl: HTMLElement, alignment: PaneRevealAlignment): number {
-    return alignment === 'start' ? paneEl.offsetLeft : paneEl.offsetLeft + paneEl.offsetWidth - el.clientWidth;
-  }
-
   // Where the strip must scroll to show the whole pane, or null when a strip
   // at `viewLeft` already does.
   function revealTarget(
@@ -175,13 +183,10 @@ export function createPaneStripReveal(options: PaneStripRevealOptions): PaneStri
     paneEl: HTMLElement,
     viewLeft: number,
   ): { left: number; alignment: PaneRevealAlignment } | null {
-    const paneLeft = paneEl.offsetLeft;
-    const paneRight = paneLeft + paneEl.offsetWidth;
-    const clientWidth = el.clientWidth;
-    if (paneLeft >= viewLeft && paneRight <= viewLeft + clientWidth) return null;
-    const alignment: PaneRevealAlignment = paneLeft < viewLeft ? 'start' : 'end';
-    const left = alignment === 'start' ? paneLeft : paneRight - clientWidth;
-    return { left, alignment };
+    const edges = paneScrollEdges(el, paneEl);
+    if (viewLeft <= edges.start && viewLeft >= edges.end) return null;
+    const alignment = viewLeft > edges.start ? 'start' : 'end';
+    return { left: edges[alignment], alignment };
   }
 
   function snap(paneEl: HTMLElement): void {
@@ -243,7 +248,7 @@ export function createPaneStripReveal(options: PaneStripRevealOptions): PaneStri
       cancelGlide();
       return;
     }
-    targetLeft = clampStripScrollLeft(el, alignedLeft(el, paneEl, targetAlignment));
+    targetLeft = clampStripScrollLeft(el, paneScrollEdges(el, paneEl)[targetAlignment]);
     currentLeft = el.scrollLeft;
     leftAsWritten = el.scrollLeft;
     if (Math.abs(targetLeft - currentLeft) < GLIDE_ARRIVED_PX) cancelGlide();

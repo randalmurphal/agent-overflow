@@ -6,6 +6,7 @@
 package startuppage
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -255,22 +256,6 @@ func retryControl(method string) string {
 
 // MacChromeScript runs in the Mac shell after navigation. The fixed strip
 // belongs to the body, so no card or retry control can initiate a drag.
-const MacChromeScript = `(function () {
-  if (!document.body?.hasAttribute('data-ao-startup') || window !== top) return;
-  document.body.classList.add('ao-mac');
-  const host = window.webkit.messageHandlers.external;
-  const eligible = e => e.target === document.body && e.clientY >= 4 && e.clientY < 52 &&
-    e.button === 0 && !e.ctrlKey && !e.metaKey && !e.altKey;
-  let armed = false;
-  const clear = () => { armed = false; };
-  addEventListener('mousedown', e => { armed = eligible(e) && e.detail === 1; });
-  addEventListener('pointermove', e => {
-    if (!armed) return;
-    clear();
-    if (e.buttons & 1) host.postMessage('wails:drag');
-  });
-  for (const event of ['mouseup', 'pointercancel', 'blur']) addEventListener(event, clear);
-  addEventListener('dblclick', e => {
-    if (eligible(e)) host.postMessage('wails:drag:doubleclick');
-  });
-})();`
+//
+//go:embed macChrome.js
+var MacChromeScript string

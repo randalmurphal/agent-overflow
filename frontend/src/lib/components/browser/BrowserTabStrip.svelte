@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-  import { hasMacIntegratedChrome } from '../../native/macWindowChrome.svelte';
+  import { hasMacIntegratedChrome, isMacFullscreen } from '../../native/macWindowChrome.svelte';
   import Bot from '@lucide/svelte/icons/bot';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Globe from '@lucide/svelte/icons/globe';
@@ -207,7 +207,7 @@
   }
 
   function stripDoubleClick(event: MouseEvent): void {
-    if (hasMacIntegratedChrome()) return;
+    if (hasMacIntegratedChrome() && !isMacFullscreen()) return;
     if ((event.target as Element).closest('[data-tab-id], button')) return;
     onEmptyDoubleClick?.();
   }

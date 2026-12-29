@@ -603,7 +603,7 @@
   {@attach followPaneReveals}
   {@attach blockStripWheelWhileShown}
   class={[
-    'relative flex-1 flex min-w-0 min-h-0',
+    'pane-host relative flex-1 flex min-w-0 min-h-0',
     stripScrollableX
       ? 'overflow-x-auto overflow-y-hidden compact:overflow-x-hidden'
       : 'overflow-clip',

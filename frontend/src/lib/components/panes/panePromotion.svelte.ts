@@ -41,6 +41,7 @@ import { clamp } from '../../utils/math';
 import type { AirspaceRect } from '../../utils/paneAirspace.svelte';
 import { setPromotedLayer } from '../../utils/panePromotion.svelte';
 import { motionReduced } from '../../utils/reducedMotion';
+import { paneScrollEdges } from './paneStripReveal';
 
 const PANE_PROMOTE_DURATION_MS = 180;
 // A stalled frame advances at most this much, so a resumed tab does not
@@ -311,17 +312,11 @@ export function createPanePromotion(options: PanePromotionOptions) {
     const slot = shownId === null ? null : options.slotOf(shownId);
     if (!host || !slot) return;
     const view = host.scrollLeft;
-    const width = host.clientWidth;
-    const left = slot.offsetLeft;
-    const right = left + slot.offsetWidth;
-    // On screen: all of it, or for a slot wider than the strip, the whole
-    // strip's width of it.
-    const fits = slot.offsetWidth <= width;
-    const shown = Math.min(right, view + width) - Math.max(left, view);
-    if (shown >= Math.min(slot.offsetWidth, width) - 0.5) return;
-    // The nearer edge: a slot that fits aligns the edge that is off
-    // screen, a wider one the edge that is on screen.
-    const want = (left < view) === fits ? left : right - width;
+    const { start, end } = paneScrollEdges(host, slot);
+    // Move only as far as necessary. A slot wider than the strip can
+    // cover it completely at any position between start and end.
+    const want = clamp(view, Math.min(start, end), Math.max(start, end));
+    if (Math.abs(want - view) <= 0.5) return;
     const next = clamp(want, 0, options.flowScrollMax(host));
     host.scrollLeft = next;
     // The lock follows what the strip took: the browser rounds.

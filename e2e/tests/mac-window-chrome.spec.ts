@@ -51,7 +51,20 @@ test('the corner covers scrolled headers, reserves leading and promoted controls
   const host = page.getByTestId('pane-host');
   await expect.poll(() => host.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(540);
   await expect(host).toHaveCSS('overflow-x', 'auto');
+  // A leftward reveal must finish with the project control clear of
+  // the corner even though the host itself starts at x=48.
+  const panes = page.locator('section[data-pane-kind="thread"]');
   const second = headers.nth(1);
+  const project = second.getByTestId('chat-header-project');
+  await expect(panes.last()).toHaveAttribute('data-pane-focused', 'true');
+  await host.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  expect((await second.boundingBox())!.x).toBeLessThan(48);
+  await page.keyboard.press('Alt+h');
+  await expect(panes.nth(1)).toHaveAttribute('data-pane-focused', 'true');
+  await expect.poll(async () => (await project.boundingBox())!.x).toBeGreaterThanOrEqual(120);
+  await expect.poll(async () => (await second.boundingBox())!.x).toBe(120);
+
+  // Manual scrolling can still put a header under the opaque corner.
   await second.evaluate(el => {
     const host = el.closest('[data-testid="pane-host"]')!;
     host.scrollLeft += el.getBoundingClientRect().left - 60;
@@ -65,6 +78,13 @@ test('the corner covers scrolled headers, reserves leading and promoted controls
   await expect(second).toHaveCSS('padding-left', '80px');
   await expect.poll(async () => (await second.boundingBox())!.x).toBe(48);
   expect(await covered()).toBe(true);
+  const promoted = panes.nth(1);
+  await expect.poll(() => promoted.evaluate(el => el.style.clipPath)).toBe('');
+  await second.getByTestId('pane-promote').click();
+  await expect(promoted).toHaveAttribute('data-pane-promoted', 'false');
+  expect((await project.boundingBox())!.x).toBeGreaterThanOrEqual(120);
+  await second.getByTestId('pane-promote').click();
+  await expect(promoted).toHaveAttribute('data-pane-promoted', 'true');
   await advertise(page, true);
   await expect(corner).toHaveCSS('width', '48px');
   await expect(second).toHaveCSS('padding-left', '8px');
@@ -98,12 +118,17 @@ test('only a primary press on free titlebar space routes to the native bridge', 
   await drag(52);
   await page.getByTestId('sidebar-collapse-toggle').locator('.lucide').evaluate(icon => {
     for (const type of ['mousedown', 'dblclick']) {
-      icon.dispatchEvent(new MouseEvent(type, { bubbles: true, detail: 1, clientY: 26 }));
+      icon.dispatchEvent(new MouseEvent(type, { bubbles: true, detail: 1, clientX: 103, clientY: 26 }));
       icon.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 1 }));
     }
   });
   expect(await messages()).toEqual([]);
+  await advertise(page, true);
   await drag(26);
   await page.mouse.dblclick(180, 22);
+  expect(await messages()).toEqual([]);
+  await advertise(page, false);
+  await drag(26);
+  await page.mouse.dblclick(195, 22);
   expect(await messages()).toEqual(['wails:drag', 'wails:drag:doubleclick']);
 });
