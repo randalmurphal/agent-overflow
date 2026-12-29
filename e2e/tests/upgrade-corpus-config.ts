@@ -39,12 +39,7 @@ export interface MigrationException {
   reason: string;
 }
 
-export const migrationExceptions: MigrationException[] = [
-  { version: 184, table: 'payload_snapshot_refs', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
-  { version: 184, table: 'payload_snapshot_chunks', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
-  { version: 184, table: 'payload_snapshot_edits', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
-  { version: 184, table: 'payload_snapshots', dropped: true, reason: 'v120 emptied the retired payload snapshot tables; nothing reads or writes them' },
-];
+export const migrationExceptions: MigrationException[] = [];
 
 /**
  * Tables the old-row comparison skips, with the reason. Row counts are
