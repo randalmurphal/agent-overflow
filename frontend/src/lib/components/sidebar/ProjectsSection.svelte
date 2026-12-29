@@ -5,37 +5,29 @@
   // area: the Projects header and list here, the Assistants section
   // (AssistantsSection) fed from the same bucketing, absent while no
   // computer this window shows has assistants on, and without the rows of
-  // a computer that has them off (hiddenAssistantThread). Owns the "Add project"
-  // modal open state and the sort-direction toggle. Search-driven
-  // filtering happens here so each section only sees what matches the
-  // current query.
+  // a computer that has them off (hiddenAssistantThread). What they list is
+  // the sidebar's one model (./sidebarModel.svelte.ts). Owns the "Add project"
+  // modal open state.
+  //
+  // A peek at one project (`onlyRowKey`) or at the assistants
+  // (`onlyAssistants`) is this component showing that part alone, open
+  // whatever its fold says.
 
   import { onDestroy, untrack } from 'svelte';
-  import type { Thread, ThreadGroup } from '../../types/models';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { reorderProjects } from '../../stores/projects.svelte';
-  import { buildSidebarEntries, type SidebarEntry } from './sidebarEntries';
-  import {
-    entryHasRows,
-    listedSidebarBuckets,
-    searchListsEntry,
-    sidebarSearchQuery,
-    sortSidebarEntries,
-  } from './sidebarListing';
+  import type { SidebarEntry } from './sidebarEntries';
+  import { entryHasRows } from './sidebarListing';
+  import type { SidebarModel } from './sidebarModel.svelte';
   import { revealProject, setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
   import {
     isSidebarSectionShown,
-    getProjectSortMode,
     setSidebarSectionExpanded,
   } from '../../stores/sidebar.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { userFacingError } from '../../utils/userFacingError';
-  import { reuseUnchangedBuckets } from '../../utils/stableBuckets';
   import { createLifetime } from '../../utils/lifetime';
-  import {
-    openDraftThreadForProject,
-    openTerminalThread,
-  } from '../../stores/threadCreation.svelte';
+  import { openTerminalThread } from '../../stores/threadCreation.svelte';
   import { openSessionImport } from '../../stores/sessionImport.svelte';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
@@ -56,9 +48,10 @@
   import { isTerminalConnectionStatus } from '../../transport/connectionRefusal';
   import CatalogStatusRow from './CatalogStatusRow.svelte';
   import ProjectList from './ProjectList.svelte';
-  import type {
-    ProjectNewThreadHandler,
-    ProjectNewTerminalHandler,
+  import {
+    newThreadInProject,
+    type ProjectNewThreadHandler,
+    type ProjectNewTerminalHandler,
   } from './projectNewThread';
   import ProjectSortMenu from './ProjectSortMenu.svelte';
   import AddProjectModal from './AddProjectModal.svelte';
@@ -67,10 +60,15 @@
   import SidebarSectionToggle from './SidebarSectionToggle.svelte';
 
   interface Props {
+    model: SidebarModel;
     pane: ThreadPane | null;
+    /** Show only this entry, without its section's header. */
+    onlyRowKey?: string | null;
+    /** Show only the Assistants section. */
+    onlyAssistants?: boolean;
   }
 
-  let { pane }: Props = $props();
+  let { model, pane, onlyRowKey = null, onlyAssistants = false }: Props = $props();
 
   let addProjectOpen = $state(false);
   let flashProjectId: string | null = $state(null);
@@ -78,54 +76,12 @@
   // Session import walks the provider homes and writes threads.
   let importGrant = $derived(scopeGrant('threads:operate', selectedBackend()));
 
-  // Normalise the search query once per derivation so every filter path
-  // uses the same lowercase form.
-  let query = $derived(sidebarSearchQuery());
-
-  // Threads and groups bucketed by sidebar ENTRY (a repo checked out on
-  // two attached machines is one entry, and both machines' rows sit under
-  // it), filtered by the search query, with the assistants' rows apart
-  // (bucketSidebarThreads).
-  //
-  // Both maps are re-minted per derivation, and the ROWS inside them are
-  // stable references. A bucket whose rows did not change keeps its array,
-  // so a thread change rebuilds only its own project's tree; the identity
-  // cutoffs downstream (visibleProjects here, sameSidebarVisibleRows in
-  // SidebarTreeList) keep a streaming beat off the DOM. The assistants'
-  // rows keep their array the same way, so a project thread's change does
-  // not rebuild the Assistants section's tree.
-  //
-  // What a computer shows of its threads and groups before its first
-  // complete round is one decision, in listedSidebarBuckets.
-
-  // One derivation of every entry the sidebar renders and of everything a
-  // header shows or the list sorts by (./sidebarEntries.ts, which carries
-  // the rules). Nothing below reads a project row.
-  let previousEntries: readonly SidebarEntry[] = [];
-  let sidebarEntries = $derived.by(() => {
-    const built = buildSidebarEntries({ visible: sidebarBackendVisible, previous: previousEntries });
-    previousEntries = built;
-    return built;
-  });
-
-  let previousThreadBuckets: ReadonlyMap<string, Thread[]> = new Map();
-  let previousGroupBuckets: ReadonlyMap<string, ThreadGroup[]> = new Map();
-  let previousAssistantLists: ReadonlyMap<'assistants', Thread[]> = new Map();
-  let searchBuckets = $derived.by(() => {
-    const buckets = listedSidebarBuckets(query);
-    previousThreadBuckets = reuseUnchangedBuckets(previousThreadBuckets, buckets.threadsByProject);
-    previousGroupBuckets = reuseUnchangedBuckets(previousGroupBuckets, buckets.groupsByProject);
-    previousAssistantLists = reuseUnchangedBuckets(previousAssistantLists, new Map([['assistants', buckets.assistants] as const]));
-    return {
-      ...buckets,
-      assistants: previousAssistantLists.get('assistants') ?? buckets.assistants,
-    };
-  });
-
-  let threadsByProject = $derived(searchBuckets.threadsByProject);
-  let groupsByProject = $derived(searchBuckets.groupsByProject);
-  let assistants = $derived(searchBuckets.assistants);
-  let projectsShown = $derived(isSidebarSectionShown('projects', query !== ''));
+  let query = $derived(model.query);
+  let scoped = $derived(onlyRowKey !== null || onlyAssistants);
+  let projectsShown = $derived(scoped || isSidebarSectionShown('projects', query !== ''));
+  let shownEntries = $derived(onlyRowKey === null
+    ? model.visibleEntries
+    : model.visibleEntries.filter((entry) => entry.rowKey === onlyRowKey));
 
   // Visible computers with a catalog that has not loaded, or whose thread
   // list is still held.
@@ -153,32 +109,6 @@
   // with no projects is not left with a blank list while a computer is off.
   let awaitingCatalogs = $derived(pendingCatalogs.some((pending) => !backendUnreachableSettled(pending.backend)));
 
-  // Visible projects: respect search (name match OR thread match) and
-  // the current sort mode (sortSidebarEntries).
-  // Identity cutoff: streaming beats bump the per-project activity box
-  // (getProjectLiveActivityAt), which wakes this derived on every flush
-  // while a turn runs. The rows themselves are stable references, so
-  // when the re-sort lands in the same order the PREVIOUS array is
-  // returned and the animated project each-block (FLIP measure = forced
-  // layout) never reconciles for a beat that changed no ordering.
-  // The listing and device tests are applied by member in sidebarEntries,
-  // and an entry keeps its identity while nothing about it changed, so a
-  // beat that moves no row returns the previous array.
-  let prevVisibleProjects: readonly SidebarEntry[] = [];
-  let visibleProjects = $derived.by(() => {
-    const mode = getProjectSortMode();
-    const entries = sidebarEntries.filter((entry) => searchListsEntry(entry, searchBuckets, query));
-    const next = sortSidebarEntries(entries, mode);
-    if (
-      next.length === prevVisibleProjects.length
-      && next.every((entry, i) => entry === prevVisibleProjects[i])
-    ) {
-      return prevVisibleProjects;
-    }
-    prevVisibleProjects = next;
-    return next;
-  });
-
   // A search opens every row whose threads or groups matched, so its results
   // show without a chevron click. The opening is this section's view of the
   // search, never a write to the row's fold: a fold written here would be
@@ -193,8 +123,8 @@
   let searchMatched = $derived.by(() => {
     if (!query) return NO_ROWS;
     const matched = new Set<string>();
-    for (const entry of sidebarEntries) {
-      if (entryHasRows(entry, searchBuckets)) matched.add(entry.rowKey);
+    for (const entry of model.entries) {
+      if (entryHasRows(entry, model)) matched.add(entry.rowKey);
     }
     return matched;
   });
@@ -227,18 +157,7 @@
     setEntryExpanded(entry.key, expanded);
   }
 
-  const handleNewThread: ProjectNewThreadHandler = async (projectId, options = {}) => {
-    // Sidebar "+" opens a chat draft.
-    try {
-      await openDraftThreadForProject({
-        projectId,
-        targetPane: pane,
-        openInNewPane: options.openInNewPane ?? false,
-      });
-    } catch (err) {
-      addErrorToast(userFacingError(err), err);
-    }
-  };
+  const handleNewThread: ProjectNewThreadHandler = (projectId, options) => newThreadInProject(pane, projectId, options);
 
   // Per-project New Terminal from the compact menu (rooted at the project). openTerminalThread owns
   // its own error toast, so there's nothing to catch here.
@@ -292,75 +211,86 @@
 
 <!--
   One scroll area for both sections: the Assistants section above, then
-  the Projects header and list. ProjectList itself doesn't scroll.
+  the Projects header and list. ProjectList itself doesn't scroll. A peek at
+  one part is as tall as that part, up to the peek's own limit.
 -->
-<div class="flex-1 min-h-0 overflow-y-auto" data-testid="sidebar-sections">
-  {#if anyAssistantsOn()}
+<div class={['min-h-0 overflow-y-auto', scoped ? 'py-1' : 'flex-1']} data-testid="sidebar-sections">
+  {#if onlyRowKey === null && anyAssistantsOn()}
     <AssistantsSection
-      {assistants}
+      assistants={model.assistants}
       {pane}
       searching={query !== ''}
+      pinnedOpen={onlyAssistants}
     />
   {/if}
-  <section
-    class="flex flex-col"
-    aria-label="Projects"
-    data-testid="sidebar-projects-section"
-  >
-    <header class="flex items-center gap-1 px-3 pt-2 pb-1.5">
-      <SidebarSectionToggle section="projects" label="Projects" shown={projectsShown} />
-      <h2 class="flex-1 min-w-0"><SidebarDeviceFilter /></h2>
-      <ProjectSortMenu />
-      <IconButton
-        label="Import Sessions"
-        title={grantBlockedTitle(importGrant)}
-        size="sm"
-        disabled={importGrant !== 'granted'}
-        onClick={() => openSessionImport()}
-      >
-        {#snippet children()}
-          <span data-testid="sidebar-import-sessions-icon" class="flex items-center">
-            <Icon icon={History} size={13} strokeWidth={2} class="opacity-80" />
-          </span>
-        {/snippet}
-      </IconButton>
-      <IconButton
-        label="Add Project"
-        size="sm"
-        onClick={handleAddClick}
-      >
-        {#snippet children()}
-          <span data-testid="sidebar-add-project-icon" class="flex items-center">
-            <Icon icon={Plus} size={14} strokeWidth={2.2} class="opacity-80" />
-          </span>
-        {/snippet}
-      </IconButton>
-    </header>
+  {#if !onlyAssistants}
+    <section
+      class="flex flex-col"
+      aria-label="Projects"
+      data-testid="sidebar-projects-section"
+    >
+      {#if !scoped}
+        <header class="flex items-center gap-1 px-3 pt-2 pb-1.5">
+          <SidebarSectionToggle section="projects" label="Projects" shown={projectsShown} />
+          <h2 class="flex-1 min-w-0"><SidebarDeviceFilter /></h2>
+          <ProjectSortMenu />
+          <IconButton
+            label="Import Sessions"
+            title={grantBlockedTitle(importGrant)}
+            size="sm"
+            disabled={importGrant !== 'granted'}
+            onClick={() => openSessionImport()}
+          >
+            {#snippet children()}
+              <span data-testid="sidebar-import-sessions-icon" class="flex items-center">
+                <Icon icon={History} size={13} strokeWidth={2} class="opacity-80" />
+              </span>
+            {/snippet}
+          </IconButton>
+          <IconButton
+            label="Add Project"
+            size="sm"
+            onClick={handleAddClick}
+          >
+            {#snippet children()}
+              <span data-testid="sidebar-add-project-icon" class="flex items-center">
+                <Icon icon={Plus} size={14} strokeWidth={2.2} class="opacity-80" />
+              </span>
+            {/snippet}
+          </IconButton>
+        </header>
+      {/if}
 
-    {#if projectsShown}
-      <div data-flashing-project={flashProjectId}>
-        {#if homeLine}
-          <div class="px-2 pt-1" data-testid="sidebar-catalog-status">
-            <CatalogStatusRow backend={homeLine.backend} name={homeLine.name} kind={homeLine.kind} error={homeLine.error} />
-          </div>
-        {/if}
-        {#if visibleProjects.length > 0 || !awaitingCatalogs}
-          <ProjectList
-            entries={visibleProjects}
-            onSetExpanded={setRowExpanded}
-            {searchOpened}
-            emptyMessage={sidebarDeviceFilterActive() ? 'No projects on the selected computers.' : undefined}
-            {threadsByProject}
-            {groupsByProject}
-            {pane}
-            onNewThread={handleNewThread}
-            onNewTerminal={handleNewTerminal}
-            onReorder={handleReorder}
-          />
-        {/if}
-      </div>
-    {/if}
-  </section>
+      {#if projectsShown}
+        <div data-flashing-project={flashProjectId}>
+          {#if homeLine && !scoped}
+            <div class="px-2 pt-1" data-testid="sidebar-catalog-status">
+              <CatalogStatusRow backend={homeLine.backend} name={homeLine.name} kind={homeLine.kind} error={homeLine.error} />
+            </div>
+          {/if}
+          {#if shownEntries.length > 0 || !awaitingCatalogs}
+            <!-- Another project's peek is another list, not this one's rows moving. -->
+            {#key onlyRowKey}
+              <ProjectList
+                entries={shownEntries}
+                labels={model.labels}
+                pinnedOpen={scoped}
+                onSetExpanded={setRowExpanded}
+                {searchOpened}
+                emptyMessage={sidebarDeviceFilterActive() ? 'No projects on the selected computers.' : undefined}
+                threadsByProject={model.threadsByProject}
+                groupsByProject={model.groupsByProject}
+                {pane}
+                onNewThread={handleNewThread}
+                onNewTerminal={handleNewTerminal}
+                onReorder={handleReorder}
+              />
+            {/key}
+          {/if}
+        </div>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 <AddProjectModal

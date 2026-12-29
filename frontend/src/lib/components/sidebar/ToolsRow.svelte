@@ -4,7 +4,8 @@
   // tools this window may use (`isToolAvailable`). The
   // active tool (the focused tool pane, else the tool used last) shows its
   // icon and label and takes the row's spare width; the others show their
-  // icon, with the name as hover text.
+  // icon, with the name as hover text. In the collapsed rail (`vertical`) the
+  // tools stack, every one as its icon alone.
   //
   // A click, Enter or Space (`roleButtonKeys`, a native button's timing)
   // opens the tool in the focused pane like a thread; with ctrl/cmd it opens
@@ -36,7 +37,13 @@
     TOOL_PANE_DRAG_MIME,
   } from '../../utils/threadDragPayload';
 
-  let active = $derived(activeToolKind());
+  interface Props {
+    vertical?: boolean;
+  }
+
+  let { vertical = false }: Props = $props();
+
+  let active = $derived(vertical ? null : activeToolKind());
   let compact = $derived(isCompactLayout());
   let workflowsCount = $derived(getWorkflowAttentionCount());
   let tools = $derived(TOOL_PANES.filter((tool) => isToolAvailable(tool.kind)));
@@ -68,7 +75,10 @@
   }
 </script>
 
-<div class="flex shrink-0 items-center gap-1 border-t border-border-subtle p-2" data-testid="sidebar-tools-row">
+<div
+  class={['flex shrink-0 items-center gap-1 border-t border-border-subtle', vertical ? 'w-full flex-col py-2' : 'p-2']}
+  data-testid="sidebar-tools-row"
+>
   {#each tools as tool (tool.kind)}
     {@const isActive = tool.kind === active}
     {@const pressed = isToolOpen(tool.kind)}
@@ -85,7 +95,7 @@
         variant: 'ghost',
         size: 'sm',
         pressed,
-        class: `compact:select-none ${isActive ? 'min-w-0 flex-1 justify-start' : 'shrink-0 justify-center px-2'}`,
+        class: `compact:select-none ${vertical ? 'relative h-8! w-8 shrink-0 px-0!' : isActive ? 'min-w-0 flex-1 justify-start' : 'shrink-0 justify-center px-2'}`,
       })}
       onclick={(event) => activate(tool.kind, activationIntent(event))}
       onkeydown={(event) => keys.get(tool.kind)?.keydown(event)}
@@ -94,12 +104,17 @@
       ondragstart={(event) => handleDragStart(event, tool.kind)}
       ondragend={endToolPaneDrag}
     >
-      <Icon icon={tool.icon} size={13} strokeWidth={2} class="shrink-0 opacity-80" />
+      <Icon icon={tool.icon} size={vertical ? 16 : 13} strokeWidth={2} class="shrink-0 opacity-80" />
       {#if isActive}
         <span class="min-w-0 flex-1 truncate text-left" data-testid="sidebar-tool-label">{tool.title}</span>
       {/if}
       {#if tool.kind === 'workflows'}
-        <CountBadge count={workflowsCount} tone="warning" testId="sidebar-tool-workflows-badge" />
+        <CountBadge
+          count={workflowsCount}
+          tone="warning"
+          testId="sidebar-tool-workflows-badge"
+          class={vertical ? 'absolute -right-1 -top-1 px-1' : ''}
+        />
       {/if}
     </div>
   {/each}

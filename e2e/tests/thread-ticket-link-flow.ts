@@ -24,6 +24,7 @@ import type { Locator, Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import { expect, test } from './fixtures.js';
 import { connectFakeJiraBoard } from './tracker-helpers.js';
+import { openSidebarSearch } from './sidebar-search-helpers.js';
 
 export interface LinkSurface {
   compact: boolean;
@@ -206,7 +207,7 @@ export function registerThreadTicketLinkFlow({ compact }: LinkSurface): void {
     await expect(shell(page, other).getByTestId('thread-row-worktree')).toHaveCount(0);
 
     // Search by the key and by the ticket's title.
-    const search = page.getByTestId('sidebar-thread-search');
+    const search = await openSidebarSearch(page);
     for (const query of ['web-1', 'first story']) {
       await search.fill(query);
       await expect(row(page, linked)).toBeVisible();

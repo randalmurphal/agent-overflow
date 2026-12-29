@@ -1,0 +1,182 @@
+<script lang="ts">
+  // The collapsed desktop sidebar: a 3rem column of icons. The toggle on
+  // top, then one tile per listed project (and one for the assistants) in a
+  // scroll area, the tools, and Search and Settings at the bottom.
+  //
+  // A project or Assistants tile opens that part of the sidebar beside the
+  // rail, and Search the whole of it; `Sidebar.svelte` owns that peek.
+  // Resting on the rail opens nothing (docs/decisions.md).
+  //
+  // The component stays mounted while the rail does not show, so a project
+  // menu's confirmation or icon dialog outlives the sidebar expanding.
+  import Search from '@lucide/svelte/icons/search';
+  import Settings from '@lucide/svelte/icons/settings';
+  import UsersRound from '@lucide/svelte/icons/users-round';
+  import type { ThreadPane } from '../../stores/thread.svelte';
+  import { anyAssistantsOn } from '../../stores/assistants.svelte';
+  import { chordHintSuffix } from '../../stores/keybindings.svelte';
+  import { openNewAssistantDialog } from '../../stores/newAssistant.svelte';
+  import { isSamePeek, type SidebarPeekState, type SidebarPeekTarget } from '../../stores/sidebarLayout.svelte';
+  import { openTerminalThread } from '../../stores/threadCreation.svelte';
+  import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
+  import { hasPendingUpdate } from '../../stores/updates.svelte';
+  import { projectIcon } from '../../stores/projectIcons.svelte';
+  import type { Thread } from '../../types/models';
+  import { formatPathLabel } from '../../utils/pathDisplay';
+  import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
+  import { trackScrollEdges, type ScrollEdges } from '../../utils/scrollEdges';
+  import Icon from '../primitives/Icon.svelte';
+  import IconButton from '../primitives/IconButton.svelte';
+  import ProjectIcon from '../shared/ProjectIcon.svelte';
+  import ProjectContextMenu from './ProjectContextMenu.svelte';
+  import { createProjectActions } from './projectActions.svelte';
+  import { newThreadInProject } from './projectNewThread';
+  import { projectTarget, type ProjectTarget, type SidebarEntry } from './sidebarEntries';
+  import type { SidebarModel } from './sidebarModel.svelte';
+  import SidebarRailTile from './SidebarRailTile.svelte';
+  import SidebarToggleButton from './SidebarToggleButton.svelte';
+  import ToolsRow from './ToolsRow.svelte';
+
+  interface Props {
+    model: SidebarModel;
+    pane: ThreadPane | null;
+    /** Whether the rail shows: the sidebar is collapsed, a peek open or not. */
+    shown: boolean;
+    /** The part of the sidebar laid open beside the rail. */
+    peek: SidebarPeekState;
+    /** A tile was pressed: open its part of the sidebar, or close it again. */
+    onTogglePeek: (target: SidebarPeekTarget, tile: HTMLElement) => void;
+    /** Show that part, leaving it open when it already is. */
+    onOpenPeek: (target: SidebarPeekTarget, tile: HTMLElement) => void;
+    onSearch: () => void;
+    onOpenSettings?: () => void;
+  }
+
+  let { model, pane, shown, peek, onTogglePeek, onOpenPeek, onSearch, onOpenSettings }: Props = $props();
+
+  const NO_THREADS: readonly Thread[] = [];
+  const ASSISTANTS: SidebarPeekTarget = { kind: 'assistants' };
+  const enter = createSurfaceEnter('left');
+
+  let filtering = $derived(getThreadFilterQuery().trim() !== '');
+  let updatePending = $derived(hasPendingUpdate());
+  let edges = $state.raw<ScrollEdges>({ start: false, end: false });
+
+  function labelOf(entry: SidebarEntry): string {
+    const label = model.labels.get(entry.id);
+    return label ? formatPathLabel(label) : entry.name;
+  }
+
+  // One menu for the rail, on the project its gesture named.
+  const actions = createProjectActions();
+  let menu = $state.raw<{ target: ProjectTarget; peek: SidebarPeekTarget; tile: HTMLElement } | null>(null);
+  let menuOpen = $state(false);
+
+  function openMenu(entry: SidebarEntry, tile: HTMLElement): void {
+    menu = {
+      target: projectTarget(entry, labelOf(entry)),
+      peek: { kind: 'project', rowKey: entry.rowKey },
+      tile,
+    };
+    menuOpen = true;
+  }
+</script>
+
+{#if shown}
+  <aside
+    class="relative flex h-full w-12 shrink-0 flex-col items-center border-r border-border-subtle bg-surface-1 pt-3"
+    aria-label="Sidebar rail"
+    data-testid="sidebar-rail"
+    {@attach enter}
+  >
+    <SidebarToggleButton />
+    <div class="relative mt-2 flex min-h-0 w-full flex-1 flex-col">
+      <div
+        class="list-scroll-surface flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto scroll-py-5 py-1.5"
+        data-testid="sidebar-rail-projects"
+        {@attach trackScrollEdges((next) => { edges = next; })}
+      >
+        {#if anyAssistantsOn()}
+          <SidebarRailTile
+            name="Assistants"
+            threads={model.assistants}
+            {pane}
+            open={peek?.kind === 'assistants'}
+            testId="sidebar-rail-assistants"
+            onPress={(tile) => onTogglePeek(ASSISTANTS, tile)}
+          >
+            <span class="grid size-8 place-items-center rounded-[22%] bg-surface-2 text-fg-muted">
+              <Icon icon={UsersRound} size={18} class="opacity-100" />
+            </span>
+          </SidebarRailTile>
+        {/if}
+        {#each model.visibleEntries as entry (entry.rowKey)}
+          {@const target = { kind: 'project', rowKey: entry.rowKey } as const}
+          <SidebarRailTile
+            name={labelOf(entry)}
+            threads={model.threadsByProject.get(entry.rowKey) ?? NO_THREADS}
+            {pane}
+            open={isSamePeek(peek, target)}
+            testId="sidebar-rail-project"
+            projectId={entry.id}
+            onPress={(tile) => onTogglePeek(target, tile)}
+            onMenu={(tile) => openMenu(entry, tile)}
+          >
+            <ProjectIcon icon={projectIcon(entry.id)} name={entry.name} size={32} tile />
+          </SidebarRailTile>
+        {/each}
+      </div>
+      {#if edges.start}
+        <div class="pointer-events-none absolute inset-x-0 top-0 h-4 bg-linear-to-b from-surface-1 to-transparent" data-testid="sidebar-rail-fade-start"></div>
+      {/if}
+      {#if edges.end}
+        <div class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-linear-to-t from-surface-1 to-transparent" data-testid="sidebar-rail-fade-end"></div>
+      {/if}
+    </div>
+    <ToolsRow vertical />
+    <div class="flex w-full shrink-0 flex-col items-center gap-1 border-t border-border-subtle py-2">
+      <span class="relative flex">
+        <IconButton
+          label={`Search${chordHintSuffix('sidebar.focus-search')}`}
+          title={filtering ? `Search: filtering by “${getThreadFilterQuery().trim()}”` : undefined}
+          testId="sidebar-rail-search"
+          onClick={onSearch}
+        >
+          <Icon icon={Search} size={16} class={filtering ? 'text-accent opacity-100' : ''} />
+        </IconButton>
+      </span>
+      {#if onOpenSettings}
+        <span class="relative flex">
+          <IconButton
+            label={updatePending ? 'Settings (update available)' : 'Settings'}
+            testId="sidebar-rail-settings"
+            onClick={onOpenSettings}
+          >
+            <Icon icon={Settings} size={16} />
+          </IconButton>
+          {#if updatePending}
+            <span
+              class="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-accent ring-2 ring-surface-1"
+              data-testid="sidebar-rail-update-dot"
+            ></span>
+          {/if}
+        </span>
+      {/if}
+    </div>
+  </aside>
+{/if}
+
+{#if menu}
+  {@const { target, peek: rows, tile } = menu}
+  <ProjectContextMenu
+    {target}
+    {actions}
+    anchor={tile}
+    open={menuOpen && shown}
+    onClose={() => { menuOpen = false; }}
+    onRevealRows={() => onOpenPeek(rows, tile)}
+    onNewThread={() => void newThreadInProject(pane, target.id)}
+    onNewAssistant={() => openNewAssistantDialog({ projectId: target.id, targetPane: pane })}
+    onNewTerminal={() => void openTerminalThread({ projectId: target.id })}
+  />
+{/if}

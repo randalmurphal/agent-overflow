@@ -4,24 +4,38 @@
   // Keep this file a layout-only file — if you're tempted to add a
   // handler here, it probably belongs in the relevant child.
 
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import Search from '@lucide/svelte/icons/search';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { subscribeJumpHints, trackSidebarJumpRows } from '../../stores/keyboardModifiers.svelte';
   import {
     closeSidebarPeek,
+    getSidebarPeek,
     getSidebarPeekWidth,
     getSidebarShownWidth,
+    isSamePeek,
     openSidebarPeek,
     persistSidebarWidth,
     pruneSidebarTransientState,
     setSidebarShownWidthLive,
     sidebarPresentation,
+    type SidebarPeekTarget,
   } from '../../stores/sidebarLayout.svelte';
   import { onAirspaceChange, registerAirspaceSurface } from '../../utils/paneAirspace.svelte';
   import { hasOpenSurfaceOwnedBy } from '../../utils/popoverOwnership';
+  import { isImeComposingEvent } from '../../utils/imeComposition';
   import { createLifetime } from '../../utils/lifetime';
+  import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
+  import { anyAssistantsOn } from '../../stores/assistants.svelte';
+  import { chordHintSuffix } from '../../stores/keybindings.svelte';
+  import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
   import { createSidebarPeekIntent } from './sidebarPeek';
   import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { sidebarSearchQuery } from './sidebarListing';
+  import { createSidebarModel } from './sidebarModel.svelte';
+  import Icon from '../primitives/Icon.svelte';
+  import IconButton from '../primitives/IconButton.svelte';
+  import SidebarRail from './SidebarRail.svelte';
   import SidebarToggleButton from './SidebarToggleButton.svelte';
   import SidebarSearch from './SidebarSearch.svelte';
   import ProjectsSection from './ProjectsSection.svelte';
@@ -67,6 +81,14 @@
   // back honours the user's choice. A narrow desktop window shows the
   // rail without touching the stored flag.
   let presentation = $derived(sidebarPresentation());
+  let peek = $derived(getSidebarPeek());
+  // A peek at one project or at the assistants, not the whole sidebar.
+  let scopedPeek = $derived(peek !== null && peek.kind !== 'all');
+
+  // Every presentation lists from this one model. The rail and a scoped peek
+  // have no search field, so the search does not filter what they show.
+  const model = createSidebarModel(() => (presentation === 'rail' || scopedPeek ? '' : sidebarSearchQuery()));
+
   // A pin made while narrow lasts until the window is wide again, and a
   // peek until the rail goes.
   $effect(() => {
@@ -89,39 +111,137 @@
     bodyEl = node;
     return () => {
       bodyEl = null;
+      searchOpen = false;
     };
   }
 
+  // ─── Search ────────────────────────────────────────────────────────────
+  // On desktop the field shows while it is being used and for as long as it
+  // filters the list, so a filter is never hidden. Compact always shows it.
+  let searchOpen = $state(false);
+  let searchShown = $derived(compact || searchOpen || getThreadFilterQuery() !== '');
+  let searchField = $state.raw<SidebarSearch>();
+  // Where focus was before the search took it: Escape goes back there.
+  let searchReturnFocus: HTMLElement | null = null;
+
+  async function focusSearch(): Promise<void> {
+    if (!searchOpen) searchReturnFocus = focusOutside(null);
+    searchOpen = true;
+    await tick();
+    searchField?.focus();
+  }
+  onMount(() => registerFocusSearch?.(() => void focusSearch()));
+
+  function searchFromRail(): void {
+    openSidebarPeek();
+    void focusSearch();
+  }
+
+  /** The focused element, when it is a real one outside `node`. */
+  function focusOutside(node: HTMLElement | null): HTMLElement | null {
+    const el = document.activeElement;
+    return el instanceof HTMLElement && el !== document.body && !node?.contains(el) ? el : null;
+  }
+
   // ─── Peek ──────────────────────────────────────────────────────────────
-  // While the rail shows, a mouse resting on it lays the whole sidebar over
-  // the panes (sidebarPeek.ts owns the timing). The peek stays while the
-  // pointer is inside it, while a field in it is being typed in or the
-  // keyboard is moving through it, while a menu, popover or dialog it
-  // opened is up (it would unmount its opener), and while a drag from it is
-  // in flight. A drag that leaves it hides it without unmounting the row
-  // being dragged; the drag's end closes it.
-  let railEl: HTMLElement | null = null;
+  // While the rail shows, its Search (or the search command) lays the whole
+  // sidebar over the panes, and a tile lays its own project or the
+  // assistants beside the rail.
+  //
+  // The full peek stays while the pointer is inside it, while a field in it
+  // is being typed in or the keyboard is moving through it, while a menu,
+  // popover or dialog it opened is up (it would unmount its opener), and
+  // while a drag from it is in flight (sidebarPeek.ts owns the timing). A
+  // scoped peek stays until it is dismissed: a press outside it, its tile
+  // again, or its entry going. Escape, a thread opened, and the window
+  // losing focus close either. A drag that leaves it hides it without
+  // unmounting the row being dragged; the drag's end closes it.
   let peekEl: HTMLElement | null = null;
-  let pointerOnRail = false;
   let pointerInPeek = false;
   let dragFromPeek = $state(false);
   let dragLeftPeek = $state(false);
   // Where focus was before the peek: an Escape out of it goes back there
   // (search opened it and took focus, or a row button took it).
   let peekReturnFocus: HTMLElement | null = null;
-  const sidebarLife = createLifetime();
-  onDestroy(sidebarLife.dispose);
-  let stopAwayWatch: (() => void) | null = null;
+  // Where a scoped peek sits, level with the tile that opened it.
+  let peekPlacement = $state('');
+  const PEEK_EDGE_GAP_PX = 8;
 
-  const peek = createSidebarPeekIntent({
-    open: openSidebarPeek,
+  const peekIntent = createSidebarPeekIntent({
     close: closeSidebarPeek,
     held: () =>
-      pointerInPeek
+      scopedPeek
+      || pointerInPeek
       || dragFromPeek
       || (peekEl !== null && (focusHoldsPeek(peekEl) || hasOpenSurfaceOwnedBy(peekEl))),
   });
-  onDestroy(peek.dispose);
+  onDestroy(peekIntent.dispose);
+
+  // The project was removed, archived or filtered away, or every computer
+  // turned its assistants off.
+  let peekTargetGone = $derived(
+    peek?.kind === 'project' ? !model.entries.some((entry) => entry.rowKey === peek.rowKey)
+      : peek?.kind === 'assistants' && !anyAssistantsOn(),
+  );
+  $effect(() => {
+    if (peekTargetGone) closeSidebarPeek();
+  });
+
+  // Hung from the tile's top in the upper half of the rail and stood on its
+  // bottom in the lower half, so a list that grows has at least half the
+  // height to do it in and nothing has to measure it.
+  function placeBeside(tile: HTMLElement): string {
+    const rail = tile.closest('aside')!.getBoundingClientRect();
+    const box = tile.getBoundingClientRect();
+    const above = box.top - rail.top;
+    const below = rail.bottom - box.bottom;
+    const [edge, inset] = above <= below ? ['top', above] : ['bottom', below];
+    const offset = Math.max(PEEK_EDGE_GAP_PX, Math.round(inset));
+    return `${edge}:${offset}px;max-height:calc(100% - ${offset + PEEK_EDGE_GAP_PX}px)`;
+  }
+
+  async function openPeekBeside(target: SidebarPeekTarget, tile: HTMLElement): Promise<void> {
+    peekPlacement = placeBeside(tile);
+    openSidebarPeek(target);
+    await tick();
+    // Into the peek, so Tab and Escape are its own from the start. WebKit
+    // does not focus a clicked button, so the tile is named here.
+    peekEl?.focus({ preventScroll: true });
+    peekReturnFocus = tile;
+  }
+
+  function togglePeekBeside(target: SidebarPeekTarget, tile: HTMLElement): void {
+    if (isSamePeek(peek, target)) peekIntent.closeNow();
+    else void openPeekBeside(target, tile);
+  }
+
+  const enter = createSurfaceEnter('left');
+  const enterSearch = createSurfaceEnter('above');
+
+  // Each peek covers the panes anew: it enters, and a native browser view
+  // under it is judged again where it now sits. A layer in the airspace
+  // registry, not an overlay: it hides a view it covers without counting as
+  // an open overlay that disables commands. Its rect is its layout box, not
+  // where the entrance has it for the moment.
+  let enterBody = $derived.by(() => {
+    if (peek === null) return compact ? undefined : enter;
+    return (node: HTMLElement): (() => void) => {
+      const life = createLifetime();
+      life.add(registerAirspaceSurface(node, {
+        overlay: false,
+        rect: () => {
+          const shell = node.offsetParent?.getBoundingClientRect();
+          if (!shell) return null;
+          const left = shell.left + node.offsetLeft;
+          const top = shell.top + node.offsetTop;
+          return { left, top, right: left + node.offsetWidth, bottom: top + node.offsetHeight };
+        },
+      }));
+      const release = enter(node);
+      if (release) life.add(release);
+      return life.dispose;
+    };
+  });
 
   // A mouse click focuses a button in Chromium (not in WebKit), and that
   // focus must not keep the peek up once the pointer has gone: only a field
@@ -132,88 +252,39 @@
     return el.isContentEditable || el.matches('input, textarea, select, :focus-visible');
   }
 
-  function onRailPointerOver(event: PointerEvent): void {
-    pointerOnRail = event.pointerType === 'mouse';
-    const onToggle = event.target instanceof Element
-      && event.target.closest('[data-testid="sidebar-collapse-toggle"]') !== null;
-    peek.railHover(event, onToggle);
-  }
-
-  function stopAwayWatching(): void {
-    stopAwayWatch?.();
-    stopAwayWatch = null;
-  }
-
-  function onRailPointerLeave(): void {
-    pointerOnRail = false;
-    peek.railLeave();
-    stopAwayWatching();
-    // The peek opened over a pointer that had not moved, so the browser
-    // still had the rail hovered: the pointer leaving is reported here, not
-    // on the peek. Into the peek, its own pointerenter follows at once.
-    if (peekEl !== null && pointerInPeek) {
-      pointerInPeek = false;
-      peek.release();
-    }
-  }
-
-  function railPanel(node: HTMLElement): () => void {
-    railEl = node;
-    return () => {
-      railEl = null;
-      // Unmounted under the pointer (Expand clicked): no pointerleave comes.
-      pointerOnRail = false;
-      stopAwayWatching();
-    };
-  }
-
-  // The peek closed under a pointer that has not moved: the rail comes back
-  // beneath it, and must not open the peek again until the pointer has left
-  // the rail (or is seen anywhere else).
-  function suppressRailUntilAway(): void {
-    peek.suppressUntilRailLeave();
-    stopAwayWatching();
-    stopAwayWatch = sidebarLife.listen(window, 'pointermove', (event: PointerEvent) => {
-      if (!peek.suppressed || !(event.target instanceof Node && railEl?.contains(event.target))) {
-        peek.pointerAwayFromRail();
-        stopAwayWatching();
-      }
-    }, true);
-  }
-
   function peekPanel(node: HTMLElement): () => void {
     peekEl = node;
-    // Opened from the rail, the peek appears under a pointer that has not
-    // moved; boundary events only follow the next move.
-    pointerInPeek = pointerOnRail;
-    const before = document.activeElement;
-    peekReturnFocus = before instanceof HTMLElement && before !== document.body && !node.contains(before)
-      ? before
-      : null;
+    peekReturnFocus = focusOutside(node);
     const life = createLifetime();
-    // A layer in the airspace registry, not an overlay: it hides a native
-    // browser view it covers without counting as an open overlay that
-    // disables commands.
-    life.add(registerAirspaceSurface(node, { overlay: false }));
     let stopDragWatch: (() => void) | null = null;
     life.listen(node, 'pointerenter', (event: PointerEvent) => {
       if (event.pointerType !== 'mouse') return;
       pointerInPeek = true;
-      peek.panelEnter();
+      peekIntent.panelEnter();
     });
     life.listen(node, 'pointerleave', (event: PointerEvent) => {
       if (event.pointerType !== 'mouse') return;
       pointerInPeek = false;
-      peek.release();
+      peekIntent.release();
     });
     life.listen(node, 'focusout', (event: FocusEvent) => {
-      if (!(event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) peek.release();
+      if (!(event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) peekIntent.release();
     });
     // WebKit removes a focused field (a rename committed) without a
     // focusout, so a field gone from under the focus can leave the peek
     // up with nothing holding it: a press anywhere else asks again.
+    //
+    // A press outside dismisses a scoped peek, except on a tile, which
+    // closes or moves it itself, and while a menu or dialog it opened is up:
+    // that press is the menu's to dismiss or lands in it.
     life.listen(window, 'pointerdown', (event: PointerEvent) => {
-      if (!(event.target instanceof Node && node.contains(event.target))) peek.release();
+      if (event.target instanceof Node && node.contains(event.target)) return;
+      if (!scopedPeek) {
+        peekIntent.release();
+        return;
+      }
+      if (event.target instanceof Element && event.target.closest('[data-sidebar-peek-tile]')) return;
+      if (!hasOpenSurfaceOwnedBy(node)) peekIntent.closeNow();
     }, true);
     // The drag's end, however it reaches here: `dragend` from a row still
     // in the peek, a drop anywhere (an in-sidebar drop can unmount the row
@@ -236,7 +307,7 @@
       dragFromPeek = false;
       dragLeftPeek = false;
       if (left) {
-        peek.closeNow();
+        peekIntent.closeNow();
         return;
       }
       if (event.type === 'drop' && event.target instanceof Node && node.contains(event.target)) {
@@ -246,11 +317,11 @@
           stopDragWatch = null;
           if (move.target instanceof Node && node.contains(move.target)) return;
           pointerInPeek = false;
-          peek.release();
+          peekIntent.release();
         }, true);
         return;
       }
-      peek.release();
+      peekIntent.release();
     };
     life.listen(node, 'dragstart', () => {
       dragFromPeek = true;
@@ -269,12 +340,11 @@
     // Switching to another app keeps a dialog the peek opened (and its
     // state); the dialog's close releases the peek.
     life.listen(window, 'blur', () => {
-      if (!hasOpenSurfaceOwnedBy(node)) peek.closeNow();
+      if (!hasOpenSurfaceOwnedBy(node)) peekIntent.closeNow();
     });
     // A menu or dialog the peek opened closing is a release too.
-    life.add(onAirspaceChange(() => peek.release()));
+    life.add(onAirspaceChange(() => peekIntent.release()));
     return () => {
-      if (pointerInPeek) suppressRailUntilAway();
       stopDragWatch?.();
       life.dispose();
       peekEl = null;
@@ -289,10 +359,18 @@
   // field, search or menu that claimed the press first keeps it, and an
   // Escape anywhere else (the composer's Interrupt) never reaches here.
   function onBodyKeydown(event: KeyboardEvent): void {
-    if (presentation !== 'peek' || event.key !== 'Escape' || event.defaultPrevented) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeComposingEvent(event)) return;
+    let returnFocus: HTMLElement | null;
+    if (presentation === 'peek') {
+      returnFocus = peekReturnFocus;
+      peekIntent.closeNow();
+    } else if (!compact && event.target instanceof HTMLInputElement && event.target.type === 'search') {
+      returnFocus = searchReturnFocus;
+      event.target.blur();
+    } else {
+      return;
+    }
     event.preventDefault();
-    const returnFocus = peekReturnFocus;
-    peek.closeNow();
     if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
   }
 </script>
@@ -312,17 +390,34 @@
   script's jump-hint subscription and the PR-dialog registration the
   palette owns both survive a collapse.
 -->
-{#snippet body()}
-  <div class="flex items-center gap-1 px-3 pt-3 pb-2 compact:pt-[max(0.75rem,env(safe-area-inset-top))]">
-    <SidebarSearch {registerFocusSearch} />
-    {#if !compact}
+{#snippet fullBody()}
+  {#if !compact}
+    <!-- The toggle keeps the place it has in the rail. -->
+    <div class="flex items-center gap-1 px-2.5 pt-3 pb-1">
       <SidebarToggleButton />
-    {/if}
-  </div>
+      <IconButton
+        label={`Search${chordHintSuffix('sidebar.focus-search')}`}
+        size="sm"
+        ariaExpanded={searchShown}
+        testId="sidebar-search-button"
+        onClick={() => void focusSearch()}
+      >
+        <Icon icon={Search} size={14} strokeWidth={2} />
+      </IconButton>
+    </div>
+  {/if}
+  {#if searchShown}
+    <div
+      class="flex px-3 pb-2 compact:pt-[max(0.75rem,env(safe-area-inset-top))]"
+      {@attach !compact && enterSearch}
+    >
+      <SidebarSearch bind:this={searchField} onFocusWithin={(within) => { searchOpen = within; }} />
+    </div>
+  {/if}
   <!-- The thread list is the sidebar's one deep tree; a render throw in
        it reports and retries here instead of freezing the page. -->
   <RenderBoundary label="The thread list" testId="sidebar-render-error">
-    <ProjectsSection {pane} />
+    <ProjectsSection {model} {pane} />
   </RenderBoundary>
   <UsageFooter />
   <SystemStatsFooter />
@@ -330,20 +425,31 @@
   <SettingsFooter {onOpenSettings} />
 {/snippet}
 
-{#if presentation !== 'docked'}
-  <aside
-    class="relative w-9 shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full items-center pt-3"
-    data-testid="sidebar-rail"
-    onpointerover={onRailPointerOver}
-    onpointerleave={onRailPointerLeave}
-    {@attach railPanel}
-  >
-    <SidebarToggleButton />
-  </aside>
-{/if}
+{#snippet scopedBody()}
+  <RenderBoundary label="The thread list" testId="sidebar-render-error">
+    <ProjectsSection
+      {model}
+      {pane}
+      onlyRowKey={peek?.kind === 'project' ? peek.rowKey : null}
+      onlyAssistants={peek?.kind === 'assistants'}
+    />
+  </RenderBoundary>
+{/snippet}
+
+<SidebarRail
+  {model}
+  {pane}
+  shown={presentation !== 'docked'}
+  {peek}
+  onTogglePeek={togglePeekBeside}
+  onOpenPeek={(target, tile) => void openPeekBeside(target, tile)}
+  onSearch={searchFromRail}
+  {onOpenSettings}
+/>
 {#if presentation !== 'rail'}
-  <!-- Docked, in the shell's row. As a peek, over the rail and the panes
-       from the shell's left edge, so there is no gap to cross: above a
+  <!-- Docked, in the shell's row. As the full peek, over the rail and the
+       panes from the shell's left edge; as a scoped one, a card beside the
+       rail as tall as what it holds. Both are laid above a
        promoted pane (z-30, PaneHost) and below the Settings and Workflows
        surfaces (z-40) it can open; while a drag from it is in flight, above
        the pane strip's drag shield (z-50, PaneHost), so a row dropped
@@ -351,29 +457,35 @@
        visibility, so nothing inside, a row control that sets its own
        pointer-events included, takes the drop meant for what is under it. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape bubbling out of the peek's controls) -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scoped peek takes focus as it opens) -->
   <aside
     class={presentation === 'docked'
-      ? 'compact-screen compact-screen-list relative shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full compact:border-r-0'
+      ? 'compact-screen compact-screen-list relative shrink-0 border-r border-border-subtle bg-surface-1 flex flex-col h-full compact:border-r-0 compact:bg-transparent'
       : [
-        'absolute inset-y-0 left-0 flex flex-col border-r border-border-subtle bg-surface-0 shadow-menu',
+        'absolute flex flex-col bg-surface-1 shadow-menu focus:outline-none',
+        scopedPeek
+          ? 'left-12 max-w-[calc(100%-3.5rem)] overflow-hidden rounded-[var(--radius-card)] border border-border'
+          : 'inset-y-0 left-0 border-r border-border-subtle',
         dragFromPeek ? 'z-[55]' : 'z-[35]',
         dragLeftPeek ? 'invisible pointer-events-none opacity-0' : '',
       ].join(' ')}
     style={presentation === 'peek'
-      ? `width: ${getSidebarPeekWidth()}px`
+      ? `width: ${getSidebarPeekWidth()}px;${scopedPeek ? peekPlacement : ''}`
       : compact ? undefined : `width: ${getSidebarShownWidth()}px`}
     inert={listInert}
+    tabindex={scopedPeek ? -1 : undefined}
     data-testid={presentation === 'peek' ? 'sidebar-peek' : 'sidebar'}
     data-transport-tap-hold
     onkeydown={onBodyKeydown}
     use:trackSidebarJumpRows
     {@attach sidebarBody}
     {@attach presentation === 'peek' && peekPanel}
+    {@attach enterBody}
   >
-    {@render body()}
+    {@render (scopedPeek ? scopedBody : fullBody)()}
     <!--
       The divider is mounted only while docked. A grabbable edge on a
-      36px rail would be a second, ambiguous way to expand — it would
+      rail would be a second, ambiguous way to expand — it would
       have to either fight the collapsed flag or leave the store saying
       "collapsed" at 250px. mod+b and the rail button are the only two
       ways out, and both restore the stored width exactly. The peek has

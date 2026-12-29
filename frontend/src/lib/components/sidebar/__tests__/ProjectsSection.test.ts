@@ -1,9 +1,9 @@
 import { readSidebarCatalogs, restartSidebarStores } from '../../../../test/helpers/sidebarCatalogs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
-import ProjectsSection from '../ProjectsSection.svelte';
+import { renderProjectsSection } from '../../../../test/helpers/projectsSection';
 import { createThreadPane } from '../../../stores/thread.svelte';
 import { setProjectSortMode } from '../../../stores/sidebar.svelte';
 import {
@@ -102,9 +102,7 @@ describe('<ProjectsSection>', () => {
 
   it('renders the PROJECTS header and control icons', async () => {
     const pane = createThreadPane();
-    const { getByText, getByTestId, getByRole } = render(ProjectsSection, {
-      props: { pane },
-    });
+    const { getByText, getByTestId, getByRole } = renderProjectsSection({ pane });
     expect(getByText('Projects')).toBeInTheDocument();
     // IconButton renders a button with aria-label; both buttons carry
     // dedicated icon data-testids.
@@ -122,9 +120,7 @@ describe('<ProjectsSection>', () => {
       truncated: false,
     }));
     const pane = createThreadPane();
-    const { getByRole, queryByRole } = render(ProjectsSection, {
-      props: { pane },
-    });
+    const { getByRole, queryByRole } = renderProjectsSection({ pane });
     // Modal is mounted but closed -> role="dialog" is absent until opened.
     expect(queryByRole('dialog')).toBeNull();
     await fireEvent.click(getByRole('button', { name: 'Add Project' }));
@@ -138,7 +134,7 @@ describe('<ProjectsSection>', () => {
 
   it('shows a minimal hint when there are no projects', async () => {
     const pane = createThreadPane();
-    const { getByTestId } = render(ProjectsSection, { props: { pane } });
+    const { getByTestId } = renderProjectsSection({ pane });
     await tick();
     const hint = getByTestId('sidebar-projects-empty');
     expect(hint.textContent).toMatch(/No projects yet\..*Click \+ to add one\./);
@@ -164,7 +160,7 @@ describe('<ProjectsSection>', () => {
       const groups = deferred<ThreadGroup[]>();
       setBindingMock('ListThreads', () => threads.promise);
       setBindingMock('ListThreadGroups', () => groups.promise);
-      const { getByTestId, queryByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { getByTestId, queryByTestId } = renderProjectsSection();
       await tick();
       expect(getByTestId('sidebar-catalog-loading-label')).toHaveTextContent('Loading projects…');
       expect(queryByTestId('sidebar-projects-empty')).toBeNull();
@@ -190,7 +186,7 @@ describe('<ProjectsSection>', () => {
         { project: mkProject('p1', { name: 'Project One' }), threadCount: 0, lastActive: 0 },
       ]);
       await restartSidebarStores('catalogLoad');
-      const { getByTestId, getAllByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { getByTestId, getAllByTestId } = renderProjectsSection();
       await tick();
       expect(getByTestId('sidebar-catalog-loading')).toBeInTheDocument();
       expect(getAllByTestId('project-item').map((el) => el.getAttribute('data-project-id'))).toEqual(['p1']);
@@ -198,7 +194,7 @@ describe('<ProjectsSection>', () => {
 
     it('names the boot phase while the computer is starting', async () => {
       __setTransportStatusForTest({ status: 'starting', nextAttemptAt: null, startup: report });
-      const { getByTestId, queryByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { getByTestId, queryByTestId } = renderProjectsSection();
       await tick();
       expect(getByTestId('sidebar-catalog-loading')).toHaveAttribute('data-status', 'starting');
       expect(getByTestId('sidebar-catalog-loading-label')).toHaveTextContent('Applying migration 3 of 7 add_index');
@@ -220,7 +216,7 @@ describe('<ProjectsSection>', () => {
       });
       await readSidebarCatalogs();
       await loadSidebarCatalogs();
-      const { getByTestId, queryByTestId, findByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { getByTestId, queryByTestId, findByTestId } = renderProjectsSection();
       await tick();
       expect(normalizedTextContent(getByTestId('sidebar-catalog-failed'))).toMatch(/database disk image is malformed/i);
       expect(queryByTestId('sidebar-projects-empty')).toBeNull();
@@ -240,7 +236,7 @@ describe('<ProjectsSection>', () => {
       { project: mkProject('p-fresh', { name: 'Fresh' }), threadCount: 1, lastActive: 9000 },
     ]);
     const pane = createThreadPane();
-    const { container } = render(ProjectsSection, { props: { pane } });
+    const { container } = renderProjectsSection({ pane });
     await tick();
     const ids = Array.from(
       container.querySelectorAll('[data-testid="project-item"]'),
@@ -254,7 +250,7 @@ describe('<ProjectsSection>', () => {
       { project: mkProject('p-fresh', { name: 'Fresh' }), threadCount: 1, lastActive: 9000 },
     ]);
     const pane = createThreadPane();
-    const { container } = render(ProjectsSection, { props: { pane } });
+    const { container } = renderProjectsSection({ pane });
     await tick();
 
     touchProjectActivity('p-stale', 10_000);
@@ -279,7 +275,7 @@ describe('<ProjectsSection>', () => {
       { project: mkProject('p-fresh', { name: 'Fresh' }), threadCount: 1, lastActive: 9000 },
     ]);
     const pane = createThreadPane();
-    const { container } = render(ProjectsSection, { props: { pane } });
+    const { container } = renderProjectsSection({ pane });
     await tick();
 
     syncThread({
@@ -317,7 +313,7 @@ describe('<ProjectsSection>', () => {
     await seedProjects([...rows]);
     setProjectSortMode(mode);
     const pane = createThreadPane();
-    const { container } = render(ProjectsSection, { props: { pane } });
+    const { container } = renderProjectsSection({ pane });
     await tick();
     const ids = Array.from(
       container.querySelectorAll('[data-testid="project-item"]'),
@@ -347,7 +343,7 @@ describe('<ProjectsSection>', () => {
       };
     });
     await seedProjects(rows);
-    const { container, unmount } = render(ProjectsSection, { props: { pane: null } });
+    const { container, unmount } = renderProjectsSection();
     await tick();
     expect(itemIds(container)).toHaveLength(count);
     unmount();
@@ -371,7 +367,7 @@ describe('<ProjectsSection>', () => {
       { project: mkProject('p-b', { name: 'B', sortPosition: 1 }), threadCount: 0, lastActive: 0 },
     ]);
     setProjectSortMode('manual');
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await tick();
     expect(itemIds(container)).toEqual(['p-a', 'p-b']);
 
@@ -427,7 +423,7 @@ describe('<ProjectsSection>', () => {
       { project: mkProject('p-b', { name: 'B', sortPosition: 1 }), threadCount: 0, lastActive: 0 },
     ]);
     setProjectSortMode('manual');
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await tick();
     expect(itemIds(container)).toEqual(['p-a', 'p-b']);
 
@@ -486,7 +482,7 @@ describe('<ProjectsSection>', () => {
       createdAt: 0,
       updatedAt: 0,
     }));
-    const { getByLabelText } = render(ProjectsSection, { props: { pane: null } });
+    const { getByLabelText } = renderProjectsSection();
     await tick();
 
     await createThreadGroupAction('p1');
@@ -500,7 +496,7 @@ describe('<ProjectsSection>', () => {
       { project: mkProject('p1', { name: 'Project One' }), threadCount: 0, lastActive: 0 },
     ]);
     const pane = ensureMainPane();
-    const { getByTestId } = render(ProjectsSection, { props: { pane } });
+    const { getByTestId } = renderProjectsSection({ pane });
     await tick();
 
     await fireEvent.click(getByTestId('project-item-new-thread'), { ctrlKey: true });
@@ -551,7 +547,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       const groups = deferred<ThreadGroup[]>();
       setBindingMock('ListThreads', () => threads.promise);
       setBindingMock('ListThreadGroups', () => groups.promise);
-      const { container, getByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { container, getByTestId } = renderProjectsSection();
       const round = loadSidebarCatalogs();
       if (first === 'threads') threads.resolve(after); else groups.resolve([group('g2')]);
       await settle();
@@ -570,7 +566,7 @@ describe('<ProjectsSection> threads and their groups', () => {
     const groups = deferred<ThreadGroup[]>();
     setBindingMock('ListThreads', async () => after);
     setBindingMock('ListThreadGroups', () => groups.promise);
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     const round = loadSidebarCatalogs();
     await vi.advanceTimersByTimeAsync(2500);
     expect((await round).map((thread) => thread.id).sort()).toEqual(['a', 'b', 'c', 'outside']);
@@ -597,7 +593,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       setBindingMock('ListProjects', () => projects.promise);
       setBindingMock('ListThreads', () => threads.promise);
       setBindingMock('ListThreadGroups', async () => [group('g2')]);
-      const { container, getByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { container, getByTestId } = renderProjectsSection();
       const round = loadSidebarCatalogs();
 
       // The catalog that answers first is in the store and still shows
@@ -632,7 +628,7 @@ describe('<ProjectsSection> threads and their groups', () => {
         : [{ project: mkProject('p1', { name: 'Project One' }), threadCount: 3, lastActive: 0 }]));
       setBindingMock('ListThreads', () => (takePinnedBackend() === 'gpu' ? gpuThreads.promise : Promise.resolve(after)));
       setBindingMock('ListThreadGroups', async () => (takePinnedBackend() === 'gpu' ? [] : [group('g2')]));
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadPastReadDeadline();
       await settle();
       expect(catalogTreeListed(HOME_BACKEND)).toBe(true);
@@ -673,7 +669,7 @@ describe('<ProjectsSection> threads and their groups', () => {
         ? gpuThreads.promise
         : Promise.resolve([makeThread({ id: 'ta', projectId: 'a-home' }), makeThread({ id: 'tb', projectId: 'b-home' })])));
       setBindingMock('ListThreadGroups', async () => []);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadPastReadDeadline();
       await settle();
       expect(catalogTreeListed('gpu')).toBe(false);
@@ -710,7 +706,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       });
       setBindingMock('ListThreads', () => (takePinnedBackend() === 'gpu' ? gpuThreads.promise : Promise.resolve([])));
       setBindingMock('ListThreadGroups', async () => []);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadPastReadDeadline();
       await settle();
       expect(headers(container)).toEqual(['a-mac']);
@@ -763,7 +759,7 @@ describe('<ProjectsSection> threads and their groups', () => {
         ? Array.from({ length: 12 }, (_, i) => makeThread({ id: `g${i}`, projectId: 'a-gpu' }))
         : [makeThread({ id: 'h0', projectId: 'a-home' })]));
       setBindingMock('ListThreadGroups', async () => []);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadSidebarCatalogs();
       await settle();
       expect(headers(container)).toEqual(['a-home']);
@@ -805,7 +801,7 @@ describe('<ProjectsSection> threads and their groups', () => {
     ]);
     setBindingMock('ListThreads', async () => [makeThread({ id: 't0', projectId: 'p' })]);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await loadSidebarCatalogs();
     await settle();
     const row = container.querySelector('[data-testid="project-item"]');
@@ -833,7 +829,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       ]);
       setBindingMock('ListThreads', async () => [makeThread({ id: 't0', projectId: 'p' })]);
       setBindingMock('ListThreadGroups', async () => []);
-      const view = render(ProjectsSection, { props: { pane: null } });
+      const view = renderProjectsSection();
       await loadSidebarCatalogs();
       await settle();
       await fireEvent.click(view.container.querySelector('[data-testid="project-item-chevron"]')!);
@@ -938,7 +934,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       await restartSidebarStores('continuity');
       continuity.syncSidebarEntryDisclosureFromAppStorage();
       continuity.startSidebarEntryContinuity();
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await settle();
       expect(expandedOf(container, 'p')).toBe('false');
     });
@@ -961,7 +957,7 @@ describe('<ProjectsSection> threads and their groups', () => {
         ? [makeThread({ id: 'g0', projectId: 'a-gpu', title: 'needle on the gpu' })]
         : [makeThread({ id: 'h0', projectId: 'a-home', title: 'needle at home' })]));
       setBindingMock('ListThreadGroups', async () => []);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadSidebarCatalogs();
       await settle();
       expect(headers(container)).toEqual(['a-home']);
@@ -1106,7 +1102,7 @@ describe('<ProjectsSection> threads and their groups', () => {
         : homeThreads.promise));
       setBindingMock('ListThreadGroups', async () => []);
       vi.useFakeTimers();
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       void loadSidebarCatalogs();
       // GPU's answers wait on the round's windows, which the startup
       // deadline closes while Home's reads are still out.
@@ -1157,7 +1153,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       : homeRows));
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await loadSidebarCatalogs();
     await settle();
     // One repository, two checkouts on one computer: two entries, so two
@@ -1208,7 +1204,7 @@ describe('<ProjectsSection> threads and their groups', () => {
         : [{ project: repoProject('a-home', 'A', '/home/a'), threadCount: 0, lastActive: 100 }]));
       setBindingMock('ListThreads', async () => []);
       setBindingMock('ListThreadGroups', async () => []);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadSidebarCatalogs();
       await settle();
       setSidebarDeviceVisible('home-id', false);
@@ -1253,7 +1249,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       setProjectSortMode('manual');
       const write = vi.fn(async () => []);
       setBindingMock('UpdateProjectSortPositions', write);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadSidebarCatalogs();
       await settle();
       setSidebarDeviceVisible('home-id', false);
@@ -1297,7 +1293,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       setBindingMock('ListThreadGroups', async () => []);
       const refresh = vi.fn(async (id: string) => ({ ...repoProject(id, 'A', '/home/a'), identityError: '' }));
       setBindingMock('RefreshProjectIdentity', refresh);
-      const { container, getByTestId, queryByTestId } = render(ProjectsSection, { props: { pane: null } });
+      const { container, getByTestId, queryByTestId } = renderProjectsSection();
       await loadPastReadDeadline();
       await settle();
       expect(headers(container)).toEqual(['a-home']);
@@ -1326,7 +1322,7 @@ describe('<ProjectsSection> threads and their groups', () => {
   it('holds a computer that was offline with nothing cached until both answers of its first connection', async () => {
     setBindingMock('ListThreads', async () => { throw new DisconnectedError('Computer is offline.'); });
     setBindingMock('ListThreadGroups', async () => { throw new DisconnectedError('Computer is offline.'); });
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await expect(loadSidebarCatalogs()).rejects.toBeInstanceOf(DisconnectedError);
     expect(catalogTreeListed(HOME_BACKEND)).toBe(false);
 
@@ -1349,7 +1345,7 @@ describe('<ProjectsSection> threads and their groups', () => {
     it(`moves a listed computer's rows in one step after a reconnect, when the ${first} answer first`, async () => {
       setBindingMock('ListThreads', async () => before);
       setBindingMock('ListThreadGroups', async () => []);
-      const { container } = render(ProjectsSection, { props: { pane: null } });
+      const { container } = renderProjectsSection();
       await loadSidebarCatalogs();
       await settle();
       expect(arrangement(container)).toEqual(BEFORE);
@@ -1376,7 +1372,7 @@ describe('<ProjectsSection> threads and their groups', () => {
   it("keeps a listed computer's rows in place while its group read is past the deadline, then moves them once", async () => {
     setBindingMock('ListThreads', async () => before);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await loadSidebarCatalogs();
     vi.useFakeTimers();
     const groups = deferred<ThreadGroup[]>();
@@ -1397,7 +1393,7 @@ describe('<ProjectsSection> threads and their groups', () => {
   it("keeps a listed computer's rows in place while its thread read is past the deadline, then moves them once", async () => {
     setBindingMock('ListThreads', async () => before);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await loadSidebarCatalogs();
     vi.useFakeTimers();
     const threads = deferred<Thread[]>();
@@ -1422,7 +1418,7 @@ describe('<ProjectsSection> threads and their groups', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     setBindingMock('ListThreads', async () => before);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container, getByTestId, queryByTestId } = render(ProjectsSection, { props: { pane: null } });
+    const { container, getByTestId, queryByTestId } = renderProjectsSection();
     await loadSidebarCatalogs();
     await settle();
     setBindingMock('ListThreads', async () => { throw new TransportError('method_error', 'list threads: disk I/O error'); });
@@ -1440,7 +1436,7 @@ describe('<ProjectsSection> threads and their groups', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     setBindingMock('ListThreads', async () => before);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container, getByTestId } = render(ProjectsSection, { props: { pane: null } });
+    const { container, getByTestId } = renderProjectsSection();
     await loadSidebarCatalogs();
     await settle();
     expect(arrangement(container)).toEqual(BEFORE);
@@ -1479,7 +1475,7 @@ describe('<ProjectsSection> threads and their groups', () => {
     setBackendIdentityFromBootstrap('home-id', 'gen-1', 'Mac', HOME_BACKEND);
     setBindingMock('ListThreads', async () => before);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container, getByTestId, queryByTestId } = render(ProjectsSection, { props: { pane: null } });
+    const { container, getByTestId, queryByTestId } = renderProjectsSection();
     await loadSidebarCatalogs();
     await settle();
     const threads = deferred<Thread[]>();
@@ -1500,7 +1496,7 @@ describe('<ProjectsSection> threads and their groups', () => {
   it('shows only the newer of two overlapping rounds, in one step', async () => {
     setBindingMock('ListThreads', async () => before);
     setBindingMock('ListThreadGroups', async () => []);
-    const { container } = render(ProjectsSection, { props: { pane: null } });
+    const { container } = renderProjectsSection();
     await loadSidebarCatalogs();
     await settle();
 
@@ -1563,7 +1559,7 @@ describe('<ProjectsSection> while a paired computer is not loaded', () => {
     });
     setBindingMock('ListThreads', async () => (takePinnedBackend() === 'gpu' ? gpuAnswer<Thread>([]) : []));
     setBindingMock('ListThreadGroups', async () => (takePinnedBackend() === 'gpu' ? gpuAnswer<ThreadGroup>([]) : []));
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     void loadSidebarCatalogs().catch(() => {});
     await vi.advanceTimersByTimeAsync(3_000);
     await settle();

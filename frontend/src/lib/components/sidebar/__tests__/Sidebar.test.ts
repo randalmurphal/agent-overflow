@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isSidebarRail, setSidebarRail } from '../../../../test/helpers/sidebarLayout';
 import { tick } from 'svelte';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import Sidebar from '../Sidebar.svelte';
 import { setSidebarWidth } from '../../../stores/sidebarLayout.svelte';
+import { getThreadFilterQuery, setThreadFilterQuery } from '../../../stores/threadFilter.svelte';
+import { setCompactLayoutForTest } from '../../../stores/layoutMode.svelte';
 import {
   formatChord,
   resetKeybindingsStore,
@@ -167,22 +169,121 @@ describe('<Sidebar> collapse toggle', () => {
       .toBe(`Collapse Sidebar (${formatChord('mod+alt+s')})`);
   });
 
-  it('re-registers a live search focuser after an expand', async () => {
-    const focusers: Array<() => void> = [];
-    const { getByTestId } = render(Sidebar, {
-      props: { pane: null, registerFocusSearch: (focus: () => void) => { focusers.push(focus); } },
-    });
-    await tick();
+  it('its rail offers the projects, the tools, Search and Settings', () => {
+    setSidebarRail(true);
+    const { getByTestId } = render(Sidebar, { props: { pane: null, onOpenSettings: () => {} } });
+    const rail = getByTestId('sidebar-rail');
+    for (const part of ['sidebar-collapse-toggle', 'sidebar-rail-projects', 'sidebar-tools-row', 'sidebar-rail-search', 'sidebar-rail-settings']) {
+      expect(rail.contains(getByTestId(part)), part).toBe(true);
+    }
+  });
+});
 
+// The desktop search is a button until it is used. Its filter is never in
+// force with the field out of sight.
+describe('<Sidebar> search', () => {
+  beforeEach(() => {
+    resetKeybindingsStore();
+  });
+
+  function mount() {
+    let focuser: (() => void) | undefined;
+    const view = render(Sidebar, {
+      props: { pane: null, registerFocusSearch: (focus: () => void) => { focuser = focus; } },
+    });
+    return Object.assign(view, {
+      focusSearch: async () => {
+        focuser!();
+        await tick();
+        await tick();
+      },
+    });
+  }
+
+  it('shows the field from its button, focused, and puts it away once left empty', async () => {
+    const { getByTestId, queryByTestId } = mount();
+    expect(queryByTestId('sidebar-thread-search')).toBeNull();
+    const button = getByTestId('sidebar-search-button');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    await fireEvent.click(button);
+    await tick();
+    const input = getByTestId('sidebar-thread-search');
+    expect(document.activeElement).toBe(input);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    input.blur();
+    await tick();
+    expect(queryByTestId('sidebar-thread-search')).toBeNull();
+  });
+
+  it('keeps the field while it filters, however the filter was set', async () => {
+    const { getByTestId, queryByTestId, focusSearch } = mount();
+    await focusSearch();
+    const input = getByTestId('sidebar-thread-search');
+    await fireEvent.input(input, { target: { value: 'bug' } });
+    input.blur();
+    await tick();
+    expect(getByTestId('sidebar-thread-search')).toHaveValue('bug');
+    // Cleared from elsewhere (a new group clears it), it goes.
+    setThreadFilterQuery('');
+    await tick();
+    expect(queryByTestId('sidebar-thread-search')).toBeNull();
+    setThreadFilterQuery('task');
+    await tick();
+    // The clear button leaves the caret in the field, so the field stays.
+    await fireEvent.click(getByTestId('sidebar-thread-search-clear'));
+    await tick();
+    expect(document.activeElement).toBe(getByTestId('sidebar-thread-search'));
+  });
+
+  it('Escape clears it, puts it away and gives focus back', async () => {
+    const composer = document.createElement('textarea');
+    document.body.append(composer);
+    const { getByTestId, queryByTestId, focusSearch } = mount();
+    composer.focus();
+    await focusSearch();
+    const input = getByTestId('sidebar-thread-search');
+    await fireEvent.input(input, { target: { value: 'bug' } });
+    const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    input.dispatchEvent(press);
+    await tick();
+    // Taken here, so the composer's Escape (Interrupt) never sees it.
+    expect(press.defaultPrevented).toBe(true);
+    expect(getThreadFilterQuery()).toBe('');
+    expect(queryByTestId('sidebar-thread-search')).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it('stays while another window has the focus', async () => {
+    const { getByTestId, focusSearch } = mount();
+    await focusSearch();
+    const input = getByTestId('sidebar-thread-search');
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    input.dispatchEvent(new FocusEvent('blur'));
+    await tick();
+    expect(getByTestId('sidebar-thread-search')).toBe(input);
+    hasFocus.mockRestore();
+  });
+
+  it('focuses the field after a collapse and an expand', async () => {
+    const { getByTestId, queryByTestId, focusSearch } = mount();
+    await focusSearch();
     setSidebarRail(true);
     await tick();
     setSidebarRail(false);
     await tick();
-
-    // This is the ordering `withSidebarVisible` relies on: by the time a
-    // tick has passed, the focuser points at the input that is on screen.
-    expect(focusers.length).toBeGreaterThan(1); // the remount re-registered
-    focusers.at(-1)?.();
+    expect(queryByTestId('sidebar-thread-search')).toBeNull();
+    await focusSearch();
     expect(document.activeElement).toBe(getByTestId('sidebar-thread-search'));
+  });
+
+  it('is always shown under compact, with no button', async () => {
+    setCompactLayoutForTest(true);
+    try {
+      const { getByTestId, queryByTestId } = mount();
+      expect(getByTestId('sidebar-thread-search')).toBeInTheDocument();
+      expect(queryByTestId('sidebar-search-button')).toBeNull();
+    } finally {
+      setCompactLayoutForTest(false);
+    }
   });
 });

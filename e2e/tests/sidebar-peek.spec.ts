@@ -1,20 +1,21 @@
-// The collapsed desktop sidebar's peek: a dwell on the rail opens the whole
-// sidebar over the panes without moving them; a pointer crossing the rail,
-// or resting on its Expand button, does not. The peek stays up while the
-// pointer, a focused search field, a menu or a dialog it opened is inside
-// it, and a mouse-clicked button does not hold it. Escape, opening a
-// thread, and dropping a dragged row on a pane close it; the drag hides it
-// while the pointer is over the panes, and a drop on a group inside it
-// leaves it free to close. Closed under a resting pointer, it waits for the
-// pointer to leave the rail. Switching apps keeps a dialog it opened. The
-// search chord (Mod+/) opens it with the field focused, Escape gives focus
-// back, and the sidebar stays collapsed across a reload. Escape in a rename
-// inside it cancels the rename and keeps it; it paints above a promoted
-// pane and below Settings; a dialog the sidebar opened survives the window
-// crossing the collapse width both ways; and a drag that left it drops on
-// the panes even over a pinned row's pin.
-import type { Page } from '@playwright/test';
-import { PEEK_LEAVE_GRACE_MS, PEEK_OPEN_DWELL_MS } from '../../frontend/src/lib/pageTiming.ts';
+// The collapsed desktop sidebar's rail and its peeks. Resting on the rail
+// opens nothing. Search on the rail, or its chord (Mod+/), lays the whole
+// sidebar over the panes without moving them, with the field focused; a
+// project's tile lays that project beside the rail.
+//
+// The full peek stays up while the pointer, a focused search field, a menu
+// or a dialog it opened is inside it, and a mouse-clicked button does not
+// hold it. A project's peek stays until it is dismissed. Escape, opening a
+// thread, and dropping a dragged row on a pane close either; the drag hides
+// it while the pointer is over the panes, and a drop on a group inside it
+// leaves it free to close. Switching apps keeps a dialog it opened. Escape
+// gives focus back, and the sidebar stays collapsed across a reload. Escape
+// in a rename inside it cancels the rename and keeps it; it paints above a
+// promoted pane and below Settings; a dialog the sidebar opened survives the
+// window crossing the collapse width both ways; and a drag that left it
+// reaches what is under it, even over a pinned row's pin.
+import type { Locator, Page } from '@playwright/test';
+import { PEEK_LEAVE_GRACE_MS } from '../../frontend/src/lib/pageTiming.ts';
 import { holdPageClock } from '../src/page-clock.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 
@@ -46,9 +47,25 @@ function paneRects(page: Page): Promise<string> {
   ));
 }
 
-async function hoverRail(page: Page): Promise<void> {
-  const rail = (await page.getByTestId('sidebar-rail').boundingBox())!;
-  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
+/** Opens the full peek from the rail's Search, its field focused. */
+async function openFullPeek(page: Page): Promise<Locator> {
+  await page.getByTestId('sidebar-rail-search').click();
+  const peek = page.getByTestId('sidebar-peek');
+  await expect(searchField(peek)).toBeFocused();
+  return peek;
+}
+
+/** Opens the full peek with the pointer in it and its search put away, so the pointer is what holds it. */
+async function openHeldByPointer(page: Page): Promise<Locator> {
+  const peek = await openFullPeek(page);
+  await peek.getByRole('heading', { name: 'Projects' }).hover();
+  await searchField(peek).evaluate((field: HTMLElement) => field.blur());
+  await expect(searchField(peek)).toHaveCount(0);
+  return peek;
+}
+
+function searchField(peek: Locator): Locator {
+  return peek.getByRole('searchbox', { name: 'Search Projects and Threads' });
 }
 
 async function moveToPanes(page: Page): Promise<void> {
@@ -56,31 +73,21 @@ async function moveToPanes(page: Page): Promise<void> {
   await page.mouse.move(host.x + host.width - 100, host.y + host.height / 2);
 }
 
-test('a dwell on the rail opens the peek over the panes; a crossing does not', async ({ harness, page }) => {
+test('resting on the rail opens nothing; its Search lays the sidebar over the panes', async ({ harness, page }) => {
   await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
   const rects = await paneRects(page);
-  await moveToPanes(page);
   await holdPageClock(page);
-
-  // Crossing: in and out of the rail inside the dwell, then well past it.
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS - 20);
-  await moveToPanes(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS * 4);
-  await expect(peek).toHaveCount(0);
-
-  // Dwell: just short of it nothing shows, at it the peek covers the panes.
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS - 1);
-  await expect(peek).toHaveCount(0);
-  await page.clock.runFor(1);
-  await expect(peek).toBeVisible();
+  for (const part of ['sidebar-rail-project', 'sidebar-collapse-toggle', 'sidebar-rail-search']) {
+    await page.getByTestId('sidebar-rail').getByTestId(part).hover();
+    await page.clock.runFor(2_000);
+    await expect(peek, part).toHaveCount(0);
+  }
+  await openHeldByPointer(page);
   expect(await paneRects(page)).toBe(rects);
   const box = (await peek.boundingBox())!;
   const pane = (await page.locator('section[data-pane-kind="thread"]').boundingBox())!;
   expect(box.x + box.width).toBeGreaterThan(pane.x);
-  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
 
   // Leaving: open through the grace, closed after it.
   await moveToPanes(page);
@@ -92,11 +99,86 @@ test('a dwell on the rail opens the peek over the panes; a crossing does not', a
   await page.clock.resume();
 });
 
+test('a project tile lays its project beside the rail until it is dismissed', async ({ harness, page }) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: 'peek', repo: {}, threads: [thread('Peek one'), thread('Peek two')] },
+      { name: 'other-repo', repo: {}, threads: [thread('Other one')] },
+    ],
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await harness.open(page);
+  const [mine, other] = seed.projects;
+  await page.locator(`[data-sidebar-thread-id="${mine.threadIds[0]}"]`).click();
+  // Folded in the sidebar, and still folded there after its peek.
+  const row = page.locator(`[data-testid="project-item"][data-project-id="${other.projectId}"]`);
+  await row.getByRole('button', { name: 'Collapse Project', exact: true }).click();
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  const rail = page.getByTestId('sidebar-rail');
+  const tile = (id: string) => rail.locator(`[data-testid="sidebar-rail-project"][data-project-id="${id}"]`);
+  await expect(tile(mine.projectId)).toHaveAttribute('aria-current', 'true');
+  await expect(tile(other.projectId)).toHaveText('OR');
+  const rects = await paneRects(page);
+
+  await tile(other.projectId).click();
+  const peek = page.getByTestId('sidebar-peek');
+  await expect(peek.locator(`[data-sidebar-thread-id="${other.threadIds[0]}"]`)).toBeVisible();
+  await expect(peek.getByTestId('project-item')).toHaveCount(1);
+  await expect(searchField(peek)).toHaveCount(0);
+  expect(await paneRects(page)).toBe(rects);
+  // The rail is still there to use: another tile moves the peek, and the
+  // pointer leaving it for the panes does not close it.
+  await tile(mine.projectId).click();
+  await expect(peek.locator(`[data-sidebar-thread-id="${mine.threadIds[1]}"]`)).toBeVisible();
+  await expect(peek.getByTestId('project-item')).toHaveCount(1);
+  await moveToPanes(page);
+  await expect(peek).toBeVisible();
+  // Its own menu is not outside it.
+  await peek.locator(`[data-sidebar-thread-id="${mine.threadIds[1]}"]`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename Thread' }).click();
+  await expect(peek.getByRole('textbox', { name: 'Rename Thread' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(peek).toBeVisible();
+
+  // The same tile, Escape and a press on the panes each close it.
+  await tile(mine.projectId).click();
+  await expect(peek).toHaveCount(0);
+  await tile(mine.projectId).click();
+  await expect(peek).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
+  await expect(tile(mine.projectId)).toBeFocused();
+  await tile(other.projectId).click();
+  await expect(peek).toBeVisible();
+  await page.getByLabel('Message Input').click();
+  await expect(peek).toHaveCount(0);
+
+  // Opening a thread from it does too, and the fold was never touched.
+  await tile(other.projectId).click();
+  await peek.locator(`[data-sidebar-thread-id="${other.threadIds[0]}"]`).click();
+  await expect(peek).toHaveCount(0);
+  await expect(page.locator('section[data-pane-kind="thread"]').getByText('About Other one', { exact: true })).toBeVisible();
+  await expect(tile(other.projectId)).toHaveAttribute('aria-current', 'true');
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(row.getByRole('button', { name: 'Expand Project', exact: true })).toHaveCount(1);
+});
+
+test('New Group from a tile names it in the project\'s peek', async ({ harness, page }) => {
+  await setUp(harness, page);
+  await page.clock.resume();
+  await page.getByTestId('sidebar-rail-project').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New Group…' }).click();
+  const field = page.getByTestId('sidebar-peek').getByRole('textbox', { name: 'Rename Group' });
+  await expect(field).toBeFocused();
+  await field.fill('From the rail');
+  await field.press('Enter');
+  await expect(page.getByTestId('sidebar-peek').getByTestId('thread-group-row')).toContainText('From the rail');
+});
+
 test('the peek stays up for its menu and its focused search, and Escape closes it', async ({ harness, page }) => {
   const seed = await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
 
   // A row's context menu holds the peek after the pointer leaves for it.
   const row = peek.locator(`[data-sidebar-thread-id="${seed.projects[0].threadIds[1]}"]`);
@@ -114,9 +196,7 @@ test('the peek stays up for its menu and its focused search, and Escape closes i
   await expect(peek).toHaveCount(0);
 
   // A focused search field holds it the same way; Escape closes it.
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
-  await peek.getByRole('searchbox', { name: 'Search Projects and Threads' }).click();
+  await openFullPeek(page);
   await moveToPanes(page);
   await page.clock.runFor(PEEK_LEAVE_GRACE_MS * 4);
   await expect(peek).toBeVisible();
@@ -128,8 +208,7 @@ test('the peek stays up for its menu and its focused search, and Escape closes i
 test('opening a thread from the peek closes it and shows the thread', async ({ harness, page }) => {
   const seed = await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   await peek.locator(`[data-sidebar-thread-id="${seed.projects[0].threadIds[1]}"]`).click();
   await expect(peek).toHaveCount(0);
   await expect(page.locator('section[data-pane-kind="thread"]').getByText('About Peek two', { exact: true })).toBeVisible();
@@ -139,8 +218,7 @@ test('opening a thread from the peek closes it and shows the thread', async ({ h
 test('a row dragged out of the peek hides it over the panes and the drop closes it', async ({ harness, page }) => {
   const seed = await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
 
   const row = peek.locator(`[data-sidebar-thread-id="${seed.projects[0].threadIds[1]}"]`);
   const from = (await row.boundingBox())!;
@@ -163,7 +241,7 @@ test('search opens the peek with the field focused and the sidebar stays collaps
   await moveToPanes(page);
   await page.keyboard.press('ControlOrMeta+/');
   await expect(peek).toBeVisible();
-  await expect(peek.getByRole('searchbox', { name: 'Search Projects and Threads' })).toBeFocused();
+  await expect(searchField(peek)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(peek).toHaveCount(0);
   await page.clock.resume();
@@ -172,85 +250,11 @@ test('search opens the peek with the field focused and the sidebar stays collaps
   await expect(page.getByTestId('sidebar')).toHaveCount(0);
 });
 
-test('the rail Expand button keeps its tooltip and click: resting on it never opens the peek', async ({ harness, page }) => {
-  await setUp(harness, page);
-  const peek = page.getByTestId('sidebar-peek');
-  const toggle = page.getByTestId('sidebar-rail').getByTestId('sidebar-collapse-toggle');
-  await moveToPanes(page);
-  await holdPageClock(page);
-  await toggle.hover();
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS * 4);
-  await expect(peek).toHaveCount(0);
-  // Off the button onto the rest of the rail: the dwell starts there.
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
-  await expect(peek).toBeVisible();
-  await moveToPanes(page);
-  await page.clock.runFor(PEEK_LEAVE_GRACE_MS);
-  await expect(peek).toHaveCount(0);
-  // Back on the button, a click expands the sidebar for good.
-  await toggle.hover();
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS * 4);
-  await expect(peek).toHaveCount(0);
-  await toggle.click();
-  await expect(page.getByTestId('sidebar')).toBeVisible();
-  await expect(page.getByTestId('sidebar-rail')).toHaveCount(0);
-  await page.clock.resume();
-  await page.reload();
-  await expect(page.getByTestId('sidebar')).toBeVisible();
-});
-
-test('a peek closed under a resting pointer waits for the pointer to leave the rail', async ({ harness, page }) => {
-  const seed = await setUp(harness, page);
-  const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await holdPageClock(page);
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
-  await expect(peek).toBeVisible();
-
-  // Escape from the search field, with the pointer left over the rail's
-  // strip of the peek.
-  const search = peek.getByRole('searchbox', { name: 'Search Projects and Threads' });
-  const searchBox = (await search.boundingBox())!;
-  const railBox = (await page.getByTestId('sidebar-rail').boundingBox())!;
-  expect(searchBox.x + 4).toBeLessThan(railBox.x + railBox.width);
-  await search.click({ position: { x: 4, y: searchBox.height / 2 } });
-  await page.keyboard.press('Escape');
-  await expect(peek).toHaveCount(0);
-  await page.mouse.move(searchBox.x + 4, searchBox.y + searchBox.height / 2 + 2);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS * 4);
-  await expect(peek).toHaveCount(0);
-  // Out and back: it opens again.
-  await moveToPanes(page);
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
-  await expect(peek).toBeVisible();
-
-  // A thread opened from its title closes the peek with the pointer over
-  // the panes: the wait lifts on the next move, so the rail opens it again.
-  // (Inside the rail's strip a row holds only its pin button.) The clock
-  // runs while the pane loads the thread.
-  await page.clock.resume();
-  await peek.locator(`[data-sidebar-thread-id="${seed.projects[0].threadIds[1]}"]`).click();
-  await expect(peek).toHaveCount(0);
-  await expect(page.locator('section[data-pane-kind="thread"]').getByText('About Peek two', { exact: true })).toBeVisible();
-  await moveToPanes(page);
-  await holdPageClock(page);
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
-  await expect(peek).toBeVisible();
-  await page.clock.resume();
-});
-
 test('a clicked button inside does not hold the peek; a focused search field does', async ({ harness, page }) => {
   await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
   await holdPageClock(page);
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
 
   const chevron = peek.getByRole('button', { name: 'Collapse Project', exact: true });
   await chevron.click();
@@ -259,10 +263,7 @@ test('a clicked button inside does not hold the peek; a focused search field doe
   await page.clock.runFor(PEEK_LEAVE_GRACE_MS);
   await expect(peek).toHaveCount(0);
 
-  await hoverRail(page);
-  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
-  await expect(peek).toBeVisible();
-  await peek.getByRole('searchbox', { name: 'Search Projects and Threads' }).click();
+  await openFullPeek(page);
   await moveToPanes(page);
   await page.clock.runFor(PEEK_LEAVE_GRACE_MS * 4);
   await expect(peek).toBeVisible();
@@ -276,7 +277,7 @@ test('Escape gives focus back to the composer that search took it from', async (
   await composer.click();
   await expect(composer).toBeFocused();
   await page.keyboard.press('ControlOrMeta+/');
-  await expect(peek.getByRole('searchbox', { name: 'Search Projects and Threads' })).toBeFocused();
+  await expect(searchField(peek)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(peek).toHaveCount(0);
   await expect(composer).toBeFocused();
@@ -287,9 +288,7 @@ test('Escape gives focus back to the composer that search took it from', async (
 test('switching apps keeps a dialog the peek opened, and its close lets the peek go', async ({ harness, page }) => {
   await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   await peek.getByRole('button', { name: 'Add Project', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
@@ -303,8 +302,7 @@ test('switching apps keeps a dialog the peek opened, and its close lets the peek
   await expect(peek).toHaveCount(0);
 
   // With nothing open, blur closes the peek at once.
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await expect(peek).toHaveCount(0);
 });
@@ -314,9 +312,7 @@ test('a row dropped on a group inside the peek leaves it free to close', async (
   const [, twoId] = seed.projects[0].threadIds;
   const group = await harness.rpc<{ id: string }>('CreateThreadGroup', seed.projects[0].projectId, 'Peek group');
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   const groupRow = peek.getByTestId('thread-group-row');
   await expect(groupRow).toHaveCount(1);
   await peek.locator(`[data-sidebar-thread-id="${twoId}"]`).dragTo(groupRow);
@@ -337,9 +333,7 @@ test('a row dropped on a group inside the peek leaves it free to close', async (
 test('Settings opened from the peek paints above it', async ({ harness, page }) => {
   await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   const box = (await peek.boundingBox())!;
   await peek.getByTestId('sidebar-settings-button').click();
   await expect(page.locator('#settings-tab-chat')).toBeVisible();
@@ -359,9 +353,7 @@ test('Escape in a rename inside the peek cancels the rename and keeps the peek',
   // Focus starts in the composer, the peek's return target for Escape.
   const composer = page.getByLabel('Message Input');
   await composer.click();
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   await peek.locator(`[data-sidebar-thread-id="${twoId}"]`).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Rename Thread' }).click();
   const field = peek.getByRole('textbox', { name: 'Rename Thread' });
@@ -384,10 +376,8 @@ test('the peek paints above a promoted pane', async ({ harness, page }) => {
   await pane.getByTestId('chat-header').getByTestId('pane-promote').click();
   await expect(pane).toHaveAttribute('data-pane-promoted', 'true');
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
-  const search = peek.getByRole('searchbox', { name: 'Search Projects and Threads' });
+  await openFullPeek(page);
+  const search = searchField(peek);
   const box = (await search.boundingBox())!;
   const hit = await page.evaluate(([x, y]) => {
     const el = document.elementFromPoint(x, y);
@@ -428,9 +418,7 @@ test('a dialog the sidebar opened survives the window crossing the collapse widt
   await page.setViewportSize({ width: 700, height: 900 });
   await expect(page.getByTestId('sidebar-rail')).toBeVisible();
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   await peek.getByRole('button', { name: 'Add Project', exact: true }).click();
   await expect(dialog).toBeVisible();
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -441,13 +429,11 @@ test('a dialog the sidebar opened survives the window crossing the collapse widt
   await expect(sidebar).toBeVisible();
 });
 
-test('a row dragged out and back over a pinned row drops on the panes, not on the hidden pin', async ({ harness, page }) => {
+test('a row dragged out and back over a pinned row reaches what is under it, not the hidden pin', async ({ harness, page }) => {
   const seed = await setUp(harness, page);
   const [oneId, twoId] = seed.projects[0].threadIds;
   const peek = page.getByTestId('sidebar-peek');
-  await moveToPanes(page);
-  await hoverRail(page);
-  await expect(peek).toBeVisible();
+  await openHeldByPointer(page);
   // A pinned row's pin takes pointer events of its own.
   const oneRow = peek.locator(`[data-sidebar-thread-id="${oneId}"]`);
   await oneRow.hover();
@@ -471,8 +457,13 @@ test('a row dragged out and back over a pinned row drops on the panes, not on th
   const host = (await page.getByTestId('pane-host').boundingBox())!;
   await page.mouse.move(host.x + host.width - 100, host.y + host.height / 2, { steps: 8 });
   await expect(peek).toHaveCSS('opacity', '0');
-  // Back over where the pin is, under the hidden peek.
-  await page.mouse.move(pinBox.x + pinBox.width / 2, pinBox.y + pinBox.height / 2, { steps: 8 });
+  // Back over where the pin is, under the hidden peek: the rail is there.
+  const at = [pinBox.x + pinBox.width / 2, pinBox.y + pinBox.height / 2] as const;
+  await page.mouse.move(at[0], at[1], { steps: 8 });
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('aside')?.getAttribute('data-testid'), at))
+    .toBe('sidebar-rail');
+  // And off it, onto a pane the hidden peek still covers.
+  await page.mouse.move(from.x + from.width / 2, at[1], { steps: 4 });
   await page.mouse.up();
   await expect(peek).toHaveCount(0);
   await expect(page.locator('section[data-pane-kind="thread"]').getByText('About Peek two', { exact: true })).toBeVisible();

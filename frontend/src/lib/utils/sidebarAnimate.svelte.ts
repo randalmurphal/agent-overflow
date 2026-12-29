@@ -1,3 +1,4 @@
+import { onMount, untrack } from 'svelte';
 import { sineInOut } from 'svelte/easing';
 import type { TransitionConfig } from 'svelte/transition';
 import { motionReduced } from './reducedMotion';
@@ -99,4 +100,22 @@ export function createSidebarMotion<T>(items: () => readonly T[], key: (item: T)
   }
 
   return { track, reveal };
+}
+
+/**
+ * Fades a surface in with a short slide as it replaces another: the docked
+ * sidebar, the rail, the peek, the search field. Opacity and transform only,
+ * so the layout settles in one step and nothing beside it moves again. What
+ * the component first mounts with does not animate.
+ */
+export function createSurfaceEnter(from: 'left' | 'above'): (node: HTMLElement) => (() => void) | undefined {
+  let mounted = false;
+  onMount(() => { mounted = true; });
+  return (node) => {
+    if (!mounted || untrack(motionReduced)) return undefined;
+    return animateAndRelease(node, {
+      opacity: [0, 1],
+      transform: [from === 'left' ? 'translateX(-8px)' : 'translateY(-4px)', 'none'],
+    }, { duration: 140, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)' }).release;
+  };
 }

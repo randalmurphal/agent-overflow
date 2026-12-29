@@ -59,21 +59,24 @@
     onClose: (reason?: PopoverCloseReason) => void;
     /** Fires when the user selects Rename from the menu — the parent row
      * owns the inline rename UI so the input can render in place of the
-     * project name, and starts its run on the target given here. */
-    onRename: (target: ProjectTarget) => void;
-    /** Compact only: the header's hover-revealed create controls, which the
-     *  phone cannot reveal, so the menu carries them there. */
+     * project name, and starts its run on the target given here. Absent
+     * where there is no row (a rail tile), which offers no Rename. */
+    onRename?: (target: ProjectTarget) => void;
+    /** Shows the project's rows before New Group adds one to be named. */
+    onRevealRows?: () => void;
+    /** The header's hover-revealed create controls, in the menu where no
+     *  hover reveals them: on compact, and on a rail tile. */
     onNewThread?: () => void;
     onNewAssistant?: () => void;
     onNewTerminal?: () => void;
   }
 
-  let { target, actions, anchor, open, onClose, onRename, onNewThread, onNewAssistant, onNewTerminal }: Props = $props();
+  let { target, actions, anchor, open, onClose, onRename, onRevealRows, onNewThread, onNewAssistant, onNewTerminal }: Props = $props();
   // The menu outlives a gesture: a second right-click on the row replaces
   // the target. What the menu DISPLAYS follows the current one; an action
   // takes the one in hand when it starts and never reads the prop again.
   let newAssistantGrant = $derived(projectScopeGrant('threads:autonomy', target.id));
-  let compact = $derived(isCompactLayout());
+  let createItems = $derived(isCompactLayout() || onRename === undefined);
   // The same gates the header's own controls use: visible, inert, and saying why.
   // Rename, New Group, Archive and Delete all ride `threads:operate`; Delete
   // first asks ProjectDeletionPreview, which rides `git:operate`.
@@ -209,9 +212,7 @@
   {#snippet children()}
     <Menu ariaLabel="Project Actions" {onClose}>
       {#snippet children()}
-        {#if compact}
-          <!-- Desktop reaches these from the header on hover; the phone has no
-               hover, so the menu is where they live there, and only there. -->
+        {#if createItems}
           <MenuItem
             label="New Thread"
             disabled={operateUngranted}
@@ -243,15 +244,17 @@
           />
         {/if}
         <MenuDivider />
-        <MenuItem
-          label="Rename Project"
-          disabled={operateUngranted}
-          title={ungrantedTitle}
-          onSelect={() => {
-            onClose();
-            onRename(target);
-          }}
-        />
+        {#if onRename}
+          <MenuItem
+            label="Rename Project"
+            disabled={operateUngranted}
+            title={ungrantedTitle}
+            onSelect={() => {
+              onClose();
+              onRename(target);
+            }}
+          />
+        {/if}
         <MenuItem
           label="Project Icon…"
           onSelect={() => {
@@ -274,6 +277,7 @@
           title={ungrantedTitle}
           onSelect={() => {
             onClose();
+            onRevealRows?.();
             void doNewGroup();
           }}
         />
@@ -302,7 +306,7 @@
 <!-- Every line a dialog shows is its run's own target, not the row's
      current one: the user is answering about the project they chose. -->
 {#if iconTarget}
-  <ProjectIconDialog projectId={iconTarget.id} name={iconTarget.label} onClose={() => iconTarget = null} />
+  <ProjectIconDialog projectId={iconTarget.id} name={iconTarget.name} label={iconTarget.label} onClose={() => iconTarget = null} />
 {/if}
 {#if archiveRun?.confirming}
   {@const run = archiveRun}

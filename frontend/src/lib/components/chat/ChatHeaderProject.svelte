@@ -42,7 +42,7 @@
     class="{headerSegmentClasses} {className}"
   >
     {#if icon}
-      <ProjectIcon {icon} size={16} />
+      <ProjectIcon {icon} name={label} size={16} />
     {:else}
       <span class="truncate">{label}</span>
     {/if}

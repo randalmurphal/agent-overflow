@@ -1,7 +1,11 @@
 # components/sidebar/
 
 The sidebar projects assistants, threads, groups, and repositories from
-their entity stores. `Sidebar.svelte` owns the top-level render boundary;
+their entity stores. `Sidebar.svelte` owns the top-level render boundary,
+the peek and the one `SidebarModel` (`sidebarModel.svelte.ts`) every
+presentation lists from: the docked sidebar, the peek and the collapsed rail
+(`SidebarRail.svelte`). Derive a fact two of them show in the model, and a
+status dot for rows that are not shown with `createStatusRollup`.
 `ProjectsSection.svelte` holds the Assistants section
 (`AssistantsSection.svelte`) above the Projects section in one scroll
 area. `SidebarTreeList.svelte` renders the rows of one tree: the
@@ -81,8 +85,8 @@ which adds the project's empty state and drop targets.
   (`reraiseDelete`, which does nothing unless the failed run still owns the
   row; a preview is the only thing a run collects that outlives its call). Every menu action, rename included, takes
   the target the menu was opened on, never the row's current one.
-- A row's label is disambiguated by `ProjectList.svelte` over the entries it
-  renders, so a query that hides one of two same-named projects drops the
+- A row's label is disambiguated by the model over the entries it lists, so a
+  query that hides one of two same-named projects drops the
   other's prefix; the entry carries the name and path, not the label.
 - An entry's collapse and the show-more limit of its own list belong to
   `stores/sidebarEntryContinuity.svelte.ts`, which moves them with the row
@@ -98,7 +102,13 @@ which adds the project's empty state and drop targets.
   `ProjectsSection.svelte`'s view of the search (`searchOpened`), and never
   writes a fold. A row the user folds or unfolds during the search is
   written as always and stops being opened by the search until it stops
-  matching or the search clears.
+  matching or the search clears. The rail and a peek at one project show no
+  search field and list unfiltered.
+- A peek at one project or at the assistants (`SidebarPeekState` in
+  `stores/sidebarLayout.svelte.ts`) is `ProjectsSection.svelte` scoped to
+  it. It shows open with no fold control and never writes a fold.
+- `SidebarRail.svelte` stays mounted while the rail does not show, so what
+  its project menu opened outlives the sidebar expanding.
 - A row's worker count and needs-you badge read
   `stores/threadWorkerSummaries.svelte.ts`.
 - `stores/threadRowActions.ts` and `threadGroupActions.ts` own mutations from
@@ -160,7 +170,8 @@ Synchronizing one project's tree must not remove another project's state.
 Each tool is a `role="button"` element styled by
 `primitives/buttonClasses.ts`, never a native `<button>`, because Firefox
 starts no drag from one. It drags its kind under `TOOL_PANE_DRAG_MIME` with
-the same in-flight record pattern, so no thread drop target reads it.
+the same in-flight record pattern, so no thread drop target reads it. The
+rail shows the same component stacked (`vertical`).
 
 Compact rows expose a visible menu button and use the shared long-press bridge.
 Do not add row-specific touch handlers or enable dragging in compact mode.

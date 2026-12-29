@@ -2,7 +2,7 @@
 // honest about the live pane / terminal-focus state.
 
 import { isSidebarRail, setSidebarRail } from '../../test/helpers/sidebarLayout';
-import { isSidebarNarrow, openSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
+import { getSidebarPeek, isSidebarNarrow, openSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
 import { setAppShellWidth } from './layoutMetrics.svelte';
 import { appStorageGet } from './appStorage';
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
@@ -2530,6 +2530,17 @@ describe('sidebar.toggle command', () => {
     runCommand('sidebar.focus-search', makeCommandContext(null, {}) as CommandContext);
     expect(focusCount).toBe(1);
     expect(sidebarPresentation()).toBe('peek');
+  });
+
+  it('sidebar.focus-search from a peek at one project opens the whole sidebar, which has the search', async () => {
+    let peekAtFocus: string | undefined;
+    register({ focusThreadSearch: () => { peekAtFocus = getSidebarPeek()?.kind; } });
+    setSidebarRail(true);
+    openSidebarPeek({ kind: 'project', rowKey: 'one' });
+    runCommand('sidebar.focus-search', makeCommandContext(null, {}) as CommandContext);
+    expect(peekAtFocus).toBeUndefined();
+    await tick();
+    expect(peekAtFocus).toBe('all');
   });
 
   it('sidebar.focus-search stays synchronous when already expanded', () => {

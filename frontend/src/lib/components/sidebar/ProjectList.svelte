@@ -9,7 +9,7 @@
   import type { Thread, ThreadGroup } from '../../types/models';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { NO_GROUPS } from '../../stores/threadGroups.svelte';
-  import { disambiguatedPathLabels } from '../../utils/pathDisplay';
+  import type { PathLabel } from '../../utils/pathDisplay';
   import { createSidebarMotion } from '../../utils/sidebarAnimate.svelte';
   import ProjectItem from './ProjectItem.svelte';
   import type { SidebarEntry } from './sidebarEntries';
@@ -17,6 +17,8 @@
 
   interface Props {
     entries: readonly SidebarEntry[];
+    /** Each entry's label by entry id (./sidebarModel.svelte.ts). */
+    labels: ReadonlyMap<string, PathLabel>;
     emptyMessage?: string;
     /** Map of entry rowKey -> visible threads for that entry. */
     threadsByProject: Map<string, Thread[]>;
@@ -32,12 +34,15 @@
     onSetExpanded?: (entry: SidebarEntry, expanded: boolean) => void;
     /** The rows a search shows open whatever their fold, by rowKey. */
     searchOpened?: ReadonlySet<string>;
+    /** The rows show open and cannot be folded: a project's own peek. */
+    pinnedOpen?: boolean;
   }
 
   const NO_ROWS: ReadonlySet<string> = new Set();
 
   let {
     entries,
+    labels,
     emptyMessage = 'No projects yet. Click + to add one.',
     threadsByProject,
     groupsByProject,
@@ -47,6 +52,7 @@
     onReorder,
     onSetExpanded,
     searchOpened = NO_ROWS,
+    pinnedOpen = false,
   }: Props = $props();
 
   // One array for every project with no threads, so its list is not
@@ -55,12 +61,6 @@
 
   const { track, reveal } = createSidebarMotion(() => entries, entry => entry.rowKey, 0);
   let orderedIds = $derived(entries.map((entry) => entry.id));
-  // Duplicate names are legal (paths are the unique key), so a row's label is
-  // disambiguated against the rows BESIDE it: a name alone while it is the
-  // only one on screen, a dim parent-dir prefix while its twin is too. Over
-  // the entries, which is what the sidebar renders; two members of one
-  // repository share a name by definition and are not a collision.
-  let labels = $derived(disambiguatedPathLabels(entries));
 </script>
 
 {#if entries.length === 0}
@@ -90,6 +90,7 @@
           {onReorder}
           {onSetExpanded}
           searchOpened={searchOpened.has(entry.rowKey)}
+          {pinnedOpen}
           separatedFromPrevious={index > 0}
         />
       </div>

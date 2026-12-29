@@ -108,17 +108,16 @@ describe('<SidebarSearch>', () => {
     const clearBtn = getByTestId('sidebar-thread-search-clear') as HTMLButtonElement;
     await fireEvent.click(clearBtn);
     expect(getThreadFilterQuery()).toBe('');
+    expect(document.activeElement).toBe(getByTestId('sidebar-thread-search'));
   });
 
-  it('exposes a focus function via registerFocusSearch', async () => {
-    let focuser: (() => void) | null = null;
-    render(SidebarSearch, {
-      props: {
-        registerFocusSearch: (fn: () => void) => {
-          focuser = fn;
-        },
-      },
-    });
-    expect(typeof focuser).toBe('function');
+  it('Escape clears the filter, unless it ends an IME composition', async () => {
+    setThreadFilterQuery('refactor');
+    const { getByTestId } = render(SidebarSearch, { props: {} });
+    const input = getByTestId('sidebar-thread-search');
+    await fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    expect(getThreadFilterQuery()).toBe('refactor');
+    await fireEvent.keyDown(input, { key: 'Escape' });
+    expect(getThreadFilterQuery()).toBe('');
   });
 });

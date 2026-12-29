@@ -5,7 +5,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import '../../../app.css';
 import ProjectThreadList from '../../../test/helpers/ProjectThreadListOfEntry.svelte';
-import ProjectsSection from './ProjectsSection.svelte';
+import { renderProjectsSection } from '../../../test/helpers/projectsSection';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import AssistantsSection from './AssistantsSection.svelte';
 import { createThreadPane } from '../../../test/helpers/paneFactory';
@@ -160,7 +160,7 @@ async function renderRevealedGroup(extra: Thread[] = []) {
   setBindingMock('ListThreads', async () => [draft, ...threads, ...extra, other]);
   setBindingMock('ListThreadGroups', async () => [group]);
   await readSidebarCatalogs();
-  const view = render(ProjectsSection, { pane });
+  const view = renderProjectsSection({ pane });
   const { container } = view;
   container.style.width = '322px';
   view.getByTestId('thread-group-show-more').click();

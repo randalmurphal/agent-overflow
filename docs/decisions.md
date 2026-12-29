@@ -507,14 +507,25 @@ Mechanism in
   while narrow pins the sidebar open and saves it expanded; collapsing while
   narrow only drops the pin, so widening the window restores the sidebar.
   The rule is `isSidebarNarrow` in `frontend/src/lib/stores/sidebarLayout.svelte.ts`.
-- While the rail shows, resting the mouse on it (not on its Expand button)
-  lays the whole sidebar over the panes without moving them, and focusing
-  sidebar search from the rail opens that peek with the search focused
-  instead of expanding the sidebar for good; neither saves anything (owner
-  ruling 2026-12-11). Stepping the sidebar row cursor still expands it,
-  from an open peek as well. The docked sidebar and the peek are one body,
-  so a dialog the sidebar opened survives the window crossing the
-  collapse width either way: narrowing under it shows it as a peek.
+- The rail is a column of icons to work from: the toggle, a tile per listed
+  project (and one for the assistants), the tools, Search and Settings.
+  Resting the mouse on it shows tooltips and opens nothing; a peek opens on
+  a click (2026-12-29, replacing the peek on hover of 2026-12-11). A tile opens its project, or the assistants, beside the rail,
+  shown open without writing its fold, and stays until it is dismissed.
+  Search, from the rail or by its chord, lays the whole sidebar over the
+  panes with the search focused instead of expanding the sidebar for good.
+  No peek moves the panes or saves anything. Stepping the sidebar row cursor
+  still expands it, from an open peek as well. The docked sidebar and the
+  peek are one body, so a dialog the sidebar opened survives the window
+  crossing the collapse width either way: narrowing under it shows it as a
+  peek.
+- On desktop the sidebar's search is a button until it is used. Its field
+  shows while it has focus and for as long as it filters the list; what has
+  no field, the rail and a tile's peek, is never filtered. Compact always
+  shows the field.
+- A project with no icon chosen shows a monogram of its name in a color
+  taken from the name (`frontend/src/lib/utils/projectMonogram.ts`). It is
+  not a chosen icon, so the chat header still shows such a project's name.
 
 ## Subagents and background work
 

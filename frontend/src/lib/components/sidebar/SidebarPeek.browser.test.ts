@@ -1,20 +1,22 @@
-// The sidebar peek in real Chromium: where it paints, what it tells the
+// The full sidebar peek in real Chromium: where it paints, what it tells the
 // airspace registry, and what holds it open or closes it. Timing lives in
-// sidebarPeek.test.ts; the pointer paths run end to end in
+// sidebarPeek.test.ts; the rail and the peeks its tiles open in
+// SidebarRail.browser.test.ts; the pointer paths run end to end in
 // e2e/tests/sidebar-peek.spec.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { render, waitFor } from '@testing-library/svelte';
 import { page } from 'vitest/browser';
 import { tick } from 'svelte';
 import '../../../app.css';
 import Sidebar from './Sidebar.svelte';
-import { PEEK_LEAVE_GRACE_MS, PEEK_OPEN_DWELL_MS } from '../../pageTiming';
+import { PEEK_LEAVE_GRACE_MS } from '../../pageTiming';
 import {
   openSidebarPeek,
   setSidebarWidth,
   sidebarPresentation,
   toggleSidebarCollapsed,
 } from '../../stores/sidebarLayout.svelte';
+import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { airspaceIntersects, airspaceSurfaces } from '../../utils/paneAirspace.svelte';
 import { portalToBodyAnchored } from '../../utils/popoverOwnership';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -50,6 +52,21 @@ async function mountPeek(): Promise<HTMLElement> {
   return panel!;
 }
 
+/** Where the peek's own content lives, for a surface a test opens from it. */
+function contents(panel: HTMLElement): HTMLElement {
+  return panel.querySelector<HTMLElement>('[data-testid="sidebar-sections"]')!;
+}
+
+/** Opens the peek's search field, focused. */
+async function openSearch(panel: HTMLElement): Promise<HTMLInputElement> {
+  panel.querySelector<HTMLElement>('[data-testid="sidebar-search-button"]')!.click();
+  await tick();
+  await tick();
+  const input = panel.querySelector('input')!;
+  expect(document.activeElement).toBe(input);
+  return input;
+}
+
 function leave(panel: HTMLElement): void {
   panel.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
 }
@@ -63,6 +80,9 @@ describe('sidebar peek', () => {
     openSidebarPeek();
     await tick();
     const panel = shell.querySelector<HTMLElement>('[data-testid="sidebar-peek"]')!;
+    // Held by its search until its entrance is over.
+    await openSearch(panel);
+    await waitFor(() => expect(getComputedStyle(panel).opacity).toBe('1'));
     const rect = panel.getBoundingClientRect();
     const rail = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!.getBoundingClientRect();
     expect(rect.left).toBe(0);
@@ -102,11 +122,37 @@ describe('sidebar peek', () => {
     expect(sidebarPresentation()).toBe('rail');
   });
 
+  it('an Escape that cancels an IME composition leaves the search as it is', async () => {
+    const input = await openSearch(await mountPeek());
+    setThreadFilterQuery('bug');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+    await tick();
+    expect(sidebarPresentation()).toBe('peek');
+    expect(input.value).toBe('bug');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('a press on the list beside an empty search field lands, and the field goes after it', async () => {
+    const panel = await mountPeek();
+    const input = await openSearch(panel);
+    await waitFor(() => expect(getComputedStyle(panel).opacity).toBe('1'));
+    // Shorter than the field, so a list that moved up mid-press would leave
+    // the pointer off it.
+    const row = document.createElement('button');
+    row.textContent = 'row';
+    row.style.cssText = 'display:block;height:20px';
+    const clicked = vi.fn();
+    row.addEventListener('click', clicked);
+    contents(panel).prepend(row);
+    await page.elementLocator(row).click();
+    expect(clicked).toHaveBeenCalledOnce();
+    await waitFor(() => expect(input.isConnected).toBe(false));
+  });
+
   it('stays while focus or a menu it opened holds it, and closes when they let go', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const panel = await mountPeek();
-    const input = panel.querySelector('input')!;
-    input.focus();
+    const input = await openSearch(panel);
     leave(panel);
     vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
     await tick();
@@ -115,7 +161,7 @@ describe('sidebar peek', () => {
     // A context menu rendered inside the peek, portaled to <body>.
     const menu = document.createElement('div');
     menu.setAttribute('data-context-menu', '');
-    input.parentElement!.append(menu);
+    contents(panel).append(menu);
     portalToBodyAnchored(menu);
     input.blur();
     vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
@@ -131,7 +177,7 @@ describe('sidebar peek', () => {
 
   it('a drag that leaves hides it but keeps the dragged row mounted until dragend', async () => {
     const panel = await mountPeek();
-    const source = panel.querySelector('input')!.parentElement!;
+    const source = contents(panel);
     source.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
     paneArea.dispatchEvent(new DragEvent('dragover', { bubbles: true }));
     await tick();
@@ -151,7 +197,7 @@ describe('sidebar peek', () => {
     // confirmation), portaled to <body>.
     const dialog = document.createElement('div');
     dialog.setAttribute('data-modal-host', '');
-    panel.querySelector('input')!.parentElement!.append(dialog);
+    contents(panel).append(dialog);
     portalToBodyAnchored(dialog);
     window.dispatchEvent(new Event('blur'));
     await tick();
@@ -175,7 +221,7 @@ describe('sidebar peek', () => {
     for (const ending of ['drop', 'cancelled'] as const) {
       const panel = await mountPeekAgain();
       const row = document.createElement('div');
-      panel.querySelector('input')!.parentElement!.append(row);
+      contents(panel).append(row);
       row.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
       paneArea.dispatchEvent(new DragEvent('dragover', { bubbles: true }));
       await tick();
@@ -194,7 +240,7 @@ describe('sidebar peek', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (const firstMove of ['inside', 'outside'] as const) {
       const panel = await mountPeekAgain();
-      const list = panel.querySelector('input')!.parentElement!;
+      const list = contents(panel);
       const row = document.createElement('div');
       const group = document.createElement('div');
       list.append(row, group);
@@ -231,7 +277,7 @@ describe('sidebar peek', () => {
     expect(sidebarPresentation()).toBe('docked');
     const dialog = document.createElement('div');
     dialog.setAttribute('data-modal-host', '');
-    body.querySelector('input')!.parentElement!.append(dialog);
+    contents(body).append(dialog);
     portalToBodyAnchored(dialog);
 
     // Narrowed past the floor: the body lays over the panes, dialog and all.
@@ -269,7 +315,7 @@ describe('sidebar peek', () => {
   it('a pointer move before the drag session starts does not end a drag from it', async () => {
     const panel = await mountPeekAgain();
     const row = document.createElement('div');
-    panel.querySelector('input')!.parentElement!.append(row);
+    contents(panel).append(row);
     row.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
     // The engine starts the OS drag after dragstart: a move may come first.
     window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse' }));
@@ -288,7 +334,7 @@ describe('sidebar peek', () => {
 
   it('a drag that left it hides every control in it from the pointer', async () => {
     const panel = await mountPeekAgain();
-    const list = panel.querySelector('input')!.parentElement!;
+    const list = contents(panel);
     const row = document.createElement('div');
     // A pinned thread's pin sets its own pointer-events.
     const pin = document.createElement('button');
@@ -313,7 +359,7 @@ describe('sidebar peek', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const panel = await mountPeekAgain();
     const field = document.createElement('input');
-    panel.querySelector('input')!.parentElement!.append(field);
+    contents(panel).append(field);
     field.focus();
     leave(panel);
     vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
@@ -342,8 +388,7 @@ describe('sidebar peek', () => {
     openSidebarPeek();
     await tick();
     const panel = shell.querySelector<HTMLElement>('[data-testid="sidebar-peek"]')!;
-    const input = panel.querySelector('input')!;
-    input.focus();
+    const input = await openSearch(panel);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await tick();
     expect(sidebarPresentation()).toBe('rail');
@@ -356,7 +401,7 @@ describe('sidebar peek', () => {
     // A row's fold chevron, say.
     const button = document.createElement('button');
     button.textContent = 'fold';
-    panel.querySelector('input')!.parentElement!.append(button);
+    contents(panel).append(button);
     // A pointer press focuses without :focus-visible.
     await page.elementLocator(button).click();
     expect(document.activeElement).toBe(button);
@@ -367,64 +412,12 @@ describe('sidebar peek', () => {
     expect(sidebarPresentation()).not.toBe('peek');
   });
 
-  it('the rail Expand button is not part of the dwell, and a peek closed under the pointer waits for it to leave', async () => {
+  it('leaving the search for the composer lets it go, with no pointer in it', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    render(Sidebar, { target: shell, props: { pane: null } });
-    shell.append(paneArea);
-    await tick();
-    const rail = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
-    const toggle = rail.querySelector<HTMLElement>('[data-testid="sidebar-collapse-toggle"]')!;
-    const over = (el: HTMLElement) => el.dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }));
-
-    over(toggle);
-    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 4);
-    await tick();
-    expect(sidebarPresentation()).toBe('rail');
-    over(rail);
-    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
-    await tick();
-    expect(sidebarPresentation()).toBe('peek');
-
-    // Escape with the pointer in the peek: the rail returns under it.
-    const panel = shell.querySelector<HTMLElement>('[data-testid="sidebar-peek"]')!;
-    panel.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
-    panel.firstElementChild!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await tick();
-    expect(sidebarPresentation()).toBe('rail');
-    const railAgain = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
-    over(railAgain);
-    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 4);
-    await tick();
-    expect(sidebarPresentation()).toBe('rail');
-    // Out and back in: it opens again.
-    railAgain.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
-    over(railAgain);
-    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
-    await tick();
-    expect(sidebarPresentation()).toBe('peek');
-  });
-
-  it('a rail unmounted under the pointer by Expand leaves no pointer behind for a later search peek', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    render(Sidebar, { target: shell, props: { pane: null } });
     const composer = document.createElement('textarea');
     paneArea.append(composer);
-    shell.append(paneArea);
-    await tick();
-    // The pointer rests on Expand, which docks the sidebar: the rail goes
-    // with no pointerleave.
-    const toggle = shell.querySelector<HTMLElement>('[data-testid="sidebar-collapse-toggle"]')!;
-    toggle.dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true }));
-    toggleSidebarCollapsed();
-    await tick();
-    expect(shell.querySelector('[data-testid="sidebar-rail"]')).toBeNull();
-    // Collapsed again with the pointer elsewhere, then search opens the peek.
-    toggleSidebarCollapsed();
-    await tick();
-    const panel = await mountPeekAgain();
-    const input = panel.querySelector('input')!;
-    input.focus();
-    // Back in the composer: nothing holds the peek.
+    const panel = await mountPeek();
+    await openSearch(panel);
     composer.focus();
     vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
     await tick();

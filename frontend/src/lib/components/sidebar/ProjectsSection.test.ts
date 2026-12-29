@@ -11,9 +11,9 @@
 
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { fireEvent, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import ProjectsSection from './ProjectsSection.svelte';
+import { renderProjectsSection } from '../../../test/helpers/projectsSection';
 import { makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { replaceAllThreads } from '../../stores/threads.svelte';
@@ -49,7 +49,7 @@ describe('ProjectsSection import trigger', () => {
   });
 
   it('renders an enabled trigger between the sort menu and Add Project', () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     const button = importButton(view.container);
 
     expect(button).toBeEnabled();
@@ -65,7 +65,7 @@ describe('ProjectsSection import trigger', () => {
   });
 
   it('raises the store flag and mounts nothing of its own', async () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     expect(isSessionImportOpen()).toBe(false);
 
     await fireEvent.click(importButton(view.container));
@@ -78,7 +78,7 @@ describe('ProjectsSection import trigger', () => {
 
   it('is disabled with an ungranted tooltip in a view-only session', async () => {
     setPageGrantsFromBootstrap(true);
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     const button = importButton(view.container);
 
     expect(button).toBeDisabled();
@@ -123,14 +123,14 @@ describe('ProjectsSection assistants and projects', () => {
     Array.from(el?.querySelectorAll<HTMLElement>('[data-sidebar-thread-id]') ?? [], (row) => row.dataset.sidebarThreadId);
 
   it('lists the assistant once above the projects, a placed worker in its project, and no owned thread', () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     expect(idsIn(view.getByTestId('sidebar-assistants-section'))).toEqual(['agent']);
     expect(idsIn(view.getByTestId('sidebar-projects-section'))).toEqual(['work', 'plain']);
     expect(view.getByTestId('sidebar-assistants-section').querySelector('[data-testid="thread-row-agent-projects"]')?.textContent?.trim()).toBe('Alpha');
   });
 
   it('has no Assistants section while assistants are off, and the same one when they are on again', async () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
     await tick();
     expect(view.queryByTestId('sidebar-assistants-section')).toBeNull();
@@ -160,7 +160,7 @@ describe('ProjectsSection assistants and projects', () => {
     noteThread('helper', HOME_BACKEND);
     noteThread('remote-agent', 'laptop');
     try {
-      const view = render(ProjectsSection, { props: { pane: null } });
+      const view = renderProjectsSection();
       applySettingsSnapshot(makeSettings({ assistantsEnabled: false }), HOME_BACKEND);
       applySettingsSnapshot(makeSettings({ assistantsEnabled: true }), 'laptop');
       await tick();
@@ -184,7 +184,7 @@ describe('ProjectsSection assistants and projects', () => {
   });
 
   it('folds each section on its own and shows a search\'s matches through a fold', async () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     await fireEvent.click(view.getByTestId('sidebar-section-toggle-assistants'));
     expect(idsIn(view.getByTestId('sidebar-assistants-section'))).toEqual([]);
     expect(idsIn(view.getByTestId('sidebar-projects-section'))).toEqual(['work', 'plain']);
@@ -212,7 +212,7 @@ describe('ProjectsSection assistants and projects', () => {
   });
 
   it('marks a folded section\'s chevron expanded while a search shows its matches', async () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     const toggles = () => (['assistants', 'projects'] as const).map((section) => view.getByTestId(`sidebar-section-toggle-${section}`));
     await fireEvent.click(toggles()[0]);
     await fireEvent.click(toggles()[1]);
@@ -237,7 +237,7 @@ describe('ProjectsSection assistants and projects', () => {
   // A folded Assistants header shows the dot a folded project shows, over
   // the assistants' rows only; unfolded, the rows show their own.
   it('shows the assistants\' top status as one dot on the folded header', async () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     const dot = () => view.queryByTestId('sidebar-assistants-status-dot');
     // A project thread's status is not the section's.
     projectTurnStarted('plain', 'turn:plain', 0, 0);
@@ -272,7 +272,7 @@ describe('ProjectsSection assistants and projects', () => {
     const created = { id: 'p2', path: '/Users/me', name: 'me', sortPosition: 1, createdAt: 1, updatedAt: 1, archived: false };
     setBindingMock('BrowseDirectory', async () => ({ path: '/Users/me', parent: '/Users', separator: '/', entries: [], truncated: false, exists: true }));
     setBindingMock('CreateProject', async () => created);
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     await fireEvent.click(view.getByTestId('sidebar-section-toggle-projects'));
     expect(isSidebarSectionExpanded('projects')).toBe(false);
 
@@ -285,7 +285,7 @@ describe('ProjectsSection assistants and projects', () => {
   });
 
   it('opens New Assistant from the section header with no project chosen', async () => {
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     const button = view.getByTestId('sidebar-new-assistant-icon').closest('button')!;
     expect(button).toHaveAttribute('aria-label', 'New Assistant');
     await fireEvent.click(button);

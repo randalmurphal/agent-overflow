@@ -6,7 +6,14 @@
   import Button from '../primitives/Button.svelte';
   import { errString } from '../../utils/errors';
 
-  let { projectId, name, onClose }: { projectId: string; name: string; onClose: () => void } = $props();
+  let { projectId, name, label, onClose }: {
+    projectId: string;
+    /** The project's own name, which its default mark stands for. */
+    name: string;
+    /** The name as the row shows it. */
+    label: string;
+    onClose: () => void;
+  } = $props();
   const original = untrack(() => projectIcon(projectId));
   let draft = $state.raw<ProjectIcon | null>(original);
   let color = $state<typeof colors[number]>(original?.kind === 'symbol' ? original.color : 'Accent');
@@ -30,9 +37,10 @@
       if (file.size > 5 * 1024 * 1024) throw new Error('Choose an image smaller than 5 MB.');
       const bitmap = await createImageBitmap(file);
       try {
-        // Keep just a 3x thumbnail, preserving transparency and aspect ratio.
+        // Keep a 2x thumbnail of the rail's 32px tile, preserving
+        // transparency and aspect ratio.
         const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 48;
+        canvas.width = canvas.height = 64;
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Cannot resize images on this device.');
         const scale = canvas.width / Math.max(bitmap.width, bitmap.height);
@@ -53,8 +61,8 @@
 
 <Modal open title="Project Icon" width="sm" {onClose}>
   <div class="flex items-center gap-3 text-sm text-fg">
-    <ProjectMark icon={draft} size={22} />
-    <span class="truncate">{name}</span>
+    <ProjectMark icon={draft} {name} size={32} tile />
+    <span class="truncate">{label}</span>
   </div>
   <div class="mt-4 grid grid-cols-8 gap-1">
     {#each symbols as symbol (symbol)}
@@ -64,16 +72,9 @@
         aria-pressed={draft?.kind === 'symbol' && draft.symbol === symbol}
         onclick={() => { error = ''; draft = choice; }}
       >
-        <ProjectMark icon={choice} size={18} />
+        <ProjectMark icon={choice} {name} size={18} />
       </button>
     {/each}
-    <button
-      type="button" class={tile} title="Agent Overflow" aria-label="Agent Overflow" disabled={loading}
-      aria-pressed={draft?.kind === 'ao'}
-      onclick={() => { error = ''; draft = { kind: 'ao' }; }}
-    >
-      <ProjectMark icon={{ kind: 'ao' }} size={20} />
-    </button>
     {#each colors as tint (tint)}
       <button
         type="button" class="{tile} {iconColors[tint]}" title={tint} aria-label={tint} disabled={loading}
@@ -87,14 +88,21 @@
       </button>
     {/each}
     <button
-      type="button" class="{tile} col-span-4 mt-2 text-xs text-fg" disabled={loading}
+      type="button" class="{tile} col-span-3 mt-2 text-xs text-fg" disabled={loading}
       aria-pressed={draft === null}
       onclick={() => { error = ''; draft = null; }}
     >
-      <span class="flex items-center gap-2"><ProjectMark icon={null} size={16} />Default folder</span>
+      <span class="flex items-center gap-2"><ProjectMark icon={null} {name} size={16} />Default</span>
     </button>
     <button
-      type="button" class="{tile} col-span-4 mt-2 text-xs text-fg" disabled={loading}
+      type="button" class="{tile} col-span-2 mt-2" title="Agent Overflow" aria-label="Agent Overflow" disabled={loading}
+      aria-pressed={draft?.kind === 'ao'}
+      onclick={() => { error = ''; draft = { kind: 'ao' }; }}
+    >
+      <ProjectMark icon={{ kind: 'ao' }} {name} size={20} />
+    </button>
+    <button
+      type="button" class="{tile} col-span-3 mt-2 text-xs text-fg" disabled={loading}
       title="PNG, JPEG or WebP" aria-pressed={draft?.kind === 'image'} onclick={() => input.click()}
     >Choose image…</button>
   </div>

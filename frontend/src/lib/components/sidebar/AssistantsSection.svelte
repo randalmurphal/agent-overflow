@@ -19,9 +19,6 @@
   import { getProjectLabelText } from '../../stores/projects.svelte';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
   import { assistantsOffOn, assistantsOn } from '../../stores/assistants.svelte';
-  import { getEffectiveThreadStatus, getThreadWaitingOn } from '../../stores/threadStatuses.svelte';
-  import { unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
-  import { rollupProjectThreads } from '../../utils/sidebarTreeView';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import IconButton from '../primitives/IconButton.svelte';
@@ -29,6 +26,7 @@
   import SidebarSectionToggle from './SidebarSectionToggle.svelte';
   import SidebarTreeList from './SidebarTreeList.svelte';
   import { shouldOpenProjectThreadInNewPane } from './projectNewThread';
+  import { createStatusRollup } from './sidebarModel.svelte';
 
   interface Props {
     /** The assistants' current threads, already search-filtered. */
@@ -36,23 +34,20 @@
     pane: ThreadPane | null;
     /** A search is active: the section shows its matches even when folded. */
     searching: boolean;
+    /** The section shows open and has no fold control: its own peek. */
+    pinnedOpen?: boolean;
   }
 
-  let { assistants, pane, searching }: Props = $props();
-  let shown = $derived(isSidebarSectionShown('assistants', searching));
+  let { assistants, pane, searching, pinnedOpen = false }: Props = $props();
+  let shown = $derived(pinnedOpen || isSidebarSectionShown('assistants', searching));
   let createGrant = $derived(scopeGrant('threads:autonomy', selectedBackend()));
   // New Assistant creates on the selected computer, which may have its
   // assistants off while another computer's show here.
   let createOff = $derived(!assistantsOn(selectedBackend()));
   // Folded, the header shows the assistants' top status as one dot, the
-  // rollup a folded project shows (ProjectItem). Computed only while folded,
-  // when no rows render.
-  let rollup = $derived(shown ? null : rollupProjectThreads({
-    threads: assistants,
-    statusOf: (thread) => getEffectiveThreadStatus(thread),
-    waitingOnOf: getThreadWaitingOn,
-    unreachableMachineOf: (thread) => unreachableThreadMachineName(thread.id, thread.projectId),
-  }));
+  // rollup a folded project shows (ProjectItem).
+  const statusRollup = createStatusRollup(() => (shown ? null : assistants));
+  let rollup = $derived(statusRollup.current);
 
   // A row's third line: the projects its assistant serves.
   function servedProjectsLabel(agent: Thread): string {
@@ -64,13 +59,16 @@
 
 <section aria-label="Assistants" data-testid="sidebar-assistants-section" class="flex flex-col">
   <header class="flex items-center gap-1 px-3 pt-2 pb-1.5">
-    <SidebarSectionToggle section="assistants" label="Assistants" {shown} />
+    {#if !pinnedOpen}
+      <SidebarSectionToggle section="assistants" label="Assistants" {shown} />
+    {/if}
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
       <h2 class="min-w-0">
         <button
           type="button"
+          disabled={pinnedOpen}
           onclick={() => toggleSidebarSection('assistants')}
-          class="min-w-0 max-w-full flex items-center text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-fg-subtle select-none hover:text-fg compact:min-h-9 focus-visible:outline-accent"
+          class="min-w-0 max-w-full flex items-center text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-fg-subtle select-none enabled:hover:text-fg compact:min-h-9 focus-visible:outline-accent"
         >
           <span class="truncate">Assistants</span>
         </button>

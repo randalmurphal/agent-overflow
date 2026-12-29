@@ -82,6 +82,7 @@ import {
   stepSidebarCursor,
 } from './sidebarCursor.svelte';
 import {
+  getSidebarPeek,
   openSidebarPeek,
   revealSidebar,
   sidebarPresentation,
@@ -188,18 +189,17 @@ function openWorkspaceReview(pane: ThreadPane): void {
  * sidebar-relative command brings the sidebar back and then runs: the
  * action lands on a row that is on screen. Stepping the row cursor docks
  * the sidebar, since the person keeps working its rows; focusing search
- * opens the peek, which the focus holds open until it leaves, and leaves
- * the rail choice alone. The numbered jumps are not sidebar-relative:
+ * opens the full peek (in place of one project's, which has no search),
+ * which the focus holds open until it leaves, and leaves the rail choice
+ * alone. The numbered jumps are not sidebar-relative:
  * they open a thread and leave the sidebar as it is
  * (components/sidebar/sidebarListing.ts). `tick()` is what makes that
- * ordering real — the sidebar's search input re-registers its focus
- * callback from an effect, and the row order is a DOM query, so both
- * need the sidebar to have mounted.
+ * ordering real: the search field and the row order are both read from
+ * the DOM, so both need the sidebar to have mounted.
  */
 function withSidebarVisible(run: () => void, via: 'dock' | 'peek' = 'dock'): void {
-  const shown = sidebarPresentation();
   // The cursor docks even from an open peek; search is served by either.
-  if (shown === 'docked' || (via === 'peek' && shown === 'peek')) {
+  if (sidebarPresentation() === 'docked' || (via === 'peek' && getSidebarPeek()?.kind === 'all')) {
     run();
     return;
   }

@@ -22,6 +22,7 @@ import { __resetEntityIndexForTest, noteProject, noteThread } from '../../transp
 import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import type { Thread } from '../../types/models';
+import { disambiguatedPathLabels } from '../../utils/pathDisplay';
 import { setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
 
 function makeProject(id: string, name: string, path: string): Project {
@@ -127,6 +128,7 @@ describe('ProjectList label', () => {
     return render(ProjectList, {
       props: {
         get entries() { return storeEntries(); },
+        get labels() { return disambiguatedPathLabels(storeEntries()); },
         threadsByProject: new Map(),
         pane: null,
       } as never,
