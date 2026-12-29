@@ -254,17 +254,14 @@ export {
   RestoreAccessDevice,
   ForgetAccessDevice,
 
-  // Phone push (docs/specs/remote-access.md §9). The two registrations
-  // are at the SESSION FLOOR because each reaches the calling device's own
-  // row and no other; the status read and the credential pair are
-  // `access:admin`, the pair step-up gated on top, so both "my phone
-  // stopped buzzing" and "install the key on the serve host" are done from
-  // somewhere other than the machine.
-  RegisterPushToken,
-  UnregisterPushToken,
+  // Phone push through the hosted relay: RegisterPushGrant requires
+  // `threads:read` and binds a revocable relay grant + per-grant E2EE key to
+  // the calling session; UnregisterPushGrant stays at the session floor so a
+  // phone can always withdraw its own grant; GetPushSenderStatus is
+  // `access:admin`.
+  RegisterPushGrant,
+  UnregisterPushGrant,
   GetPushSenderStatus,
-  SetPushSenderCredential,
-  ClearPushSenderCredential,
 
   // Passkeys, on the same `access:admin` surface. Registration is
   // additionally step-up gated, because it issues something that admits a

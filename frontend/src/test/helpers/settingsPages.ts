@@ -35,9 +35,8 @@ export async function seedSettingsPages(): Promise<void> {
   setBindingMock('GetSpinnerFiles', async () => ({ dir: '/tmp/spinners', sprites: [], warnings: [] }));
   // The notifications page reads the phone-push status on mount.
   setBindingMock('GetPushSenderStatus', async () => ({
-    configured: false,
-    projectId: '',
-    clientEmail: '',
+    enabled: false,
+    relayHost: '',
     lastError: '',
     registeredDevices: 0,
   }));

@@ -129,7 +129,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "CheckServiceUpdate", ID: 639991547, Scope: "access:admin", Route: "selected", Bridge: true},                                      // main.App.CheckServiceUpdate
 	{Name: "CheckThreadImportUpdates", ID: 2932719708, Scope: "threads:operate", Route: "thread"},                                            // main.App.CheckThreadImportUpdates
 	{Name: "ClearBrowserSiteData", ID: 544013229, Scope: "terminal:operate", Route: "home"},                                                  // main.App.ClearBrowserSiteData
-	{Name: "ClearPushSenderCredential", ID: 1055713894, Scope: "access:admin", Route: "home", StepUp: true},                                  // main.App.ClearPushSenderCredential
 	{Name: "ClearThreadTicket", ID: 347935562, Scope: "threads:operate", Route: "thread"},                                                    // main.App.ClearThreadTicket
 	{Name: "ClearTrackerPokerVotes", ID: 3142429700, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                       // main.App.ClearTrackerPokerVotes
 	{Name: "CloneProjects", ID: 3698926104, Scope: "git:operate", Route: "selected", Budget: 30 * time.Minute},                               // main.App.CloneProjects
@@ -480,7 +479,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "RefreshTrackerWorklogs", ID: 2905282814, Scope: "tracker:read", Route: "home"},                                                   // main.App.RefreshTrackerWorklogs
 	{Name: "RegenerateThreadTitle", ID: 3682640111, Scope: "threads:operate", Route: "thread"},                                               // main.App.RegenerateThreadTitle
 	{Name: "RegisterOwnDevice", ID: 111779378, Scope: "session", Route: "home", Remote: true},                                                // main.App.RegisterOwnDevice
-	{Name: "RegisterPushToken", ID: 2641306153, Scope: "threads:read", Route: "home", Remote: true},                                          // main.App.RegisterPushToken
+	{Name: "RegisterPushGrant", ID: 2663828594, Scope: "threads:read", Route: "home", Remote: true},                                          // main.App.RegisterPushGrant
 	{Name: "RegisterQueueItem", ID: 1034543696, Scope: "threads:operate", Route: "thread"},                                                   // main.App.RegisterQueueItem
 	{Name: "ReleaseReadAloudTicket", ID: 3381314677, Scope: "threads:operate", Route: "selected"},                                            // main.App.ReleaseReadAloudTicket
 	{Name: "ReleaseReviewDiff", ID: 504085501, Scope: "session", Route: "home"},                                                              // main.App.ReleaseReviewDiff
@@ -581,7 +580,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetProjectWorktreeSetup", ID: 322092470, Scope: "terminal:operate", Route: "project"},                                            // main.App.SetProjectWorktreeSetup
 	{Name: "SetProviderAccountAutoSwitch", ID: 2230720062, Scope: "access:admin", Route: "home"},                                             // main.App.SetProviderAccountAutoSwitch
 	{Name: "SetProviderCustomEnvVar", ID: 2118904465, Scope: "settings:write", Route: "home"},                                                // main.App.SetProviderCustomEnvVar
-	{Name: "SetPushSenderCredential", ID: 719170063, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                       // main.App.SetPushSenderCredential
 	{Name: "SetThreadContext", ID: 2740159002, Scope: "threads:operate", Route: "thread"},                                                    // main.App.SetThreadContext
 	{Name: "SetThreadGroup", ID: 2514763466, Scope: "threads:operate", Route: "home"},                                                        // main.App.SetThreadGroup
 	{Name: "SetThreadMcpServerEnabled", ID: 1041195811, Scope: "settings:write", Route: "thread"},                                            // main.App.SetThreadMcpServerEnabled
@@ -675,7 +673,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "UnarchiveThread", ID: 3655125512, Scope: "threads:operate", Route: "thread"},                                                     // main.App.UnarchiveThread
 	{Name: "UnlinkTrackerIssues", ID: 1599312374, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                          // main.App.UnlinkTrackerIssues
 	{Name: "UnpinThread", ID: 3175043037, Scope: "threads:operate", Route: "thread"},                                                         // main.App.UnpinThread
-	{Name: "UnregisterPushToken", ID: 3065043012, Scope: "session", Route: "home"},                                                           // main.App.UnregisterPushToken
+	{Name: "UnregisterPushGrant", ID: 1604948791, Scope: "session", Route: "home"},                                                           // main.App.UnregisterPushGrant
 	{Name: "UnsubscribePRList", ID: 3130440960, Scope: "git:operate", Route: "home"},                                                         // main.App.UnsubscribePRList
 	{Name: "UnsubscribePRUpdates", ID: 2888550814, Scope: "git:operate", Route: "home"},                                                      // main.App.UnsubscribePRUpdates
 	{Name: "UnsubscribePipeline", ID: 2697678232, Scope: "git:operate", Route: "home"},                                                       // main.App.UnsubscribePipeline

@@ -65,9 +65,8 @@ async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   });
   // The notifications block below reads the push status on mount.
   setBindingMock('GetPushSenderStatus', async () => ({
-    configured: false,
-    projectId: '',
-    clientEmail: '',
+    enabled: false,
+    relayHost: '',
     lastError: '',
     registeredDevices: 0,
   }));

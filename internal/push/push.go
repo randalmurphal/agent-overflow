@@ -1,175 +1,267 @@
-// Package push carries a notification to a phone that is not connected.
+// Package push builds end-to-end encrypted notification envelopes and sends
+// them to the Agent Overflow push relay.
 //
-// It is the outbound half of the pipe `internal/notify` maps
-// (docs/specs/remote-access.md §9, "Push"). An attached client raises its
-// own OS notification off the `notification:send` channel; a phone with no
-// socket cannot, so the same `notify.Send` is handed here and the platform
-// wakes the app instead. One mapping, two deliveries.
-//
-// THREE PROPERTIES HOLD THIS PACKAGE TOGETHER, and every one of them is a
-// design decision rather than an implementation detail:
-//
-//   - DATA-ONLY, ALWAYS. A message carries no platform-composed
-//     notification block, so the phone's own service renders the tray entry
-//     and Google never composes one. That is what makes a RETRACTION
-//     expressible at all — withdrawing a notification is a message like any
-//     other — and it is what keeps the rendering decision on the device.
-//   - THE PAYLOAD IS A FIXED PHRASE AND A MACHINE NAME. §9's redaction rule
-//     is that a push transits Google, so what a person reads on a lock
-//     screen says only which of the moments happened and which machine it
-//     happened on. The thread title the DESKTOP notification carries does
-//     not cross this line; the app fetches it after the tap, over the
-//     paired session. `MessageFor` is the only constructor, so there is no
-//     second way to fill the map.
-//   - ONE ERROR IS ACTIONABLE. `ErrTokenGone` says the registration this
-//     message named will never be valid again, which is the caller's cue to
-//     drop the row. Everything else is a failure to REACH the platform and
-//     is retried by the next moment, never by deleting state.
-//
-// Nothing here knows about SQLite, settings or the App: a Sender takes a
-// prepared message and answers. `internal/app`'s fan-out owns which devices
-// get one and whose preferences gate it.
+// The relay owns provider delivery credentials (FCM / APNs) and maps revocable
+// per-host grants to phone installations. This package never handles Firebase
+// or Apple credentials, and encrypts all notification content (thread title,
+// body, computer name, backend ID, and route target) with a per-grant
+// AES-256-GCM key before it leaves the host.
 package push
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 
 	"agent-overflow/internal/notify"
 )
 
-// Sender delivers one prepared message to one device's registration token.
-//
-// An interface with one method because the seam has exactly one job and two
-// realizations that must not diverge: the FCM sender below, and the
-// harness's recorder. A later "the owner's home backend relays for a
-// friend's backend" (§18 item 1) is a third implementation of this method
-// and nothing above it changes — which is the whole reason the fan-out
-// talks to a Sender rather than to FCM.
+const (
+	// EncKeyBytes is the required length of a per-grant AES-256-GCM key.
+	EncKeyBytes = 32
+	// EnvelopeVersion is the current E2EE push envelope wire version.
+	EnvelopeVersion = 1
+	// DefaultTTLSeconds is the wire TTL for both alerts and retractions so
+	// offline retractions do not expire before the alert they withdraw.
+	DefaultTTLSeconds = 3600
+	// MaxEncryptedPayloadBytes keeps the base64url ciphertext safely under the
+	// 4096-byte FCM/APNs data payload ceiling after wrapper fields.
+	MaxEncryptedPayloadBytes = 3200
+)
+
+// DefaultRelayURL is the hosted push relay URL compiled into official builds.
+// Override at build time via -ldflags "-X agent-overflow/internal/push.DefaultRelayURL=..."
+// or per host via AO_PUSH_RELAY_URL. Never accept a relay URL from a phone.
+var DefaultRelayURL = "https://push.agentoverflow.dev"
+
+// Sender delivers one prepared encrypted message for one grant.
 type Sender interface {
 	Send(ctx context.Context, message Message) error
 }
 
-// ErrTokenGone reports a registration token the platform will never accept
-// again: the app was uninstalled, its data was cleared, or the registration
-// aged out.
-//
-// It is the ONE error a caller acts on, and the action is to delete the row
-// rather than to retry. Every other failure — a refused credential, a 5xx,
-// a phone with no network — describes this attempt and not the token, so
-// treating them alike would have one bad afternoon unregister every phone
-// the owner has.
-var ErrTokenGone = errors.New("push: this registration token is no longer valid")
-
-// Message is one delivery: which device, what the tray keys it by, and the
-// flat string map the phone's service reads.
-//
-// Tag is the moment's stable id (`notify.Send.ID`). Messages are sent
-// non-collapsible on FCM (no collapse_key, because FCM retains only four
-// collapse keys per offline device and bare IDs collide across computers);
-// the device-side tray tag is composed from the `backend` and `id` data keys
-// (`TrayNotifier.tagFor`) so replace-in-place and retraction stay scoped per
-// computer on a shared phone tray.
-type Message struct {
-	Token string
-	Tag   string
-	Data  map[string]string
+// Relinquisher is an optional capability on Sender to tell the relay a host
+// is permanently giving up its own grant (e.g. when the phone unregisters or
+// is revoked on this computer).
+type Relinquisher interface {
+	RelinquishGrant(ctx context.Context, grantID, sendSecret string) error
 }
 
-// The data keys a message carries, spelled once here and mirrored by the
-// phone's renderer (`mobile/android/.../push/TrayNotifier.java`). Two
-// halves of one wire contract, so a rename that missed the other end is a
-// notification the phone drops silently.
-const (
-	// KeyID is the moment's stable id, and half of the tray tag: what a
-	// later state change replaces and what a retraction cancels.
-	KeyID = "id"
-	// KeyBackend is the sending backend's identity (`store.Identity.BackendID`),
-	// the other half of the tray tag. On EVERY message, retractions included.
-	//
-	// A phone is paired with several backends and notification ids are not
-	// unique across them — `provider-auth:claude` is the same string on every
-	// machine the owner runs — so a tag of the id alone lets one machine's
-	// sign-out notice silently replace another's. And a phone whose socket is
-	// still up while the OS has the app in the background is told about one
-	// moment TWICE, once on the wire and once through here; the two paths
-	// share this tag so the second one replaces the first rather than
-	// stacking beside it. The socket path reads the same identity off the
-	// frame's origin, so the two spell it from one source.
-	KeyBackend = "backend"
-	// KeyKind is the `notify.Kind` this moment is. The gate that reads it
-	// runs on the backend, before the send; it rides anyway because the
-	// renderer groups by it and a later per-kind channel needs no new key.
-	KeyKind = "kind"
-	// KeyRetract is present, and equal to RetractValue, only on a
-	// withdrawal. Absent is the common case, and absent is what an older
-	// renderer reads as "present this".
-	KeyRetract = "retract"
-	// KeyTitle is the kind's FIXED phrase (`notify.KindPhrase`). Never the
-	// thread's title: that is the field §9's redaction rule is about.
-	KeyTitle = "title"
-	// KeyBody is this backend's display name and nothing else — which
-	// machine is asking, so an owner with two desktops knows which one to
-	// walk to.
-	KeyBody = "body"
-	// KeyTarget is the JSON encoding of `notify.Target`, carried whole
-	// rather than flattened into sibling keys.
-	//
-	// ONE KEY, and the reason is a collision that would otherwise be
-	// silent: `Target`'s own JSON spells its route `kind`, and so does the
-	// notification kind above. Flattening the two into one map would make
-	// one overwrite the other, differently depending on iteration order.
-	// Carrying the target as its own document also keeps the phone's
-	// renderer from having to know a single one of its field names — it
-	// hands the string on, and the SPA parses it with the same
-	// `parseNotificationTarget` every other activation goes through.
-	KeyTarget = "target"
-)
+// ErrGrantGone reports that the relay definitively rejected the grant (HTTP
+// 410: revoked by the phone or expired). The caller drops the local grant row
+// conditionally on (deviceID, grantID).
+var ErrGrantGone = errors.New("push: grant was revoked or expired")
 
-// RetractValue is what KeyRetract holds when a message withdraws one.
-// A string because a platform data map carries strings only.
-const RetractValue = "1"
+// ErrAddressSuspended reports that the phone's push address is temporarily
+// unreachable at FCM/APNs (HTTP 409). The grant itself remains valid and
+// resumes automatically once the phone re-confirms a new address at the relay.
+var ErrAddressSuspended = errors.New("push: phone push address is suspended awaiting refresh")
 
-// MessageFor builds the delivery for one validated send to one token.
-//
-// The only constructor, so the redaction rule is a property of the type
-// rather than a habit: a caller cannot add a key, and the two fields a
-// person reads are a fixed phrase and the backend's name.
-//
-// backendID is this backend's identity and is REQUIRED: it is half of the
-// tray tag, and a message without it would post under a tag no retraction
-// from this backend could ever find. backendName is
-// the installation's canonical name at the call site; empty is legal there and
-// reads as "this machine did not say", which is better than inventing one.
-func MessageFor(send notify.Send, token, backendID, backendName string) (Message, error) {
+// Envelope is the plaintext notification document encrypted inside Message.Payload.
+type Envelope struct {
+	Version   int         `json:"v"`
+	ID        string      `json:"id"`
+	Backend   string      `json:"backend"`
+	Computer  string      `json:"computer,omitempty"`
+	Kind      notify.Kind `json:"kind"`
+	Rev       int64       `json:"rev"`
+	ExpiresAt int64       `json:"exp"`
+	Retract   bool        `json:"retract,omitempty"`
+	Title     string      `json:"title,omitempty"`
+	Body      string      `json:"body,omitempty"`
+	Target    string      `json:"target,omitempty"`
+}
+
+// Message is one encrypted relay delivery for one grant.
+// RelaySender sends only GrantID, SendSecret (Authorization header), Priority,
+// TTLSeconds, and Payload. Envelope is kept in-memory for harness/tests and is
+// never serialized to the relay.
+type Message struct {
+	GrantID    string
+	SendSecret string
+	Platform   string
+	Tag        string
+	Priority   string
+	TTLSeconds int
+	Payload    string
+	Envelope   Envelope
+}
+
+// MessageFor validates, constructs, and encrypts one notification delivery for
+// a single grant.
+func MessageFor(
+	send notify.Send,
+	grantID, sendSecret string,
+	encKey []byte,
+	platform, backendID, computerName string,
+	rev, nowMs int64,
+) (Message, error) {
 	if err := notify.ValidateSend(send); err != nil {
 		return Message{}, err
 	}
-	if token == "" {
-		return Message{}, errors.New("push: a message needs a registration token")
+	if strings.TrimSpace(grantID) == "" {
+		return Message{}, errors.New("push: grant id is required")
 	}
-	if backendID == "" {
-		return Message{}, errors.New("push: a message needs the sending backend's identity")
+	if strings.TrimSpace(sendSecret) == "" {
+		return Message{}, errors.New("push: send secret is required")
 	}
-	data := map[string]string{
-		KeyID:      send.ID,
-		KeyBackend: backendID,
-		KeyKind:    string(send.Kind),
+	if len(encKey) != EncKeyBytes {
+		return Message{}, fmt.Errorf("push: encryption key must be %d bytes, got %d", EncKeyBytes, len(encKey))
 	}
+	if strings.TrimSpace(backendID) == "" {
+		return Message{}, errors.New("push: backend id is required")
+	}
+	if rev <= 0 {
+		return Message{}, errors.New("push: revision must be positive")
+	}
+
+	env := Envelope{
+		Version:   EnvelopeVersion,
+		ID:        send.ID,
+		Backend:   backendID,
+		Kind:      send.Kind,
+		Rev:       rev,
+		ExpiresAt: nowMs + int64(DefaultTTLSeconds)*1000,
+		Retract:   send.Retract,
+	}
+	priority := "high"
 	if send.Retract {
-		// Held to the same narrower contract `notify.ValidateSend` holds a
-		// retraction to: an id and a kind, nothing to render, nowhere to go.
-		// The backend rides anyway, because it is part of what cancel finds.
-		data[KeyRetract] = RetractValue
-		return Message{Token: token, Tag: send.ID, Data: data}, nil
+		priority = "normal"
+	} else {
+		target, err := notify.TargetJSON(send.Target)
+		if err != nil {
+			return Message{}, fmt.Errorf("push: encode notification target: %w", err)
+		}
+		env.Computer = computerName
+		env.Title = send.Title
+		env.Body = send.Body
+		env.Target = target
 	}
-	target, err := notify.TargetJSON(send.Target)
+
+	payload, finalEnv, err := encryptBoundedEnvelope(grantID, encKey, env)
 	if err != nil {
-		return Message{}, fmt.Errorf("push: encode notification target: %w", err)
+		return Message{}, err
 	}
-	data[KeyTitle] = notify.KindPhrase(send.Kind)
-	data[KeyBody] = backendName
-	data[KeyTarget] = target
-	return Message{Token: token, Tag: send.ID, Data: data}, nil
+	return Message{
+		GrantID:    grantID,
+		SendSecret: sendSecret,
+		Platform:   platform,
+		Tag:        send.ID,
+		Priority:   priority,
+		TTLSeconds: DefaultTTLSeconds,
+		Payload:    payload,
+		Envelope:   finalEnv,
+	}, nil
+}
+
+func encryptBoundedEnvelope(grantID string, encKey []byte, env Envelope) (string, Envelope, error) {
+	payload, err := EncryptEnvelope(grantID, encKey, env)
+	if err != nil {
+		return "", Envelope{}, err
+	}
+	if len(payload) <= MaxEncryptedPayloadBytes {
+		return payload, env, nil
+	}
+	// Safely trim display text (body, then title, then computer) without ever
+	// truncating id, backend, rev, exp, or target.
+	for _, trim := range []func(*Envelope){
+		func(e *Envelope) { e.Body = notify.SummaryLine(e.Body, 120) },
+		func(e *Envelope) { e.Body = "" },
+		func(e *Envelope) { e.Title = notify.SummaryLine(e.Title, 80) },
+		func(e *Envelope) { e.Computer = notify.SummaryLine(e.Computer, 32) },
+	} {
+		trim(&env)
+		payload, err = EncryptEnvelope(grantID, encKey, env)
+		if err != nil {
+			return "", Envelope{}, err
+		}
+		if len(payload) <= MaxEncryptedPayloadBytes {
+			return payload, env, nil
+		}
+	}
+	return "", Envelope{}, fmt.Errorf("push: encrypted payload (%d bytes) exceeds %d-byte limit", len(payload), MaxEncryptedPayloadBytes)
+}
+
+func envelopeAAD(grantID string) []byte {
+	return []byte("ao-push-v1:" + grantID)
+}
+
+// EncryptEnvelope encrypts env with AES-256-GCM using a fresh 12-byte random
+// nonce and grant-bound AAD, returning raw base64url(nonce || ciphertext || tag).
+func EncryptEnvelope(grantID string, encKey []byte, env Envelope) (string, error) {
+	return encryptEnvelopeWithNonce(grantID, encKey, env, nil)
+}
+
+func encryptEnvelopeWithNonce(grantID string, encKey []byte, env Envelope, fixedNonce []byte) (string, error) {
+	if len(encKey) != EncKeyBytes {
+		return "", fmt.Errorf("push: encryption key must be %d bytes", EncKeyBytes)
+	}
+	plain, err := json.Marshal(env)
+	if err != nil {
+		return "", fmt.Errorf("push: marshal envelope: %w", err)
+	}
+	block, err := aes.NewCipher(encKey)
+	if err != nil {
+		return "", fmt.Errorf("push: aes cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("push: aes-gcm: %w", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if fixedNonce != nil {
+		if len(fixedNonce) != len(nonce) {
+			return "", fmt.Errorf("push: nonce must be %d bytes", len(nonce))
+		}
+		copy(nonce, fixedNonce)
+	} else {
+		if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+			return "", fmt.Errorf("push: generate nonce: %w", err)
+		}
+	}
+	sealed := gcm.Seal(nonce, nonce, plain, envelopeAAD(grantID))
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+
+// DecryptEnvelope authenticates and decrypts a base64url AES-256-GCM payload
+// produced by EncryptEnvelope.
+func DecryptEnvelope(grantID string, encKey []byte, payload string) (Envelope, error) {
+	if len(encKey) != EncKeyBytes {
+		return Envelope{}, fmt.Errorf("push: encryption key must be %d bytes", EncKeyBytes)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return Envelope{}, fmt.Errorf("push: decode payload: %w", err)
+	}
+	block, err := aes.NewCipher(encKey)
+	if err != nil {
+		return Envelope{}, fmt.Errorf("push: aes cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return Envelope{}, fmt.Errorf("push: aes-gcm: %w", err)
+	}
+	if len(raw) < gcm.NonceSize()+gcm.Overhead() {
+		return Envelope{}, errors.New("push: payload truncated")
+	}
+	nonce := raw[:gcm.NonceSize()]
+	ciphertext := raw[gcm.NonceSize():]
+	plain, err := gcm.Open(nil, nonce, ciphertext, envelopeAAD(grantID))
+	if err != nil {
+		return Envelope{}, fmt.Errorf("push: decrypt payload: %w", err)
+	}
+	var env Envelope
+	if err := json.Unmarshal(plain, &env); err != nil {
+		return Envelope{}, fmt.Errorf("push: decode envelope json: %w", err)
+	}
+	if env.Version != EnvelopeVersion {
+		return Envelope{}, fmt.Errorf("push: unsupported envelope version %d", env.Version)
+	}
+	return env, nil
 }

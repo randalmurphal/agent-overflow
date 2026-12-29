@@ -1,114 +1,81 @@
-// The phone shell's half of push: tell every attached backend where to
-// reach this device (docs/specs/remote-access.md §9, "Push").
+// The phone shell's half of push: enroll this installation with the push
+// relay and hand each attached backend its own revocable grant + E2EE key.
 //
-// The backend does the deciding — which moments are worth a notification,
-// which phones may be woken, what the payload is allowed to say. This
-// module owns one fact and its lifecycle: THE REGISTRATION TOKEN, and
-// which backends have been told it.
-//
-// **Shell only, and inert everywhere else.** Every export returns
-// immediately off a shell, the same shape every other seam in this
-// directory has, so a browser build never resolves a Capacitor module.
-//
-// **A denied permission is remembered for THIS BOOT and asked again on
-// the next cold start.** No prompt storm, no retry loop, and no
-// permanent refusal either: a person who says no once and changes their
-// mind restarts the app, which is a thing people already do.
-//
-// **Registering is idempotent and cheap.** The backend keys one row per
-// device, so a re-registration replaces rather than accumulates. That is
-// what lets this module answer "a backend was attached" and "the token
-// rotated" with the same call and no bookkeeping about which pairs it has
-// already done.
+// The phone never shares its FCM FID or APNs token with any backend. Instead,
+// native code holds the installation's management secret, creates one opaque
+// send-only grant per paired computer, wraps each grant's AES-256-GCM key in
+// Android Keystore, and hands `(grantId, sendSecret, encKey)` to that backend
+// over its authenticated session. On detach, native code wipes the local key,
+// cancels matching tray entries, and revokes the grant unilaterally at the
+// relay even if the computer is offline.
 
-import { RegisterPushToken, UnregisterPushToken } from '../stores/bindings';
+import { RegisterPushGrant, UnregisterPushGrant } from '../stores/bindings';
 import { attachedBackends, onBackendsChanged, withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { isNativeShell } from './platform';
 import { pushPlugin, type PushNotificationPlugin, type PushTap } from './plugins';
 
-/** The platform this registration is for. One shell, one value. */
-const PLATFORM = 'android';
-
 let plugin: PushNotificationPlugin | null = null;
-let token = '';
+let enrolled = false;
 /** Set once a permission prompt is refused, for this launch only. */
 let refusedThisBoot = false;
 let installed: (() => void)[] = [];
 let removeListeners: (() => Promise<void>)[] = [];
 
 /**
- * Ask for the permission, get the token, and register it with every
- * attached backend — then keep doing that as backends come and go.
- *
- * Answers a teardown. Called from `native/boot.ts` once the app lock has
- * first passed — the first thing this does is raise a platform prompt,
- * and two platform prompts on one screen is the failure `boot.ts` names
- * — and never awaited, never on anything's critical path. A phone that
- * never gets here is a phone that is not woken, which is the pre-push
- * behaviour and not a failure.
+ * Ask for notification permission, enroll this phone installation at the push
+ * relay, and register a per-backend grant with every attached computer.
  */
 export async function startPushRegistration(): Promise<() => void> {
   if (!isNativeShell()) return () => {};
   plugin = await pushPlugin();
-  // No plugin is an APK built before this seam existed. It keeps working
-  // in every other way; it just cannot be woken.
   if (plugin === null) return () => {};
 
   if (!(await ensurePermission(plugin))) return () => {};
-  if (!(await ensureToken(plugin))) return () => {};
 
-  await registerEverywhere();
-
+  // Install listeners BEFORE enrollment completes so a concurrent rotation or
+  // backend attach is never missed.
   removeListeners = [];
-  // A rotated token is the one event that invalidates what every backend
-  // was told, so it re-registers all of them rather than tracking which.
-  const refresh = await plugin.addListener('tokenRefresh', (event) => {
-    if (event.token === '' || event.token === token) return;
-    token = event.token;
-    void registerEverywhere();
+  const enrollmentSub = await plugin.addListener('enrollmentChanged', () => {
+    void refreshEnrollmentAndRegister();
   });
-  removeListeners.push(refresh.remove);
-
-  // A backend attached from Settings after boot has never been told this
-  // token. Re-registering everywhere is one RPC per backend on an event
-  // that happens when a person adds a machine, and it removes the need to
-  // remember which ones already know.
+  removeListeners.push(enrollmentSub.remove);
   installed = [onBackendsChanged(() => void registerEverywhere())];
 
+  await refreshEnrollmentAndRegister();
   return stopPushRegistration;
 }
 
-/** Drop every subscription and forget this launch's token. */
+/** Drop every subscription and reset in-memory enrollment state. */
 export function stopPushRegistration(): void {
   for (const cancel of installed) cancel();
   installed = [];
   for (const remove of removeListeners) void remove();
   removeListeners = [];
   plugin = null;
-  token = '';
+  enrolled = false;
   refusedThisBoot = false;
 }
 
 /**
  * Stop one backend waking this phone.
  *
- * **Called BEFORE the socket closes**, which is why it is a step in
- * `transport/backendAttach.ts`'s removal door rather than something this
- * module watches for: the registration lives on that backend, and the
- * only way to withdraw it is over the connection being taken away. A
- * device that has already dropped the socket has no way to say "stop
- * waking me", and the backend would keep sending until the token died of
- * old age.
- *
- * Never throws. A backend that is unreachable at the moment it is
- * detached cannot be told anything, and failing the detach over it would
- * leave the person with a machine they cannot remove.
+ * Immediately revokes the grant locally + unilaterally at the relay (so even
+ * an offline computer can never wake this phone again), and best-effort calls
+ * `UnregisterPushGrant` while the session is still open.
  */
 export async function unregisterPushFrom(backend: BackendKey): Promise<void> {
   if (!isNativeShell()) return;
+  const bridge = plugin ?? (await pushPlugin());
+  if (bridge !== null) {
+    try {
+      await bridge.revokeGrant({ backendId: backend });
+    } catch (err) {
+      console.warn('push: could not revoke local/relay grant on detach', err);
+    }
+  }
   try {
-    await withBackendTarget(backend, () => UnregisterPushToken());
+    await withBackendTarget(backend, () => UnregisterPushGrant());
   } catch (err) {
     console.warn('push: could not withdraw this phone from a backend being detached', err);
   }
@@ -116,15 +83,6 @@ export async function unregisterPushFrom(backend: BackendKey): Promise<void> {
 
 /**
  * The tap route this launch started with, plus every later tap.
- *
- * Both doors, because they are different launches of the same gesture: a
- * tap on a RUNNING app arrives as an event, and a tap that woke a DEAD
- * one arrives as the intent the process started with — long before any
- * listener exists, which is why the native side holds it until asked.
- *
- * The target is parsed by the caller, not here: this module has no
- * opinion about routes, and the page's own `parseNotificationTarget` is
- * the one reader of that shape.
  */
 export async function watchPushTaps(onTap: (target: unknown) => void): Promise<() => void> {
   if (!isNativeShell()) return () => {};
@@ -152,10 +110,6 @@ export async function watchPushTaps(onTap: (target: unknown) => void): Promise<(
   };
 }
 
-/**
- * Ask once per boot. A refusal is remembered for the launch, so nothing
- * below asks again and no loop can turn into a prompt storm.
- */
 async function ensurePermission(bridge: PushNotificationPlugin): Promise<boolean> {
   if (refusedThisBoot) return false;
   try {
@@ -172,49 +126,42 @@ async function ensurePermission(bridge: PushNotificationPlugin): Promise<boolean
   }
 }
 
-/**
- * The registration token, or false when this build has no Firebase
- * configuration.
- *
- * `configured: false` is not an error and is not logged as one: it is the
- * state of every build made without the owner's configuration file, and
- * saying so once at info level is the whole of what a person needs.
- */
-async function ensureToken(bridge: PushNotificationPlugin): Promise<boolean> {
+async function refreshEnrollmentAndRegister(): Promise<void> {
+  const bridge = plugin;
+  if (bridge === null) return;
   try {
-    const answer = await bridge.getToken();
-    if (!answer.configured) {
+    const status = await bridge.ensureEnrolled();
+    if (!status.configured) {
       console.info('push: this build carries no push configuration; this phone will not be woken');
-      return false;
+      enrolled = false;
+      return;
     }
-    if (answer.token === '') return false;
-    token = answer.token;
-    return true;
+    enrolled = status.enrolled;
+    if (!enrolled) return;
   } catch (err) {
-    console.warn('push: this phone could not obtain a registration token', err);
-    return false;
+    console.warn('push: this phone could not enroll with the push relay', err);
+    enrolled = false;
+    return;
   }
+  await registerEverywhere();
 }
 
-/**
- * Tell every attached backend. One call each, routed per backend, because
- * a registration belongs to the machine that will do the waking — and the
- * DEVICE it registers is the one behind that connection's own session, so
- * the call carries no device id at all.
- */
 async function registerEverywhere(): Promise<void> {
-  if (token === '') return;
+  const bridge = plugin;
+  if (!enrolled || bridge === null) return;
   for (const entry of attachedBackends()) {
     try {
-      await withBackendTarget(entry.id, () => RegisterPushToken(PLATFORM, token));
+      const grant = await bridge.provisionGrant({ backendId: entry.id });
+      await withBackendTarget(entry.id, () =>
+        RegisterPushGrant(grant.platform, grant.grantId, grant.sendSecret, grant.encKey),
+      );
     } catch (err) {
-      // One unreachable backend must not stop the others being told.
       console.warn(`push: ${entry.id} did not record this phone`, err);
     }
   }
 }
 
-/** Test seam: what this module believes it registered. */
-export function __pushTokenForTest(): string {
-  return token;
+/** Test seam: whether this launch has an active relay enrollment. */
+export function __pushEnrolledForTest(): boolean {
+  return enrolled;
 }

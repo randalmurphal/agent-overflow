@@ -39,7 +39,20 @@ export interface MigrationException {
   reason: string;
 }
 
-export const migrationExceptions: MigrationException[] = [];
+export const migrationExceptions: MigrationException[] = [
+  {
+    version: 201,
+    table: 'push_tokens',
+    dropped: true,
+    reason: 'replaced by session-bound E2EE push_grants backed by the hosted push relay',
+  },
+  {
+    version: 201,
+    table: 'push_sender',
+    dropped: true,
+    reason: 'BYO Firebase service-account key storage retired in favor of the hosted push relay',
+  },
+];
 
 /**
  * Tables the old-row comparison skips, with the reason. Row counts are

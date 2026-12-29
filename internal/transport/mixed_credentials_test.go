@@ -21,12 +21,12 @@ import (
 //   - ListThreads: ScopeThreadsRead
 //   - GetDeviceName: ScopeSession (returns sessionID + HostWindow)
 //   - ForgetTailnetNode: ScopeHost
-//   - ClearPushSenderCredential: ScopeAccessAdmin + StepUp (non-Remote)
+//   - SetNetworkSettings: ScopeSettingsWrite + StepUp (non-Remote)
 type pairedBoundaryStub struct{}
 
 func (s *pairedBoundaryStub) ListThreads() ([]string, error) { return []string{"t1"}, nil }
 func (s *pairedBoundaryStub) ForgetTailnetNode() error       { return nil }
-func (s *pairedBoundaryStub) ClearPushSenderCredential() error {
+func (s *pairedBoundaryStub) SetNetworkSettings() error {
 	return nil
 }
 func (s *pairedBoundaryStub) GetDeviceName(ctx context.Context) (string, error) {
@@ -445,7 +445,7 @@ func mintTestWSTicket(t *testing.T, addr, cred string) string {
 // device session (LocalChannel: false) connecting over 127.0.0.1 NEVER
 // receives host-present authority on any surface:
 //   - ScopeHost RPC refused, even if stored scopes contain malformed "host"
-//   - //ao:stepup RPC (non-Remote ClearPushSenderCredential) refused without
+//   - //ao:stepup RPC (non-Remote SetNetworkSettings) refused without
 //     step-up token, admitted WITH step-up token (works in default and noremote)
 //   - LocalOnly receiver unresolved (method_not_found)
 //   - HostWindow is actually false (verified by running a ScopeSession RPC body
@@ -481,7 +481,7 @@ func TestPairedSessionOnLoopbackHoldsRemoteTrustBoundary(t *testing.T) {
 					// Deliberately include malformed "host" and "session" tokens
 					// to prove sessionScopeFilter strips non-grantable scopes.
 					return SessionStatus{
-						Scopes:       []string{string(ScopeThreadsRead), string(ScopeAccessAdmin), string(ScopeHost), string(ScopeSession)},
+						Scopes:       []string{string(ScopeThreadsRead), string(ScopeSettingsWrite), string(ScopeAccessAdmin), string(ScopeHost), string(ScopeSession)},
 						LocalChannel: false,
 					}
 				case "local-sess":
@@ -648,16 +648,16 @@ func TestPairedSessionOnLoopbackHoldsRemoteTrustBoundary(t *testing.T) {
 		t.Fatalf("LocalOnly Ping = %+v, want method_not_found", localOnlyRefused.Error)
 	}
 
-	// 5. //ao:stepup RPC (non-Remote ClearPushSenderCredential) is refused
+	// 5. //ao:stepup RPC (non-Remote SetNetworkSettings) is refused
 	//    without a step-up token, and admitted WITH one.
-	stepUpRefused := callRPC(t, conn, "ClearPushSenderCredential")
+	stepUpRefused := callRPC(t, conn, "SetNetworkSettings")
 	if stepUpRefused.Error == nil || stepUpRefused.Error.Code != ErrCodeStepUpRequired {
-		t.Fatalf("ClearPushSenderCredential without step-up = %+v, want step_up_required", stepUpRefused.Error)
+		t.Fatalf("SetNetworkSettings without step-up = %+v, want step_up_required", stepUpRefused.Error)
 	}
 	stepUpReq, err := json.Marshal(ClientFrame{
 		Type:        frameTypeRPC,
 		ID:          "stepup-1",
-		Method:      "ClearPushSenderCredential",
+		Method:      "SetNetworkSettings",
 		StepUpToken: "valid-stepup",
 	})
 	if err != nil {

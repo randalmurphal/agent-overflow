@@ -70,6 +70,10 @@ var (
 		"harness:perf",            // W3 bridge: per-process RSS + host detail
 		"harness:replay",          // 2026-08-25 pass
 		"harness:ui-query",        // W3 bridge: a directive carrying DOM reads back
+		// Local OS-banner click reveal and host-gated Windows launcher
+		// presentation command: consumed only on this host machine.
+		"notification:activated",
+		"notification:present",
 		// The notification cue: decided against the BACKEND MACHINE's own
 		// screen (Service.BackendScreen), so it belongs to that screen's
 		// speakers and nobody else's. A remote device is interrupted

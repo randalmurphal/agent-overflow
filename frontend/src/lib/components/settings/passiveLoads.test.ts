@@ -100,20 +100,13 @@ function stubBindings() {
     systems: setBindingMock('ListBackends', async () => []),
     discover: setBindingMock('DiscoverComputers', async () => []),
     agentComputers: setBindingMock('ListAgentComputers', async () => []),
-    // The phone-push block reads and writes with `access:admin` (the writes
-    // step-up gated on top). Both are stubbed so the sweep can assert that
-    // the read fires where it is granted and the write never fires from a
-    // mount at all.
+    // The phone-push block reads hosted push status with `access:admin`.
     pushStatus: setBindingMock('GetPushSenderStatus', async () => ({
-      configured: false,
-      projectId: '',
-      clientEmail: '',
+      enabled: false,
+      relayHost: '',
       lastError: '',
       registeredDevices: 0,
     })),
-    setPushCredential: setBindingMock('SetPushSenderCredential', async () => {
-      throw new Error('SetPushSenderCredential must never be called by a passive load');
-    }),
   };
 }
 
@@ -228,24 +221,17 @@ describe('settings sections issue no passive RPC they were not granted', () => {
   });
 
   describe('NotificationsSection — the phone-push block is one access:admin surface', () => {
-    it('loads the push status on the owner’s own screen, and offers the credential field', async () => {
-      const { getByLabelText } = render(NotificationsSection);
+    it('loads the push status on the owner’s own screen', async () => {
+      const { getByTestId } = render(NotificationsSection);
       await waitFor(() => expect(bindings.pushStatus).toHaveBeenCalled());
-      expect(getByLabelText('Firebase service account key')).toBeTruthy();
-      expect(bindings.setPushCredential).not.toHaveBeenCalled();
+      expect(getByTestId('phone-push-status')).toBeTruthy();
     });
 
-    it('loads it for a device paired with FULL access, and offers the field there too', async () => {
+    it('loads the push status for a device paired with FULL access', async () => {
       await pairFullAccess();
-      const { getByLabelText } = render(NotificationsSection);
+      const { getByTestId } = render(NotificationsSection);
       await waitFor(() => expect(bindings.pushStatus).toHaveBeenCalled());
-      // The write is `access:admin` + step-up, the same posture as minting
-      // a pairing link: reachable from a paired admin device, proved per
-      // call. The machine this key most needs installing on is the serve
-      // host nobody sits at, so a host-only field would guard nothing and
-      // strand that case.
-      expect(getByLabelText('Firebase service account key')).toBeTruthy();
-      expect(bindings.setPushCredential).not.toHaveBeenCalled();
+      expect(getByTestId('phone-push-status')).toBeTruthy();
     });
 
     it('asks nothing from a view-only device, and still renders the toggles it owns', async () => {

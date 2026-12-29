@@ -1823,14 +1823,12 @@ test('read-aloud reads a reply through the phone’s text-to-speech', async ({ d
 // The app is backgrounded with HOME, not force-stopped: Android bars a
 // force-stopped app from receiving FCM until the user relaunches it, so
 // a force-stop here would be testing Google's refusal, not our delivery.
-test('a real push crosses Google and lands in the tray', async ({ device, harness, page }) => {
-  const credentialPath = process.env.AO_ANDROID_PUSH_CREDENTIAL ?? '';
+test('a real push crosses the relay and Google and lands in the tray', async ({ device, harness, page }) => {
+  const relayUrl = process.env.AO_PUSH_RELAY_URL ?? '';
   test.skip(
-    credentialPath === '',
-    'needs AO_ANDROID_PUSH_CREDENTIAL (a Firebase service-account key) and an APK built with google-services.json',
+    relayUrl === '',
+    'needs AO_PUSH_RELAY_URL (a live push relay) and an APK built with google-services.json',
   );
-  const credentialJSON = fs.readFileSync(credentialPath, 'utf8');
-  await harness.rpc('SetPushSenderCredential', credentialJSON);
 
   // A thread on the mock provider, ready to complete a turn on demand —
   // the same staging `tests/push.spec.ts` uses against the recorder.

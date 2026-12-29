@@ -106,14 +106,13 @@ export interface BundleSyncPlugin {
   discardPending(options: { id: string }): Promise<void>;
 }
 
-/** One notification, as the tray renders it. Mirrors `notify.Send`. */
-export interface PushPresentation {
-  id: string;
-  kind: string;
-  title: string;
-  body: string;
-  /** The tap route, as its own JSON document. Opaque to the shell. */
-  target: string;
+/** A per-backend revocable push relay grant + E2EE key provisioned natively. */
+export interface PushGrantProvision {
+  platform: string;
+  grantId: string;
+  sendSecret: string;
+  /** 32-byte AES-256-GCM key, base64url encoded, for this grant only. */
+  encKey: string;
 }
 
 /** A tap that reached the app, from the launch intent or a live one. */
@@ -124,23 +123,28 @@ export interface PushTap {
 }
 
 /**
- * The in-app `Push` plugin: the permission, the registration token, the
- * tray, and the tap.
- *
- * Local Java like `Bundle` is, and for a stronger reason: the published
- * push plugin renders only Google-composed notifications and cannot
- * cancel one, and cancelling is half of this feature (mobile/AGENTS.md
- * § Push).
+ * The in-app `Push` plugin: permission, relay enrollment, per-backend
+ * revocable grants with native Keystore-wrapped E2EE keys, live socket
+ * retractions, and tap routing.
  */
 export interface PushNotificationPlugin {
   requestPermission(): Promise<{ granted: boolean }>;
   /**
-   * `configured` is false on a build with no Firebase configuration file,
-   * which is a fact about the APK rather than a failure — hence a value
-   * and not a rejection.
+   * Ensure this phone installation is enrolled and challenge-verified at the
+   * push relay. `configured` is false on keyless local dev builds.
    */
-  getToken(): Promise<{ configured: boolean; token: string }>;
-  present(options: PushPresentation): Promise<void>;
+  ensureEnrolled(): Promise<{ configured: boolean; enrolled: boolean }>;
+  /**
+   * Provision (or return existing) per-backend relay grant and E2EE key for
+   * `backendId`. The decryption key is persisted natively in Android Keystore.
+   */
+  provisionGrant(options: { backendId: string }): Promise<PushGrantProvision>;
+  /**
+   * Immediately wipe local decryption key, cancel tray entries for `backendId`,
+   * and unilaterally revoke the grant at the push relay (with offline retry).
+   */
+  revokeGrant(options: { backendId: string }): Promise<void>;
+  /** Withdraw one tray notification by `<backendId>|<id>` tag. */
   retract(options: { id: string }): Promise<void>;
   /** The tap this launch started with, once. `{}` when there was none. */
   takePendingTap(): Promise<Partial<PushTap>>;
@@ -149,8 +153,8 @@ export interface PushNotificationPlugin {
     handler: (tap: PushTap) => void,
   ): Promise<{ remove: () => Promise<void> }>;
   addListener(
-    event: 'tokenRefresh',
-    handler: (event: { token: string }) => void,
+    event: 'enrollmentChanged',
+    handler: () => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 

@@ -76,8 +76,8 @@ func TestASettledUpdateNotifiesScreensAndPhonesOnce(t *testing.T) {
 			if send.Target.BackendID == "" {
 				t.Errorf("the send names no backend for a click to route to: %+v", send.Target)
 			}
-			if pushes[0].Data[push.KeyKind] != string(notify.KindAppUpdate) {
-				t.Errorf("the phone was told kind %q, want %q", pushes[0].Data[push.KeyKind], notify.KindAppUpdate)
+			if pushes[0].Envelope.Kind != notify.KindAppUpdate {
+				t.Errorf("the phone was told kind %q, want %q", pushes[0].Envelope.Kind, notify.KindAppUpdate)
 			}
 			wantTitle := "Update to version 1.5.0 on "
 			if settled == supervise.UpdateCommitted {

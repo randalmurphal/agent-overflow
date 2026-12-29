@@ -60,8 +60,11 @@ import type { HarnessApp } from '../src/harness.js';
 
 /** One recorded wake (`internal/harnessrpc/push.go`). */
 interface PushMessage {
-  token: string;
+  grantId: string;
   tag: string;
+  priority: string;
+  ttlSeconds: number;
+  payload: string;
   data: Record<string, string>;
 }
 
@@ -77,8 +80,12 @@ interface NotificationSend {
 
 const DEVICE_KEY = 'e2e-push-phone-device-key';
 const DEVICE_LABEL = 'e2e push phone';
-const TOKEN = 'e2e-registration-token-1';
-const ROTATED = 'e2e-registration-token-2';
+const GRANT_ID = 'e2e-push-grant-1';
+const GRANT_SECRET = 'e2e-push-secret-1';
+const ROTATED_GRANT_ID = 'e2e-push-grant-2';
+const ROTATED_GRANT_SECRET = 'e2e-push-secret-2';
+// 32-byte AES-256-GCM key, base64url encoded.
+const ENC_KEY_B64 = Buffer.from('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', 'hex').toString('base64url');
 
 /**
  * Four scripted turns on one thread, each answering with a line and a
@@ -178,23 +185,20 @@ test.describe.serial('phone push', () => {
     return phone;
   }
 
-  test('a registered phone is woken by a completed turn, told almost nothing, and the wake is withdrawn under the same tag when the thread works again', async ({
+  test('a registered phone is woken by a completed turn with an E2EE envelope carrying the real title, and the wake is withdrawn under the same tag when the thread works again', async ({
     harness,
   }) => {
     const client = await pairedPhone(harness);
-    // The registration names NO device: the row it writes is the one
-    // behind this connection's own session, which is what makes it safe
-    // at the session floor (`app_push.go`, callerPushDevice).
     answered(
-      await client.call('RegisterPushToken', 'android', TOKEN),
-      'a paired phone must be able to register its own token',
+      await client.call('RegisterPushGrant', 'android', GRANT_ID, GRANT_SECRET, ENC_KEY_B64),
+      'a paired phone must be able to register its own push grant',
     );
 
     const status = (await harness.rpc('GetPushSenderStatus')) as {
-      configured: boolean;
+      enabled: boolean;
       registeredDevices: number;
     };
-    expect(status.configured, 'the harness recorder must present as a configured sender').toBe(true);
+    expect(status.enabled, 'the harness recorder must present as an enabled push sender').toBe(true);
     expect(status.registeredDevices).toBe(1);
 
     const threadId = await stagedThread(harness, 'push-mapping', 'Rewrite the parser');
@@ -203,51 +207,48 @@ test.describe.serial('phone push', () => {
       turnComplete(threadId),
     );
     await harness.send(threadId, 'first question');
-    // The DESKTOP notification names the thread. That contrast is the
-    // point of the assertions below: one delivery stays on this machine,
-    // the other transits a third party.
     expect((await completed).title).toBe('Rewrite the parser');
 
-    // A completed first turn wakes a registered phone exactly once (no empty
-    // retraction wake is sent when nothing was previously pushed for this thread).
+    // A completed first turn wakes a registered phone exactly once.
     const [woken, ...extra] = await wakes(harness, 1);
     expect(extra, 'a completed first turn wakes a registered phone exactly once').toEqual([]);
-    expect(woken.token).toBe(TOKEN);
+    expect(woken.grantId).toBe(GRANT_ID);
     expect(woken.tag).toBe(`thread:${threadId}`);
+    expect(woken.priority).toBe('high');
+    expect(woken.ttlSeconds).toBe(3600);
+    // The encrypted wire payload must never leak plaintext titles or IDs.
+    expect(woken.payload.length).toBeGreaterThan(40);
+    expect(woken.payload).not.toContain('Rewrite the parser');
+    expect(woken.payload).not.toContain(threadId);
+    // Decrypted envelope carries the real title, body, backend identity, and
+    // positive monotonic revision — never assistant message prose.
     expect(woken.data.id).toBe(`thread:${threadId}`);
-    // The sending backend's identity rides EVERY message, the withdrawal
-    // included: the phone's tray tag is `<backend>|<id>`, composed the
-    // same way from a socket frame's origin.
     expect(woken.data.backend, 'a wake names the backend it came from').toBeTruthy();
     expect(woken.data.kind).toBe('turn-complete');
-    // A fixed phrase, and the machine. Never the thread.
-    expect(woken.data.title).toBe('Turn complete');
-    expect(woken.data.body).toBeTruthy();
+    expect(woken.data.title).toBe('Rewrite the parser');
+    expect(woken.data.body).toBe('Completed');
+    expect(Number(woken.data.rev)).toBeGreaterThan(0);
     expect(woken.data.retract).toBeUndefined();
-    expect(JSON.stringify(woken.data)).not.toContain('Rewrite the parser');
     expect(JSON.stringify(woken.data)).not.toContain('Answer 1');
 
-    // The route travels as ONE document, because `Target`'s own JSON
-    // spells a `kind` and so does the notification's (`push.KeyTarget`).
     expect(JSON.parse(woken.data.target)).toMatchObject({ kind: 'thread', threadId });
 
-    // Working the thread again withdraws the delivered wake under the same tag.
+    // Working the thread again withdraws the delivered wake under the same tag
+    // at normal priority with a strictly higher revision.
     await askAndWithdraw(harness, threadId, 'second question');
     const recorded = await wakes(harness, 2);
     const retractions = recorded.filter((message) => message.data.retract === '1');
     expect(retractions.length, 'working the thread again withdraws the delivered wake').toBe(1);
     for (const retraction of retractions) {
       expect(retraction.tag).toBe(`thread:${threadId}`);
+      expect(retraction.priority).toBe('normal');
+      expect(Number(retraction.data.rev)).toBeGreaterThan(Number(woken.data.rev));
       expect(retraction.data.id).toBe(`thread:${threadId}`);
       expect(retraction.data.backend).toBe(woken.data.backend);
-      // Nothing to render and nowhere to go: the narrower contract
-      // `notify.ValidateSend` holds a retraction to.
       expect(retraction.data.title).toBeUndefined();
       expect(retraction.data.body).toBeUndefined();
       expect(retraction.data.target).toBeUndefined();
     }
-    // One tag for both, which is what makes the phone REPLACE rather than
-    // stack, and what lets the withdrawal cancel exactly the right one.
     expect(new Set(recorded.map((message) => message.tag)).size).toBe(1);
   });
 
@@ -290,8 +291,8 @@ test.describe.serial('phone push', () => {
     // what is under test is that a REVOKED row is not woken, not that a
     // revoked session cannot call.
     answered(
-      await client.call('RegisterPushToken', 'android', ROTATED),
-      'a rotated token must replace the row rather than add one',
+      await client.call('RegisterPushGrant', 'android', ROTATED_GRANT_ID, ROTATED_GRANT_SECRET, ENC_KEY_B64),
+      'a rotated grant must replace the row rather than add one',
     );
 
     const overview = (await harness.rpc('GetAccessOverview')) as {

@@ -51,9 +51,8 @@ async function seed(): Promise<void> {
   setBindingMock('IsWSL', async () => false);
   // The notifications block below reads the push status on mount.
   setBindingMock('GetPushSenderStatus', async () => ({
-    configured: false,
-    projectId: '',
-    clientEmail: '',
+    enabled: false,
+    relayHost: '',
     lastError: '',
     registeredDevices: 0,
   }));

@@ -1,26 +1,21 @@
 # internal/push
 
-Owner-configured Firebase Cloud Messaging sender used to wake a registered
-phone. It sends bounded data-only messages; notification policy and registration
-ownership remain in the application.
+End-to-end encrypted push envelope builder and relay client (`RelaySender`).
+The hosted relay (`cmd/ao-push-relay`) owns FCM/APNs credentials; this package
+holds no provider secrets and encrypts every notification with a per-grant
+AES-256-GCM key before leaving the host.
 
-- A sender credential is owner-only state. Parse and validate its service-account
-  shape without logging or returning private fields.
-- Send data-only payloads so the application's authenticated event path remains
-  authoritative for content and action handling.
-- Push data may contain only the bounded notification identity, presentation
-  fields, route target, and backend identity required by the mobile client.
-  Never include provider output, credentials, proofs, or arbitrary peer error
-  text.
-- Use `<backend>|<notification-id>` as the cross-source tray identity so the
-  socket and push paths replace the same notification without colliding across
-  computers. Send non-collapsible FCM payloads with explicit TTLs (normal
-  priority for retractions, high priority for alerts).
-- Encode the notification target as one JSON `target` value through
-  `notify.TargetToMap`; flattening it would collide with message fields.
-- Return `ErrTokenGone` only for an FCM response that specifically identifies
-  an unregistered token. Other failures remain visible errors and must not
-  delete registrations.
+- Encrypt every payload (including retractions) with AES-256-GCM and AAD
+  `"ao-push-v1:" + grantId` so ciphertext cannot be replayed across grants and
+  neither the relay nor Google/Apple sees thread titles, bodies, backend IDs,
+  or routes.
+- Enforce `MaxEncryptedPayloadBytes` (3200 bytes) by trimming display text
+  without truncating `id`, `backend`, `rev`, `exp`, or `target`.
+- Distinguish `ErrGrantGone` (HTTP 410, delete local grant conditionally) from
+  `ErrAddressSuspended` (HTTP 409, keep grant while phone refreshes address)
+  and transient errors.
+- Resolve the relay URL only from `DefaultRelayURL` or host env
+  `AO_PUSH_RELAY_URL`; never accept a relay URL from a remote device.
 
-Tests inject OAuth and FCM endpoints or use the harness recorder. No test may
-contact Google or use a real credential.
+Tests use in-process `httptest.Server` or harness recorders and never contact
+external services.

@@ -210,8 +210,6 @@ func TestStepUpMethodsAreTheSpecSet(t *testing.T) {
 		"SetWebviewGPUVsyncDisabled":    "launcher WebView2 flag write: changes how the next launch renders",
 		"BeginPasskeyRegistration":      "registering a credential that admits a future caller, on the same argument as minting a pairing link",
 		"MintPasskeySetupPairing":       "minting a full-access browser pairing invitation for passkey enrollment on a live passkey host",
-		"SetPushSenderCredential":       "installing the service-account key this backend wakes phones with",
-		"ClearPushSenderCredential":     "withdrawing it, which stops every registered phone being woken",
 	}
 	// FinishPasskeyRegistration is deliberately absent, and it is the one
 	// omission in this table worth stating rather than inferring: it is
@@ -292,10 +290,10 @@ func TestSessionFloorMethodsAreTheSpecSet(t *testing.T) {
 		"DeviceStepUpStatus":    "reads only the calling session's own device step-up key status",
 		"RemoveDeviceStepUpKey": "clears only the calling session's own device step-up key",
 		"VerifyBrowserUnlock":   "consumes fresh proof for the current session without issuing credentials or changing grants",
-		// UnregisterPushToken stays at the session floor so a device losing
-		// grants can still remove its own registration. RegisterPushToken
+		// UnregisterPushGrant stays at the session floor so a device losing
+		// grants can still remove its own registration. RegisterPushGrant
 		// requires threads:read, matching the notification:send channel.
-		"UnregisterPushToken":         "deletes the calling session's own device registration and no other",
+		"UnregisterPushGrant":         "deletes the calling session's own device push grant and no other",
 		"GetDeviceName":               "reads display metadata already advertised in bootstrap and hello",
 		"GetComputerRoutes":           "reads the public route snapshot already advertised in authenticated bootstrap and hello",
 		"UpdateClientDeviceName":      "changes only the calling session's device label and platform, never its identity or grants",
@@ -338,11 +336,11 @@ func TestSessionFloorIsNeverAGrant(t *testing.T) {
 	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "OpenInEditor", CallerProof{}); fe == nil {
 		t.Error("a grant set naming the session floor reached a host-scoped method")
 	}
-	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "RegisterPushToken", CallerProof{}); fe == nil {
-		t.Error("a session with no grants reached RegisterPushToken, which requires threads:read")
+	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "RegisterPushGrant", CallerProof{}); fe == nil {
+		t.Error("a session with no grants reached RegisterPushGrant, which requires threads:read")
 	}
-	if fe := AuthorizeSessionMethod(grantsFor(ScopeThreadsRead), "RegisterPushToken", CallerProof{}); fe != nil {
-		t.Errorf("a session with threads:read was refused RegisterPushToken: %+v", fe)
+	if fe := AuthorizeSessionMethod(grantsFor(ScopeThreadsRead), "RegisterPushGrant", CallerProof{}); fe != nil {
+		t.Errorf("a session with threads:read was refused RegisterPushGrant: %+v", fe)
 	}
 	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "ArchiveThread", CallerProof{}); fe == nil {
 		t.Error("a grant set naming the session floor reached an execute-tier method")

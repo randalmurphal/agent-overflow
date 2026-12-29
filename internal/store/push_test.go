@@ -1,10 +1,18 @@
 package store
 
 import (
-	"database/sql"
+	"bytes"
 	"errors"
 	"testing"
 )
+
+func testEncKey(b byte) []byte {
+	k := make([]byte, 32)
+	for i := range k {
+		k[i] = b + byte(i)
+	}
+	return k
+}
 
 func seedPushSession(t *testing.T, s *Store, owner User, device Device, key SigningKey, scopes []string, expiresAt int64, refresh RefreshGrant) Session {
 	t.Helper()
@@ -16,46 +24,54 @@ func seedPushSession(t *testing.T, s *Store, owner User, device Device, key Sign
 	return sess
 }
 
-func TestUpsertPushTokenKeepsOneRowPerDevice(t *testing.T) {
+func TestUpsertPushGrantKeepsOneRowPerDevice(t *testing.T) {
 	s, owner, device := seedOwnerDevice(t)
 	key := seedSigningKey(t, s)
-	seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+	sess := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
 
-	if err := s.UpsertPushToken(device.ID, "android", "token-one", 100); err != nil {
-		t.Fatalf("UpsertPushToken: %v", err)
+	k1 := testEncKey(1)
+	k2 := testEncKey(2)
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "grant-one", "sec-one", k1, 100); err != nil {
+		t.Fatalf("UpsertPushGrantForSession: %v", err)
 	}
-	if err := s.UpsertPushToken(device.ID, "android", "token-two", 200); err != nil {
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "grant-two", "sec-two", k2, 200); err != nil {
 		t.Fatalf("re-register: %v", err)
 	}
 
-	live, err := s.LivePushTokens(500)
+	live, err := s.LivePushGrants(500)
 	if err != nil {
-		t.Fatalf("LivePushTokens: %v", err)
+		t.Fatalf("LivePushGrants: %v", err)
 	}
 	if len(live) != 1 {
-		t.Fatalf("live tokens = %d, want 1: a device holds one registration, and a second row is one duplicate notification per stale token", len(live))
+		t.Fatalf("live grants = %d, want 1", len(live))
 	}
-	if live[0].Token != "token-two" || live[0].UpdatedAt != 200 {
-		t.Fatalf("live[0] = %+v, want the newest registration", live[0])
+	if live[0].GrantID != "grant-two" || live[0].SendSecret != "sec-two" || !bytes.Equal(live[0].EncKey, k2) || live[0].UpdatedAt != 200 {
+		t.Fatalf("live[0] = %+v, want newest grant", live[0])
 	}
 	if live[0].DeviceClass != device.Class {
-		t.Fatalf("DeviceClass = %q, want %q: the fan-out reads that device's own preferences and needs its class", live[0].DeviceClass, device.Class)
+		t.Fatalf("DeviceClass = %q, want %q", live[0].DeviceClass, device.Class)
 	}
 }
 
-func TestUpsertPushTokenRefusesAnIncompleteRegistration(t *testing.T) {
-	s, _, device := seedOwnerDevice(t)
-	if err := s.UpsertPushToken("", "android", "token", 1); err == nil {
-		t.Error("a registration naming no device was accepted")
+func TestUpsertPushGrantRefusesIncompleteInput(t *testing.T) {
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	sess := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+
+	if err := s.UpsertPushGrantForSession(sess.ID, "", "android", "g", "s", testEncKey(1), 1); err == nil {
+		t.Error("accepted empty deviceID")
 	}
-	if err := s.UpsertPushToken(device.ID, "android", "", 1); err == nil {
-		t.Error("an empty registration token was accepted")
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "", "s", testEncKey(1), 1); err == nil {
+		t.Error("accepted empty grantID")
+	}
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "g", "", testEncKey(1), 1); err == nil {
+		t.Error("accepted empty sendSecret")
+	}
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "g", "s", []byte("short"), 1); err == nil {
+		t.Error("accepted short encKey")
 	}
 }
 
-// The join is the safety property, not a convenience: revoking a device is
-// what makes its phone stop being woken, and reading the tokens without it
-// would keep a revoked phone on the list.
 func TestARevokedDeviceIsNeverSentTo(t *testing.T) {
 	s, owner, first := seedOwnerDevice(t)
 	second, err := s.CreateDevice(owner.ID, "Phone", "phone", "android")
@@ -64,9 +80,9 @@ func TestARevokedDeviceIsNeverSentTo(t *testing.T) {
 	}
 	key := seedSigningKey(t, s)
 	for _, device := range []Device{first, second} {
-		seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
-		if err := s.UpsertPushToken(device.ID, "android", "token-"+device.ID, 100); err != nil {
-			t.Fatalf("UpsertPushToken: %v", err)
+		sess := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+		if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "g-"+device.ID, "sec-"+device.ID, testEncKey(1), 100); err != nil {
+			t.Fatalf("UpsertPushGrantForSession: %v", err)
 		}
 	}
 
@@ -74,66 +90,50 @@ func TestARevokedDeviceIsNeverSentTo(t *testing.T) {
 		t.Fatalf("RevokeDevice: %v", err)
 	}
 
-	live, err := s.LivePushTokens(500)
+	live, err := s.LivePushGrants(500)
 	if err != nil {
-		t.Fatalf("LivePushTokens: %v", err)
+		t.Fatalf("LivePushGrants: %v", err)
 	}
 	if len(live) != 1 || live[0].DeviceID != first.ID {
-		t.Fatalf("live tokens = %+v, want only the unrevoked device", live)
+		t.Fatalf("live grants = %+v, want only unrevoked device", live)
 	}
 
-	// Restoring the device row alone does NOT resume push because RevokeDevice
-	// ended all of its sessions and removed its push_tokens row; a device must
-	// re-establish a live session and re-register.
 	if _, err := s.RestoreDevice(second.ID); err != nil {
 		t.Fatalf("RestoreDevice: %v", err)
 	}
-	live, err = s.LivePushTokens(500)
+	live, err = s.LivePushGrants(500)
 	if err != nil {
-		t.Fatalf("LivePushTokens after restore: %v", err)
+		t.Fatalf("LivePushGrants after restore: %v", err)
 	}
 	if len(live) != 1 || live[0].DeviceID != first.ID {
-		t.Fatalf("live tokens after restore without new session = %+v, want only first device", live)
+		t.Fatalf("live grants after restore = %+v, want only first device", live)
 	}
 }
 
-// Deleting a device takes its registration with it, so a forgotten device
-// leaves nothing behind that could be sent to.
-func TestDeletingADeviceCascadesToItsPushToken(t *testing.T) {
-	s, _, device := seedOwnerDevice(t)
-	if err := s.UpsertPushToken(device.ID, "android", "token", 100); err != nil {
-		t.Fatalf("UpsertPushToken: %v", err)
+func TestDeletingADeviceCascadesToItsPushGrant(t *testing.T) {
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	sess := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "g-1", "sec-1", testEncKey(1), 100); err != nil {
+		t.Fatalf("UpsertPushGrantForSession: %v", err)
 	}
-	// Deletion only reaches a revoked device, so this is the tail of the
-	// revoke-then-forget path rather than a second door.
 	if _, err := s.RevokeDevice(device.ID, 500); err != nil {
 		t.Fatalf("RevokeDevice: %v", err)
 	}
 	deleted, _, err := s.DeleteDevice(device.ID)
-	if err != nil {
-		t.Fatalf("DeleteDevice: %v", err)
+	if err != nil || !deleted {
+		t.Fatalf("DeleteDevice = (%t, %v)", deleted, err)
 	}
-	if !deleted {
-		t.Fatal("DeleteDevice removed nothing")
-	}
-
 	var rows int
-	if err := s.db.QueryRow(`SELECT count(*) FROM push_tokens WHERE device_id = ?`, device.ID).Scan(&rows); err != nil {
-		t.Fatalf("count push tokens: %v", err)
+	if err := s.db.QueryRow(`SELECT count(*) FROM push_grants WHERE device_id = ?`, device.ID).Scan(&rows); err != nil {
+		t.Fatalf("count push_grants: %v", err)
 	}
 	if rows != 0 {
-		t.Fatalf("push_tokens rows = %d, want 0: the cascade must take the registration with the device", rows)
-	}
-	live, err := s.LivePushTokens(500)
-	if err != nil {
-		t.Fatalf("LivePushTokens: %v", err)
-	}
-	if len(live) != 0 {
-		t.Fatalf("live tokens = %+v, want none after the device was forgotten", live)
+		t.Fatalf("push_grants rows = %d, want 0", rows)
 	}
 }
 
-func TestLivePushTokensEnforcesSessionUsabilityAndThreadsReadScope(t *testing.T) {
+func TestLivePushGrantsEnforcesSessionUsabilityAndThreadsReadScope(t *testing.T) {
 	s, owner, noScopeDev := seedOwnerDevice(t)
 	key := seedSigningKey(t, s)
 	renewableDev, err := s.CreateDevice(owner.ID, "Phone B", "phone", "android")
@@ -145,63 +145,59 @@ func TestLivePushTokensEnforcesSessionUsabilityAndThreadsReadScope(t *testing.T)
 		t.Fatalf("CreateDevice: %v", err)
 	}
 
-	// Device 1: live session without threads:read must not be eligible.
-	seedPushSession(t, s, owner, noScopeDev, key, []string{"files:read"}, 10_000, RefreshGrant{})
-	// Device 2: access token expires at 1500, unconsumed refresh secret valid to 5000.
-	seedPushSession(t, s, owner, renewableDev, key, []string{"threads:read"}, 1_500, RefreshGrant{
+	noScopeSess := seedPushSession(t, s, owner, noScopeDev, key, []string{"files:read"}, 10_000, RefreshGrant{})
+	renewableSess := seedPushSession(t, s, owner, renewableDev, key, []string{"threads:read"}, 1_500, RefreshGrant{
 		Hash: []byte("rs-hash"), CreatedAt: 1_000, ExpiresAt: 5_000,
 	})
-	// Device 3: session revoked while device itself stays unrevoked.
 	revokedSess := seedPushSession(t, s, owner, revokedSessDev, key, []string{"threads:read"}, 10_000, RefreshGrant{})
 
-	for _, dev := range []Device{noScopeDev, renewableDev, revokedSessDev} {
-		if err := s.UpsertPushToken(dev.ID, "android", "tok-"+dev.ID, 100); err != nil {
-			t.Fatalf("UpsertPushToken: %v", err)
-		}
+	if err := s.UpsertPushGrantForSession(noScopeSess.ID, noScopeDev.ID, "android", "g-no", "s", testEncKey(1), 100); !errors.Is(err, ErrPushSessionUnauthorized) {
+		t.Fatalf("UpsertPushGrantForSession(no threads:read) = %v, want ErrPushSessionUnauthorized", err)
 	}
+	if err := s.UpsertPushGrantForSession(renewableSess.ID, renewableDev.ID, "android", "g-ren", "s", testEncKey(1), 100); err != nil {
+		t.Fatalf("UpsertPushGrantForSession(renewable): %v", err)
+	}
+	if err := s.UpsertPushGrantForSession(revokedSess.ID, revokedSessDev.ID, "android", "g-rev", "s", testEncKey(1), 100); err != nil {
+		t.Fatalf("UpsertPushGrantForSession(revoked): %v", err)
+	}
+
 	if _, _, err := s.RevokeSession(revokedSess.ID, 1_200); err != nil {
 		t.Fatalf("RevokeSession: %v", err)
 	}
 
-	// At now=2000: only renewableDev is eligible (access expired at 1500, refresh valid until 5000).
-	live, err := s.LivePushTokens(2_000)
+	live, err := s.LivePushGrants(2_000)
 	if err != nil {
-		t.Fatalf("LivePushTokens(2000): %v", err)
+		t.Fatalf("LivePushGrants(2000): %v", err)
 	}
 	if len(live) != 1 || live[0].DeviceID != renewableDev.ID {
-		t.Fatalf("LivePushTokens(2000) = %+v, want only renewableDev", live)
+		t.Fatalf("LivePushGrants(2000) = %+v, want only renewableDev", live)
 	}
-	// At now=6000: refresh expired too, so none remain eligible.
-	live, err = s.LivePushTokens(6_000)
+	live, err = s.LivePushGrants(6_000)
 	if err != nil {
-		t.Fatalf("LivePushTokens(6000): %v", err)
+		t.Fatalf("LivePushGrants(6000): %v", err)
 	}
 	if len(live) != 0 {
-		t.Fatalf("LivePushTokens(6000) = %+v, want empty once refresh expires", live)
+		t.Fatalf("LivePushGrants(6000) = %+v, want empty once refresh expires", live)
 	}
-	// Ending revokedSessDev's last session also removed its push_tokens row via endSessionsTx.
 	var remaining int
-	if err := s.db.QueryRow(`SELECT count(*) FROM push_tokens WHERE device_id = ?`, revokedSessDev.ID).Scan(&remaining); err != nil {
-		t.Fatalf("count push_tokens: %v", err)
+	if err := s.db.QueryRow(`SELECT count(*) FROM push_grants WHERE device_id = ?`, revokedSessDev.ID).Scan(&remaining); err != nil {
+		t.Fatalf("count push_grants: %v", err)
 	}
 	if remaining != 0 {
-		t.Fatalf("revokedSessDev push_tokens count = %d, want 0", remaining)
+		t.Fatalf("revokedSessDev push_grants count = %d, want 0", remaining)
 	}
 }
 
-func TestUnconfirmedRePairingSessionDoesNotAuthorizePushOrPreserveToken(t *testing.T) {
+func TestUnconfirmedRePairingSessionDoesNotAuthorizePushOrPreserveGrant(t *testing.T) {
 	s, user, device := seedOwnerDevice(t)
 	key := seedSigningKey(t, s)
 	now := int64(1000)
 
-	// Device has an active confirmed session with threads:read and a registered token.
 	activeSess := seedPushSession(t, s, user, device, key, []string{"threads:read"}, now+5000, RefreshGrant{})
-	if err := s.UpsertPushTokenForSession(activeSess.ID, device.ID, "android", "tok-1", now); err != nil {
-		t.Fatalf("UpsertPushTokenForSession active: %v", err)
+	if err := s.UpsertPushGrantForSession(activeSess.ID, device.ID, "android", "g-1", "sec-1", testEncKey(1), now); err != nil {
+		t.Fatalf("UpsertPushGrantForSession active: %v", err)
 	}
 
-	// A pending re-pairing creates an unconfirmed session (ActivatedAt == 0)
-	// with a refresh grant on the same device.
 	pendingSess := newTestSession("sess-pending", user, device, key, now+5000)
 	pendingSess.Scopes = []string{"threads:read"}
 	pendingSess.ActivatedAt = 0
@@ -214,139 +210,76 @@ func TestUnconfirmedRePairingSessionDoesNotAuthorizePushOrPreserveToken(t *testi
 	); err != nil {
 		t.Fatalf("insert pending refresh_secret: %v", err)
 	}
-	if err := s.UpsertPushTokenForSession(pendingSess.ID, device.ID, "android", "tok-pending", now+10); !errors.Is(err, ErrPushSessionUnauthorized) {
-		t.Fatalf("UpsertPushTokenForSession(pending) = %v, want ErrPushSessionUnauthorized", err)
+	if err := s.UpsertPushGrantForSession(pendingSess.ID, device.ID, "android", "g-pending", "sec-p", testEncKey(2), now+10); !errors.Is(err, ErrPushSessionUnauthorized) {
+		t.Fatalf("UpsertPushGrantForSession(pending) = %v, want ErrPushSessionUnauthorized", err)
 	}
 
-	// Revoking the active session leaves only the unconfirmed pending session.
-	// Neither LivePushTokens nor endSessionsTx may treat pendingSess as live.
 	if _, _, err := s.RevokeSession(activeSess.ID, now+20); err != nil {
 		t.Fatalf("RevokeSession active: %v", err)
 	}
-	live, err := s.LivePushTokens(now + 20)
+	live, err := s.LivePushGrants(now + 20)
 	if err != nil {
-		t.Fatalf("LivePushTokens: %v", err)
+		t.Fatalf("LivePushGrants: %v", err)
 	}
 	if len(live) != 0 {
-		t.Fatalf("LivePushTokens = %+v, want empty when only unconfirmed session exists", live)
+		t.Fatalf("LivePushGrants = %+v, want empty", live)
 	}
 	var remaining int
-	if err := s.db.QueryRow(`SELECT count(*) FROM push_tokens WHERE device_id = ?`, device.ID).Scan(&remaining); err != nil {
-		t.Fatalf("count push_tokens: %v", err)
+	if err := s.db.QueryRow(`SELECT count(*) FROM push_grants WHERE device_id = ?`, device.ID).Scan(&remaining); err != nil {
+		t.Fatalf("count push_grants: %v", err)
 	}
 	if remaining != 0 {
-		t.Fatalf("push_tokens remaining = %d, want 0 after revoking last confirmed session", remaining)
+		t.Fatalf("push_grants remaining = %d, want 0", remaining)
 	}
-	// Late registration on the revoked session must be rejected atomically.
-	if err := s.UpsertPushTokenForSession(activeSess.ID, device.ID, "android", "tok-late", now+25); !errors.Is(err, ErrPushSessionUnauthorized) {
-		t.Fatalf("UpsertPushTokenForSession(revoked) = %v, want ErrPushSessionUnauthorized", err)
-	}
-}
-
-func TestDeletePushTokenIfMatchPreservesRotatedToken(t *testing.T) {
-	s, _, device := seedOwnerDevice(t)
-	if err := s.UpsertPushToken(device.ID, "android", "token-new", 200); err != nil {
-		t.Fatalf("UpsertPushToken: %v", err)
-	}
-	removed, err := s.DeletePushTokenIfMatch(device.ID, "token-old")
-	if err != nil {
-		t.Fatalf("DeletePushTokenIfMatch(old): %v", err)
-	}
-	if removed {
-		t.Fatal("DeletePushTokenIfMatch deleted a newer rotated token")
-	}
-	removed, err = s.DeletePushTokenIfMatch(device.ID, "token-new")
-	if err != nil {
-		t.Fatalf("DeletePushTokenIfMatch(new): %v", err)
-	}
-	if !removed {
-		t.Fatal("DeletePushTokenIfMatch failed to delete matching token")
+	if err := s.UpsertPushGrantForSession(activeSess.ID, device.ID, "android", "g-late", "sec-l", testEncKey(3), now+25); !errors.Is(err, ErrPushSessionUnauthorized) {
+		t.Fatalf("UpsertPushGrantForSession(revoked) = %v, want ErrPushSessionUnauthorized", err)
 	}
 }
 
-func TestDeletePushTokenReportsWhetherOneWasThere(t *testing.T) {
-	s, _, device := seedOwnerDevice(t)
-	removed, err := s.DeletePushToken(device.ID)
-	if err != nil {
-		t.Fatalf("DeletePushToken: %v", err)
+func TestDeletePushGrantIfMatchPreservesRotatedGrant(t *testing.T) {
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	sess := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "grant-new", "sec-new", testEncKey(1), 200); err != nil {
+		t.Fatalf("UpsertPushGrantForSession: %v", err)
 	}
-	if removed {
-		t.Error("DeletePushToken reported a removal for a device that never registered")
+	removed, err := s.DeletePushGrantIfMatch(device.ID, "grant-old")
+	if err != nil || removed {
+		t.Fatalf("DeletePushGrantIfMatch(old) = (%t, %v), want (false, nil)", removed, err)
 	}
-	if err := s.UpsertPushToken(device.ID, "android", "token", 100); err != nil {
-		t.Fatalf("UpsertPushToken: %v", err)
-	}
-	removed, err = s.DeletePushToken(device.ID)
-	if err != nil {
-		t.Fatalf("DeletePushToken: %v", err)
-	}
-	if !removed {
-		t.Error("DeletePushToken did not report removing a registration that was there")
+	removed, err = s.DeletePushGrantIfMatch(device.ID, "grant-new")
+	if err != nil || !removed {
+		t.Fatalf("DeletePushGrantIfMatch(new) = (%t, %v), want (true, nil)", removed, err)
 	}
 }
 
-func TestThePushSenderIsOneRowThatRoundTrips(t *testing.T) {
+func TestDeletePushGrantReturnsRemovedRow(t *testing.T) {
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	sess := seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+	if _, removed, err := s.DeletePushGrant(device.ID); err != nil || removed {
+		t.Fatalf("DeletePushGrant(empty) = (%t, %v)", removed, err)
+	}
+	if err := s.UpsertPushGrantForSession(sess.ID, device.ID, "android", "g-1", "sec-1", testEncKey(7), 100); err != nil {
+		t.Fatalf("UpsertPushGrantForSession: %v", err)
+	}
+	removedGrant, removed, err := s.DeletePushGrant(device.ID)
+	if err != nil || !removed || removedGrant.GrantID != "g-1" || removedGrant.SendSecret != "sec-1" {
+		t.Fatalf("DeletePushGrant = (%+v, %t, %v)", removedGrant, removed, err)
+	}
+}
+
+func TestNextPushRevisionIsStrictlyMonotonic(t *testing.T) {
 	s := newTestStore(t)
-
-	if _, err := s.GetPushSender(); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetPushSender on a fresh store = %v, want sql.ErrNoRows: sending nothing is the resting state", err)
-	}
-
-	first := PushSenderCredential{
-		ProjectID: "p-1", ClientEmail: "a@p-1.iam", CredentialJSON: `{"type":"service_account"}`,
-		UpdatedAt: 100,
-	}
-	if err := s.SetPushSender(first); err != nil {
-		t.Fatalf("SetPushSender: %v", err)
-	}
-	got, err := s.GetPushSender()
+	r1, err := s.NextPushRevision()
 	if err != nil {
-		t.Fatalf("GetPushSender: %v", err)
+		t.Fatalf("NextPushRevision 1: %v", err)
 	}
-	if got != first {
-		t.Fatalf("GetPushSender = %+v, want %+v", got, first)
-	}
-
-	second := PushSenderCredential{
-		ProjectID: "p-2", ClientEmail: "b@p-2.iam", CredentialJSON: `{"type":"service_account","x":1}`,
-		UpdatedAt: 200,
-	}
-	if err := s.SetPushSender(second); err != nil {
-		t.Fatalf("replace SetPushSender: %v", err)
-	}
-	got, err = s.GetPushSender()
+	r2, err := s.NextPushRevision()
 	if err != nil {
-		t.Fatalf("GetPushSender after replace: %v", err)
+		t.Fatalf("NextPushRevision 2: %v", err)
 	}
-	if got != second {
-		t.Fatalf("GetPushSender = %+v, want the replacement %+v: one backend sends as one project", got, second)
-	}
-
-	cleared, err := s.ClearPushSender()
-	if err != nil {
-		t.Fatalf("ClearPushSender: %v", err)
-	}
-	if !cleared {
-		t.Error("ClearPushSender did not report clearing a credential that was there")
-	}
-	if _, err := s.GetPushSender(); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetPushSender after clear = %v, want sql.ErrNoRows", err)
-	}
-	cleared, err = s.ClearPushSender()
-	if err != nil {
-		t.Fatalf("second ClearPushSender: %v", err)
-	}
-	if cleared {
-		t.Error("ClearPushSender reported clearing nothing as a removal")
-	}
-}
-
-func TestSetPushSenderRefusesAnIncompleteCredential(t *testing.T) {
-	s := newTestStore(t)
-	if err := s.SetPushSender(PushSenderCredential{CredentialJSON: "{}"}); err == nil {
-		t.Error("a sender credential naming no project was accepted")
-	}
-	if err := s.SetPushSender(PushSenderCredential{ProjectID: "p"}); err == nil {
-		t.Error("a sender credential with no key document was accepted")
+	if r1 != 1 || r2 != 2 {
+		t.Fatalf("revisions = %d, %d; want 1, 2", r1, r2)
 	}
 }

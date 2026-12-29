@@ -72,7 +72,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	639991547: 'selected', // CheckServiceUpdate
 	2932719708: 'thread', // CheckThreadImportUpdates
 	544013229: 'home', // ClearBrowserSiteData
-	1055713894: 'home', // ClearPushSenderCredential
 	347935562: 'thread', // ClearThreadTicket
 	3142429700: 'home', // ClearTrackerPokerVotes
 	3698926104: 'selected', // CloneProjects
@@ -423,7 +422,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	2905282814: 'home', // RefreshTrackerWorklogs
 	3682640111: 'thread', // RegenerateThreadTitle
 	111779378: 'home', // RegisterOwnDevice
-	2641306153: 'home', // RegisterPushToken
+	2663828594: 'home', // RegisterPushGrant
 	1034543696: 'thread', // RegisterQueueItem
 	3381314677: 'selected', // ReleaseReadAloudTicket
 	504085501: 'home', // ReleaseReviewDiff
@@ -524,7 +523,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	322092470: 'project', // SetProjectWorktreeSetup
 	2230720062: 'home', // SetProviderAccountAutoSwitch
 	2118904465: 'home', // SetProviderCustomEnvVar
-	719170063: 'home', // SetPushSenderCredential
 	2740159002: 'thread', // SetThreadContext
 	2514763466: 'home', // SetThreadGroup
 	1041195811: 'thread', // SetThreadMcpServerEnabled
@@ -618,7 +616,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3655125512: 'thread', // UnarchiveThread
 	1599312374: 'home', // UnlinkTrackerIssues
 	3175043037: 'thread', // UnpinThread
-	3065043012: 'home', // UnregisterPushToken
+	1604948791: 'home', // UnregisterPushGrant
 	3130440960: 'home', // UnsubscribePRList
 	2888550814: 'home', // UnsubscribePRUpdates
 	2697678232: 'home', // UnsubscribePipeline

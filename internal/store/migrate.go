@@ -1809,6 +1809,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: 198, Name: "remote_retention", SQL: remoteRetentionV198SQL},
 	{Version: openSendIndexMigrationVersion, Name: "open_send_index", SQL: openSendIndexV199SQL},
 	{Version: 200, Name: "context_override", SQL: contextOverrideV200SQL},
+	{Version: 201, Name: "push_grants", SQL: pushGrantsV201SQL},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

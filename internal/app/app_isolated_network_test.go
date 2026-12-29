@@ -203,23 +203,15 @@ func TestLoopbackReachOrdersNoCertificate(t *testing.T) {
 }
 
 // TestLoopbackReachBuildsNoPushSender: a loopback-confined instance installs
-// no real push sender, pasted or stored, so no send reaches Google.
+// no real push relay sender, so no send leaves the machine.
 func TestLoopbackReachBuildsNoPushSender(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
 	a, _ := pushApp(t)
-	a.installPushSender(nil, "", "")
-	// Stored while unconfined, as a soak data root could hold it.
-	if err := a.SetPushSenderCredential(serviceAccountJSON()); err != nil {
-		t.Fatal(err)
-	}
-	a.installPushSender(nil, "", "")
+	a.installPushSender(nil, "")
 	a.netReach = network.LoopbackReach()
-	if err := a.SetPushSenderCredential(serviceAccountJSON()); !errors.Is(err, errPushIsolated) {
-		t.Fatalf("SetPushSenderCredential error = %v, want %v", err, errPushIsolated)
-	}
 	a.loadPushSender()
 	if a.currentPushSender() != nil {
-		t.Fatal("a loopback reach installed a push sender")
+		t.Fatal("a loopback reach installed a push relay sender")
 	}
 }

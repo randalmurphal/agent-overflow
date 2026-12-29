@@ -93,9 +93,8 @@ export function installAppDefaults(): void {
   // is a passive load: any suite that renders NotificationsSection
   // (directly, through SettingsView, or through App) reaches this binding.
   setBindingMock('GetPushSenderStatus', async () => ({
-    configured: false,
-    projectId: '',
-    clientEmail: '',
+    enabled: false,
+    relayHost: '',
     lastError: '',
     registeredDevices: 0,
   }));
