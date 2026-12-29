@@ -95,20 +95,16 @@ func applyCaption(hwnd uintptr, c caption) error {
 func highContrast() (bool, error) {
 	const spiGetHighContrast = 0x0042
 	const hcfHighContrastOn = 1
+	// lpszDefaultScheme is user32-owned and reused across calls; do not free it.
 	var info struct {
 		size, flags uint32
-		scheme      windows.Handle
+		scheme      uintptr
 	}
 	info.size = uint32(unsafe.Sizeof(info))
 	ok, _, err := systemParametersInfo.Call(spiGetHighContrast, uintptr(info.size), uintptr(unsafe.Pointer(&info)), 0)
 	if ok == 0 {
 		// Prefer OS colors when accessibility settings cannot be read.
 		return true, fmt.Errorf("SPI_GETHIGHCONTRAST: %w", err)
-	}
-	if info.scheme != 0 {
-		if _, err := windows.LocalFree(info.scheme); err != nil {
-			return true, fmt.Errorf("free high contrast scheme: %w", err)
-		}
 	}
 	return info.flags&hcfHighContrastOn != 0, nil
 }
