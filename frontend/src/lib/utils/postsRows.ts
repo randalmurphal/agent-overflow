@@ -21,11 +21,6 @@ export function inPostsTurn(item: Pick<Item, 'posts'>): boolean {
   return (item.posts ?? 0) !== 0;
 }
 
-/** A post: an assistant_text row a posts turn published. */
-export function isPostRow(item: Item): boolean {
-  return item.kind === 'assistant_text' && item.posts === POSTS_POST;
-}
-
 /**
  * The assistant's answer: an assistant_text row that is not a posts turn's
  * folded row, nor a post Claude discarded. Every ordinary assistant_text row

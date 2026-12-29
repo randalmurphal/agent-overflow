@@ -3,9 +3,9 @@
 // turn's activity run, which starts collapsed and mounts nothing, so its
 // image asks for no thumbnail until the reader opens the run. Inside the
 // run the prose and the image render as they do outside one, and the image
-// opens the lightbox. Errors and question cards stay outside the run, the
-// response pill goes on the turn's last post, and the nav rail previews
-// that post. A pending prompt that names a member opens the run until it
+// opens the lightbox. Errors and question cards stay outside the run, only
+// the post directly below the run has a response divider, and the nav rail
+// previews the turn's last post. A pending prompt that names a member opens the run until it
 // is answered. Compact and WebKit: compact-posts-run.spec.ts.
 import { test, expect } from './fixtures.js';
 import { RESULT_LINE, claudeScenario, emit, startMock } from './agent-visibility-helpers.js';
@@ -56,15 +56,15 @@ test('a posts turn posts messages and folds the rest into a run that loads nothi
     await expect(runs.getByText(text)).toHaveCount(0);
   }
 
-  // The pill is on the last post, which follows another post; the first
-  // post keeps the plain divider below the run. The ordinary turn is as
-  // it always was.
+  // The first post has the plain divider below the run. The pill is for the
+  // turn's last post, which follows another post and so has no divider to
+  // hold it. The ordinary turn's answer is directly below its run.
   const row = (text: string) => timeline.locator('[data-row-geometry-content]').filter({ hasText: text });
-  await expect(row(FINAL_POST).getByTestId('response-divider')).toHaveAttribute('data-final-response', 'true');
+  await expect(row(FINAL_POST).getByTestId('response-divider')).toHaveCount(0);
   await expect(row(FIRST_POST).getByTestId('response-divider')).toHaveAttribute('data-final-response', 'false');
   await expect(row(SECOND_POST).getByTestId('response-divider')).toHaveCount(0);
   await expect(row(ORDINARY_ANSWER).getByTestId('response-divider')).toHaveAttribute('data-final-response', 'true');
-  await expect(timeline.locator('[data-final-response="true"]')).toHaveCount(2);
+  await expect(timeline.locator('[data-final-response="true"]')).toHaveCount(1);
 
   // The nav rail previews the turn by its last post.
   const ticks = page.getByTestId('message-nav-rail').locator('.nav-rail-tick');

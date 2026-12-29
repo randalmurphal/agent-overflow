@@ -1,8 +1,9 @@
 // A posts turn under the compact layout (and WebKit, in the mobile-webkit
 // project): the folded run starts collapsed and asks for no thumbnail, its
-// posts are messages outside it with the pill on the last one, and tapping
-// it open shows the folded image, which opens the lightbox. The desktop
-// spec, posts-run.spec.ts, covers the rest of the turn.
+// posts are messages outside it with a divider only on the one directly
+// below the run, and tapping it open shows the folded image, which opens
+// the lightbox. The desktop spec, posts-run.spec.ts, covers the rest of
+// the turn.
 import { test, expect } from './fixtures.js';
 import {
   FINAL_POST,
@@ -33,8 +34,10 @@ test('a posts run opens on a tap and its image opens the lightbox', async ({ har
   await expect(timeline.getByText(FOLDED_PROSE)).toHaveCount(0);
 
   await expect(timeline.getByText(FIRST_POST)).toBeVisible();
-  const finalRow = timeline.locator('[data-row-geometry-content]').filter({ hasText: FINAL_POST });
-  await expect(finalRow.getByTestId('response-divider')).toHaveAttribute('data-final-response', 'true');
+  await expect(timeline.getByText(FINAL_POST)).toBeVisible();
+  const row = (text: string) => timeline.locator('[data-row-geometry-content]').filter({ hasText: text });
+  await expect(row(FIRST_POST).getByTestId('response-divider')).toHaveAttribute('data-final-response', 'false');
+  await expect(row(FINAL_POST).getByTestId('response-divider')).toHaveCount(0);
 
   await run.getByTestId('activity-run-header').tap();
   await expect(run).toHaveAttribute('data-collapsed', 'false');
