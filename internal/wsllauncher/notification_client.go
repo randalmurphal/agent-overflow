@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -73,6 +74,10 @@ type NotificationClientConfig struct {
 	// re-emit on subscribe and no cursor bookkeeping here.
 	HandleKeepAwake func(mode string)
 
+	// HandleWindowBackground receives the current #rrggbb on each
+	// connection and whenever the frontend changes its resolved ground.
+	HandleWindowBackground func(hex string)
+
 	// HandleBrowserHost, when non-nil, additionally subscribes this
 	// connection to the ephemeral browser:host directive channel and
 	// hands every VALID directive to the callback. Same posture as
@@ -100,11 +105,11 @@ type NotificationClient struct {
 	// every dial, so this connection names a session instead of being
 	// trusted for arriving over the WSL localhost relay. Best-effort:
 	// see internal/relaysession.
-	session           *relaysession.Source
-	present           func(notify.Send) error
-	handleInstall     func(selfupdate.InstallDirective)
-	handleWebviewTrim func(reason string)
-	handleKeepAwake   func(mode string)
+	session               *relaysession.Source
+	present               func(notify.Send) error
+	handleInstall         func(selfupdate.InstallDirective)
+	handleWebviewTrim     func(reason string)
+	keepAwake, background levelMailbox
 	// browserHostLanes hands each browser:host directive to the
 	// launcher's pane host in order per page; nil when the channel is not
 	// subscribed.
@@ -142,18 +147,6 @@ type NotificationClient struct {
 	pendingMu sync.Mutex
 	pending   map[string]pendingRPC
 	nextRPC   atomic.Uint64
-
-	// keepAwake* is the ordered latest-wins mailbox behind
-	// handleKeepAwakeDirective. A bare `go handler(mode)` per frame (the
-	// webview:trim shape) is wrong for a LEVEL: two frames in quick
-	// succession — a replayed boot frame plus a live toggle, or a fast
-	// on/off — would race, and the stale mode could apply last, leaving
-	// the machine's power state contradicting the setting. One drain
-	// goroutine applies modes in arrival order and skips straight to the
-	// newest when frames outpace it.
-	keepAwakeMu      sync.Mutex
-	keepAwakePending *string
-	keepAwakeDrain   bool
 }
 
 func NewNotificationClient(config NotificationClientConfig) (*NotificationClient, error) {
@@ -200,9 +193,12 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 	}
 	var levelChannels []string
 	if config.HandleKeepAwake != nil {
-		channels = append(channels, string(eventchan.PowerKeepAwake))
 		levelChannels = append(levelChannels, string(eventchan.PowerKeepAwake))
 	}
+	if config.HandleWindowBackground != nil {
+		levelChannels = append(levelChannels, string(eventchan.WindowBackground))
+	}
+	channels = append(channels, levelChannels...)
 	c := &NotificationClient{
 		wsURL:             parsed.String(),
 		token:             config.Token,
@@ -210,7 +206,8 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 		present:           config.Present,
 		handleInstall:     config.HandleUpdateInstall,
 		handleWebviewTrim: config.HandleWebviewTrim,
-		handleKeepAwake:   config.HandleKeepAwake,
+		keepAwake:         levelMailbox{apply: config.HandleKeepAwake},
+		background:        levelMailbox{apply: config.HandleWindowBackground},
 		channels:          channels,
 		levelChannels:     levelChannels,
 		logf:              logf,
@@ -326,7 +323,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 	// emitted — a channel absent from lastSeqByChannel gets no replay,
 	// which is exactly right for them.
 	//
-	// power:keepawake is the third shape: a retained LEVEL. It rides the
+	// Power and window color are retained levels. They ride the
 	// same frame with a cursor pinned at ZERO, which on its latest-only
 	// ring means "send me the newest frame, whenever it was emitted" —
 	// that is the whole convergence mechanism after a reconnect. Zero, not
@@ -372,7 +369,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 			pendingReplay = pendingReplay[:0]
 			replayPending = false
 		case "event":
-			if replayPending && frame.Channel == notify.SendChannel {
+			if replayPending && c.replayed(frame.Channel) {
 				pendingReplay = append(pendingReplay, frame.notificationEvent)
 				continue
 			}
@@ -381,7 +378,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 			}
 		case "batch":
 			for _, event := range frame.Events {
-				if replayPending && event.Channel == notify.SendChannel {
+				if replayPending && c.replayed(event.Channel) {
 					pendingReplay = append(pendingReplay, event)
 					continue
 				}
@@ -391,6 +388,12 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 			}
 		}
 	}
+}
+
+// A live frame can arrive ahead of an older replay. Order both before
+// dispatch, even for a level whose cursor starts at zero on every dial.
+func (c *NotificationClient) replayed(channel string) bool {
+	return channel == notify.SendChannel || slices.Contains(c.levelChannels, channel)
 }
 
 func (c *NotificationClient) handleReplayEvents(events []notificationEvent) error {
@@ -416,6 +419,17 @@ func (c *NotificationClient) handleEvent(event notificationEvent) error {
 	}
 	if event.Channel == string(eventchan.BrowserHost) {
 		c.handleBrowserHostDirective(event.Data)
+		return nil
+	}
+	if event.Channel == string(eventchan.WindowBackground) {
+		var hex string
+		if c.background.apply == nil || event.Gap {
+			c.logf("window: ignore unsubscribed background or replay gap at sequence %d", event.Seq)
+		} else if err := json.Unmarshal(event.Data, &hex); err != nil || !validBackground(hex) {
+			c.logf("window: ignore invalid background at sequence %d", event.Seq)
+		} else {
+			c.background.submit(&c.handlers, hex)
+		}
 		return nil
 	}
 	if event.Channel == string(eventchan.PowerKeepAwake) {
@@ -559,7 +573,7 @@ func (c *NotificationClient) handleBrowserHostDirective(data json.RawMessage) {
 // Off the read loop like its two siblings — the handler hands work to the
 // execution-state holder thread and must not stall notification delivery.
 func (c *NotificationClient) handleKeepAwakeDirective(data json.RawMessage) {
-	if c.handleKeepAwake == nil {
+	if c.keepAwake.apply == nil {
 		c.logf("keep awake: ignore directive on an unsubscribed connection")
 		return
 	}
@@ -574,33 +588,39 @@ func (c *NotificationClient) handleKeepAwakeDirective(data json.RawMessage) {
 		c.logf("keep awake: ignore directive with no mode")
 		return
 	}
-	c.keepAwakeMu.Lock()
-	c.keepAwakePending = &directive.Mode
-	startDrain := !c.keepAwakeDrain
-	c.keepAwakeDrain = true
-	c.keepAwakeMu.Unlock()
-	if startDrain {
-		c.handlers.Go(c.drainKeepAwake)
+	c.keepAwake.submit(&c.handlers, directive.Mode)
+}
+
+// A level has one ordered worker and at most one pending value. A slow
+// native call cannot stall the read loop or finish after a newer call.
+type levelMailbox struct {
+	apply   func(string)
+	mu      sync.Mutex
+	pending string // both levels reject empty values
+	running bool
+}
+
+func (m *levelMailbox) submit(handlers *workgroup.Group, value string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pending = value
+	if !m.running {
+		m.running = handlers.Go(m.drain)
 	}
 }
 
-// drainKeepAwake applies pending keep-awake modes until the mailbox is
-// empty, then exits; handleKeepAwakeDirective restarts it on the next
-// frame. Only the newest pending mode is ever applied — intermediate
-// modes that arrived while the handler ran are convergence noise, not
-// history.
-func (c *NotificationClient) drainKeepAwake() {
+func (m *levelMailbox) drain() {
 	for {
-		c.keepAwakeMu.Lock()
-		mode := c.keepAwakePending
-		c.keepAwakePending = nil
-		if mode == nil {
-			c.keepAwakeDrain = false
-			c.keepAwakeMu.Unlock()
+		m.mu.Lock()
+		value := m.pending
+		if value == "" {
+			m.running = false
+			m.mu.Unlock()
 			return
 		}
-		c.keepAwakeMu.Unlock()
-		c.handleKeepAwake(*mode)
+		m.pending = ""
+		m.mu.Unlock()
+		m.apply(value)
 	}
 }
 

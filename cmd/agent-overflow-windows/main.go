@@ -311,7 +311,7 @@ func main() {
 	// The new launcher of an in-app update shows the loading page with the
 	// update's progress and needs no distro list or picker.
 	if applier {
-		app := buildApp(nil, "/loading", "", false, true, cfg != nil && cfg.DisableGPUVsync)
+		app := buildApp(nil, "/loading", flags.Distro, false, true, cfg != nil && cfg.DisableGPUVsync)
 		app.updateApplyID, app.updateApplyDistro = flags.UpdateApply, flags.Distro
 		app.updateApplyTransient = !flags.RememberDistro
 		app.run()
@@ -831,7 +831,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 		}
 	}
 
-	if err := a.startNotificationBridge(bs); err != nil {
+	if err := a.startNotificationBridge(bs, distro); err != nil {
 		log.Printf("notifications: start launcher bridge: %v", err)
 	}
 
@@ -1452,6 +1452,10 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		singleInstance = nil
 		services = []application.Service{application.NewService(a)}
 	}
+	hex, err := backgroundCache(chosen).Load()
+	if err != nil {
+		log.Printf("launcher: read window background: %v", err)
+	}
 	app := application.New(application.Options{
 		Name:           title,
 		SingleInstance: singleInstance,
@@ -1464,7 +1468,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		})),
 		Services: services,
 		Assets: application.AssetOptions{
-			Handler: pickerAssetHandler(distros, func() []byte {
+			Handler: pickerAssetHandler(distros, hex, func() []byte {
 				if page := a.startupFailure.Load(); page != nil {
 					return *page
 				}
@@ -1561,7 +1565,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		Height:           height,
 		MinWidth:         800,
 		MinHeight:        600,
-		BackgroundColour: application.NewRGBA(22, 22, 30, 255),
+		BackgroundColour: uiwindow.BackgroundColour(hex),
 		// Picker / loading first; once Launch returns we SetURL to
 		// the WSL backend's localhost port. We can't use the WSL URL
 		// up front because we don't know the port until after Launch.
@@ -1623,7 +1627,8 @@ func (a *launcherApp) afterWindow(chosen string, transient bool) {
 	}
 }
 
-func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap) error {
+func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap, distro string) error {
+	cache := backgroundCache(distro)
 	client, err := wsllauncher.NewNotificationClient(wsllauncher.NotificationClientConfig{
 		WSURL:   fmt.Sprintf("ws://127.0.0.1:%d/ws", bs.Port),
 		Token:   bs.Token,
@@ -1647,6 +1652,14 @@ func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap) error {
 		// backend cannot make, so keep awake is asserted here
 		// (keepawake.go).
 		HandleKeepAwake: applyKeepAwakeDirective,
+		HandleWindowBackground: func(hex string) {
+			if err := uiwindow.SetBackgroundColour(a.win(), uiwindow.BackgroundColour(hex)); err != nil {
+				log.Printf("launcher: apply window background: %v", err)
+			}
+			if err := cache.Save(hex); err != nil {
+				log.Printf("launcher: save window background: %v", err)
+			}
+		},
 		// The backend decides what the embedded browser pane shows and
 		// where it sits; the controllers that draw it must be child windows
 		// of THIS process's HWND, driven from its UI thread (browserhost.go).
@@ -1853,6 +1866,7 @@ func browserArgs(mode string, devTools, disableGPUVsync bool) []string {
 // overrides can promote content-sized layers and increase raster memory.
 func webviewBrowserOptions(mode, userDataDir, diagnosticsDir string, devTools, disableGPUVsync bool) application.WindowsOptions {
 	return application.WindowsOptions{
+		WndProcInterceptor:    uiwindow.AppearanceMessage,
 		AdditionalBrowserArgs: browserArgs(mode, devTools, disableGPUVsync),
 		DisabledFeatures:      browserDisabledFeatures(),
 		// Stable per-mode WebView2 profile. Without this the profile path

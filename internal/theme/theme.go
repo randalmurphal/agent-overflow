@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -475,6 +476,21 @@ func ParseHexColor(value string) (red, green, blue uint8, err error) {
 		return 0, 0, 0, fmt.Errorf("theme: parse %q: %w", value, err)
 	}
 	return uint8(parsed >> 16), uint8(parsed >> 8), uint8(parsed), nil
+}
+
+// DarkBackground reports whether white has higher contrast than black
+// against this sRGB ground. A custom theme can use a light ground even
+// in its dark variant.
+func DarkBackground(red, green, blue uint8) bool {
+	linear := func(channel uint8) float64 {
+		v := float64(channel) / 255
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	luminance := 0.2126*linear(red) + 0.7152*linear(green) + 0.0722*linear(blue)
+	return 1.05/(luminance+0.05) > (luminance+0.05)/0.05
 }
 
 // WindowBackground reads just the cached native-window color out of

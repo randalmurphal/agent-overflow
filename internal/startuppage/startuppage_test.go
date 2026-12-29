@@ -144,3 +144,16 @@ func TestFailurePageEscapesItsCopyAndOffersRetryOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("the Retry call is not Wails' CallBinding shape: %s", retry)
 	}
 }
+
+func TestLoadingOnUsesCachedBackgroundAndContrastingText(t *testing.T) {
+	for _, tc := range []struct{ hex, want string }{
+		{"#fdf6e3", "background: #fdf6e3; color: #000"},
+		{"#00212b", "background: #00212b; color: #fff"},
+		{"</style>", "background: #16161e; color: #fff"},
+	} {
+		page := string(LoadingOn("Starting", tc.hex))
+		if !strings.Contains(page, tc.want) || strings.Count(page, "</style>") != 1 {
+			t.Fatalf("background %q: %s", tc.hex, page)
+		}
+	}
+}

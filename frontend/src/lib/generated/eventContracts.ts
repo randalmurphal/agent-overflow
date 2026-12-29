@@ -1362,6 +1362,7 @@ export const EVENT_CHANNELS = [
   'usage:thread_cost',
   'user_message:reverted',
   'webview:trim',
+  'window:background',
   'workflow:definitions-changed',
   'workflow:engine-state',
   'workflow:error',
@@ -1523,6 +1524,7 @@ export interface EventPayloadMap {
   'usage:thread_cost': UsageThreadCostEvent;
   'user_message:reverted': UserMessageRevertedEvent;
   'webview:trim': WebviewTrimDirective;
+  'window:background': string;
   'workflow:definitions-changed': null;
   'workflow:engine-state': WorkflowEngineStateEvent;
   'workflow:error': WorkflowErrorEvent;

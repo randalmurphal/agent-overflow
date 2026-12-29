@@ -1,6 +1,8 @@
 package app
 
 import (
+	"strings"
+
 	"agent-overflow/internal/theme"
 	"agent-overflow/internal/workingsprite"
 )
@@ -51,20 +53,16 @@ func (a *App) SetAppearance(appearance theme.Appearance) error {
 	return a.assetLibraryService().SetAppearance(appearance)
 }
 
-// SetWindowBackgroundColor paints the native window chrome — the color
-// visible while a resize outruns the webview's paint — to match the
-// resolved theme.
-//
-// It is deliberately separate from SetAppearance: the persisted
-// windowBackground is a CACHE for the NEXT launch's window construction
-// (main_desktop.go reads it before the webview exists), while this call
-// is the live application. The frontend does both on a theme change, and
-// either can be useful without the other.
-//
-// A build with no native window (the headless WSL backend, whose window
-// lives in the Windows launcher process) has nothing to paint and
-// succeeds silently — the request is satisfied as far as this process
-// can satisfy it. An invalid color is a real error and is reported.
+// A matching appearance cache suppresses the frontend paint RPC at boot.
+// Seed the retained level even when the launcher has not connected yet.
+func (a *App) seedWindowBackground() {
+	if hex := theme.WindowBackground(a.configDir); hex != "" {
+		a.emit(windowBackgroundChannel.With(hex))
+	}
+}
+
+// SetWindowBackgroundColor paints the current window. SetAppearance
+// separately saves the resolved ground for the next launch.
 //
 //ao:scope host
 //ao:route home
@@ -73,10 +71,10 @@ func (a *App) SetWindowBackgroundColor(hex string) error {
 	if err != nil {
 		return err
 	}
-	if a.setWindowBackground == nil {
-		return nil
+	a.emit(windowBackgroundChannel.With(strings.TrimSpace(hex)))
+	if a.setWindowBackground != nil {
+		return a.setWindowBackground(red, green, blue)
 	}
-	a.setWindowBackground(red, green, blue)
 	return nil
 }
 

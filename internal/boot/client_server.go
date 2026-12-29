@@ -23,7 +23,7 @@ type clientWindowServer interface {
 }
 
 type clientWindowHooks struct {
-	setBackground    func(uint8, uint8, uint8)
+	setBackground    func(uint8, uint8, uint8) error
 	configureUpdater func(*appupdate.Service)
 }
 

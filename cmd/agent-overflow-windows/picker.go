@@ -74,7 +74,7 @@ const wslNotInstalledPage = `<!doctype html>
 // so a stale URL doesn't blank-screen the WebView. The distro list is
 // template-injected into a global JS variable so the page renders without
 // an RPC round-trip.
-func pickerAssetHandler(distros []wsllauncher.Distro, failurePage func() []byte, loading func() startuppage.Report) http.Handler {
+func pickerAssetHandler(distros []wsllauncher.Distro, background string, failurePage func() []byte, loading func() startuppage.Report) http.Handler {
 	rendered, err := renderPicker(distros)
 	if err != nil {
 		log.Printf("render picker: %v", err)
@@ -83,7 +83,7 @@ func pickerAssetHandler(distros []wsllauncher.Distro, failurePage func() []byte,
 			template.HTMLEscapeString(err.Error()),
 		))
 	}
-	loadingHTML := startuppage.Loading(loadingStatus)
+	loadingHTML := startuppage.LoadingOn(loadingStatus, background)
 	wslMissingHTML := []byte(wslNotInstalledPage)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

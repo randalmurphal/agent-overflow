@@ -94,10 +94,11 @@ func runClient(rawURL string) {
 	var window *application.WebviewWindow
 	var updates *appupdate.Service
 	stub, err := serveClientWindow(cfg, clientWindowHooks{
-		setBackground: func(r, g, b uint8) {
-			if window != nil {
-				window.SetBackgroundColour(application.NewRGBA(r, g, b, 255))
+		setBackground: func(r, g, b uint8) error {
+			if window == nil {
+				return errors.New("frontend window is not ready")
 			}
+			return uiwindow.SetBackgroundColour(window, application.NewRGBA(r, g, b, 255))
 		},
 		configureUpdater: func(service *appupdate.Service) {
 			updates = service
@@ -327,12 +328,6 @@ func reconcileDesktopUpdate(appService *appservice.App) (desktopGate, desktopBoo
 	return gate, gate.reconcile(context.Background())
 }
 
-// defaultWindowBackgroundColour is the compiled-in fallback ground: the
-// dark palette's surface-0. It is what a fresh install, a light-theme
-// user who has not repainted yet, and every failure to read the
-// appearance cache all get.
-var defaultWindowBackgroundColour = application.NewRGBA(22, 22, 30, 255)
-
 // bootWindowBackgroundColour resolves the native window's construction
 // color — the ground visible while a resize outruns the webview's paint
 // — from the frontend's cached `themes/appearance.json#windowBackground`.
@@ -348,15 +343,7 @@ func bootWindowBackgroundColour() application.RGBA {
 }
 
 func windowBackgroundColour(dir string) application.RGBA {
-	hex := theme.WindowBackground(dir)
-	if hex == "" {
-		return defaultWindowBackgroundColour
-	}
-	red, green, blue, err := theme.ParseHexColor(hex)
-	if err != nil {
-		return defaultWindowBackgroundColour
-	}
-	return application.NewRGBA(red, green, blue, 255)
+	return uiwindow.BackgroundColour(theme.WindowBackground(dir))
 }
 
 // loadPersistedWindowGeometry reads the saved desktop window placement from
@@ -384,7 +371,8 @@ func loadPersistedWindowGeometry() windowgeom.Geometry {
 // would never fire.
 func desktopApplicationOptions(title string) application.Options {
 	return application.Options{
-		Name: title,
+		Name:    title,
+		Windows: application.WindowsOptions{WndProcInterceptor: uiwindow.AppearanceMessage},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},

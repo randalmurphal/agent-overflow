@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/theme"
 )
 
 // The routes Serve answers.
@@ -27,6 +28,22 @@ const (
 // Loading is the loading page. status is the line it shows until a report
 // names a phase; Script then fills the page from ReportPath without a reload.
 func Loading(status string) []byte {
+	return LoadingOn(status, "")
+}
+
+// LoadingOn keeps the native window ground visible throughout a WSL boot.
+// Reconstruct CSS from channels so the cache can never supply markup.
+func LoadingOn(status, background string) []byte {
+	var css string
+	if r, g, b, err := theme.ParseHexColor(background); err == nil {
+		text := "#000"
+		if theme.DarkBackground(r, g, b) {
+			text = "#fff"
+		}
+		css = fmt.Sprintf(`html, body { background: #%02x%02x%02x; color: %s; }
+    .title, .label, .meta { color: inherit; }
+    .spinner { border-color: currentColor; border-top-color: transparent; }`, r, g, b, text)
+	}
 	return []byte(fmt.Sprintf(`<!doctype html>
 <html lang="en">
 <head>
@@ -40,6 +57,7 @@ func Loading(status string) []byte {
     .title { font-size: 16px; color: #c0caf5; }
     .label { font-size: 14px; color: #8b8ba0; overflow-wrap: anywhere; }
     .meta { font-size: 12px; color: #565f89; min-height: 16px; font-variant-numeric: tabular-nums; }
+    %s
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
@@ -48,7 +66,7 @@ func Loading(status string) []byte {
 <div class="label" id="ao-loading-status">%s</div>
 <div class="meta" id="ao-loading-meta"></div></main>
 <script src="%s"></script></body>
-</html>`, template.HTMLEscapeString(status), ScriptPath))
+</html>`, css, template.HTMLEscapeString(status), ScriptPath))
 }
 
 // Script polls ReportPath and writes the report into the page's

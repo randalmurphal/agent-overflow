@@ -38,6 +38,7 @@ const (
 	prCIUpdatedChannel                  = eventchan.Typed[PRCIUpdatedEvent](eventchan.PRCIUpdated)
 	prUpdatedChannel                    = eventchan.Typed[PRUpdatedEvent](eventchan.PRUpdated)
 	pipelineUpdatedChannel              = eventchan.Typed[PipelineUpdatedEvent](eventchan.PipelineUpdated)
+	windowBackgroundChannel             = eventchan.Typed[string](eventchan.WindowBackground)
 	powerKeepAwakeChannel               = eventchan.Typed[keepAwakeDirective](eventchan.PowerKeepAwake)
 	providerAccountChannel              = eventchan.Typed[ProviderAccountEvent](eventchan.ProviderAccount)
 	providerAccountAutoSwitchChannel    = eventchan.Typed[accountswitch.Report](eventchan.ProviderAccountAutoSwitch)

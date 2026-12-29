@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/windowgeom"
 	"agent-overflow/internal/wsldistro"
+	"agent-overflow/internal/wsllauncher"
 )
 
 const windowStateFileName = "window.json"
@@ -77,4 +78,14 @@ func saveWindowGeometry(g windowgeom.Geometry) {
 	if err := atomicfile.WriteJSON(path, g); err != nil {
 		log.Printf("launcher: persist window state: %v", err)
 	}
+}
+
+// A picker has no selected distro yet. Its eventual bridge uses the
+// successful launch target, including for transient --distro overrides.
+func backgroundCache(distro string) wsllauncher.BackgroundCache {
+	dir, ok := wsldistro.WSLConfigDir()
+	if !ok {
+		return wsllauncher.BackgroundCache{}
+	}
+	return wsllauncher.NewBackgroundCache(dir, launcherRuntimeMode(), distro)
 }

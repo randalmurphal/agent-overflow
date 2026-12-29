@@ -102,6 +102,9 @@ const (
 	PowerKeepAwake Channel = "power:keepawake"
 )
 
+// WindowBackground is the current native window ground for the launcher.
+const WindowBackground Channel = "window:background"
+
 // pr:* carries pull-request detail and review-thread pushes, the head
 // pipeline's job rows, and followed job logs.
 const (

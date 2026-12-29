@@ -69,6 +69,7 @@ var (
 		// another device's answers are different answers.
 		eventchan.NotificationSound,
 		eventchan.PowerKeepAwake,
+		eventchan.WindowBackground,
 		eventchan.UpdaterDownloadStarted,
 		eventchan.UpdaterError,
 		eventchan.UpdaterInstall,

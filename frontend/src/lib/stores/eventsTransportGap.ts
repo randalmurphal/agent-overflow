@@ -569,6 +569,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     case 'browser:companion-state':
     case 'browser:host':
     case 'power:keepawake':
+    case 'window:background':
     case 'webview:trim':
     case 'notification:activated':
     case 'notification:send':
