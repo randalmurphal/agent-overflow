@@ -242,7 +242,7 @@ func mapProviderAccountLoginError(
 	if errors.Is(err, errClaudeLoginExpired) {
 		return errProviderAccountLoginExpired(providerName, account)
 	}
-	if errors.Is(err, errClaudeCredentialSignedOut) {
+	if errors.Is(err, errClaudeCredentialSignedOut) || errors.Is(err, provideraccounts.ErrSignedOutCredential) {
 		return errProviderAccountSignedOut(providerName, account)
 	}
 	if errors.Is(err, agy.ErrAuthRequired) {

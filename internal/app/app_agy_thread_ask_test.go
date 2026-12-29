@@ -250,8 +250,10 @@ while IFS= read -r line; do
   elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"'; then
     sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
     tok=$(/bin/echo "$line" | /usr/bin/grep -o 'thread_reply with token [0-9a-f-]*' | /usr/bin/head -1 | /usr/bin/awk '{print $4}')
-    root_sid=$(read_root_id "$APP_DATA_DIR/conversations/$sid.db")
-    if [ -z "$root_sid" ]; then root_sid="$sid"; fi
+    if ! root_sid=$(read_root_id "$APP_DATA_DIR/conversations/$sid.db") || [ -z "$root_sid" ]; then
+      printf 'read_root_id failed for %s\n' "$sid" >> "$LOG_FILE"
+      root_sid="missing-root-id"
+    fi
     printf '{"jsonrpc":"2.0","id":9000,"method":"session/request_permission","params":{"sessionId":"%s","toolCall":{"toolCallId":"call-reply","name":"mcp_ao-thread-tools-ro_thread_reply","title":"thread_reply","kind":"other","status":"pending"},"options":[{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}\n' "$sid"
     answer=""
     while IFS= read -r resp; do

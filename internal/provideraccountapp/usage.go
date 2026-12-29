@@ -437,7 +437,7 @@ func (m *Manager) reconciledUsageStart(ctx context.Context, providerName, accoun
 	}
 	state, err := m.reconcileCanonicalWithMutexHeld(ctx, providerName, start.credential)
 	if err != nil {
-		return usageStart{}, false, err
+		return usageStart{}, false, mapProviderAccountLoginError(providerName, start.account, err)
 	}
 	if state.identified {
 		if start, err = m.readUsageStart(providerName, accountID, &state.credential); err != nil {

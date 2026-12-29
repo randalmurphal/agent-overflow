@@ -238,7 +238,7 @@ func readTrajectoryMetadataBlob(q queryRower) ([]byte, bool, error) {
 		byteLen sql.NullInt64
 	)
 	err = q.QueryRow(
-		`SELECT CASE WHEN length(CAST(data AS BLOB)) > ? THEN NULL ELSE data END, length(CAST(data AS BLOB)) FROM trajectory_metadata_blob WHERE id = 'main'`,
+		`SELECT CASE WHEN octet_length(data) > ? THEN NULL ELSE data END, octet_length(data) FROM trajectory_metadata_blob WHERE id = 'main'`,
 		maxProtoParseBytes,
 	).Scan(&data, &byteLen)
 	if errors.Is(err, sql.ErrNoRows) {

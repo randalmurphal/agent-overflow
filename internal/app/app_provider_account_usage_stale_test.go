@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/settings"
 )
 
@@ -438,5 +439,76 @@ func TestInactiveClaudeUsageRefreshRecordsItsOwn429Hold(t *testing.T) {
 	}
 	if got := app.providerLifecycleService().Backoff().Remaining(string(provider.Claude), "selected"); got != 0 {
 		t.Fatalf("Remaining(selected) = %v, want 0 — the throttle is per-bearer", got)
+	}
+}
+
+// Reconciliation can also witness a Claude sign-out when an unrecorded
+// canonical credential triggers an identity probe whose startup refresh blanks
+// the credential in place. The refresh must map that sign-out to a typed
+// NeedsLogin error, keep the husk out of the saved slot, and emit
+// provider:account_listing so open account cards reload.
+func TestSelectedClaudeUsageRefreshPublishesListingWhenReconciliationSignsOut(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	app.settings = settings.NewService(t.TempDir())
+	original := []byte(`{"claudeAiOauth":{"accessToken":"original"}}`)
+	installUsageTestAccounts(t, app, usageTestAccount{"selected", original})
+
+	// Replace the canonical credential with an unrecorded token so
+	// reconciledUsageStart must run the stable identity probe before usage.
+	unrecorded := []byte(`{"claudeAiOauth":{"accessToken":"unrecorded-external"}}`)
+	if err := providerCredentialsForTest(t, app).WriteNativeCredentialForTest(
+		string(provider.Claude),
+		unrecorded,
+	); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := providerCredentialsForTest(t, app).ActiveCredentialPath(string(provider.Claude))
+	if err != nil {
+		t.Fatal(err)
+	}
+	husk := `{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"subscriptionType":"Claude Max"}}`
+	binary := writeClaudeRefreshMockBinary(t, canonical, husk, "selected@example.com")
+	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
+		t.Fatal(err)
+	}
+	// Reconciliation must refuse the husked canonical credential before any
+	// usage HTTP request is sent.
+	app.rateLimitProbeClientOverride = &http.Client{Transport: tripwireRoundTripper{t: t}}
+	auditPath := filepath.Join(t.TempDir(), "account-audit.log")
+	app.providerAccounts.SetAuditPathForTest(auditPath)
+
+	listingEvents := captureOrderedEmissions(app, string(eventchan.ProviderAccountListing))
+	err = app.refreshProviderAccountUsage(
+		context.Background(),
+		string(provider.Claude),
+		"selected",
+	)
+	if err == nil || !provideraccountapp.IsNeedsLogin(err) {
+		t.Fatalf("refresh error = %v, want typed IsNeedsLogin error", err)
+	}
+	if !strings.Contains(err.Error(), "signed out") || !strings.Contains(err.Error(), "selected@example.com") || strings.Contains(err.Error(), "are gone") {
+		t.Fatalf("refresh error = %q, want account-scoped signed-out copy", err.Error())
+	}
+	if got := len(listingEvents()); got != 1 {
+		t.Fatalf("provider:account_listing emissions = %d, want 1 so open cards reload", got)
+	}
+	saved, readErr := providerCredentialsForTest(t, app).ReadCredential(
+		string(provider.Claude),
+		"selected",
+		false,
+	)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(saved) != string(original) {
+		t.Fatalf("saved slot = %s, want the husk kept out of it", saved)
+	}
+	audit, auditErr := os.ReadFile(auditPath)
+	if auditErr != nil {
+		t.Fatalf("read audit log: %v", auditErr)
+	}
+	if !strings.Contains(string(audit), "sign-out") {
+		t.Fatalf("audit log = %q, want the reconciliation sign-out recorded", audit)
 	}
 }
