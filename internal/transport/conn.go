@@ -1218,7 +1218,7 @@ func (h *connHandler) writeReply(ctx context.Context, frame ServerFrame) {
 		log.Printf("transport: marshal server frame: %v", err)
 		return
 	}
-	h.writeOrderedRaw(ctx, buf, false)
+	_ = h.writeOrderedRaw(ctx, buf, false)
 }
 
 func (h *connHandler) writeReplyRaw(ctx context.Context, buf []byte) {
