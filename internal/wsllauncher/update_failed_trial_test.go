@@ -3,6 +3,7 @@ package wsllauncher
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -205,7 +206,7 @@ func TestAnUnreadableFailureMemoryRunsTheMigration(t *testing.T) {
 	f := newUpdateFixture(t)
 	var logged []string
 	f.sequence.Logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
-	if err := os.MkdirAll(strings.TrimSuffix(f.sequence.RecordPath, "/app-update-prod.ubuntu.json"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(f.sequence.RecordPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(supervise.FailedTrialPath(f.sequence.RecordPath), []byte("{"), 0o600); err != nil {
