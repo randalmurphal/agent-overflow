@@ -557,6 +557,7 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	// it is read here because the fan-out's own no-credential branch must
 	// be a nil check and not a per-notification database read.
 	a.loadPushSender()
+	a.startPeerNotifications()
 	accountStore, err := provideraccounts.NewStore(dbDir)
 	if err != nil {
 		closeErr := st.Close()

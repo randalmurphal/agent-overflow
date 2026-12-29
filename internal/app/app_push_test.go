@@ -170,7 +170,7 @@ func TestAPhoneIsWokenOnItsOwnPreferences(t *testing.T) {
 	loud := pairPhone(t, app, "thumb-loud", "grant-loud")
 
 	if _, err := app.UpdateSettings(callFrom(quiet.ID, false), map[string]any{
-		"notifyTurnComplete": false,
+		"notifyFinished": false,
 	}); err != nil {
 		t.Fatalf("UpdateSettings quiet: %v", err)
 	}

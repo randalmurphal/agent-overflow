@@ -107,7 +107,7 @@ function isDeviceSettingKey(key: string): key is (typeof DEVICE_SETTINGS_KEYS)[n
 }
 
 function validatedDeviceSettings(value: object): Partial<BackendSettings> {
-  return Object.fromEntries(Object.entries(value).filter(([key, entry]) => {
+  const out = Object.fromEntries(Object.entries(value).filter(([key, entry]) => {
     if (!isDeviceSettingKey(key)) return false;
     const fallback = BACKEND_SETTINGS_DEFAULTS[key];
     const options = BACKEND_SETTING_OPTIONS[key];
@@ -120,7 +120,20 @@ function validatedDeviceSettings(value: object): Partial<BackendSettings> {
     if (typeof entry === 'number') return Number.isFinite(entry) && entry > 0 && entry <= 4096;
     if (typeof entry === 'string') return entry.length <= 4096;
     return typeof entry === 'boolean';
-  }));
+  })) as Partial<BackendSettings>;
+  // Preserve pre-collapse mutes from retired 7-kind keys until the user writes
+  // under the 3 category keys.
+  const raw = value as Record<string, unknown>;
+  if (out.notifyFinished === undefined && raw.notifyTurnComplete === false) {
+    out.notifyFinished = false;
+  }
+  if (out.notifyNeedsYou === undefined && raw.notifyApprovalNeeded === false) {
+    out.notifyNeedsYou = false;
+  }
+  if (out.notifyProblems === undefined && raw.notifyError === false) {
+    out.notifyProblems = false;
+  }
+  return out;
 }
 
 function read(): Partial<Settings> {

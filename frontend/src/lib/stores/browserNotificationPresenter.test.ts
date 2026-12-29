@@ -201,7 +201,7 @@ describe('the remote browser notification presenter', () => {
   });
 
   it('refuses a kind this screen turned off', async () => {
-    await seedSettings({ notifyQuietWhen: 'never', notifyTurnComplete: false });
+    await seedSettings({ notifyQuietWhen: 'never', notifyFinished: false });
     const stop = startPresenter();
     emit(send());
 

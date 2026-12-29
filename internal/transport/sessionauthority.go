@@ -46,11 +46,12 @@ type SessionAuthority interface {
 // to loopback peers, so ticketed upgrades enforce peer locality from the same
 // Check read without a second lookup.
 type SessionStatus struct {
-	Scopes       []string
-	Deadline     time.Time
-	LocalChannel bool
-	LoopbackOnly bool
-	Refusal      string
+	Scopes          []string
+	Deadline        time.Time
+	LocalChannel    bool
+	LoopbackOnly    bool
+	PersonalDesktop bool
+	Refusal         string
 }
 
 func (s *Server) resolveSession(r *http.Request) SessionAuthResult {

@@ -36,6 +36,7 @@
 // backend, and every one attached afterwards". Its one rune is the attended
 // cell below, which the read mark tracks.
 import { setPresenceEverywhere } from '../transport/backends';
+import { isNativeShell } from '../native/platform';
 import { isCompactLayout } from './layoutMode.svelte';
 import { getFocusedThreadPaneId, getThreadPaneOf, openThreadIds, paneCommandTarget } from './panes.svelte';
 import { createLifetime } from '../utils/lifetime';
@@ -68,8 +69,13 @@ export function setNativeAppLocked(locked: boolean): void {
   refreshScreenPresence();
 }
 
+const IN_PAGE_ACTIVE_MS = 2 * 60_000;
+const inPageActive = store.raw(() => false);
+let inPageIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
 export interface ScreenPresence {
   focused: boolean;
+  active: boolean;
   threads: string[];
 }
 
@@ -97,21 +103,27 @@ function threadsOnScreen(): string[] {
 // collected no dependencies, and the effect would then never fire again for a
 // pane opened after the tab came back.
 function composePresence(): ScreenPresence {
-  if (typeof document === 'undefined') return { focused: false, threads: [] };
+  if (typeof document === 'undefined') return { focused: false, active: false, threads: [] };
   const threads = threadsOnScreen();
-  // Read both reactive lock cells before the `document.hidden` short-circuit
-  // so an effect running while hidden still subscribes to lock edges.
+  // Read reactive lock & activity cells before the `document.hidden`
+  // short-circuit so an effect running while hidden still subscribes to edges.
   const locked = browserLock.locked || nativeLocked.current;
+  const activeInput = inPageActive.current;
   // A hidden document or active lock cover is a screen showing nothing at
-  // all — another tab, a minimised window, or a locked screen. Both halves go
-  // with it so a locked or backgrounded screen never suppresses alerts.
+  // all — another tab, a minimised window, or a locked screen. All halves go
+  // with it so a locked or backgrounded screen never suppresses alerts or
+  // holds phone pushes.
   if (document.hidden || locked) {
-    return { focused: false, threads: [] };
+    return { focused: false, active: false, threads: [] };
   }
   // Focus is the app being in front, which is what "quiet while I am already
   // looking" means. A visible window sitting behind another app keeps its
   // panes but is not focused, which is exactly the case the second rule is for.
-  return { focused: documentAttended(), threads };
+  return {
+    focused: documentAttended(),
+    active: !isNativeShell() && activeInput,
+    threads,
+  };
 }
 
 /**
@@ -161,18 +173,17 @@ export function currentScreenPresence(): ScreenPresence {
  * document's own focus and visibility events.
  */
 export function refreshScreenPresence(): void {
-  const { focused, threads } = composePresence();
-  setPresenceEverywhere(focused, threads);
+  const { focused, active, threads } = composePresence();
+  setPresenceEverywhere(focused, threads, active);
 }
 
-/**
- * Attach the document-level half of the signal and state it once. Installed
- * exactly once, from App.svelte, which owns the disposer.
- *
- * Three listeners and no polling: focus and blur are the alt-tab edges, and
- * visibilitychange is the tab-switch and minimise edge. None of them fires
- * per frame, and each one ends in the transport's dedup.
- */
+function clearInPageIdleTimer(): void {
+  if (inPageIdleTimer !== null) {
+    clearTimeout(inPageIdleTimer);
+    inPageIdleTimer = null;
+  }
+}
+
 export function installScreenPresence(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
@@ -182,9 +193,34 @@ export function installScreenPresence(): () => void {
     resampleAttended();
     refreshScreenPresence();
   };
+  const onInput = (): void => {
+    if (isNativeShell()) return;
+    const wasActive = inPageActive.current;
+    inPageActive.current = true;
+    clearInPageIdleTimer();
+    inPageIdleTimer = setTimeout(() => {
+      inPageIdleTimer = null;
+      if (inPageActive.current) {
+        inPageActive.current = false;
+        refreshScreenPresence();
+      }
+    }, IN_PAGE_ACTIVE_MS);
+    if (!wasActive) {
+      refreshScreenPresence();
+    }
+  };
   life.listen(window, 'focus', onChange);
   life.listen(window, 'blur', onChange);
   life.listen(document, 'visibilitychange', onChange);
+  if (!isNativeShell()) {
+    life.listen(window, 'pointerdown', onInput, { passive: true });
+    life.listen(window, 'keydown', onInput, { passive: true });
+    life.listen(window, 'wheel', onInput, { passive: true });
+  }
   onChange();
-  return life.dispose;
+  return () => {
+    clearInPageIdleTimer();
+    inPageActive.current = false;
+    life.dispose();
+  };
 }

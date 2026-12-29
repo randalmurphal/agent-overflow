@@ -34,10 +34,12 @@ func TestSoundEventsSeparateTheThreeMoments(t *testing.T) {
 	if got, _ := SoundEventFor(KindTurnComplete); got != SoundTurnComplete {
 		t.Errorf("turn-complete maps to %q", got)
 	}
-	if got, _ := SoundEventFor(KindApprovalNeeded); got != SoundInputNeeded {
-		t.Errorf("approval-needed maps to %q", got)
+	for _, kind := range []Kind{KindApprovalNeeded, KindThreadAttention, KindWorkflowAttention} {
+		if got, _ := SoundEventFor(kind); got != SoundInputNeeded {
+			t.Errorf("%q maps to %q, want input-needed", kind, got)
+		}
 	}
-	for _, kind := range []Kind{KindError, KindProviderSignedOut, KindWorkflowAttention, KindAppUpdate} {
+	for _, kind := range []Kind{KindError, KindProviderSignedOut, KindAppUpdate} {
 		if got, _ := SoundEventFor(kind); got != SoundAttention {
 			t.Errorf("%q maps to %q, want attention", kind, got)
 		}

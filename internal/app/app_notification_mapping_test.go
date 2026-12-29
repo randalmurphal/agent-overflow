@@ -387,7 +387,7 @@ func TestPreferenceSilencesOnlyTheKindItNames(t *testing.T) {
 	t.Parallel()
 	app, recorder := newNotificationMappingApp(t)
 	if _, err := app.settings.BackendScreen().Update(map[string]any{
-		"notifyTurnComplete": false,
+		"notifyFinished": false,
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
@@ -412,8 +412,8 @@ func TestWorkflowAttentionAndAppUpdateHaveTogglesOfTheirOwn(t *testing.T) {
 		silenced notify.Kind
 		survives notify.Kind
 	}{
-		{"notifyWorkflowAttention", notify.KindWorkflowAttention, notify.KindAppUpdate},
-		{"notifyAppUpdate", notify.KindAppUpdate, notify.KindWorkflowAttention},
+		{"notifyNeedsYou", notify.KindWorkflowAttention, notify.KindAppUpdate},
+		{"notifyProblems", notify.KindAppUpdate, notify.KindWorkflowAttention},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			app, recorder := newNotificationMappingApp(t)
@@ -480,7 +480,7 @@ func TestSuppressionIsTypedNotSilent(t *testing.T) {
 	t.Parallel()
 	app, _ := newNotificationMappingApp(t)
 	if _, err := app.settings.BackendScreen().Update(map[string]any{
-		"notifyError": false,
+		"notifyProblems": false,
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
@@ -509,7 +509,7 @@ func TestARetractionIsNeverSuppressed(t *testing.T) {
 		t.Fatalf("sends = %#v, want the completion", sends)
 	}
 	if _, err := app.settings.BackendScreen().Update(map[string]any{
-		"notifyTurnComplete": false,
+		"notifyFinished": false,
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
@@ -630,7 +630,7 @@ func TestAWorkflowThreadIsSilentUntilTheScreenOptsIn(t *testing.T) {
 	// The opt-in narrows the kinds; it does not replace them. A screen that
 	// turned turn completions off hears nothing about a hidden thread's
 	// completion even with the opt-in on.
-	if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyTurnComplete": false}); err != nil {
+	if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyFinished": false}); err != nil {
 		t.Fatalf("update turn-complete setting: %v", err)
 	}
 	if sends := settled(t, app, recorder, moments[0]); len(sends) != 5 {

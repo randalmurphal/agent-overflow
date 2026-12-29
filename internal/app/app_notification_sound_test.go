@@ -93,7 +93,7 @@ func TestNotificationSoundDefaultsPlayEveryEvent(t *testing.T) {
 		{notify.KindApprovalNeeded, notify.SoundInputNeeded, settings.NotifyCueKnock},
 		{notify.KindError, notify.SoundAttention, settings.NotifyCueHum},
 		{notify.KindProviderSignedOut, notify.SoundAttention, settings.NotifyCueHum},
-		{notify.KindWorkflowAttention, notify.SoundAttention, settings.NotifyCueHum},
+		{notify.KindWorkflowAttention, notify.SoundInputNeeded, settings.NotifyCueKnock},
 		{notify.KindAppUpdate, notify.SoundAttention, settings.NotifyCueHum},
 	}
 	for _, tc := range cases {
@@ -152,7 +152,7 @@ func TestNotificationSoundPlaysTheChosenCue(t *testing.T) {
 func TestASilencedKindIsAlsoSilentOnTheSpeaker(t *testing.T) {
 	t.Parallel()
 	app, recorder := soundApp(t)
-	updateSoundSettings(t, app, map[string]any{"notifyTurnComplete": false})
+	updateSoundSettings(t, app, map[string]any{"notifyFinished": false})
 
 	if err := app.notifyOS(kindSend(notify.KindTurnComplete)); err == nil {
 		t.Fatal("notifyOS must refuse a silenced kind")

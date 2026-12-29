@@ -1,0 +1,195 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agent-overflow/internal/attachedbackends"
+	"agent-overflow/internal/notify"
+	"agent-overflow/internal/transport"
+
+	"github.com/coder/websocket"
+)
+
+func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsOSIdle(t *testing.T) {
+	t.Parallel()
+
+	const peerID = "11111111-1111-4111-8111-111111111111"
+	const spoofedID = "22222222-2222-4222-8222-222222222222"
+
+	var (
+		mu             sync.Mutex
+		subscribed     []string
+		presenceStates []bool
+		presenceCh     = make(chan bool, 4)
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close(websocket.StatusNormalClosure, "")
+
+		// Read subscribe + replay frames from the desktop peer subscriber.
+		ctx := r.Context()
+		for range 2 {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var f struct {
+				Type     string   `json:"type"`
+				Channels []string `json:"channels"`
+			}
+			if err := json.Unmarshal(raw, &f); err == nil && f.Type == "subscribe" {
+				mu.Lock()
+				subscribed = append(subscribed, f.Channels...)
+				mu.Unlock()
+			}
+		}
+
+		// Emit a presentation carrying a spoofed target.backendId, followed by
+		// its retraction.
+		sendPayload, _ := json.Marshal(notify.Send{
+			ID:     "thread:t-remote",
+			Kind:   notify.KindTurnComplete,
+			Title:  "Fix deploy",
+			Body:   "Completed",
+			Target: notify.Target{Kind: notify.TargetThread, ThreadID: "t-remote", BackendID: spoofedID},
+		})
+		ev1, _ := json.Marshal(map[string]any{
+			"type":    "event",
+			"channel": notify.SendChannel,
+			"seq":     11,
+			"data":    json.RawMessage(sendPayload),
+		})
+		_ = conn.Write(ctx, websocket.MessageText, ev1)
+
+		retractPayload, _ := json.Marshal(notify.Send{
+			ID:      "thread:t-remote",
+			Kind:    notify.KindTurnComplete,
+			Retract: true,
+		})
+		ev2, _ := json.Marshal(map[string]any{
+			"type":    "event",
+			"channel": notify.SendChannel,
+			"seq":     12,
+			"data":    json.RawMessage(retractPayload),
+		})
+		_ = conn.Write(ctx, websocket.MessageText, ev2)
+
+		// Read incoming presence frames carrying this desktop's OS-idle state.
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var f struct {
+				Type   string `json:"type"`
+				Active bool   `json:"active"`
+			}
+			if err := json.Unmarshal(raw, &f); err == nil && f.Type == "presence" {
+				mu.Lock()
+				presenceStates = append(presenceStates, f.Active)
+				mu.Unlock()
+				select {
+				case presenceCh <- f.Active:
+				default:
+				}
+			}
+		}
+	}))
+	defer server.Close()
+
+	app, recorder := newNotificationMappingApp(t)
+	var osActive atomic.Bool
+	osActive.Store(true)
+	SetOSIdleProbe(app, osActive.Load)
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+	leaveCh := make(chan struct{})
+	app.peerNotify.idlePoll = 15 * time.Millisecond
+	app.peerNotify.listHook = func() []transport.AttachedProfile {
+		return []transport.AttachedProfile{{ID: peerID, BackendID: peerID, Name: "Workstation"}}
+	}
+	app.peerNotify.dialHook = func(ctx context.Context, id string) (*attachedbackends.PeerNotificationConn, error) {
+		conn, _, err := websocket.Dial(ctx, wsURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &attachedbackends.PeerNotificationConn{
+			Conn:           conn,
+			BackendID:      id,
+			BackendName:    "Workstation",
+			LaunchID:       "launch-1",
+			ReplayBaseline: map[string]uint64{notify.SendChannel: 10},
+			Leave:          leaveCh,
+		}, nil
+	}
+
+	app.startPeerNotifications()
+	defer app.stopPeerNotifications()
+
+	// Wait for both presentation and retraction to land on local osNotifications.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(recorder.snapshot()) >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	app.notifications.queue.Wait()
+
+	sends := recorder.snapshot()
+	if len(sends) != 2 {
+		t.Fatalf("recorded sends = %d (%+v), want 2", len(sends), sends)
+	}
+	gotPresent := sends[0]
+	if gotPresent.ID != peerID+"|thread:t-remote" {
+		t.Fatalf("present ID = %q, want prefixed with peerID", gotPresent.ID)
+	}
+	if gotPresent.Target.BackendID != peerID {
+		t.Fatalf("present Target.BackendID = %q, want authenticated %q (must reject spoofed %q)", gotPresent.Target.BackendID, peerID, spoofedID)
+	}
+	if gotPresent.Body != "Workstation · Completed" {
+		t.Fatalf("present Body = %q, want %q", gotPresent.Body, "Workstation · Completed")
+	}
+	gotRetract := sends[1]
+	if !gotRetract.Retract || gotRetract.ID != peerID+"|thread:t-remote" {
+		t.Fatalf("retract = %+v, want prefixed retraction", gotRetract)
+	}
+
+	// Verify initial active=true presence arrived, then flip to false and verify transition.
+	select {
+	case first := <-presenceCh:
+		if !first {
+			t.Fatalf("first presence active = false, want true")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial presence active=true")
+	}
+	osActive.Store(false)
+	select {
+	case second := <-presenceCh:
+		if second {
+			t.Fatalf("second presence active = true, want false")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for presence transition active=false")
+	}
+
+	mu.Lock()
+	gotSub := append([]string(nil), subscribed...)
+	mu.Unlock()
+	if len(gotSub) != 1 || gotSub[0] != notify.SendChannel {
+		t.Fatalf("subscribed channels = %v, want [%s]", gotSub, notify.SendChannel)
+	}
+	close(leaveCh)
+}

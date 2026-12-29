@@ -287,7 +287,7 @@ func TestDeferredMigrationRunErrorNotices(t *testing.T) {
 		t.Fatalf("sends = %#v", sends)
 	}
 
-	if _, err := app.settings.Update(map[string]any{"notifyAppUpdate": false}); err != nil {
+	if _, err := app.settings.Update(map[string]any{"notifyProblems": false}); err != nil {
 		t.Fatal(err)
 	}
 	app.reportDeferredMigrations(false, errors.New("again"))

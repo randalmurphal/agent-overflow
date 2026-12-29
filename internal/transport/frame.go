@@ -328,6 +328,11 @@ type ClientFrame struct {
 	// `focused: false` here can only ever cause MORE notifications, never
 	// fewer.
 	Focused bool `json:"focused,omitempty"`
+	// Active carries a presence frame's human-activity bit (OS-level input
+	// within 2 minutes on macOS/Windows, or recent in-page input on browsers
+	// and Linux). Read only for a "presence" frame on personal desktop
+	// connections to decide whether phone pushes may be held briefly.
+	Active bool `json:"active,omitempty"`
 	// State carries a lease frame's whole-client lifecycle: "active" or
 	// "background", and nothing else (lease.go). Read only for a frame
 	// whose Type is already "lease", so `omitempty` costs nothing and no

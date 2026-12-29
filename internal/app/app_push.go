@@ -39,10 +39,17 @@ type pushDispatch struct {
 	relayHost    string
 	deviceErrors map[string]string
 	lastError    string
+	osIdleActive func() bool
+	clock        pushClock
 
 	// Queue-only state (touched solely inside push.queue jobs).
 	loggedKinds map[notify.Kind]struct{}
 	delivered   map[string]*deliveredTracker
+	held        map[string]*heldPush
+	heldOrder   []string
+	heldGen     uint64
+	idlePoll    pushTimer
+	idlePollGen uint64
 }
 
 type deliveredTracker struct {
@@ -126,6 +133,19 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	if err := a.waitForBootSteps(a.lifeCtx()); err != nil {
 		return
 	}
+	if send.Retract {
+		cancelledHeld := a.cancelHeldPush(send.ID)
+		a.dispatchPushNow(backendID, backendName, send, cancelledHeld)
+		return
+	}
+	if a.hasActivePersonalDesktop() {
+		a.holdPush(backendID, backendName, send)
+		return
+	}
+	a.dispatchPushNow(backendID, backendName, send, false)
+}
+
+func (a *App) dispatchPushNow(backendID, backendName string, send notify.Send, cancelledHeld bool) {
 	sender, gen := a.currentPushSenderState()
 	if sender == nil {
 		return
@@ -166,7 +186,7 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 			continue
 		}
 		grant = fresh
-		if send.Retract && !a.shouldSendPushRetract(grant.DeviceID, send.ID) {
+		if send.Retract && !a.shouldSendPushRetract(grant.DeviceID, send.ID, cancelledHeld) {
 			continue
 		}
 		if !a.pushAllowed(grant, send) {
@@ -200,12 +220,17 @@ func findPushGrant(grants []store.PushGrant, deviceID string) (store.PushGrant, 
 	return store.PushGrant{}, false
 }
 
-// shouldSendPushRetract suppresses frequent thread: retractions (turn start,
-// read) when no matching alert is tracked for the device (unless the tracker
-// overflowed). Non-thread retractions (e.g. deferred migration, session-start,
-// attention, approvals) always go through so pre-restart alerts clear.
-func (a *App) shouldSendPushRetract(deviceID, sendID string) bool {
-	if !strings.HasPrefix(sendID, "thread:") {
+// shouldSendPushRetract suppresses retractions when no matching alert was ever
+// sent to this device:
+//   - Any alert cancelled while still held (never dispatched to phones) only
+//     needs a retraction if an earlier alert under the same ID was delivered.
+//   - Frequent `thread:` retractions (turn start, read) require a tracked
+//     delivery (or tracker overflow).
+//   - Other non-held retractions (e.g. deferred migration, session-start,
+//     attention, approvals after restart) always go through so pre-restart
+//     alerts clear.
+func (a *App) shouldSendPushRetract(deviceID, sendID string, cancelledHeld bool) bool {
+	if !cancelledHeld && !strings.HasPrefix(sendID, "thread:") {
 		return true
 	}
 	if a.push.delivered == nil {
@@ -267,7 +292,7 @@ func (a *App) pushAllowed(grant store.PushGrant, send notify.Send) bool {
 	}
 	current := settings.DefaultSettings
 	if a.settings != nil {
-		current = a.settings.For("device:"+grant.DeviceID, settingsDeviceClass(grant.DeviceClass)).Get()
+		current = a.settings.For("device:" + grant.DeviceID).Get()
 	}
 	return notificationPreferenceRefusalIn(current, send) == nil
 }
@@ -381,6 +406,7 @@ func (a *App) recomputePushLastErrorLocked() {
 }
 
 func (a *App) drainPush(ctx context.Context, timeout time.Duration) error {
+	a.push.queue.Go(a.cancelAllHeldPushes)
 	return drainSerialQueue(ctx, &a.push.queue, timeout)
 }
 

@@ -93,6 +93,14 @@ type NotificationClientConfig struct {
 	// and never reaches the host — the same trust-boundary rule the
 	// install directive follows.
 	HandleBrowserHost func(directive webview2host.Directive)
+
+	// OSIdleActive, when non-nil, reports whether the Windows host desktop has
+	// recent OS-level human input and is unlocked. Sampled on connect and
+	// periodically while connected; transitions emit a `presence` frame so the
+	// WSL backend holds/flushes phone pushes accurately even while WebView2 is
+	// minimized and suspended.
+	OSIdleActive     func() bool
+	IdlePollInterval time.Duration
 }
 
 // NotificationClient is the launcher's narrow transport client. It consumes
@@ -129,6 +137,8 @@ type NotificationClient struct {
 	logf          func(string, ...any)
 	minWait       time.Duration
 	maxWait       time.Duration
+	osIdleActive  func() bool
+	idlePollEvery time.Duration
 	// rpcTimeout bounds one RPC exchange (notificationBridgeRPCTimeout in
 	// production; tests inject a short one so the disconnected-bridge path is
 	// asserted rather than slept through).
@@ -214,6 +224,8 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 		logf:              logf,
 		minWait:           minWait,
 		maxWait:           maxWait,
+		osIdleActive:      config.OSIdleActive,
+		idlePollEvery:     config.IdlePollInterval,
 		rpcTimeout:        notificationBridgeRPCTimeout,
 		pending:           make(map[string]pendingRPC),
 		connReady:         make(chan struct{}),
@@ -347,6 +359,11 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 	}
 	c.setConnection(conn)
 	c.logf("notifications: launcher bridge connected")
+	idleCtx, cancelIdle := context.WithCancel(ctx)
+	defer cancelIdle()
+	if c.osIdleActive != nil {
+		go c.reportOSIdleLoop(idleCtx, conn)
+	}
 	replayPending := true
 	pendingReplay := make([]notificationEvent, 0, 4)
 
@@ -738,6 +755,34 @@ func (c *NotificationClient) waitForConnection(ctx context.Context) (*websocket.
 	}
 }
 
+func (c *NotificationClient) reportOSIdleLoop(ctx context.Context, conn *websocket.Conn) {
+	interval := c.idlePollEvery
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	last := c.osIdleActive()
+	if err := c.writeJSON(ctx, conn, notificationClientFrame{Type: "presence", Active: last}); err != nil {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cur := c.osIdleActive()
+			if cur == last {
+				continue
+			}
+			last = cur
+			if err := c.writeJSON(ctx, conn, notificationClientFrame{Type: "presence", Active: cur}); err != nil {
+				return
+			}
+		}
+	}
+}
+
 type notificationClientFrame struct {
 	Type             string            `json:"type"`
 	ID               string            `json:"id,omitempty"`
@@ -745,6 +790,7 @@ type notificationClientFrame struct {
 	Params           []json.RawMessage `json:"params,omitempty"`
 	LastSeqByChannel map[string]uint64 `json:"lastSeqByChannel,omitempty"`
 	Channels         []string          `json:"channels,omitempty"`
+	Active           bool              `json:"active,omitempty"`
 }
 
 type notificationFrameError struct {

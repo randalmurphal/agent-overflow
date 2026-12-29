@@ -146,6 +146,8 @@ export interface PushNotificationPlugin {
   revokeGrant(options: { backendId: string }): Promise<void>;
   /** Withdraw one tray notification by `<backendId>|<id>` tag. */
   retract(options: { id: string }): Promise<void>;
+  /** Open the OS per-app notification channel settings screen. */
+  openNotificationSettings(): Promise<void>;
   /** The tap this launch started with, once. `{}` when there was none. */
   takePendingTap(): Promise<Partial<PushTap>>;
   addListener(

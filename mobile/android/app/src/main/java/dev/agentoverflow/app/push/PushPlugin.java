@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.provider.Settings;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -204,6 +205,16 @@ public class PushPlugin extends Plugin {
                 new AndroidTray(appCtx),
                 TrayStateStore.getInstance(appCtx));
         notifier.apply(TrayNotifier.Action.retraction(id, 0L, 0L), false, System.currentTimeMillis());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        Context appCtx = getContext().getApplicationContext();
+        Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.getPackageName())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        appCtx.startActivity(intent);
         call.resolve();
     }
 

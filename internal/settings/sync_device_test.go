@@ -14,15 +14,15 @@ func TestSyncDeviceAppliesValidKeysAndSkipsUnknownAndInvalid(t *testing.T) {
 	store := newFakeTierStore()
 	svc.AttachTierStore(store, "client:backend")
 
-	caller := svc.For("device:phone-1", DevicePhone)
+	caller := svc.For("device:phone-1")
 	result, err := caller.SyncDevice(map[string]any{
 		"notificationsEnabled": false,
 		"notifyQuietWhen":      "futureModeNotYetKnown",
-		"notifyError":          "not-a-bool",
+		"notifyProblems":       "not-a-bool",
 		"someFutureSetting":    true,
 		"claudeBinaryPath":     "/tmp/evil",
 		"backgroundGitFetch":   false,
-		"notifyTurnComplete":   false,
+		"notifyFinished":       false,
 	})
 	if err != nil {
 		t.Fatalf("SyncDevice: %v", err)
@@ -31,7 +31,7 @@ func TestSyncDeviceAppliesValidKeysAndSkipsUnknownAndInvalid(t *testing.T) {
 	wantSkipped := []SkippedDeviceSetting{
 		{Key: "backgroundGitFetch", Reason: SkipReasonUnknown},
 		{Key: "claudeBinaryPath", Reason: SkipReasonUnknown},
-		{Key: "notifyError", Reason: SkipReasonInvalid},
+		{Key: "notifyProblems", Reason: SkipReasonInvalid},
 		{Key: "notifyQuietWhen", Reason: SkipReasonInvalid},
 		{Key: "someFutureSetting", Reason: SkipReasonUnknown},
 	}
@@ -43,8 +43,8 @@ func TestSyncDeviceAppliesValidKeysAndSkipsUnknownAndInvalid(t *testing.T) {
 	if got.NotificationsEnabled {
 		t.Error("notificationsEnabled was not applied")
 	}
-	if got.NotifyTurnComplete {
-		t.Error("notifyTurnComplete was not applied")
+	if got.NotifyFinished {
+		t.Error("notifyFinished was not applied")
 	}
 	if got.NotifyQuietWhen != DefaultSettings.NotifyQuietWhen {
 		t.Errorf("notifyQuietWhen = %q, want default %q", got.NotifyQuietWhen, DefaultSettings.NotifyQuietWhen)
@@ -67,7 +67,7 @@ func TestSyncDeviceAllSkippedDoesNotWriteOrNotify(t *testing.T) {
 	notified := 0
 	svc.SetChangeObserver(func([]TierChange) { notified++ })
 
-	caller := svc.For("device:phone-1", DevicePhone)
+	caller := svc.For("device:phone-1")
 	result, err := caller.SyncDevice(map[string]any{
 		"unknownKey":      1,
 		"notifyQuietWhen": "bogusEnum",
@@ -100,11 +100,11 @@ func TestSyncDeviceBatchFastPathAndNoOpDoesNotWriteOrNotify(t *testing.T) {
 	notified := 0
 	svc.SetChangeObserver(func([]TierChange) { notified++ })
 
-	caller := svc.For("device:phone-1", DevicePhone)
+	caller := svc.For("device:phone-1")
 	// First sync changes two keys through the batch fast path.
 	res, err := caller.SyncDevice(map[string]any{
 		"notificationsEnabled": false,
-		"notifyTurnComplete":   false,
+		"notifyFinished":       false,
 	})
 	if err != nil {
 		t.Fatalf("first SyncDevice: %v", err)
@@ -119,7 +119,7 @@ func TestSyncDeviceBatchFastPathAndNoOpDoesNotWriteOrNotify(t *testing.T) {
 	// Re-syncing the exact same values is a no-op: no observer and no settings.json rewrite.
 	res, err = caller.SyncDevice(map[string]any{
 		"notificationsEnabled": false,
-		"notifyTurnComplete":   false,
+		"notifyFinished":       false,
 	})
 	if err != nil {
 		t.Fatalf("repeat SyncDevice: %v", err)

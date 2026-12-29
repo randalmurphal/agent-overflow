@@ -44,6 +44,11 @@ package transport
 // sees a focus bit from one frame beside a thread set from another.
 type subscriberPresence struct {
 	focused bool
+	// active reports whether the human on this personal desktop has recent
+	// input (OS-level input on macOS/Windows or in-page input on browsers/Linux).
+	// Only connections marked personalDesktop on the server are consulted for
+	// active-desktop phone push holding.
+	active bool
 	// threads is the on-screen set. A map because the read is a membership
 	// test for one thread id; a screen holds a handful of panes, so the map
 	// is small and built once per frame rather than per read.

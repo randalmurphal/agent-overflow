@@ -351,7 +351,7 @@ func TestEveryGateDecisionLogsOneLineWithoutContent(t *testing.T) {
 		setup: func(t *testing.T) *App {
 			app, _, subscriber := attendedApp(t)
 			subscriber.SetPresence(true, []string{mappingThreadID})
-			if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyTurnComplete": false}); err != nil {
+			if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyFinished": false}); err != nil {
 				t.Fatalf("turn the kind off: %v", err)
 			}
 			return app

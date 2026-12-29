@@ -271,6 +271,7 @@ export interface ClientLeaseFrame {
 export interface ClientPresenceFrame {
   type: 'presence';
   focused: boolean;
+  active?: boolean;
   threads: string[];
 }
 

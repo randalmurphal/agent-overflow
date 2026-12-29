@@ -254,15 +254,12 @@ func runGateCaseThroughNotifyOS(t *testing.T, testCase gateCase) {
 		app, _, subscriber := attendedApp(t)
 		current := gateCaseSettings(t, testCase.Settings)
 		if _, err := app.settings.BackendScreen().Update(map[string]any{
-			"notificationsEnabled":    current.NotificationsEnabled,
-			"notifyTurnComplete":      current.NotifyTurnComplete,
-			"notifyApprovalNeeded":    current.NotifyApprovalNeeded,
-			"notifyError":             current.NotifyError,
-			"notifyProviderSignedOut": current.NotifyProviderSignedOut,
-			"notifyWorkflowAttention": current.NotifyWorkflowAttention,
-			"notifyAppUpdate":         current.NotifyAppUpdate,
-			"notifyHiddenThreads":     current.NotifyHiddenThreads,
-			"notifyQuietWhen":         current.NotifyQuietWhen,
+			"notificationsEnabled": current.NotificationsEnabled,
+			"notifyNeedsYou":       current.NotifyNeedsYou,
+			"notifyFinished":       current.NotifyFinished,
+			"notifyProblems":       current.NotifyProblems,
+			"notifyHiddenThreads":  current.NotifyHiddenThreads,
+			"notifyQuietWhen":      current.NotifyQuietWhen,
 		}); err != nil {
 			t.Fatalf("write the case's preferences onto the backend screen: %v", err)
 		}

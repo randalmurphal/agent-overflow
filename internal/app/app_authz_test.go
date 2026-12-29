@@ -766,7 +766,7 @@ func TestSyncDeviceSettingsSkipsUnknownAndInvalidWithoutStepUp(t *testing.T) {
 	// Host-present / in-process SyncDeviceSettings lands in the backend screen
 	// bucket without touching the remote session's separate device bucket.
 	hostRes, err := app.SyncDeviceSettings(context.Background(), map[string]any{
-		"notifyTurnComplete": false,
+		"notifyFinished": false,
 	})
 	if err != nil {
 		t.Fatalf("in-process SyncDeviceSettings: %v", err)
@@ -775,7 +775,7 @@ func TestSyncDeviceSettingsSkipsUnknownAndInvalidWithoutStepUp(t *testing.T) {
 		t.Fatalf("in-process skipped = %+v, want empty", hostRes.Skipped)
 	}
 	hostGot := app.settings.BackendScreen().Get()
-	if hostGot.NotifyTurnComplete {
+	if hostGot.NotifyFinished {
 		t.Fatal("in-process SyncDeviceSettings did not land in backend screen bucket")
 	}
 	if !hostGot.NotificationsEnabled {
@@ -785,7 +785,7 @@ func TestSyncDeviceSettingsSkipsUnknownAndInvalidWithoutStepUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remote GetSettings after host sync: %v", err)
 	}
-	if !remoteAfter.NotifyTurnComplete {
+	if !remoteAfter.NotifyFinished {
 		t.Fatal("backend screen bucket bled into remote device bucket")
 	}
 

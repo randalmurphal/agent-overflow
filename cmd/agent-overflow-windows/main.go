@@ -59,6 +59,7 @@ import (
 	"agent-overflow/internal/nativenetwork"
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/observability/pprofserve"
+	"agent-overflow/internal/osidle"
 	"agent-overflow/internal/pagehost"
 	"agent-overflow/internal/startuppage"
 	"agent-overflow/internal/supervise"
@@ -1679,6 +1680,7 @@ func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap, distro 
 		HandleBrowserHost: func(directive webview2host.Directive) {
 			a.handleBrowserHostDirective(bs, directive)
 		},
+		OSIdleActive: osidle.ActiveNow,
 	})
 	if err != nil {
 		return err

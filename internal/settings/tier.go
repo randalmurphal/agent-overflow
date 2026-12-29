@@ -194,15 +194,11 @@ var tierByKey = map[string]Tier{
 	// and the host-side sender resolves these against the backend
 	// machine's own screen bucket (Service.BackendScreen), exactly as an
 	// attached remote client will resolve them against its own.
-	"notificationsEnabled":    TierDevice,
-	"notifyTurnComplete":      TierDevice,
-	"notifyApprovalNeeded":    TierDevice,
-	"notifyError":             TierDevice,
-	"notifyProviderSignedOut": TierDevice,
-	"notifyWorkflowAttention": TierDevice,
-	"notifyAppUpdate":         TierDevice,
-	"notifyThreadAttention":   TierDevice,
-	"notifyHiddenThreads":     TierDevice,
+	"notificationsEnabled": TierDevice,
+	"notifyNeedsYou":       TierDevice,
+	"notifyFinished":       TierDevice,
+	"notifyProblems":       TierDevice,
+	"notifyHiddenThreads":  TierDevice,
 	// The "quiet when" key is the same tier for the same reason, one step
 	// further in: it does not ask which moments matter, it asks whether
 	// THIS screen is already being looked at. That question has no answer

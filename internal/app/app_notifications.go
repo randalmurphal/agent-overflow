@@ -571,20 +571,12 @@ func notificationKindEnabledIn(current settings.Settings, kind notify.Kind) bool
 		return false
 	}
 	switch kind {
+	case notify.KindApprovalNeeded, notify.KindThreadAttention, notify.KindWorkflowAttention:
+		return current.NotifyNeedsYou
 	case notify.KindTurnComplete:
-		return current.NotifyTurnComplete
-	case notify.KindApprovalNeeded:
-		return current.NotifyApprovalNeeded
-	case notify.KindError:
-		return current.NotifyError
-	case notify.KindProviderSignedOut:
-		return current.NotifyProviderSignedOut
-	case notify.KindWorkflowAttention:
-		return current.NotifyWorkflowAttention
-	case notify.KindAppUpdate:
-		return current.NotifyAppUpdate
-	case notify.KindThreadAttention:
-		return current.NotifyThreadAttention
+		return current.NotifyFinished
+	case notify.KindError, notify.KindProviderSignedOut, notify.KindAppUpdate:
+		return current.NotifyProblems
 	default:
 		return false
 	}

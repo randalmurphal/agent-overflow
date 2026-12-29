@@ -174,6 +174,7 @@ func (a *App) settleAttachment(ctx context.Context, attachment BackendAttachment
 		outcome.Error = reason
 	} else {
 		a.backends.WakeOwnDevices()
+		a.reconcilePeerNotifications()
 	}
 	a.emit(attachedbackends.AttachChannel.With(outcome))
 	a.signalRemotePeers()
@@ -381,6 +382,7 @@ func (a *App) backendSetChanged(change attachedbackends.SetChange) {
 		// a pairing/configuration mutation: avoid churning live MCP sessions or
 		// agent-computer config on reachability edges.
 		a.emit(attachedbackends.SetChangedChannel.With(change))
+		a.wakePeerNotification(change.ID)
 		return
 	case attachedbackends.SetRemoved:
 		if change.Reason == attachedbackends.RemovedByComputer {
@@ -393,6 +395,7 @@ func (a *App) backendSetChanged(change attachedbackends.SetChange) {
 		a.forgetUnpairedPeerAgentRows()
 	case attachedbackends.SetRenamed, attachedbackends.SetDeviceNameSync:
 	}
+	a.reconcilePeerNotifications()
 	a.emit(attachedbackends.SetChangedChannel.With(change))
 	a.signalRemotePeers()
 	a.nudgeThreadRequestSweep()

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/identity"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
 
@@ -30,8 +31,18 @@ func (s sessionAuthority) Check(id string) transport.SessionStatus {
 		LocalChannel: row.ProcessBound(),
 		LoopbackOnly: identity.BindingClass(row.BindingClass) == identity.BindingLoopbackOnly,
 	}
-	if !row.ProcessBound() {
+	if row.ProcessBound() {
+		result.PersonalDesktop = true
+	} else {
 		result.Deadline = time.UnixMilli(row.ExpiresAt)
+		if s.app.store != nil {
+			if dev, err := s.app.store.GetDevice(row.DeviceID); err == nil &&
+				(dev.Class == string(identity.DeviceDesktop) || dev.Class == string(identity.DeviceBrowser)) {
+				if user, err := s.app.store.GetUser(row.UserID); err == nil && user.Role == store.UserRoleOwner {
+					result.PersonalDesktop = true
+				}
+			}
+		}
 	}
 	return result
 }

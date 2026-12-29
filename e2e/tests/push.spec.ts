@@ -265,7 +265,7 @@ test.describe.serial('phone push', () => {
     await wakes(harness, 1);
 
     answered(
-      await client.call('UpdateSettings', { notifyTurnComplete: false }),
+      await client.call('UpdateSettings', { notifyFinished: false }),
       "a paired device must be able to set its own screen's preferences",
     );
 

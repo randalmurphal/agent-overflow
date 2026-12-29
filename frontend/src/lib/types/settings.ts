@@ -407,20 +407,12 @@ export interface BackendSettings {
    * absent key must read as the behaviour the user already had.
    */
   notificationsEnabled: boolean;
+  /** OS notification when work needs you: approvals, questions, attention flags, and workflow gates. Default on. */
+  notifyNeedsYou: boolean;
   /** OS notification when a top-level turn finishes. Default on. */
-  notifyTurnComplete: boolean;
-  /** OS notification when the agent is blocked on your approval. Default on. */
-  notifyApprovalNeeded: boolean;
-  /** OS notification when a turn fails or a provider stops. Default on. */
-  notifyError: boolean;
-  /** OS notification when a provider's login is gone. Default on. */
-  notifyProviderSignedOut: boolean;
-  /** OS notification when a workflow item waits on a person or fails. Default on. */
-  notifyWorkflowAttention: boolean;
-  /** OS notification when an app update did not apply. Default on. */
-  notifyAppUpdate: boolean;
-  /** OS notification when an agent raises its thread's attention flag. Default on. */
-  notifyThreadAttention: boolean;
+  notifyFinished: boolean;
+  /** OS notification for turn/provider errors, signed-out providers, and app or maintenance notices. Default on. */
+  notifyProblems: boolean;
   /**
    * Let threads the sidebar does not list (workflow-owned modes, or a thread
    * with no row) raise the per-kind notifications above. Default off: a

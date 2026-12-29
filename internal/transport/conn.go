@@ -141,6 +141,11 @@ type connProfile struct {
 	// session). Never true for a paired device session, even behind a same-host
 	// reverse proxy on loopback.
 	hostPresent bool
+	// personalDesktop is true for the local host page/launcher channel and for
+	// paired personal desktop or browser sessions owned by the host's owner.
+	// Phones, CLIs, peer backends, and non-owner sessions are always false so
+	// they can never hold or suppress the owner's phone pushes.
+	personalDesktop bool
 	// remoteAddr is the peer's kernel-reported address, carried for the
 	// per-connection close log so concurrent clients' lines correlate.
 	remoteAddr string
@@ -336,6 +341,7 @@ func runConnHandler(ctx context.Context, ws *websocket.Conn, d *Dispatcher, bus 
 	var scopeRefusal string
 	profile, eventScopes, scopeRefusal = connSessionInit(settings, profile)
 	sub, replayBaseline := bus.SubscribeWithReplayBaselineFiltered(profile.hostPresent, eventScopes)
+	sub.SetPersonalDesktop(profile.personalDesktop)
 	h := &connHandler{
 		ws:                ws,
 		dispatcher:        d,
@@ -852,7 +858,7 @@ func (h *connHandler) handlePresence(ctx context.Context, frame ClientFrame) {
 			return
 		}
 	}
-	h.sub.SetPresence(frame.Focused, frame.Threads)
+	h.sub.SetPresenceState(frame.Focused, frame.Active, frame.Threads)
 }
 
 // dispatchRPC enforces the per-conn concurrency cap and spawns a
@@ -1629,6 +1635,7 @@ var (
 func connSessionInit(settings connSettings, profile connProfile) (connProfile, eventScopeFilter, string) {
 	if profile.sessionID == "" {
 		profile.hostPresent = profile.isLoopback
+		profile.personalDesktop = profile.isLoopback
 		profile.hostWindow = profile.hostPresent && profile.hostWindow
 		return profile, eventScopeFilter{}, ""
 	}
@@ -1640,8 +1647,10 @@ func connSessionInit(settings connSettings, profile connProfile) (connProfile, e
 	if refusal != "" {
 		granted = nil
 		profile.hostPresent = false
+		profile.personalDesktop = false
 	} else {
 		profile.hostPresent = profile.isLoopback && status.LocalChannel
+		profile.personalDesktop = profile.hostPresent || status.PersonalDesktop
 	}
 	profile.hostWindow = profile.hostPresent && profile.hostWindow
 	return profile, sessionScopeFilter(granted, profile.hostPresent), refusal

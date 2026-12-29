@@ -122,6 +122,10 @@ type App struct {
 	// whole timeout and the desktop's toast must not wait behind it. See
 	// app_push.go.
 	push pushDispatch
+	// peerNotify manages lightweight `notification:send` subscriptions to
+	// paired computers on desktop hosts so remote computer alerts present
+	// natively here and OS-level activity reaches paired computers.
+	peerNotify peerNotificationFeed
 	// harnessPush is the recorder a harness boot installs in place of the
 	// FCM sender, and the only harness-shaped field on this struct. It is
 	// nil in every shipping boot. See app_push_harness.go.
@@ -1346,6 +1350,9 @@ func NewAppWithVersion(buildVersion string) *App {
 //wails:ignore
 func (a *App) SetEventBus(b *transport.EventBus) {
 	a.eventBus.Store(b)
+	if b != nil {
+		b.SetOnPersonalDesktopInactive(a.onPersonalDesktopInactive)
+	}
 }
 
 // SetTransportServer hands the Phase C HTTP+WS server to the App so

@@ -61,7 +61,7 @@ func (c Caller) SyncDevice(values map[string]any) (SyncDeviceResult, error) {
 		devicePatch[key] = values[key]
 	}
 
-	_, err := c.svc.mutate(c.bucket, c.class, func(current Settings) (Settings, error) {
+	_, err := c.svc.mutate(c.bucket, func(current Settings) (Settings, error) {
 		working := current
 		appliedAny := false
 		// Fast path: apply the whole TierDevice batch in one struct round-trip.

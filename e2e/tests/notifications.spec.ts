@@ -185,7 +185,7 @@ test('turning turn-complete off silences host presentation without hiding the ca
   // The preference is device-tier and this connection names no device, so
   // the write lands on the backend machine's own screen — the same screen
   // the host-side sender reads.
-  await harness.rpc('UpdateSettings', { notifyTurnComplete: false });
+  await harness.rpc('UpdateSettings', { notifyFinished: false });
 
   const beforePresent = harness.countEvents<NotificationSend>('notification:present', turnComplete(threadId));
   const canonicalFact = harness.waitForEvent<NotificationSend>('notification:send', turnComplete(threadId));
