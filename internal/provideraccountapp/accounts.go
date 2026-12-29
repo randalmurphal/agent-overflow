@@ -73,6 +73,7 @@ func (m *Manager) ListProviderAccounts() ([]ManagedAccount, error) {
 	// Credential presence is filesystem I/O — and on macOS a Keychain read
 	// per account. Resolved after the lock is released so listing accounts
 	// cannot stall a session start behind it.
+	nowMs := now.UnixMilli()
 	for i := range out {
 		state := m.providerAccountCredentialState(
 			out[i].Provider,
@@ -81,16 +82,34 @@ func (m *Manager) ListProviderAccounts() ([]ManagedAccount, error) {
 		)
 		out[i].NeedsLogin = !state.Usable || (IsSingleAccountProvider(out[i].Provider) && m.isSingleAccountAuthRequired(out[i].Provider))
 		out[i].SignedOut = state.SignedOut
-		if state.LoginExpiresAt > 0 {
-			out[i].RefreshTokenExpiresAt = state.LoginExpiresAt
-		} else if out[i].NeedsLogin && out[i].RefreshTokenExpiresAt > now.UnixMilli() {
-			out[i].RefreshTokenExpiresAt = 0
-		}
+		out[i].RefreshTokenExpiresAt = listingLoginExpiresAt(
+			out[i].RefreshTokenExpiresAt,
+			state.LoginExpiresAt,
+			out[i].NeedsLogin,
+			nowMs,
+		)
 	}
 	if out == nil {
 		out = []ManagedAccount{}
 	}
 	return out, nil
+}
+
+// listingLoginExpiresAt resolves the expiry deadline shown on an account card.
+// A deadline read from the live credential overrides persisted metadata (even
+// when the credential is a sign-out husk), and any still-future deadline is
+// suppressed once the account needs login so a premature sign-out or missing
+// credential does not display a live countdown. Known past deadlines are kept
+// so expired logins continue to report when they expired.
+func listingLoginExpiresAt(persisted, live int64, needsLogin bool, nowMs int64) int64 {
+	expiresAt := persisted
+	if live > 0 {
+		expiresAt = live
+	}
+	if needsLogin && expiresAt > nowMs {
+		return 0
+	}
+	return expiresAt
 }
 
 // providerAccountCredentialState reads what one account's credential says
@@ -124,6 +143,18 @@ func (m *Manager) providerAccountCredentialState(
 func errProviderAccountNeedsLogin(providerName string, account provideraccounts.Account) error {
 	return needsLoginError{message: fmt.Sprintf(
 		"the saved %s credentials for %s are gone; sign in to this account again to reconnect it",
+		providerName,
+		describeProviderAccount(account),
+	)}
+}
+
+// errProviderAccountSignedOut describes a credential holding the provider's
+// own sign-out husk rather than a missing slot. It returns needsLoginError so
+// IsNeedsLogin continues to classify it identically while avoiding the
+// misleading "credentials are gone" copy.
+func errProviderAccountSignedOut(providerName string, account provideraccounts.Account) error {
+	return needsLoginError{message: fmt.Sprintf(
+		"%s signed out of %s; sign in to this account again to reconnect it",
 		providerName,
 		describeProviderAccount(account),
 	)}
@@ -211,10 +242,13 @@ func mapProviderAccountLoginError(
 	if errors.Is(err, errClaudeLoginExpired) {
 		return errProviderAccountLoginExpired(providerName, account)
 	}
-	if !errors.Is(err, errClaudeCredentialSignedOut) && !errors.Is(err, agy.ErrAuthRequired) {
-		return err
+	if errors.Is(err, errClaudeCredentialSignedOut) {
+		return errProviderAccountSignedOut(providerName, account)
 	}
-	return errProviderAccountNeedsLogin(providerName, account)
+	if errors.Is(err, agy.ErrAuthRequired) {
+		return errProviderAccountNeedsLogin(providerName, account)
+	}
+	return err
 }
 
 // ReorderProviderAccounts sets the order one provider's saved accounts are
@@ -533,7 +567,7 @@ func (m *Manager) planSwitchLocked(providerName, fromID, accountID string, kind 
 			providerName,
 			accountID,
 		)
-		return switchPlan{}, errProviderAccountNeedsLogin(providerName, target)
+		return switchPlan{}, errProviderAccountSignedOut(providerName, target)
 	}
 	if err := savedLoginOfAnotherAccount(providerName, target, targetCredential.Bytes()); err != nil {
 		m.audit("refused to %s to %s account %s: its saved credential names another account", kind, providerName, accountID)

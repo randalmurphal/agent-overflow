@@ -1035,6 +1035,15 @@ func (a *App) spawnProviderSession(
 		}, nil
 
 	case string(provider.Agy):
+		if opts.Resume != "" {
+			repaired, repairErr := agy.RepairClonedRootConversationID(a.lifeCtx(), a.agyAppDataDir(), opts.Resume)
+			if repairErr != nil {
+				return session{}, fmt.Errorf("prepare antigravity conversation %s: %w", opts.Resume, repairErr)
+			}
+			if repaired {
+				log.Printf("agy: repaired stale root_conversation_id on cloned conversation %s", opts.Resume)
+			}
+		}
 		binary := a.providerBinaryPath(t.Provider)
 		env := a.sessionProcessEnv(t.Provider)
 		if opts.Context != nil {
@@ -1097,13 +1106,6 @@ func (a *App) spawnProviderSession(
 		release := func() {
 			releaseConn()
 			route.close()
-		}
-		if opts.Resume != "" {
-			if repaired, repairErr := agy.RepairClonedRootConversationID(a.lifeCtx(), a.agyAppDataDir(), opts.Resume); repairErr != nil {
-				log.Printf("agy: inspect conversation %s root_conversation_id: %v", opts.Resume, repairErr)
-			} else if repaired {
-				log.Printf("agy: repaired stale root_conversation_id on cloned conversation %s", opts.Resume)
-			}
 		}
 		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, release)
 		if err != nil {

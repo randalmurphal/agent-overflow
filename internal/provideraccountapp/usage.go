@@ -109,9 +109,22 @@ func (m *Manager) usageTransaction(
 		}
 	}
 
+	// The card shows an unsettled spend or an account whose login usability
+	// changed (such as Claude signing out during refresh or reconciliation),
+	// so every change of the list republishes the listing once on the way out.
+	var listingChanged bool
+	defer func() {
+		if listingChanged {
+			m.emitProviderAccountListingChanged(providerName)
+		}
+	}()
+
 	// Nothing runs here once a spend's record could exist.
 	start, moved, err := m.reconciledUsageStart(ctx, providerName, accountID)
 	if err != nil {
+		if IsNeedsLogin(err) || errors.Is(err, errClaudeLoginExpired) || provideraccounts.IsCredentialMissing(err) {
+			listingChanged = true
+		}
 		return err
 	}
 	if spend != nil && moved {
@@ -119,15 +132,6 @@ func (m *Manager) usageTransaction(
 	}
 	account, isSelected, generation, selection := start.account, start.isSelected, start.generation, start.selection
 	credential, slotAtStart := start.credential, start.slotAtStart
-
-	// The card shows an unsettled spend, so every write to it, and every
-	// change of the list, republishes the listing once on the way out.
-	var listingChanged bool
-	defer func() {
-		if listingChanged {
-			m.emitProviderAccountListingChanged(providerName)
-		}
-	}()
 	if spend != nil {
 		// Refused here, before Codex starts, when it could not be admitted;
 		// admitResetSpend asks the same store rule again before the write.
@@ -204,12 +208,20 @@ func (m *Manager) usageTransaction(
 			// when the probe's answer is an error — dropping it here would
 			// leave the slot on a consumed token.
 			if probeErr != nil && len(refresh.refreshed.Bytes()) == 0 {
-				return mapProviderAccountLoginError(providerName, account, probeErr)
+				mapped := mapProviderAccountLoginError(providerName, account, probeErr)
+				if IsNeedsLogin(mapped) || errors.Is(mapped, errClaudeLoginExpired) {
+					listingChanged = true
+				}
+				return mapped
 			}
 		} else {
 			snapshot, probeErr = m.probeInactiveClaudeRateLimits(ctx, credential.Bytes())
 			if probeErr != nil {
-				return mapProviderAccountLoginError(providerName, account, probeErr)
+				mapped := mapProviderAccountLoginError(providerName, account, probeErr)
+				if IsNeedsLogin(mapped) || errors.Is(mapped, errClaudeLoginExpired) {
+					listingChanged = true
+				}
+				return mapped
 			}
 		}
 	case string(provider.Codex):

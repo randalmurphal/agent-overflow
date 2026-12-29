@@ -457,11 +457,12 @@ func (c *Credentials) InspectCredential(
 	if len(snapshot.Bytes()) == 0 {
 		return CredentialState{}, nil
 	}
-	if c.credentialSignedOut(providerName, snapshot.Bytes()) {
-		return CredentialState{SignedOut: true}, nil
-	}
 	state := CredentialState{
 		LoginExpiresAt: c.CredentialLoginExpiresAt(providerName, snapshot.Bytes()),
+	}
+	if c.credentialSignedOut(providerName, snapshot.Bytes()) {
+		state.SignedOut = true
+		return state, nil
 	}
 	state.Usable = !c.CredentialLoginExpired(providerName, snapshot.Bytes(), time.Now())
 	return state, nil

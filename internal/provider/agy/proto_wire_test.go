@@ -184,4 +184,77 @@ func TestReadAndReplaceProtoBytesField(t *testing.T) {
 	if _, _, err := replaceProtoBytesField(corrupt, 6, []byte(newRoot)); err == nil {
 		t.Fatal("replaceProtoBytesField accepted truncated protobuf")
 	}
+
+	// Malformed trailing field after a valid field 6 must be rejected.
+	trailingCorrupt := append(appendProtoBytesField(nil, 6, []byte("old-root-id")), 0x3a, 0x7f, 'x')
+	if _, _, err := readProtoBytesField(trailingCorrupt, 6); err == nil {
+		t.Fatal("readProtoBytesField accepted malformed trailing field")
+	}
+	if _, _, err := replaceProtoBytesField(trailingCorrupt, 6, []byte(newRoot)); err == nil {
+		t.Fatal("replaceProtoBytesField accepted malformed trailing field")
+	}
+
+	// Repeated top-level occurrences: read returns last-wins, replace updates every occurrence.
+	var repeated []byte
+	repeated = appendProtoBytesField(repeated, 6, []byte("first-root"))
+	repeated = appendProtoBytesField(repeated, 7, []byte("keep-sibling"))
+	repeated = appendProtoBytesField(repeated, 6, []byte("second-root"))
+	got, ok, err = readProtoBytesField(repeated, 6)
+	if err != nil || !ok || string(got) != "second-root" {
+		t.Fatalf("readProtoBytesField(repeated) = (%q, %v, %v), want (second-root, true, nil)", got, ok, err)
+	}
+	rewrittenRepeated, changed, err := replaceProtoBytesField(repeated, 6, []byte(newRoot))
+	if err != nil || !changed {
+		t.Fatalf("replaceProtoBytesField(repeated) = (changed=%v, err=%v), want (true, nil)", changed, err)
+	}
+	var seenRoots []string
+	if !walkProtoFieldsChecked(rewrittenRepeated, func(fieldNum uint64, wireType byte, _ uint64, data []byte) {
+		if fieldNum == 6 && wireType == protoWireBytes {
+			seenRoots = append(seenRoots, string(data))
+		}
+	}) {
+		t.Fatal("rewritten repeated message failed protobuf validation")
+	}
+	if len(seenRoots) != 2 || seenRoots[0] != newRoot || seenRoots[1] != newRoot {
+		t.Fatalf("repeated field 6 occurrences = %v, want [%q %q]", seenRoots, newRoot, newRoot)
+	}
+
+	// Varint length boundary: 127 bytes (1-byte varint) <-> 128 bytes (2-byte varint).
+	len127 := strings.Repeat("a", 127)
+	len128 := strings.Repeat("b", 128)
+	var boundaryMsg []byte
+	boundaryMsg = appendProtoBytesField(boundaryMsg, 6, []byte(len127))
+	boundaryMsg = appendProtoBytesField(boundaryMsg, 7, []byte("tail"))
+	grown, changed, err := replaceProtoBytesField(boundaryMsg, 6, []byte(len128))
+	if err != nil || !changed {
+		t.Fatalf("127->128 replace = (changed=%v, err=%v), want (true, nil)", changed, err)
+	}
+	if len(grown) != len(boundaryMsg)+2 {
+		t.Fatalf("127->128 length delta = %d, want +2 (1 payload byte + 1 varint byte)", len(grown)-len(boundaryMsg))
+	}
+	if got, ok, err := readProtoBytesField(grown, 6); err != nil || !ok || string(got) != len128 {
+		t.Fatalf("read 128-byte field 6 = (%d bytes, %v, %v), want 128 bytes", len(got), ok, err)
+	}
+	if got, ok, err := readProtoBytesField(grown, 7); err != nil || !ok || string(got) != "tail" {
+		t.Fatalf("sibling field after 127->128 = (%q, %v, %v), want tail", got, ok, err)
+	}
+	shrunk, changed, err := replaceProtoBytesField(grown, 6, []byte(len127))
+	if err != nil || !changed || !bytes.Equal(shrunk, boundaryMsg) {
+		t.Fatalf("128->127 round-trip failed: changed=%v err=%v equal=%v", changed, err, bytes.Equal(shrunk, boundaryMsg))
+	}
+
+	// Size boundary: reject >1 MiB inputs and replacements that would push the rebuilt message >1 MiB.
+	oversized := appendProtoBytesField(nil, 6, bytes.Repeat([]byte("x"), maxProtoParseBytes+1))
+	if _, _, err := readProtoBytesField(oversized, 6); err == nil {
+		t.Fatal("readProtoBytesField accepted >1 MiB message")
+	}
+	if _, _, err := replaceProtoBytesField(oversized, 6, []byte("small")); err == nil {
+		t.Fatal("replaceProtoBytesField accepted >1 MiB message")
+	}
+	var nearLimit []byte
+	nearLimit = appendProtoBytesField(nearLimit, 1, bytes.Repeat([]byte("p"), maxProtoParseBytes-32))
+	nearLimit = appendProtoBytesField(nearLimit, 6, []byte("a"))
+	if _, _, err := replaceProtoBytesField(nearLimit, 6, bytes.Repeat([]byte("z"), 64)); err == nil {
+		t.Fatal("replaceProtoBytesField allowed rebuilt message to exceed 1 MiB limit")
+	}
 }

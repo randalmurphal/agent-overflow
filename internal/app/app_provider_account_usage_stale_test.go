@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/settings"
@@ -231,6 +232,7 @@ func TestSelectedClaudeUsageRefreshRefusesAHuskedCanonicalCredential(t *testing.
 	auditPath := filepath.Join(t.TempDir(), "account-audit.log")
 	app.providerAccounts.SetAuditPathForTest(auditPath)
 
+	listingEvents := captureOrderedEmissions(app, string(eventchan.ProviderAccountListing))
 	err = app.refreshProviderAccountUsage(
 		context.Background(),
 		string(provider.Claude),
@@ -238,6 +240,12 @@ func TestSelectedClaudeUsageRefreshRefusesAHuskedCanonicalCredential(t *testing.
 	)
 	if err == nil || !strings.Contains(err.Error(), "sign in to this account again") {
 		t.Fatalf("refresh error = %v, want the needs-login instruction", err)
+	}
+	if !strings.Contains(err.Error(), "signed out") || strings.Contains(err.Error(), "are gone") {
+		t.Fatalf("refresh error = %q, want signed-out copy instead of missing-credentials copy", err.Error())
+	}
+	if got := len(listingEvents()); got != 1 {
+		t.Fatalf("provider:account_listing emissions = %d, want 1 so open cards reload", got)
 	}
 	saved, readErr := providerCredentialsForTest(t, app).ReadCredential(
 		string(provider.Claude),
@@ -286,6 +294,7 @@ func TestSelectedClaudeUsageRefreshRefusesAnAlreadyHuskedCanonicalCredential(t *
 	auditPath := filepath.Join(t.TempDir(), "account-audit.log")
 	app.providerAccounts.SetAuditPathForTest(auditPath)
 
+	listingEvents := captureOrderedEmissions(app, string(eventchan.ProviderAccountListing))
 	err := app.refreshProviderAccountUsage(
 		context.Background(),
 		string(provider.Claude),
@@ -293,6 +302,12 @@ func TestSelectedClaudeUsageRefreshRefusesAnAlreadyHuskedCanonicalCredential(t *
 	)
 	if err == nil || !strings.Contains(err.Error(), "sign in to this account again") {
 		t.Fatalf("refresh error = %v, want the needs-login instruction", err)
+	}
+	if !strings.Contains(err.Error(), "signed out") || strings.Contains(err.Error(), "are gone") {
+		t.Fatalf("refresh error = %q, want signed-out copy instead of missing-credentials copy", err.Error())
+	}
+	if got := len(listingEvents()); got != 1 {
+		t.Fatalf("provider:account_listing emissions = %d, want 1 so open cards reload", got)
 	}
 	if !strings.Contains(err.Error(), "selected@example.com") {
 		t.Fatalf("error = %v, want the account named", err)
@@ -352,6 +367,7 @@ func TestSelectedClaudeUsageRefreshRefusesAHuskWhoseProbeEchoesNoIdentity(t *tes
 	auditPath := filepath.Join(t.TempDir(), "account-audit.log")
 	app.providerAccounts.SetAuditPathForTest(auditPath)
 
+	listingEvents := captureOrderedEmissions(app, string(eventchan.ProviderAccountListing))
 	err = app.refreshProviderAccountUsage(
 		context.Background(),
 		string(provider.Claude),
@@ -359,6 +375,12 @@ func TestSelectedClaudeUsageRefreshRefusesAHuskWhoseProbeEchoesNoIdentity(t *tes
 	)
 	if err == nil || !strings.Contains(err.Error(), "sign in to this account again") {
 		t.Fatalf("refresh error = %v, want the needs-login instruction", err)
+	}
+	if !strings.Contains(err.Error(), "signed out") || strings.Contains(err.Error(), "are gone") {
+		t.Fatalf("refresh error = %q, want signed-out copy instead of missing-credentials copy", err.Error())
+	}
+	if got := len(listingEvents()); got != 1 {
+		t.Fatalf("provider:account_listing emissions = %d, want 1 so open cards reload", got)
 	}
 	if !strings.Contains(err.Error(), "selected@example.com") {
 		t.Fatalf("error = %v, want the account named", err)

@@ -141,9 +141,10 @@ func CopyTransferFiles(
 
 // ValidateStagedTransferFiles verifies a staged incoming `native/agy` directory
 // on the destination computer: checks that `conversations/<sessionID>.db`
-// passes schema verification and matches `cascade_id == sessionID`, and returns
-// the exact expected native transfer file list.
-func ValidateStagedTransferFiles(ctx context.Context, stageAgyDir, sessionID string) ([]transferfiles.Source, error) {
+// passes schema verification, matches `cascade_id == sessionID`, and carries
+// bounded valid protobuf metadata when `trajectory_metadata_blob` is present,
+// and returns the exact expected native transfer file list.
+func ValidateStagedTransferFiles(ctx context.Context, stageAgyDir, sessionID string) (sources []transferfiles.Source, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -156,7 +157,7 @@ func ValidateStagedTransferFiles(ctx context.Context, stageAgyDir, sessionID str
 	if err != nil {
 		return nil, errors.New("antigravity conversation database is missing or unreadable")
 	}
-	defer func() { _ = db.Close() }()
+	defer func() { err = errors.Join(err, db.Close()) }()
 
 	if err := verifyConversationSchema(db); err != nil {
 		return nil, fmt.Errorf("invalid Antigravity conversation database: %w", err)
@@ -168,8 +169,17 @@ func ValidateStagedTransferFiles(ctx context.Context, stageAgyDir, sessionID str
 	if strings.TrimSpace(cascadeID) != sessionID {
 		return nil, errors.New("antigravity conversation database does not match the transfer session")
 	}
+	data, present, err := readTrajectoryMetadataBlob(db)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Antigravity conversation metadata: %w", err)
+	}
+	if present && len(data) > 0 {
+		if _, _, err := readProtoBytesField(data, trajectoryMetadataRootConversationField); err != nil {
+			return nil, fmt.Errorf("invalid Antigravity conversation metadata: %w", err)
+		}
+	}
 
-	sources := []transferfiles.Source{{
+	sources = []transferfiles.Source{{
 		Root: stageAgyDir,
 		Path: relDB,
 		Name: path.Join("native/agy", relDB),
@@ -208,18 +218,25 @@ func cloneAndRewriteTransferDB(ctx context.Context, srcPath, dstPath, newTrajID,
 	return nil
 }
 
-func rewriteTransferTrajectoryMeta(ctx context.Context, dstPath, newTrajID, newSessionID string) error {
+func rewriteTransferTrajectoryMeta(ctx context.Context, dstPath, newTrajID, newSessionID string) (err error) {
 	dstDB, err := sql.Open("sqlite", sqliteFileDSN(dstPath, "_pragma=busy_timeout(200)"))
 	if err != nil {
 		return fmt.Errorf("agy transfer copy: open cloned db: %w", err)
 	}
-	defer func() { _ = dstDB.Close() }()
+	defer func() { err = errors.Join(err, dstDB.Close()) }()
 
 	tx, err := dstDB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("agy transfer copy: begin identity tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	committed := false
+	defer func() {
+		if !committed {
+			if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+				err = errors.Join(err, rbErr)
+			}
+		}
+	}()
 
 	if err := rewriteClonedConversationIdentity(tx, newTrajID, newSessionID); err != nil {
 		return fmt.Errorf("agy transfer copy: %w", err)
@@ -227,6 +244,7 @@ func rewriteTransferTrajectoryMeta(ctx context.Context, dstPath, newTrajID, newS
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("agy transfer copy: commit identity tx: %w", err)
 	}
+	committed = true
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -210,54 +211,178 @@ func TestListingReportsAnExpiredLoginFromTheCredential(t *testing.T) {
 	}
 }
 
-// A Claude sign-out husk carrying a still-future refreshTokenExpiresAt must
-// report SignedOut + NeedsLogin without leaking a future countdown deadline.
-func TestListingReportsSignedOutHuskWithoutFutureExpiry(t *testing.T) {
-	manager, store, credentials := newTestManager(t)
+// Listing must resolve live credential deadlines and persisted deadlines in
+// one consistent precedence order across expired husks, premature husks, and
+// missing credentials: live deadlines override persisted ones, known past
+// deadlines stay visible as "Login expired", and still-future deadlines are
+// cleared whenever the account needs login.
+func TestListingResolvesHuskAndMissingDeadlines(t *testing.T) {
 	claudeName := string(provider.Claude)
-	futureAt := time.Now().Add(2 * 24 * time.Hour)
-	seedClaudeAccounts(
-		t, manager, store, credentials,
-		claudeLogin("current", futureAt),
-		"other", claudeLogin("other", time.Now().Add(10*24*time.Hour)),
-	)
-	// Persist the pre-sign-out future expiry in metadata, then overwrite the
-	// canonical credential with Claude's blanked invalid_grant husk carrying
-	// that same future refreshTokenExpiresAt.
-	if _, err := store.UpsertAndActivate(provideraccounts.Account{
-		ID:                    "current",
-		Provider:              claudeName,
-		Email:                 "current@example.com",
-		RefreshTokenExpiresAt: futureAt.UnixMilli(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	husk := fmt.Sprintf(
-		`{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"refreshTokenExpiresAt":%d}}`,
-		futureAt.UnixMilli(),
-	)
-	if err := credentials.WriteNativeCredentialForTest(claudeName, []byte(husk)); err != nil {
-		t.Fatal(err)
+	pastLive := time.Now().Add(-2 * time.Hour).Truncate(time.Millisecond)
+	pastPersisted := time.Now().Add(-24 * time.Hour).Truncate(time.Millisecond)
+	futureLive := time.Now().Add(2 * 24 * time.Hour).Truncate(time.Millisecond)
+	futurePersisted := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Millisecond)
+
+	huskWith := func(expiryMs int64) []byte {
+		if expiryMs == 0 {
+			return []byte(`{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}`)
+		}
+		return []byte(fmt.Sprintf(
+			`{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"refreshTokenExpiresAt":%d}}`,
+			expiryMs,
+		))
 	}
 
-	accounts, err := manager.ListProviderAccounts()
+	cases := []struct {
+		name          string
+		credential    []byte // nil removes canonical credential
+		persisted     int64
+		wantSignedOut bool
+		wantExpiresAt int64
+	}{
+		{
+			name:          "expired husk with past persisted keeps live expired deadline",
+			credential:    huskWith(pastLive.UnixMilli()),
+			persisted:     pastPersisted.UnixMilli(),
+			wantSignedOut: true,
+			wantExpiresAt: pastLive.UnixMilli(),
+		},
+		{
+			name:          "expired husk with unknown persisted keeps live expired deadline",
+			credential:    huskWith(pastLive.UnixMilli()),
+			persisted:     0,
+			wantSignedOut: true,
+			wantExpiresAt: pastLive.UnixMilli(),
+		},
+		{
+			name:          "expired husk with future persisted keeps live expired deadline",
+			credential:    huskWith(pastLive.UnixMilli()),
+			persisted:     futurePersisted.UnixMilli(),
+			wantSignedOut: true,
+			wantExpiresAt: pastLive.UnixMilli(),
+		},
+		{
+			name:          "premature husk with future persisted clears future countdown",
+			credential:    huskWith(futureLive.UnixMilli()),
+			persisted:     futurePersisted.UnixMilli(),
+			wantSignedOut: true,
+			wantExpiresAt: 0,
+		},
+		{
+			name:          "premature husk with stale past persisted overrides stale expiry and clears countdown",
+			credential:    huskWith(futureLive.UnixMilli()),
+			persisted:     pastPersisted.UnixMilli(),
+			wantSignedOut: true,
+			wantExpiresAt: 0,
+		},
+		{
+			name:          "husk without deadline and unknown persisted reports signed out with no expiry",
+			credential:    huskWith(0),
+			persisted:     0,
+			wantSignedOut: true,
+			wantExpiresAt: 0,
+		},
+		{
+			name:          "missing credential with past persisted keeps expired deadline",
+			credential:    nil,
+			persisted:     pastPersisted.UnixMilli(),
+			wantSignedOut: false,
+			wantExpiresAt: pastPersisted.UnixMilli(),
+		},
+		{
+			name:          "missing credential with future persisted clears future countdown",
+			credential:    nil,
+			persisted:     futurePersisted.UnixMilli(),
+			wantSignedOut: false,
+			wantExpiresAt: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, store, credentials := newTestManager(t)
+			seedClaudeAccounts(
+				t, manager, store, credentials,
+				claudeLogin("current", futurePersisted),
+				"other", claudeLogin("other", time.Now().Add(10*24*time.Hour)),
+			)
+			if _, err := store.UpsertAndActivate(provideraccounts.Account{
+				ID:                    "current",
+				Provider:              claudeName,
+				Email:                 "current@example.com",
+				RefreshTokenExpiresAt: tc.persisted,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.credential == nil {
+				path, err := credentials.ActiveCredentialPath(claudeName)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := credentials.WriteNativeCredentialForTest(claudeName, tc.credential); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			accounts, err := manager.ListProviderAccounts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var current *ManagedAccount
+			for i := range accounts {
+				if accounts[i].ID == "current" {
+					current = &accounts[i]
+				}
+			}
+			if current == nil {
+				t.Fatalf("listing = %+v, want current listed", accounts)
+			}
+			if !current.NeedsLogin {
+				t.Fatalf("current.NeedsLogin = false, want true")
+			}
+			if current.SignedOut != tc.wantSignedOut {
+				t.Fatalf("current.SignedOut = %v, want %v", current.SignedOut, tc.wantSignedOut)
+			}
+			if current.RefreshTokenExpiresAt != tc.wantExpiresAt {
+				t.Fatalf("current.RefreshTokenExpiresAt = %d, want %d", current.RefreshTokenExpiresAt, tc.wantExpiresAt)
+			}
+		})
+	}
+}
+
+// Switching to an account whose saved slot is a Claude sign-out husk must
+// classify as IsNeedsLogin and describe the sign-out accurately rather than
+// claiming the saved credentials vanished.
+func TestSwitchRefusesSignedOutHuskWithAccurateError(t *testing.T) {
+	manager, store, credentials := newTestManager(t)
+	claudeName := string(provider.Claude)
+	seedClaudeAccounts(
+		t, manager, store, credentials,
+		claudeLogin("live", time.Now().Add(20*24*time.Hour)),
+		"husked", claudeLogin("old", time.Now().Add(10*24*time.Hour)),
+	)
+	slotPath, err := credentials.AccountCredentialPath(claudeName, "husked")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var current *ManagedAccount
-	for i := range accounts {
-		if accounts[i].ID == "current" {
-			current = &accounts[i]
-		}
+	husk := []byte(`{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}`)
+	if err := os.WriteFile(slotPath, husk, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if current == nil {
-		t.Fatalf("listing = %+v, want current listed", accounts)
+
+	_, err = manager.SwitchProviderAccount(claudeName, "husked")
+	if err == nil {
+		t.Fatal("SwitchProviderAccount(husked) succeeded, want error")
 	}
-	if !current.NeedsLogin || !current.SignedOut {
-		t.Fatalf("current = {NeedsLogin:%v SignedOut:%v}, want both true", current.NeedsLogin, current.SignedOut)
+	if !IsNeedsLogin(err) {
+		t.Fatalf("IsNeedsLogin(%v) = false, want true", err)
 	}
-	if current.RefreshTokenExpiresAt != 0 {
-		t.Fatalf("current RefreshTokenExpiresAt = %d, want 0 for a signed-out husk with future deadline", current.RefreshTokenExpiresAt)
+	if !strings.Contains(err.Error(), "signed out") || strings.Contains(err.Error(), "are gone") {
+		t.Fatalf("SwitchProviderAccount(husked) error = %q, want signed-out message", err.Error())
 	}
 }
 

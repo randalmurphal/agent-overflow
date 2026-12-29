@@ -569,6 +569,66 @@ func TestAgyTransferSnapshotCopyAndValidate(t *testing.T) {
 	if _, err := ValidateStagedTransferFiles(context.Background(), stageDir, wrongID); err == nil {
 		t.Fatal("ValidateStagedTransferFiles unexpectedly accepted mismatched cascade_id")
 	}
+
+	// Corrupt trajectory_metadata_blob must fail staged transfer validation.
+	corruptStageDir := t.TempDir()
+	corruptID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	corruptDBPath := seedFakeConversationDB(t, corruptStageDir, corruptID)
+	corruptDB, err := sql.Open("sqlite", corruptDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := corruptDB.Exec(`UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'`, []byte{0x32, 0x7f, 'a', 'b'}); err != nil {
+		_ = corruptDB.Close()
+		t.Fatal(err)
+	}
+	if err := corruptDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateStagedTransferFiles(context.Background(), corruptStageDir, corruptID); err == nil {
+		t.Fatal("ValidateStagedTransferFiles unexpectedly accepted corrupt trajectory_metadata_blob")
+	}
+
+	// Oversized trajectory_metadata_blob (>1 MiB) must fail staged validation and repair cleanly.
+	oversizedStageDir := t.TempDir()
+	oversizedID := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	oversizedDBPath := seedFakeConversationDB(t, oversizedStageDir, oversizedID)
+	oversizedDB, err := sql.Open("sqlite", oversizedDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oversizedDB.Exec(`UPDATE trajectory_metadata_blob SET data = zeroblob(?) WHERE id = 'main'`, maxProtoParseBytes+1); err != nil {
+		_ = oversizedDB.Close()
+		t.Fatal(err)
+	}
+	if err := oversizedDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateStagedTransferFiles(context.Background(), oversizedStageDir, oversizedID); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("ValidateStagedTransferFiles(oversized) = %v, want size-limit rejection", err)
+	}
+	if _, err := RepairClonedRootConversationID(context.Background(), oversizedStageDir, oversizedID); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Fatalf("RepairClonedRootConversationID(oversized) = %v, want size-limit rejection", err)
+	}
+
+	// Legacy conversation DB without trajectory_metadata_blob table still passes validation.
+	legacyStageDir := t.TempDir()
+	legacyID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	legacyDBPath := seedFakeConversationDB(t, legacyStageDir, legacyID)
+	legacyDB, err := sql.Open("sqlite", legacyDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`DROP TABLE trajectory_metadata_blob`); err != nil {
+		_ = legacyDB.Close()
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateStagedTransferFiles(context.Background(), legacyStageDir, legacyID); err != nil {
+		t.Fatalf("ValidateStagedTransferFiles(legacy without blob table): %v", err)
+	}
 }
 
 func TestRepairClonedRootConversationID(t *testing.T) {

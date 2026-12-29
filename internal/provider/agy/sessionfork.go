@@ -221,20 +221,42 @@ func rewriteClonedConversationIdentity(q sqlQueryExecer, newTrajID, newSessionID
 	return err
 }
 
-func rewriteTrajectoryMetadataRoot(q sqlQueryExecer, sessionID string) (bool, error) {
+// readTrajectoryMetadataBlob reads row id = "main" from
+// trajectory_metadata_blob without materializing a blob larger than
+// maxProtoParseBytes into Go memory. Returns (nil, false, nil) when the table
+// or row is absent.
+func readTrajectoryMetadataBlob(q queryRower) ([]byte, bool, error) {
 	hasBlob, err := tableExists(q, "trajectory_metadata_blob")
 	if err != nil {
-		return false, fmt.Errorf("check table trajectory_metadata_blob: %w", err)
+		return nil, false, fmt.Errorf("check table trajectory_metadata_blob: %w", err)
 	}
 	if !hasBlob {
-		return false, nil
+		return nil, false, nil
 	}
-	var data []byte
-	if err := q.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&data); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, fmt.Errorf("read trajectory_metadata_blob: %w", err)
+	var (
+		data    []byte
+		byteLen sql.NullInt64
+	)
+	err = q.QueryRow(
+		`SELECT CASE WHEN length(CAST(data AS BLOB)) > ? THEN NULL ELSE data END, length(CAST(data AS BLOB)) FROM trajectory_metadata_blob WHERE id = 'main'`,
+		maxProtoParseBytes,
+	).Scan(&data, &byteLen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read trajectory_metadata_blob: %w", err)
+	}
+	if byteLen.Valid && byteLen.Int64 > maxProtoParseBytes {
+		return nil, false, fmt.Errorf("trajectory_metadata_blob exceeds %d-byte limit (%d bytes)", maxProtoParseBytes, byteLen.Int64)
+	}
+	return data, true, nil
+}
+
+func rewriteTrajectoryMetadataRoot(q sqlQueryExecer, sessionID string) (bool, error) {
+	data, present, err := readTrajectoryMetadataBlob(q)
+	if err != nil || !present {
+		return false, err
 	}
 	rewritten, changed, err := replaceProtoBytesField(data, trajectoryMetadataRootConversationField, []byte(sessionID))
 	if err != nil {
@@ -253,7 +275,7 @@ func rewriteTrajectoryMetadataRoot(q sqlQueryExecer, sessionID string) (bool, er
 // whose trajectory_meta.cascade_id matches sessionID while
 // trajectory_metadata_blob still holds an older source root_conversation_id.
 // Healthy conversations only perform a read-only check and never open a writer.
-func RepairClonedRootConversationID(ctx context.Context, appDataDir, sessionID string) (bool, error) {
+func RepairClonedRootConversationID(ctx context.Context, appDataDir, sessionID string) (repaired bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -278,13 +300,20 @@ func RepairClonedRootConversationID(ctx context.Context, appDataDir, sessionID s
 	if err != nil {
 		return false, fmt.Errorf("open conversation %s for root_conversation_id repair: %w", sessionID, err)
 	}
-	defer func() { _ = rwDB.Close() }()
+	defer func() { err = errors.Join(err, rwDB.Close()) }()
 
 	tx, err := rwDB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin root_conversation_id repair tx for %s: %w", sessionID, err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	committed := false
+	defer func() {
+		if !committed {
+			if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+				err = errors.Join(err, rbErr)
+			}
+		}
+	}()
 
 	var cascadeID string
 	if err := tx.QueryRowContext(ctx, `SELECT cascade_id FROM trajectory_meta LIMIT 1`).Scan(&cascadeID); err != nil {
@@ -303,10 +332,11 @@ func RepairClonedRootConversationID(ctx context.Context, appDataDir, sessionID s
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit root_conversation_id repair for %s: %w", sessionID, err)
 	}
+	committed = true
 	return true, nil
 }
 
-func conversationNeedsRootIDRepair(ctx context.Context, dbPath, sessionID string) (bool, error) {
+func conversationNeedsRootIDRepair(ctx context.Context, dbPath, sessionID string) (needsRepair bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -314,14 +344,10 @@ func conversationNeedsRootIDRepair(ctx context.Context, dbPath, sessionID string
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = roDB.Close() }()
+	defer func() { err = errors.Join(err, roDB.Close()) }()
 
 	hasMeta, err := tableExists(roDB, "trajectory_meta")
 	if err != nil || !hasMeta {
-		return false, err
-	}
-	hasBlob, err := tableExists(roDB, "trajectory_metadata_blob")
-	if err != nil || !hasBlob {
 		return false, err
 	}
 	var cascadeID string
@@ -334,11 +360,8 @@ func conversationNeedsRootIDRepair(ctx context.Context, dbPath, sessionID string
 	if strings.TrimSpace(cascadeID) != sessionID {
 		return false, nil
 	}
-	var data []byte
-	if err := roDB.QueryRowContext(ctx, `SELECT data FROM trajectory_metadata_blob WHERE id = 'main'`).Scan(&data); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
+	data, present, err := readTrajectoryMetadataBlob(roDB)
+	if err != nil || !present {
 		return false, err
 	}
 	rootID, ok, err := readProtoBytesField(data, trajectoryMetadataRootConversationField)
