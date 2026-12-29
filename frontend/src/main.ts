@@ -4,6 +4,7 @@ import App from './App.svelte';
 import BrowserLockScreen from './lib/components/shared/BrowserLockScreen.svelte';
 import LockScreen from './lib/components/shared/LockScreen.svelte';
 import { installBrowserLock } from './lib/stores/browserLock.svelte';
+import { setNativeAppLocked } from './lib/stores/screenPresence';
 import { createLockSurface } from './lib/utils/lockSurface';
 import { appTitleForEnv } from './appTitle';
 import { installBrowserHistoryGuard } from './lib/utils/browserHistoryGuard';
@@ -275,6 +276,9 @@ async function mountUnderLock(target: HTMLElement): Promise<void> {
     // The app under the gate is INERT while it is locked: the lock
     // screen paints over it, and inert is what keeps focus, the
     // keyboard and a screen reader from reaching what the paint hides.
+    // Publish native lock state synchronously before App mounts so a
+    // restored focused pane cannot mark read under the cover on cold boot.
+    setNativeAppLocked(locked);
     surface.setLocked(locked);
     if (locked && lockScreen === null) {
       lockScreen = mount(LockScreen, { target: overlay, props: { onUnlock: () => unlock() } });

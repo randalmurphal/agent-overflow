@@ -199,9 +199,10 @@ func TestANoticeWhoseSessionWillNotStartNotifiesUntilTheThreadStarts(t *testing.
 		Body:   "The agent could not start. Open the thread to see why.",
 		Target: notify.Target{Kind: notify.TargetThread, ThreadID: thread.ID, BackendID: "backend-under-test"},
 	}
-	// Silent is the screen's sound preference, not the mapping's.
+	// Silent and FallbackSound are the screen's sound preference, not the mapping's.
 	if len(sends) == 1 {
 		want.Silent = sends[0].Silent
+		want.FallbackSound = sends[0].FallbackSound
 	}
 	if len(sends) != 1 || sends[0] != want {
 		t.Fatalf("sends %#v, want one %#v", sends, want)

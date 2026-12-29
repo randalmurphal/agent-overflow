@@ -673,15 +673,26 @@ func TestClearPushSenderCredentialStopsQueuedSend(t *testing.T) {
 	app, sender := pushApp(t)
 	pairPhone(t, app, "thumb-phone", "token-phone")
 
+	entered := make(chan struct{})
 	gate := make(chan struct{})
-	app.installPushSender(&blockingPushSender{inner: sender, gate: gate}, "p", "e")
+	app.installPushSender(&funcPushSender{fn: func(ctx context.Context, msg push.Message) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-gate
+		return sender.Send(ctx, msg)
+	}}, "p", "e")
 
-	// Queue two sends: the first blocks on gate; the second waits behind it.
+	// Queue two sends: wait until the first is actively in flight before
+	// clearing so the schedule is deterministic, then verify the second sees
+	// the cleared sender and does not send.
 	app.pushFanout(turnCompleteSend())
 	app.pushFanout(notify.Send{
 		ID: "thread:second", Kind: notify.KindTurnComplete, Title: "Done",
 		Target: notify.Target{Kind: "thread", ThreadID: "second"},
 	})
+	<-entered
 	if err := app.ClearPushSenderCredential(); err != nil {
 		t.Fatalf("ClearPushSenderCredential: %v", err)
 	}
@@ -692,6 +703,142 @@ func TestClearPushSenderCredentialStopsQueuedSend(t *testing.T) {
 		t.Fatalf("messages sent = %d, want 1 (the second queued send must see cleared sender)", got)
 	}
 }
+
+func TestRevokingSecondDeviceMidFanoutStopsSecondSend(t *testing.T) {
+	t.Parallel()
+	app, sender := pushApp(t)
+	phoneA := pairPhone(t, app, "thumb-a", "token-a")
+	phoneB := pairPhone(t, app, "thumb-b", "token-b")
+
+	firstEntered := make(chan string, 1)
+	release := make(chan struct{})
+	var once sync.Once
+	app.installPushSender(&funcPushSender{fn: func(ctx context.Context, msg push.Message) error {
+		once.Do(func() {
+			firstEntered <- msg.Token
+			<-release
+		})
+		return sender.Send(ctx, msg)
+	}}, "p", "e")
+
+	app.pushFanout(turnCompleteSend())
+	firstToken := <-firstEntered
+	secondDeviceID := phoneB.DeviceID
+	if firstToken == "token-b" {
+		secondDeviceID = phoneA.DeviceID
+	}
+	if _, err := app.RevokeAccessDevice(secondDeviceID); err != nil {
+		t.Fatalf("RevokeAccessDevice: %v", err)
+	}
+	close(release)
+	app.push.queue.Wait()
+
+	if got := sender.tokens(); len(got) != 1 || got[0] != firstToken {
+		t.Fatalf("sent tokens = %v, want only the first in-flight device %q", got, firstToken)
+	}
+}
+
+func TestStaleSenderFailureDoesNotPolluteNewSenderStatus(t *testing.T) {
+	t.Parallel()
+	app, _ := pushApp(t)
+	pairPhone(t, app, "thumb-phone", "token-phone")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	app.installPushSender(&funcPushSender{fn: func(_ context.Context, _ push.Message) error {
+		close(entered)
+		<-release
+		return errors.New("old sender failed")
+	}}, "old-proj", "old@proj.iam")
+
+	app.pushFanout(turnCompleteSend())
+	<-entered
+
+	// Swap to a new sender while the old sender's call is still in flight.
+	app.installPushSender(&fakePushSender{answer: map[string]error{}}, "new-proj", "new@proj.iam")
+	close(release)
+	app.push.queue.Wait()
+
+	status, err := app.GetPushSenderStatus()
+	if err != nil {
+		t.Fatalf("GetPushSenderStatus: %v", err)
+	}
+	if status.LastError != "" {
+		t.Fatalf("LastError = %q, want empty after swapping sender", status.LastError)
+	}
+}
+
+func TestGlobalAndDepartedDeviceErrorsPruneOnNextLiveRead(t *testing.T) {
+	t.Parallel()
+	app, _ := pushApp(t)
+	pairPhone(t, app, "thumb-phone", "token-phone")
+
+	_, gen := app.currentPushSenderState()
+	app.recordPushFailure(gen, "", notify.KindTurnComplete, errors.New("transient db error"))
+	app.recordPushFailure(gen, "departed-device", notify.KindTurnComplete, errors.New("old phone failed"))
+
+	status, err := app.GetPushSenderStatus()
+	if err != nil {
+		t.Fatalf("GetPushSenderStatus: %v", err)
+	}
+	if !strings.Contains(status.LastError, "transient db error") {
+		t.Fatalf("LastError = %q, want global error before recovery", status.LastError)
+	}
+
+	firedPush(t, app, turnCompleteSend())
+	status, err = app.GetPushSenderStatus()
+	if err != nil {
+		t.Fatalf("GetPushSenderStatus after recovery: %v", err)
+	}
+	if status.LastError != "" {
+		t.Fatalf("LastError = %q, want global and departed-device errors cleared after successful delivery", status.LastError)
+	}
+}
+
+func TestNonThreadRetractionIsSentAcrossRestartWhenDeliveredMapIsEmpty(t *testing.T) {
+	t.Parallel()
+	app, sender := pushApp(t)
+	pairPhone(t, app, "thumb-phone", "token-phone")
+
+	// Fresh process (empty delivered map): a deferred-migration or session-start
+	// retraction still reaches the phone to clear a pre-restart alert, while a
+	// blind thread: retraction with no delivered alert is suppressed.
+	firedPush(t, app, notify.Send{ID: "thread:never-sent", Kind: notify.KindTurnComplete, Retract: true})
+	if len(sender.messages()) != 0 {
+		t.Fatalf("blind thread: retraction sent %d messages, want 0", len(sender.messages()))
+	}
+	firedPush(t, app, notify.Send{ID: "deferred-migration", Kind: notify.KindAppUpdate, Retract: true})
+	if len(sender.messages()) != 1 || sender.messages()[0].Tag != "deferred-migration" {
+		t.Fatalf("non-thread retraction messages = %+v, want 1 deferred-migration retract", sender.messages())
+	}
+}
+
+func TestConcurrentPublishNotificationFailuresAreRaceFree(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	app.osNotifications = &failingNotificationSender{err: &NotificationError{Code: NotificationAuthorizationDenied, Cause: errors.New("denied")}}
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			_ = app.publishNotification(notify.Send{
+				ID:     "workflow-item:race-" + string(rune('a'+n)),
+				Kind:   notify.KindWorkflowAttention,
+				Title:  "Needs attention",
+				Target: notify.Target{Kind: notify.TargetNone},
+			})
+		}(i)
+	}
+	wg.Wait()
+}
+
+type failingNotificationSender struct {
+	err error
+}
+
+func (f *failingNotificationSender) send(notify.Send) error { return f.err }
 
 type funcPushSender struct {
 	fn func(context.Context, push.Message) error

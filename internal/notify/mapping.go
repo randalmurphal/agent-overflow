@@ -188,6 +188,9 @@ type ThreadRef struct {
 	// notifies the user, and its prompts still notify while the user is to
 	// answer them.
 	Owned bool
+	// HasRest reports whether this thread has ever recorded a completed turn
+	// or turn error.
+	HasRest bool
 	// Unread reports whether a completed turn or turn error on this thread
 	// is still unread. Read-triggered retractions check this so a newer
 	// completion arriving after the read is never withdrawn.
@@ -559,11 +562,12 @@ type ThreadRead struct {
 }
 
 // MapThreadRead retracts a thread's rest/error notification once the thread
-// has no unread completion or error left. Re-checking Unread inside the
-// notification queue guarantees a newer completion arriving after the read
-// is never withdrawn.
+// has a prior rest/error and no unread completion or error left. Re-checking
+// HasRest and Unread inside the notification queue prevents both spurious
+// retractions on fresh/flag-only threads and withdrawing a newer completion
+// that landed after the read.
 func MapThreadRead(read ThreadRead) (Notification, bool) {
-	if read.Thread.ID == "" || read.Thread.Unread {
+	if read.Thread.ID == "" || !read.Thread.HasRest || read.Thread.Unread {
 		return Notification{}, false
 	}
 	return Notification{Send: Send{

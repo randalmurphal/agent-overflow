@@ -690,6 +690,10 @@ type ThreadNotificationFacts struct {
 	// pending (Thread.AttentionPending), empty otherwise: one of a few
 	// fixed values, never the agent's reason.
 	Attention string
+	// HasRest reports whether this thread has ever recorded a completed turn
+	// or turn error. Used with Unread so reading a fresh or flag-only thread
+	// with no prior rest never emits a spurious rest withdrawal.
+	HasRest bool
 	// Unread reports whether a completed turn or turn error on this thread
 	// is still newer than last_read_at (or untracked when last_read_at is
 	// NULL). Used to gate read-triggered notification retractions so a newer
@@ -752,6 +756,7 @@ func (s *Store) GetThreadNotificationFacts(id string) (ThreadNotificationFacts, 
 		newestRest = errorAt.Int64
 		hasRest = true
 	}
+	facts.HasRest = hasRest
 	if hasRest && (marker == nil || newestRest > *marker) {
 		facts.Unread = true
 	}

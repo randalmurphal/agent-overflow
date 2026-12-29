@@ -65,14 +65,12 @@ var ErrTokenGone = errors.New("push: this registration token is no longer valid"
 // Message is one delivery: which device, what the tray keys it by, and the
 // flat string map the phone's service reads.
 //
-// Tag is the moment's stable id (`notify.Send.ID`). It rides as the
-// platform's collapse key, so a send that is still queued for an offline
-// phone is REPLACED by the next send about the same moment rather than
-// delivered behind it — the offline half of the same replace-in-place rule
-// `internal/notify` states for the tray. The device-side tray tag is
-// composed from the `backend` and `id` data keys (`TrayNotifier.tagFor`), because a
-// collapse key is scoped to one sender's project while a tray is shared by
-// every backend the phone is paired with.
+// Tag is the moment's stable id (`notify.Send.ID`). Messages are sent
+// non-collapsible on FCM (no collapse_key, because FCM retains only four
+// collapse keys per offline device and bare IDs collide across computers);
+// the device-side tray tag is composed from the `backend` and `id` data keys
+// (`TrayNotifier.tagFor`) so replace-in-place and retraction stay scoped per
+// computer on a shared phone tray.
 type Message struct {
 	Token string
 	Tag   string

@@ -292,11 +292,9 @@ func TestSessionFloorMethodsAreTheSpecSet(t *testing.T) {
 		"DeviceStepUpStatus":    "reads only the calling session's own device step-up key status",
 		"RemoveDeviceStepUpKey": "clears only the calling session's own device step-up key",
 		"VerifyBrowserUnlock":   "consumes fresh proof for the current session without issuing credentials or changing grants",
-		// The two push registrations, on the ui_state argument exactly: each
-		// reaches the CALLING session's own device row and no other, because
-		// the device is derived from the session rather than named by a
-		// parameter. A session granted nothing still owns its own phone.
-		"RegisterPushToken":           "writes the calling session's own device registration and no other",
+		// UnregisterPushToken stays at the session floor so a device losing
+		// grants can still remove its own registration. RegisterPushToken
+		// requires threads:read, matching the notification:send channel.
 		"UnregisterPushToken":         "deletes the calling session's own device registration and no other",
 		"GetDeviceName":               "reads display metadata already advertised in bootstrap and hello",
 		"GetComputerRoutes":           "reads the public route snapshot already advertised in authenticated bootstrap and hello",
@@ -339,6 +337,12 @@ func TestSessionFloorIsNeverAGrant(t *testing.T) {
 	// means anything is the reverse: holding it changes no OTHER answer.
 	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "OpenInEditor", CallerProof{}); fe == nil {
 		t.Error("a grant set naming the session floor reached a host-scoped method")
+	}
+	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "RegisterPushToken", CallerProof{}); fe == nil {
+		t.Error("a session with no grants reached RegisterPushToken, which requires threads:read")
+	}
+	if fe := AuthorizeSessionMethod(grantsFor(ScopeThreadsRead), "RegisterPushToken", CallerProof{}); fe != nil {
+		t.Errorf("a session with threads:read was refused RegisterPushToken: %+v", fe)
 	}
 	if fe := AuthorizeSessionMethod(grantsFor(ScopeSession), "ArchiveThread", CallerProof{}); fe == nil {
 		t.Error("a grant set naming the session floor reached an execute-tier method")

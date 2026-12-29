@@ -14,7 +14,8 @@ ownership remain in the application.
   text.
 - Use `<backend>|<notification-id>` as the cross-source tray identity so the
   socket and push paths replace the same notification without colliding across
-  computers. Keep the platform collapse key stable for one logical fact.
+  computers. Send non-collapsible FCM payloads with explicit TTLs (normal
+  priority for retractions, high priority for alerts).
 - Encode the notification target as one JSON `target` value through
   `notify.TargetToMap`; flattening it would collide with message fields.
 - Return `ErrTokenGone` only for an FCM response that specifically identifies

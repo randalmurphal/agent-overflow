@@ -46,15 +46,18 @@ import (
 // pushDispatch is the App's push coordination: the ordered queue sends run
 // on, the sender they run through, and what the owner is shown about it.
 //
-// loggedKinds is touched ONLY from queue jobs, which run one at a time with
-// a happens-before edge between them, so it needs no lock — the same
-// arrangement notificationDispatch's ledger has. Everything under mu is
-// read by RPCs on other goroutines and does.
+// configMu serializes SetPushSenderCredential and ClearPushSenderCredential
+// across the store write and live sender swap (never held over network I/O).
+// mu guards the installed sender, its monotonic generation, and status fields
+// read by RPCs on other goroutines. Queue-only fields are touched solely
+// inside push.queue jobs.
 type pushDispatch struct {
-	queue serialqueue.Queue
+	queue    serialqueue.Queue
+	configMu sync.Mutex
 
 	mu           sync.Mutex
 	sender       push.Sender
+	senderGen    uint64
 	projectID    string
 	clientEmail  string
 	deviceErrors map[string]string
@@ -62,10 +65,16 @@ type pushDispatch struct {
 
 	// Queue-only state (touched solely inside push.queue jobs).
 	loggedKinds map[notify.Kind]struct{}
-	// delivered tracks which notification IDs were actually pushed to each
-	// device so retractions (e.g. MapThreadResumed on turn start or read
-	// withdrawals) never wake phones that never received the alert.
-	delivered map[string]map[string]struct{}
+	// delivered tracks which notification IDs were pushed to each device so
+	// frequent thread: retractions (turn start, read) do not wake phones that
+	// never received the alert.
+	delivered map[string]*deliveredTracker
+}
+
+type deliveredTracker struct {
+	ids        map[string]struct{}
+	order      []string
+	overflowed bool
 }
 
 // pushDrainTimeout bounds shutdown's wait for the queue. Longer than the
@@ -121,10 +130,12 @@ var errPushIsolated = errors.New("push: sending is off in an isolated instance")
 
 // installPushSender swaps the sender live. The queue may be mid-send with
 // the previous one, which is fine: a Sender is immutable once built, and the
-// job holds its own reference.
+// monotonic senderGen ensures completions from an older sender never mutate
+// the new sender's status.
 func (a *App) installPushSender(sender push.Sender, projectID, clientEmail string) {
 	a.push.mu.Lock()
 	defer a.push.mu.Unlock()
+	a.push.senderGen++
 	a.push.sender = sender
 	a.push.projectID = projectID
 	a.push.clientEmail = clientEmail
@@ -134,9 +145,14 @@ func (a *App) installPushSender(sender push.Sender, projectID, clientEmail strin
 
 // currentPushSender answers the installed sender, nil when there is none.
 func (a *App) currentPushSender() push.Sender {
+	sender, _ := a.currentPushSenderState()
+	return sender
+}
+
+func (a *App) currentPushSenderState() (push.Sender, uint64) {
 	a.push.mu.Lock()
 	defer a.push.mu.Unlock()
-	return a.push.sender
+	return a.push.sender, a.push.senderGen
 }
 
 // pushFanout wakes every live registration for one mapped moment.
@@ -179,17 +195,36 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	}
 	// Re-read the current sender inside the queue job so ClearPushSenderCredential
 	// or a sender swap takes effect immediately for queued deliveries.
-	sender := a.currentPushSender()
+	sender, gen := a.currentPushSenderState()
 	if sender == nil {
 		return
 	}
 	tokens, err := a.store.LivePushTokens(time.Now().UnixMilli())
 	if err != nil {
-		a.recordPushFailure("", send.Kind, fmt.Errorf("read push registrations: %w", err))
+		a.recordPushFailure(gen, "", send.Kind, fmt.Errorf("read push registrations: %w", err))
 		return
 	}
-	for _, token := range tokens {
-		if send.Retract && !a.wasPushDelivered(token.DeviceID, send.ID) {
+	a.prunePushErrors(gen, tokens)
+	for i, token := range tokens {
+		if i > 0 {
+			// Re-verify sender generation and live registration after a
+			// previous blocking send so clearing the credential or revoking/
+			// rotating device B while device A was in flight takes effect
+			// before device B is contacted.
+			curSender, curGen := a.currentPushSenderState()
+			if curSender == nil || curGen != gen {
+				return
+			}
+			liveTokens, liveErr := a.store.LivePushTokens(time.Now().UnixMilli())
+			if liveErr != nil {
+				a.recordPushFailure(gen, "", send.Kind, fmt.Errorf("read push registrations: %w", liveErr))
+				return
+			}
+			if !pushTokenStillLive(liveTokens, token.DeviceID, token.Token) {
+				continue
+			}
+		}
+		if send.Retract && !a.shouldSendPushRetract(token.DeviceID, send.ID) {
 			continue
 		}
 		if !a.pushAllowed(token, send) {
@@ -200,46 +235,78 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 			// The mapping produced something the contract refuses. It is
 			// the same message for every device, so one report is the
 			// whole story and the loop has nothing left to do.
-			a.recordPushFailure("", send.Kind, err)
+			a.recordPushFailure(gen, "", send.Kind, err)
 			return
 		}
-		a.sendOnePush(sender, token, message, send)
+		a.sendOnePush(sender, gen, token, message, send)
 	}
 }
 
-func (a *App) wasPushDelivered(deviceID, sendID string) bool {
+func pushTokenStillLive(tokens []store.PushToken, deviceID, tokenValue string) bool {
+	for _, t := range tokens {
+		if t.DeviceID == deviceID && t.Token == tokenValue {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldSendPushRetract decides whether to send a retraction for sendID to
+// deviceID. Frequent thread: retractions (turn start, read) are suppressed
+// when no matching alert is tracked for the device (unless the tracker
+// overflowed). Non-thread retractions (e.g. deferred migration, session-start
+// recovery, attention, approvals) only fire when a real alert is clearing and
+// may cross a process restart, so they always go through.
+func (a *App) shouldSendPushRetract(deviceID, sendID string) bool {
+	if !strings.HasPrefix(sendID, "thread:") {
+		return true
+	}
 	if a.push.delivered == nil {
 		return false
 	}
-	_, ok := a.push.delivered[deviceID][sendID]
+	tracker := a.push.delivered[deviceID]
+	if tracker == nil {
+		return false
+	}
+	if tracker.overflowed {
+		return true
+	}
+	_, ok := tracker.ids[sendID]
 	return ok
 }
 
 func (a *App) markPushDelivered(deviceID, sendID string) {
 	if a.push.delivered == nil {
-		a.push.delivered = make(map[string]map[string]struct{})
+		a.push.delivered = make(map[string]*deliveredTracker)
 	}
-	byID := a.push.delivered[deviceID]
-	if byID == nil {
-		byID = make(map[string]struct{})
-		a.push.delivered[deviceID] = byID
+	tracker := a.push.delivered[deviceID]
+	if tracker == nil {
+		tracker = &deliveredTracker{ids: make(map[string]struct{})}
+		a.push.delivered[deviceID] = tracker
 	}
-	if len(byID) >= maxTrackedPushDeliveriesPerDevice {
-		clear(byID)
+	if _, exists := tracker.ids[sendID]; exists {
+		return
 	}
-	byID[sendID] = struct{}{}
+	for len(tracker.ids) >= maxTrackedPushDeliveriesPerDevice && len(tracker.order) > 0 {
+		oldest := tracker.order[0]
+		tracker.order = tracker.order[1:]
+		delete(tracker.ids, oldest)
+		tracker.overflowed = true
+	}
+	tracker.ids[sendID] = struct{}{}
+	tracker.order = append(tracker.order, sendID)
 }
 
 func (a *App) clearPushDelivered(deviceID, sendID string) {
 	if a.push.delivered == nil {
 		return
 	}
-	byID := a.push.delivered[deviceID]
-	if byID == nil {
+	tracker := a.push.delivered[deviceID]
+	if tracker == nil {
 		return
 	}
-	delete(byID, sendID)
-	if len(byID) == 0 {
+	delete(tracker.ids, sendID)
+	if len(tracker.ids) == 0 && !tracker.overflowed {
 		delete(a.push.delivered, deviceID)
 	}
 }
@@ -265,37 +332,70 @@ func (a *App) pushAllowed(token store.PushToken, send notify.Send) bool {
 
 // sendOnePush delivers to one device and reacts to the one failure that has
 // a reaction.
-func (a *App) sendOnePush(sender push.Sender, token store.PushToken, message push.Message, send notify.Send) {
+func (a *App) sendOnePush(sender push.Sender, gen uint64, token store.PushToken, message push.Message, send notify.Send) {
+	// Mark non-retractions before the network call so an ambiguous timeout
+	// (where FCM accepted the alert before the connection dropped) still
+	// permits a subsequent retraction to clear it.
+	if !send.Retract {
+		a.markPushDelivered(token.DeviceID, send.ID)
+	}
 	// Detached from the app context: the shutdown drain lets a send in
 	// flight finish after Step 1b cancels it, bounded by the sender's own
 	// timeout.
 	err := sender.Send(context.WithoutCancel(a.lifeCtx()), message)
 	switch {
 	case err == nil:
-		a.notePushSuccess(token.DeviceID)
+		a.notePushSuccess(gen, token.DeviceID)
 		if send.Retract {
 			a.clearPushDelivered(token.DeviceID, send.ID)
-		} else {
-			a.markPushDelivered(token.DeviceID, send.ID)
 		}
 	case errors.Is(err, push.ErrTokenGone):
 		// Delete conditionally on the exact token that failed so a late
-		// UNREGISTERED for an older token never deletes a newly rotated token.
-		delete(a.push.delivered, token.DeviceID)
-		a.notePushSuccess(token.DeviceID)
-		if _, delErr := a.store.DeletePushTokenIfMatch(token.DeviceID, token.Token); delErr != nil {
+		// UNREGISTERED for an older token never deletes a newly rotated token
+		// or wipes the new token's delivery tracker/error state.
+		removed, delErr := a.store.DeletePushTokenIfMatch(token.DeviceID, token.Token)
+		if delErr != nil {
 			log.Printf("push: drop the dead registration for device %s: %v", token.DeviceID, delErr)
+			return
+		}
+		if removed {
+			delete(a.push.delivered, token.DeviceID)
+			a.notePushSuccess(gen, token.DeviceID)
 		}
 	default:
-		a.recordPushFailure(token.DeviceID, send.Kind, err)
+		a.recordPushFailure(gen, token.DeviceID, send.Kind, err)
 	}
+}
+
+// prunePushErrors clears a prior global store-read failure and drops error
+// entries for devices that are no longer in the live registration set.
+func (a *App) prunePushErrors(gen uint64, tokens []store.PushToken) {
+	a.push.mu.Lock()
+	defer a.push.mu.Unlock()
+	if a.push.senderGen != gen || len(a.push.deviceErrors) == 0 {
+		return
+	}
+	delete(a.push.deviceErrors, "")
+	live := make(map[string]struct{}, len(tokens))
+	for _, t := range tokens {
+		live[t.DeviceID] = struct{}{}
+	}
+	for deviceID := range a.push.deviceErrors {
+		if _, ok := live[deviceID]; !ok {
+			delete(a.push.deviceErrors, deviceID)
+		}
+	}
+	a.recomputePushLastErrorLocked()
 }
 
 // notePushSuccess clears the standing fault for deviceID without hiding
 // another device's standing failure.
-func (a *App) notePushSuccess(deviceID string) {
+func (a *App) notePushSuccess(gen uint64, deviceID string) {
 	a.push.mu.Lock()
 	defer a.push.mu.Unlock()
+	if a.push.senderGen != gen {
+		return
+	}
 	if deviceID != "" && a.push.deviceErrors != nil {
 		delete(a.push.deviceErrors, deviceID)
 	}
@@ -304,18 +404,20 @@ func (a *App) notePushSuccess(deviceID string) {
 
 // recordPushFailure keeps the standing failure per device (or global when
 // deviceID is empty) and logs ONCE per kind.
-func (a *App) recordPushFailure(deviceID string, kind notify.Kind, err error) {
+func (a *App) recordPushFailure(gen uint64, deviceID string, kind notify.Kind, err error) {
 	if err == nil {
 		return
 	}
 	a.push.mu.Lock()
-	if a.push.deviceErrors == nil {
-		a.push.deviceErrors = make(map[string]string)
+	if a.push.senderGen == gen {
+		if a.push.deviceErrors == nil {
+			a.push.deviceErrors = make(map[string]string)
+		}
+		if _, exists := a.push.deviceErrors[deviceID]; !exists {
+			a.push.deviceErrors[deviceID] = err.Error()
+		}
+		a.recomputePushLastErrorLocked()
 	}
-	if _, exists := a.push.deviceErrors[deviceID]; !exists {
-		a.push.deviceErrors[deviceID] = err.Error()
-	}
-	a.recomputePushLastErrorLocked()
 	a.push.mu.Unlock()
 
 	if a.push.loggedKinds == nil {
@@ -384,27 +486,27 @@ type PushSenderStatus struct {
 // WSL relay and a `--connect` stub all present the single session this
 // backend minted for itself — so there is no one device to attribute a
 // registration to. A phone is a paired device or it is not registering.
-func (a *App) callerPushDevice(ctx context.Context) (store.Device, error) {
+func (a *App) callerPushDevice(ctx context.Context) (string, store.Device, error) {
 	sessionID := transport.SessionFromContext(ctx)
 	if sessionID == "" {
-		return store.Device{}, fmt.Errorf("push: registration is for a call made from a paired device's session")
+		return "", store.Device{}, fmt.Errorf("push: registration is for a call made from a paired device's session")
 	}
 	state := a.identityState()
 	if state == nil {
-		return store.Device{}, fmt.Errorf("push: identity is not wired")
+		return "", store.Device{}, fmt.Errorf("push: identity is not wired")
 	}
 	session, reason := state.sessions.Live(sessionID)
 	if reason.Refused() {
-		return store.Device{}, transport.AuthRefused(reason.Code())
+		return "", store.Device{}, transport.AuthRefused(reason.Code())
 	}
 	device, err := a.store.GetDevice(session.DeviceID)
 	if err != nil {
-		return store.Device{}, fmt.Errorf("push: read the session's device: %w", err)
+		return "", store.Device{}, fmt.Errorf("push: read the session's device: %w", err)
 	}
 	if device.Channel == identity.LocalChannel {
-		return store.Device{}, fmt.Errorf("push: the local page channel is not one device, so it cannot register for push")
+		return "", store.Device{}, fmt.Errorf("push: the local page channel is not one device, so it cannot register for push")
 	}
-	return device, nil
+	return sessionID, device, nil
 }
 
 // RegisterPushToken records the platform registration token of the calling
@@ -422,11 +524,15 @@ func (a *App) RegisterPushToken(ctx context.Context, platform, token string) err
 	if err := validPushToken(token); err != nil {
 		return err
 	}
-	device, err := a.callerPushDevice(ctx)
+	sessionID, device, err := a.callerPushDevice(ctx)
 	if err != nil {
 		return err
 	}
-	return a.store.UpsertPushToken(device.ID, platform, token, time.Now().UnixMilli())
+	err = a.store.UpsertPushTokenForSession(sessionID, device.ID, platform, token, time.Now().UnixMilli())
+	if errors.Is(err, store.ErrPushSessionUnauthorized) {
+		return transport.AuthRefused(identity.ReasonRevokedSession.Code())
+	}
+	return err
 }
 
 // maxPushTokenBytes bounds a registration token. An FCM registration token is
@@ -465,7 +571,7 @@ func validPushToken(token string) error {
 //ao:scope session
 //ao:route home
 func (a *App) UnregisterPushToken(ctx context.Context) error {
-	device, err := a.callerPushDevice(ctx)
+	_, device, err := a.callerPushDevice(ctx)
 	if err != nil {
 		return err
 	}
@@ -508,6 +614,8 @@ func (a *App) SetPushSenderCredential(credentialJSON string) error {
 	if err != nil {
 		return err
 	}
+	a.push.configMu.Lock()
+	defer a.push.configMu.Unlock()
 	if err := a.store.SetPushSender(store.PushSenderCredential{
 		ProjectID:      parsed.ProjectID,
 		ClientEmail:    parsed.ClientEmail,
@@ -538,6 +646,8 @@ func (a *App) ClearPushSenderCredential() error {
 	if a.store == nil {
 		return fmt.Errorf("push: the store is unavailable")
 	}
+	a.push.configMu.Lock()
+	defer a.push.configMu.Unlock()
 	if _, err := a.store.ClearPushSender(); err != nil {
 		return err
 	}

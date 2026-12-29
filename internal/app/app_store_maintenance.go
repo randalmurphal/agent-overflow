@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -192,13 +191,9 @@ func (a *App) reportDeferredMigrations(hadFailure bool, runErr error) {
 	if !send.Retract {
 		send.Target = notify.Target{Kind: notify.TargetNone, BackendID: a.notificationBackendID()}
 	}
-	if err := a.publishNotification(send); err != nil {
-		var refusal *NotificationError
-		if errors.As(err, &refusal) && (refusal.Code == NotificationSuppressed || refusal.Code == NotificationScreenAttended) {
-			return
-		}
-		log.Printf("app: deferred migrations: notice: %v", err)
-	}
+	a.notifications.queue.Go(func() {
+		_ = a.publishNotification(send)
+	})
 }
 
 func deferredMigrationNotice(title, body string) notify.Send {

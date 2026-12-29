@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,7 +60,9 @@ type notificationDispatch struct {
 	// still needs a counter.
 	harnessSeq atomic.Uint64
 
-	signedOut   map[string]bool
+	signedOut map[string]bool
+
+	loggedMu    sync.Mutex
 	loggedCodes map[NotificationErrorCode]struct{}
 }
 
@@ -337,14 +340,23 @@ func (a *App) withdrawAgentWatchFailing(wakeID string) {
 // database fault must not swallow a notification the user may be waiting on,
 // and the mapping renders the missing title as its untitled fallback.
 func (a *App) notificationThreadRef(threadID string) notify.ThreadRef {
+	ref, _ := a.readNotificationThreadRef(threadID)
+	return ref
+}
+
+// readNotificationThreadRef reads thread notification metadata and reports
+// whether the database read succeeded. Withdrawal callers check ok so a
+// transient SQLite failure never reads as "thread is read" and strips a live
+// alert.
+func (a *App) readNotificationThreadRef(threadID string) (notify.ThreadRef, bool) {
 	ref := notify.ThreadRef{ID: threadID}
 	if a.store == nil || threadID == "" {
-		return ref
+		return ref, false
 	}
 	facts, err := a.store.GetThreadNotificationFacts(threadID)
 	if err != nil {
 		log.Printf("notifications: read thread %s for its notification: %v", threadID, err)
-		return ref
+		return ref, false
 	}
 	ref.Title = facts.Title
 	ref.Hidden = !facts.Exists || threadmode.IsHidden(facts.Mode)
@@ -358,9 +370,10 @@ func (a *App) notificationThreadRef(threadID string) notify.ThreadRef {
 		ref.Hidden = paused
 	}
 	ref.Owned = facts.Owned
+	ref.HasRest = facts.HasRest
 	ref.Unread = facts.Unread
 	ref.Attention = facts.Attention
-	return ref
+	return ref, true
 }
 
 // notificationBackendID is this backend's UUID, the attribution half of §9's
@@ -391,13 +404,16 @@ func (a *App) logNotificationFailure(err error) {
 	if code == NotificationSuppressed || code == NotificationScreenAttended || code == NotificationHiddenThread {
 		return
 	}
+	a.notifications.loggedMu.Lock()
 	if a.notifications.loggedCodes == nil {
 		a.notifications.loggedCodes = make(map[NotificationErrorCode]struct{}, 4)
 	}
 	if _, logged := a.notifications.loggedCodes[code]; logged {
+		a.notifications.loggedMu.Unlock()
 		return
 	}
 	a.notifications.loggedCodes[code] = struct{}{}
+	a.notifications.loggedMu.Unlock()
 	log.Printf("notifications: %v (further %s failures are not logged)", err, code)
 }
 

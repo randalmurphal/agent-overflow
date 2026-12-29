@@ -53,9 +53,9 @@ function documentAttended(): boolean {
 // The last sample, written on every focus, blur and visibility edge. Readers
 // answer from a fresh sample; this cell is what wakes them on an edge.
 const attended = store.raw(documentAttended);
-// Whether the native shell's biometric lock cover is currently up. Updated by
-// native/boot.ts from installAppLock so threads cannot mark read or report
-// presence while covered.
+// Whether the native shell's biometric lock cover is currently up. Updated
+// synchronously by main.ts's lock surface owner before App mounts so threads
+// cannot mark read or report presence while covered.
 const nativeLocked = store.raw(() => false);
 function resampleAttended(): void {
   attended.current = documentAttended();
@@ -99,10 +99,13 @@ function threadsOnScreen(): string[] {
 function composePresence(): ScreenPresence {
   if (typeof document === 'undefined') return { focused: false, threads: [] };
   const threads = threadsOnScreen();
+  // Read both reactive lock cells before the `document.hidden` short-circuit
+  // so an effect running while hidden still subscribes to lock edges.
+  const locked = browserLock.locked || nativeLocked.current;
   // A hidden document or active lock cover is a screen showing nothing at
   // all — another tab, a minimised window, or a locked screen. Both halves go
   // with it so a locked or backgrounded screen never suppresses alerts.
-  if (document.hidden || browserLock.locked || nativeLocked.current) {
+  if (document.hidden || locked) {
     return { focused: false, threads: [] };
   }
   // Focus is the app being in front, which is what "quiet while I am already

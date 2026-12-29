@@ -1586,7 +1586,8 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 	// Windows-side in window.json, not the WSL settings.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		w, flush := uiwindow.RestoreAndTrack(app, opts, loadWindowGeometry(), windowPlacementSink(applier))
-		stopTrim := attachWebviewTrimController(w)
+		stopTrim, webviewSuspended := attachWebviewTrimController(w)
+		notificationService.setWebviewSuspended(webviewSuspended)
 		// Every SPA document this window loads is handed its one-time
 		// page ticket here, so the URL the launcher navigates to (and
 		// logs, and reports in a window diagnostic) carries no

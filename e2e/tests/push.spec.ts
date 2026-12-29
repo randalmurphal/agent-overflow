@@ -268,7 +268,9 @@ test.describe.serial('phone push', () => {
       "a paired device must be able to set its own screen's preferences",
     );
 
-    await askAndWithdraw(harness, threadId, 'second question');
+    // Turn 2's start withdraws turn 1's wake; settling turn 2 and turn 3 while
+    // turn-complete is disabled verifies no further completions wake the phone.
+    await askAndSettle(harness, threadId, 'second question');
     await askAndSettle(harness, threadId, 'third question');
 
     const recorded = await wakes(harness, 2);

@@ -154,22 +154,26 @@ func (a *App) notifyOS(send notify.Send) error {
 		// report, such as an update that committed.
 		// When sounds are enabled with an in-app cue (not "system"), the
 		// OS banner is silenced ONLY while a loopback renderer is connected
-		// to play the cue; if the renderer is gone or suspended (e.g.
-		// minimized Windows WebView2), fall back to the banner's system sound
-		// so the notification does not go completely mute.
+		// to play the cue; FallbackSound tells the Windows launcher that
+		// Silent was chosen solely for the in-app cue so it can un-silence
+		// the toast whenever WebView2 is suspended.
 		quiet := send.Silent
 		bannerSilent := quiet || hostBannerSilentIn(current, send.Kind)
+		fallbackSound := false
 		if !quiet && bannerSilent {
 			if event, ok := notify.SoundEventFor(send.Kind); ok {
 				if _, enabled := notificationSoundCueIn(current, event); enabled {
+					fallbackSound = true
 					bus := a.eventBus.Load()
 					if bus != nil && !bus.HasLoopbackSoundReceiver() {
 						bannerSilent = false
+						fallbackSound = false
 					}
 				}
 			}
 		}
 		send.Silent = bannerSilent
+		send.FallbackSound = fallbackSound
 		if !quiet {
 			a.publishNotificationSound(current, send.Kind)
 		}
@@ -179,23 +183,21 @@ func (a *App) notifyOS(send notify.Send) error {
 
 // publishNotification is the single canonical notification funnel: validates
 // once, stamps this backend's identity on presentations, broadcasts the
-// ungated fact on `notification:send` for remote screens (browsers, paired
-// desktops), runs the local host presenter (notifyOS), and queues mobile push.
+// ungated fact on `notification:send` via a.emit, queues mobile push BEFORE
+// host presentation (so a blocking OS daemon like Linux D-Bus never stalls
+// remote screens or phones), and runs the local host presenter (notifyOS).
 func (a *App) publishNotification(send notify.Send) error {
 	if err := notify.ValidateSend(send); err != nil {
+		log.Printf("notifications: invalid notification dropped (id=%q kind=%q): %v", send.ID, send.Kind, err)
 		return err
 	}
 	if !send.Retract && send.Target.BackendID == "" {
 		send.Target.BackendID = a.notificationBackendID()
 	}
-	if bus := a.eventBus.Load(); bus != nil {
-		if _, err := bus.EmitEvent(notificationSendChannel.With(send)); err != nil {
-			log.Printf("notifications: broadcast notification:send: %v", err)
-		}
-	}
+	a.emit(notificationSendChannel.With(send))
+	a.pushFanout(send)
 	hostErr := a.notifyOS(send)
 	a.logNotificationFailure(hostErr)
-	a.pushFanout(send)
 	return hostErr
 }
 

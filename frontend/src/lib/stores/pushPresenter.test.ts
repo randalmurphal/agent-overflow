@@ -17,15 +17,29 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { makeSettings } from '../../test/helpers/settings';
+import type { Settings } from '../types/settings';
+
 const seam = vi.hoisted(() => ({
   native: true,
   bridge: null as unknown,
   lease: 'background' as 'active' | 'background' | 'suspended',
+  settings: null as Settings | null,
   subscriptions: [] as {
     name: string;
-    handler: (data: unknown, origin: { backendId: string }) => void;
+    handler: (data: unknown, origin: { backendId: string }, seq?: number, replayed?: boolean) => void;
   }[],
   cancels: 0,
+}));
+
+vi.mock('./settings.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./settings.svelte')>()),
+  getSettings: () => seam.settings ?? makeSettings(),
+}));
+
+vi.mock('../transport/backends', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../transport/backends')>()),
+  backendKeyForOrigin: (id: string) => id,
 }));
 
 
@@ -33,14 +47,15 @@ vi.mock('../native/plugins', () => ({
   pushPlugin: async () => seam.bridge,
 }));
 
-vi.mock('../transport/lease', () => ({
+vi.mock('../transport/lease', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../transport/lease')>()),
   clientLease: () => seam.lease,
 }));
 
 vi.mock('./wailsEvents', () => ({
   wailsEventOn: (
     name: string,
-    handler: (data: unknown, origin: { backendId: string }) => void,
+    handler: (data: unknown, origin: { backendId: string }, seq?: number, replayed?: boolean) => void,
   ) => {
     seam.subscriptions.push({ name, handler });
     return () => {
@@ -76,8 +91,8 @@ function fakeTray(): FakeTray {
 let tray: FakeTray;
 
 /** Deliver one send the way the transport would, from one backend. */
-async function deliver(send: unknown, backendId = 'home-9'): Promise<void> {
-  for (const sub of seam.subscriptions) sub.handler(send, { backendId });
+async function deliver(send: unknown, backendId = 'home-9', replayed = false): Promise<void> {
+  for (const sub of seam.subscriptions) sub.handler(send, { backendId }, 1, replayed);
   // The subscription's handler starts the presentation and does not await
   // it, the same way the transport does not await a listener.
   await Promise.resolve();
@@ -89,6 +104,7 @@ beforeEach(() => {
   seam.native = true;
   seam.bridge = tray;
   seam.lease = 'background';
+  seam.settings = null;
   seam.subscriptions = [];
   seam.cancels = 0;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -131,6 +147,33 @@ describe('startPushPresenter', () => {
     await startPushPresenter();
     seam.lease = 'active';
     await deliver({ id: 'thread:t-1', retract: true });
+    expect(tray.retracted).toEqual(['home-9|thread:t-1']);
+  });
+
+  it('respects phone notification toggles, hidden-thread policy, and replay suppression, while never gating retractions', async () => {
+    await startPushPresenter();
+    seam.settings = makeSettings({ notifyTurnComplete: false });
+    await deliver({ id: 'thread:t-1', kind: 'turn-complete', title: 'Done' });
+    expect(tray.presented).toEqual([]);
+
+    // Hidden thread refused by default even when kind is enabled.
+    seam.settings = makeSettings({ notifyHiddenThreads: false });
+    await deliver({
+      id: 'thread:t-hidden',
+      kind: 'turn-complete',
+      title: 'Worker',
+      hiddenThread: true,
+      target: { kind: 'thread', threadId: 't-hidden' },
+    });
+    expect(tray.presented).toEqual([]);
+
+    // Replayed frames never raise fresh tray notifications, even while backgrounded.
+    await deliver({ id: 'thread:t-replayed', kind: 'turn-complete', title: 'Old' }, 'home-9', true);
+    expect(tray.presented).toEqual([]);
+
+    // Retractions still pass when preferences are off and during replay.
+    seam.settings = makeSettings({ notificationsEnabled: false });
+    await deliver({ id: 'thread:t-1', retract: true }, 'home-9', true);
     expect(tray.retracted).toEqual(['home-9|thread:t-1']);
   });
 

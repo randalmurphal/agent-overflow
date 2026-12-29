@@ -82,20 +82,26 @@ func (a *App) workflowApplication() *workflowapp.Service {
 					if err := a.waitForBootSteps(a.lifeCtx()); err != nil {
 						return err
 					}
-					// Keyed on the item, so a run that rests twice replaces
-					// its own notification instead of stacking a second one
-					// beside a state that is no longer true.
-					return a.publishNotification(notify.Send{
-						ID:    "workflow-item:" + itemID,
-						Kind:  notify.KindWorkflowAttention,
-						Title: title,
-						Body:  body,
-						Target: notify.Target{
-							Kind:       notify.TargetWorkflowItem,
-							WorkItemID: itemID,
-							BackendID:  a.notificationBackendID(),
-						},
+					// Route through the notification queue so concurrent
+					// workflow rests serialize with every other publish across
+					// socket, OS, and push, and failures log once.
+					a.notifications.queue.Go(func() {
+						// Keyed on the item, so a run that rests twice replaces
+						// its own notification instead of stacking a second one
+						// beside a state that is no longer true.
+						_ = a.publishNotification(notify.Send{
+							ID:    "workflow-item:" + itemID,
+							Kind:  notify.KindWorkflowAttention,
+							Title: title,
+							Body:  body,
+							Target: notify.Target{
+								Kind:       notify.TargetWorkflowItem,
+								WorkItemID: itemID,
+								BackendID:  a.notificationBackendID(),
+							},
+						})
 					})
+					return nil
 				},
 				CanUpgradeDigest: func() bool {
 					return a.eventBus.Load() != nil && a.osNotifications != nil

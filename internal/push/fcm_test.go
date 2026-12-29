@@ -149,7 +149,7 @@ func TestASendIsDataOnlyAndCarriesTheMintedBearer(t *testing.T) {
 		t.Errorf("Authorization = %q, want the token the exchange minted", auth)
 	}
 	want := `{"message":{"token":"device-token","data":{"id":"thread:t-1","kind":"turn-complete"},` +
-		`"android":{"priority":"high","ttl":"300s"}}}`
+		`"android":{"priority":"high","ttl":"3600s"}}}`
 	if body != want {
 		t.Errorf("body =\n%s\nwant\n%s", body, want)
 	}
@@ -175,7 +175,7 @@ func TestARetractionSendsAtNormalPriorityWithShortTTL(t *testing.T) {
 	body := string(capture.body)
 	capture.mu.Unlock()
 	want := `{"message":{"token":"device-token","data":{"id":"thread:t-1","kind":"turn-complete","retract":"1"},` +
-		`"android":{"priority":"normal","ttl":"60s"}}}`
+		`"android":{"priority":"normal","ttl":"3600s"}}}`
 	if body != want {
 		t.Errorf("body =\n%s\nwant\n%s", body, want)
 	}

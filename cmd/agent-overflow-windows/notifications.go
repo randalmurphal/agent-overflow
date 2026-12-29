@@ -25,8 +25,9 @@ var (
 // into a visible presenter error that the bridge client records in
 // launcher.log.
 type launcherNotificationService struct {
-	service    *notifications.NotificationService
-	onActivate func(notify.Target)
+	service          *notifications.NotificationService
+	onActivate       func(notify.Target)
+	webviewSuspended func() bool
 
 	mu             sync.RWMutex
 	started        bool
@@ -105,6 +106,19 @@ func (n *launcherNotificationService) ServiceShutdown() error {
 // operation whose whole purpose is to make things quieter. UpdateNotification
 // has the same shape: replace-in-place where the platform has it, a fresh
 // toast where it does not.
+func (n *launcherNotificationService) setWebviewSuspended(fn func() bool) {
+	n.mu.Lock()
+	n.webviewSuspended = fn
+	n.mu.Unlock()
+}
+
+func (n *launcherNotificationService) isWebviewSuspended() bool {
+	n.mu.RLock()
+	fn := n.webviewSuspended
+	n.mu.RUnlock()
+	return fn != nil && fn()
+}
+
 func (n *launcherNotificationService) present(send notify.Send) error {
 	n.mu.RLock()
 	unavailableErr := n.unavailableErr
@@ -128,21 +142,18 @@ func (n *launcherNotificationService) present(send notify.Send) error {
 		Title: send.Title,
 		Body:  send.Body,
 		Data:  data,
-		Sound: notificationSound(send),
+		Sound: notificationSound(send, n.isWebviewSuspended()),
 	})
 }
 
 // notificationSound maps the backend's resolved Silent answer onto the
-// vendored option, the same mapping the in-process desktop presenter makes
-// (internal/app/app_notifications_desktop.go): nil is the platform's default
-// sound, `&NotificationSound{Silent: true}` is `<audio silent="true"/>` on
-// this platform. Leaving it nil unconditionally is what made every bridged
-// toast play the app's cue and then the Windows sound.
-//
-// The decision is the backend's, resolved once against the backend screen's
-// settings; this side only carries it. A retraction never reaches here.
-func notificationSound(send notify.Send) *notifications.NotificationSound {
-	if send.Silent {
+// vendored option: nil is the platform's default sound,
+// `&NotificationSound{Silent: true}` is `<audio silent="true"/>`.
+// When Silent was set solely because an in-app cue is expected to play
+// (FallbackSound=true) and WebView2 is currently suspended, un-silence the
+// toast so the user still hears the notification.
+func notificationSound(send notify.Send, webviewSuspended bool) *notifications.NotificationSound {
+	if send.Silent && !(send.FallbackSound && webviewSuspended) {
 		return &notifications.NotificationSound{Silent: true}
 	}
 	return nil

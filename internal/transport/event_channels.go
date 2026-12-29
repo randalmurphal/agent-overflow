@@ -482,7 +482,7 @@ var channelPolicies = []ChannelPolicy{
 		Scope:     ScopeThreadsRead,
 		Why: "Canonical ungated notification fact emitted by publishNotification " +
 			"for every host (macOS, Linux, WSL, headless). Remote browsers and " +
-			"paired desktop clients run their own screen preference and focus gates " +
+			"attached clients run their own screen preference and focus gates " +
 			"against it; host-screen suppression never withholds it, and Silent " +
 			"carries only the producer's intentional-quiet flag (e.g. a committed " +
 			"update), never host sound muting. Carries bounded privacy-safe title " +

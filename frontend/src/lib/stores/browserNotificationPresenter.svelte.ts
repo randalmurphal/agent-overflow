@@ -212,11 +212,10 @@ function threadVisible(target: unknown, threads: readonly string[]): boolean {
  * Put one notification on this screen, replacing whatever this page raised
  * under the same tag.
  *
- * `silent` is this SCREEN's answer, resolved from the settings read above —
- * never `send.silent`, which is the host presenter's answer about the desk's
- * speakers and says nothing about this room. The banner keeps the platform's
- * own sound in exactly one case, the same one the host keeps it in: this
- * screen's cue for the event IS the system sound.
+ * `cue` is this screen's resolved sound answer (null when the producer marked
+ * the notification quiet, when the frame is replayed, or when this screen's
+ * setting is none). The banner keeps the platform's own sound only when this
+ * screen's cue is `'system'`.
  */
 function raise(send: NotificationSend, tag: string, cue: string | null): void {
   if (!browserNotificationsAvailable() || Notification.permission !== 'granted') return;

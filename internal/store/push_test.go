@@ -189,6 +189,60 @@ func TestLivePushTokensEnforcesSessionUsabilityAndThreadsReadScope(t *testing.T)
 	}
 }
 
+func TestUnconfirmedRePairingSessionDoesNotAuthorizePushOrPreserveToken(t *testing.T) {
+	s, user, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	now := int64(1000)
+
+	// Device has an active confirmed session with threads:read and a registered token.
+	activeSess := seedPushSession(t, s, user, device, key, []string{"threads:read"}, now+5000, RefreshGrant{})
+	if err := s.UpsertPushTokenForSession(activeSess.ID, device.ID, "android", "tok-1", now); err != nil {
+		t.Fatalf("UpsertPushTokenForSession active: %v", err)
+	}
+
+	// A pending re-pairing creates an unconfirmed session (ActivatedAt == 0)
+	// with a refresh grant on the same device.
+	pendingSess := newTestSession("sess-pending", user, device, key, now+5000)
+	pendingSess.Scopes = []string{"threads:read"}
+	pendingSess.ActivatedAt = 0
+	if err := createSession(s.db, pendingSess); err != nil {
+		t.Fatalf("createSession pending: %v", err)
+	}
+	if _, err := s.db.Exec(
+		`INSERT INTO refresh_secrets (id, session_id, secret_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		"rs-pending", pendingSess.ID, []byte("pending-rs-hash"), now, now+50000,
+	); err != nil {
+		t.Fatalf("insert pending refresh_secret: %v", err)
+	}
+	if err := s.UpsertPushTokenForSession(pendingSess.ID, device.ID, "android", "tok-pending", now+10); !errors.Is(err, ErrPushSessionUnauthorized) {
+		t.Fatalf("UpsertPushTokenForSession(pending) = %v, want ErrPushSessionUnauthorized", err)
+	}
+
+	// Revoking the active session leaves only the unconfirmed pending session.
+	// Neither LivePushTokens nor endSessionsTx may treat pendingSess as live.
+	if _, _, err := s.RevokeSession(activeSess.ID, now+20); err != nil {
+		t.Fatalf("RevokeSession active: %v", err)
+	}
+	live, err := s.LivePushTokens(now + 20)
+	if err != nil {
+		t.Fatalf("LivePushTokens: %v", err)
+	}
+	if len(live) != 0 {
+		t.Fatalf("LivePushTokens = %+v, want empty when only unconfirmed session exists", live)
+	}
+	var remaining int
+	if err := s.db.QueryRow(`SELECT count(*) FROM push_tokens WHERE device_id = ?`, device.ID).Scan(&remaining); err != nil {
+		t.Fatalf("count push_tokens: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("push_tokens remaining = %d, want 0 after revoking last confirmed session", remaining)
+	}
+	// Late registration on the revoked session must be rejected atomically.
+	if err := s.UpsertPushTokenForSession(activeSess.ID, device.ID, "android", "tok-late", now+25); !errors.Is(err, ErrPushSessionUnauthorized) {
+		t.Fatalf("UpsertPushTokenForSession(revoked) = %v, want ErrPushSessionUnauthorized", err)
+	}
+}
+
 func TestDeletePushTokenIfMatchPreservesRotatedToken(t *testing.T) {
 	s, _, device := seedOwnerDevice(t)
 	if err := s.UpsertPushToken(device.ID, "android", "token-new", 200); err != nil {

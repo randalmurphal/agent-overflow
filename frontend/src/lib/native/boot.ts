@@ -14,7 +14,6 @@ import { preparePairingTrust } from './networkTrust';
 // computer does not hide or erase any of the remaining connections.
 
 import { applyNotificationActivated } from '../stores/eventsNotification';
-import { setNativeAppLocked } from '../stores/screenPresence';
 import { parseNotificationTarget } from '../stores/notificationActivationQueue';
 import { attachedBackends, onBackendsChanged, syncAttachedBackends } from '../transport/backends';
 import { initializeSelectedBackend } from '../stores/selectedBackend.svelte';
@@ -169,12 +168,10 @@ export async function installNativeShell(
   // screen the gate is in front of, so it owns the retry button too.
   const lock = await installAppLock({
     onChange: (locked) => {
-      setNativeAppLocked(locked);
       onLockChange(locked);
       startPush(locked);
     },
   });
-  setNativeAppLocked(lock.locked());
   // A lock that never publishes (an APK without the biometric plugin) is
   // permanently open, and nothing waits on a gate that is not there.
   startPush(lock.locked());

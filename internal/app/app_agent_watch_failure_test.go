@@ -48,6 +48,7 @@ func sentWatchNotices(recorder *recordingNotificationSender) []notify.Send {
 	for _, send := range recorder.snapshot() {
 		if strings.HasPrefix(send.ID, "watch:") {
 			send.Silent = false
+			send.FallbackSound = false
 			out = append(out, send)
 		}
 	}

@@ -218,12 +218,12 @@ func TestNotificationClientAcceptsReplayGapWithoutWedging(t *testing.T) {
 
 	// Evicted replay ring: server reports standalone Gap at head=20 after lastSeq=4.
 	client.lastSeq = 4
-	if err := client.handleEvent(notificationEvent{
+	if err := client.handleReplayEvents([]notificationEvent{{
 		Channel: notify.PresentChannel,
 		Seq:     20,
 		Gap:     true,
 		Data:    json.RawMessage(`null`),
-	}); err != nil {
+	}}); err != nil {
 		t.Fatalf("evicted replay gap returned error (would wedge bridge): %v", err)
 	}
 	if client.lastSeq != 20 {
@@ -239,11 +239,11 @@ func TestNotificationClientAcceptsReplayGapWithoutWedging(t *testing.T) {
 	}
 
 	// Restarted backend ring-absent reset: Gap at seq=0 resets lastSeq so seq=1 passes.
-	if err := client.handleEvent(notificationEvent{
+	if err := client.handleReplayEvents([]notificationEvent{{
 		Channel: notify.PresentChannel,
 		Seq:     0,
 		Gap:     true,
-	}); err != nil {
+	}}); err != nil {
 		t.Fatalf("ring-absent gap reset returned error: %v", err)
 	}
 	if client.lastSeq != 0 {
@@ -260,6 +260,88 @@ func TestNotificationClientAcceptsReplayGapWithoutWedging(t *testing.T) {
 	if got := strings.Join(presented, ","); got != "after-eviction,after-restart" {
 		t.Fatalf("presented = %q, want after-eviction,after-restart", got)
 	}
+}
+
+func TestNotificationClientReplayGapEdgeCases(t *testing.T) {
+	t.Run("interleaved live frame at gap head presents in either arrival order", func(t *testing.T) {
+		payload20, _ := json.Marshal(notify.Send{
+			ID: "live-at-20", Kind: notify.KindTurnComplete, Title: "Ready", Target: notify.Target{Kind: "none"},
+		})
+		gap20 := notificationEvent{Channel: notify.PresentChannel, Seq: 20, Gap: true, Data: json.RawMessage(`null`)}
+		live20 := notificationEvent{Channel: notify.PresentChannel, Seq: 20, Data: payload20}
+
+		for _, tc := range []struct {
+			name   string
+			events []notificationEvent
+		}{
+			{"live before gap", []notificationEvent{live20, gap20}},
+			{"gap before live", []notificationEvent{gap20, live20}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var presented []string
+				client, err := NewNotificationClient(NotificationClientConfig{
+					WSURL: "ws://127.0.0.1/ws", Token: "test-token",
+					Present: func(send notify.Send) error { presented = append(presented, send.ID); return nil },
+					Logf:    t.Logf,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.lastSeq = 4
+				if err := client.handleReplayEvents(tc.events); err != nil {
+					t.Fatalf("handleReplayEvents: %v", err)
+				}
+				if got := strings.Join(presented, ","); got != "live-at-20" {
+					t.Fatalf("presented = %q, want live-at-20", got)
+				}
+				if client.lastSeq != 20 {
+					t.Fatalf("lastSeq = %d, want 20", client.lastSeq)
+				}
+			})
+		}
+	})
+
+	t.Run("cursor above restarted backend head resets to 0 for reconnect replay", func(t *testing.T) {
+		client, err := NewNotificationClient(NotificationClientConfig{
+			WSURL: "ws://127.0.0.1/ws", Token: "test-token",
+			Present: func(notify.Send) error { return nil },
+			Logf:    t.Logf,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.lastSeq = 50
+		err = client.handleReplayEvents([]notificationEvent{{
+			Channel: notify.PresentChannel, Seq: 3, Gap: true, Data: json.RawMessage(`null`),
+		}})
+		if err == nil {
+			t.Fatal("expected error forcing reconnect replay from 0")
+		}
+		if client.lastSeq != 0 {
+			t.Fatalf("lastSeq = %d, want 0", client.lastSeq)
+		}
+	})
+
+	t.Run("live subscriber overflow gap returns error to reconnect and replay", func(t *testing.T) {
+		client, err := NewNotificationClient(NotificationClientConfig{
+			WSURL: "ws://127.0.0.1/ws", Token: "test-token",
+			Present: func(notify.Send) error { return nil },
+			Logf:    t.Logf,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.lastSeq = 10
+		err = client.handleEvent(notificationEvent{
+			Channel: notify.PresentChannel, Seq: 25, Gap: true, Data: json.RawMessage(`null`),
+		})
+		if err == nil {
+			t.Fatal("expected live overflow gap to force reconnect replay")
+		}
+		if client.lastSeq != 10 {
+			t.Fatalf("lastSeq = %d, want 10 preserved for replay", client.lastSeq)
+		}
+	})
 }
 
 func TestNotificationClientOrdersLiveEventBehindReplayEvent(t *testing.T) {

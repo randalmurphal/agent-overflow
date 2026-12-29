@@ -143,12 +143,13 @@ func NotifyBootUpdateOutcome(a *App) {
 	}
 	a.queueNotification(func() (notify.Notification, bool) {
 		// A fixed id, because there is exactly one of these per boot and a
-		// second would be the same fact restated.
+		// second would be the same fact restated. Keep raw diagnostic details
+		// on the admin update status surface rather than the threads:read feed.
 		return notify.Notification{Send: notify.Send{
 			ID:     "app-update-apply-failure",
 			Kind:   notify.KindAppUpdate,
 			Title:  "Update didn't apply",
-			Body:   notice,
+			Body:   "The update did not apply. Check Settings for details.",
 			Target: notify.Target{Kind: notify.TargetNone},
 		}}, true
 	})

@@ -883,16 +883,6 @@ func (b *EventBus) RemoteReceiverCount(channel string) int {
 	return count
 }
 
-// LocalScreenPresence answers what the BACKEND MACHINE's own screen is
-// already showing, for the OS-notification gate and for nothing else
-// (presence.go states the doctrine; internal/app notifyOS is the caller).
-//
-// focused is true when any client on this machine has window focus.
-// threadVisible is true when any of them has threadID on screen. An empty
-// threadID asks only the first question, which is what a notification with
-// no thread behind it (a signed-out provider, an update notice, a workflow
-// item) has to ask.
-//
 // LocalScreenAttended evaluates match(focused, threadVisible) PER loopback
 // subscriber and returns whether ANY local screen matches, along with the
 // aggregate focused/visible summary for decision logging.

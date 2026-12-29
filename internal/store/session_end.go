@@ -74,7 +74,7 @@ func endSessionsTx(tx *sql.Tx, end sessionEnd, at int64, devices []string, where
 		`DELETE FROM spawn_revisions WHERE owner_device_id IN (SELECT value FROM json_each(?))
 		  AND NOT EXISTS (SELECT 1 FROM sessions WHERE device_id = spawn_revisions.owner_device_id AND revoked_at IS NULL)`,
 		`DELETE FROM push_tokens WHERE device_id IN (SELECT value FROM json_each(?))
-		  AND NOT EXISTS (SELECT 1 FROM sessions WHERE device_id = push_tokens.device_id AND revoked_at IS NULL)`,
+		  AND NOT EXISTS (SELECT 1 FROM sessions WHERE device_id = push_tokens.device_id AND activated_at IS NOT NULL AND revoked_at IS NULL)`,
 	} {
 		if _, err := tx.Exec(statement, string(encoded)); err != nil {
 			return nil, nil, fmt.Errorf("store: forget spawn changes for ended sessions: %w", err)

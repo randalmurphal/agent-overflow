@@ -923,10 +923,9 @@ func serviceUpdateOutcomeNotification(outcome ServiceUpdateOutcome, computer str
 			verdict = "rolled back"
 		}
 		title = "Update to version " + target + " on " + computer + " " + verdict
+		// Keep raw error text on the access:admin service:update-outcome
+		// channel rather than the threads:read notification feed.
 		body = "Still running version " + outcome.Version + "."
-		if reason := strings.TrimSpace(outcome.Reason); reason != "" {
-			body = "Still running version " + outcome.Version + ": " + reason
-		}
 	}
 	id := "service-update"
 	if outcome.UpdateID != "" {

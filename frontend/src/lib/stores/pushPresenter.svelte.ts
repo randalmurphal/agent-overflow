@@ -23,9 +23,12 @@
 // `notifyOS` and `TrayNotifier` hold, for the same reason.
 
 import { isNativeShell } from '../native/platform';
+import { notificationRefusal } from '../notifications/gate';
 import { notificationTag } from '../notifications/tag';
 import { pushPlugin, type PushNotificationPlugin } from '../native/plugins';
+import { backendKeyForOrigin } from '../transport/backends';
 import { clientLease } from '../transport/lease';
+import { getSettings } from './settings.svelte';
 import { wailsEventOn } from './wailsEvents';
 import { createStore } from '../utils/store.svelte';
 
@@ -36,6 +39,7 @@ interface NotificationSend {
   title?: unknown;
   body?: unknown;
   retract?: unknown;
+  hiddenThread?: unknown;
   target?: unknown;
 }
 
@@ -55,8 +59,8 @@ export async function startPushPresenter(): Promise<() => void> {
   plugin.current = await pushPlugin();
   if (plugin.current === null) return stopPushPresenter;
 
-  cancel.current = store.lifetime.add(wailsEventOn('notification:send', (send, origin) => {
-    void present(send, origin.backendId);
+  cancel.current = store.lifetime.add(wailsEventOn('notification:send', (send, origin, _seq, replayed) => {
+    void present(send, origin.backendId, replayed);
   }));
   return stopPushPresenter;
 }
@@ -69,7 +73,7 @@ export function stopPushPresenter(): void {
 }
 
 
-async function present(send: NotificationSend, backendId: string): Promise<void> {
+async function present(send: NotificationSend, backendId: string, replayed: boolean): Promise<void> {
   const bridge = plugin.current;
   if (bridge === null) return;
   const id = typeof send.id === 'string' ? send.id : '';
@@ -84,7 +88,20 @@ async function present(send: NotificationSend, backendId: string): Promise<void>
       await bridge.retract({ id: tag });
       return;
     }
-    if (clientLease() !== 'background') return;
+    if (replayed || clientLease() !== 'background') return;
+    // `notification:send` is an ungated canonical fact feed; enforce this
+    // phone's own master switch, kind toggles, and hidden-thread policy.
+    const settings = getSettings(backendKeyForOrigin(backendId));
+    const refusal = notificationRefusal(
+      settings,
+      {
+        kind: text(send.kind),
+        hiddenThread: send.hiddenThread === true,
+        target: { kind: text((send.target as { kind?: unknown } | null)?.kind) },
+      },
+      { focused: false, threadVisible: false },
+    );
+    if (refusal !== null) return;
     await bridge.present({
       id: tag,
       kind: text(send.kind),

@@ -279,6 +279,7 @@ func TestDeferredMigrationRunErrorNotices(t *testing.T) {
 	app.osNotifications = recorder
 
 	app.reportDeferredMigrations(false, errors.New("record watermark: disk I/O error"))
+	app.notifications.queue.Wait()
 	sends := recorder.snapshot()
 	if len(sends) != 1 || sends[0].Title != "Database maintenance incomplete" ||
 		sends[0].Body != "Retrying on next start. Check the app log for details." ||
@@ -290,6 +291,7 @@ func TestDeferredMigrationRunErrorNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.reportDeferredMigrations(false, errors.New("again"))
+	app.notifications.queue.Wait()
 	if sends := recorder.snapshot(); len(sends) != 1 {
 		t.Fatalf("a silenced kind still sent: %#v", sends)
 	}

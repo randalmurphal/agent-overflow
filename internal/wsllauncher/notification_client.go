@@ -398,18 +398,66 @@ func (c *NotificationClient) replayed(channel string) bool {
 }
 
 func (c *NotificationClient) handleReplayEvents(events []notificationEvent) error {
+	// Sort by sequence ascending, placing control Gap markers BEFORE any live
+	// data frame at the same sequence so an evicted-head Gap advances lastSeq
+	// before a concurrent live frame at that same sequence is evaluated.
 	sort.SliceStable(events, func(i, j int) bool {
-		return events[i].Seq < events[j].Seq
+		if events[i].Seq != events[j].Seq {
+			return events[i].Seq < events[j].Seq
+		}
+		return events[i].Gap && !events[j].Gap
 	})
+	var gapHeadSeq uint64
+	hasGapHead := false
+	presentedAtGapHead := false
 	for _, event := range events {
-		if err := c.handleEvent(event); err != nil {
+		if event.Channel == notify.PresentChannel && event.Gap {
+			if event.Seq > 0 && event.Seq < c.currentSeq() {
+				// Cursor was above the restarted backend's head (1..N still in
+				// the ring): reset checkpoint to 0 and reconnect to replay 1..N.
+				c.resetSeq(0)
+				return fmt.Errorf("notification replay cursor above restarted head %d", event.Seq)
+			}
+			trimmed := bytes.TrimSpace(event.Data)
+			isControlOnly := len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+			if isControlOnly {
+				gapHeadSeq = event.Seq
+				hasGapHead = true
+				presentedAtGapHead = false
+			}
+		}
+		// If a standalone replay gap at seq N is immediately followed by a real
+		// live frame carrying data at that same seq N, allow that single data
+		// frame through instead of deduping it against the control marker.
+		allowGapHeadData := event.Channel == notify.PresentChannel && !event.Gap &&
+			hasGapHead && event.Seq == gapHeadSeq && !presentedAtGapHead
+		if allowGapHeadData {
+			presentedAtGapHead = true
+		}
+		if err := c.handleEventWithOptions(event, true, allowGapHeadData); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func (c *NotificationClient) currentSeq() uint64 {
+	c.seqMu.Lock()
+	defer c.seqMu.Unlock()
+	return c.lastSeq
+}
+
+func (c *NotificationClient) resetSeq(seq uint64) {
+	c.seqMu.Lock()
+	c.lastSeq = seq
+	c.seqMu.Unlock()
+}
+
 func (c *NotificationClient) handleEvent(event notificationEvent) error {
+	return c.handleEventWithOptions(event, false, false)
+}
+
+func (c *NotificationClient) handleEventWithOptions(event notificationEvent, inReplay, allowGapHeadData bool) error {
 	if event.Channel == selfupdate.ChannelInstall {
 		c.handleInstallDirective(event.Data)
 		return nil
@@ -449,9 +497,17 @@ func (c *NotificationClient) handleEvent(event notificationEvent) error {
 	}
 	c.seqMu.Lock()
 	if event.Gap {
-		// Authoritative control gap (evicted cursor jump or ring-absent reset
-		// to 0). Check Gap before sequence arithmetic so an evicted cursor
-		// advances cleanly instead of wedging the launcher bridge forever.
+		if !inReplay {
+			// A live gap means the server dropped frames on our subscriber buffer:
+			// reconnect so replay recovers whatever is still in the ring.
+			c.seqMu.Unlock()
+			return fmt.Errorf("notification live subscriber gap at sequence %d", event.Seq)
+		}
+		if event.Seq > 0 && event.Seq < c.lastSeq {
+			c.lastSeq = 0
+			c.seqMu.Unlock()
+			return fmt.Errorf("notification replay cursor above restarted head %d", event.Seq)
+		}
 		c.lastSeq = event.Seq
 		c.seqMu.Unlock()
 		c.logf("notifications: launcher bridge replay gap at sequence %d", event.Seq)
@@ -460,11 +516,11 @@ func (c *NotificationClient) handleEvent(event notificationEvent) error {
 			return nil
 		}
 	} else {
-		if event.Seq <= c.lastSeq {
+		if !allowGapHeadData && event.Seq <= c.lastSeq {
 			c.seqMu.Unlock()
 			return nil
 		}
-		if c.lastSeq != 0 && event.Seq > c.lastSeq+1 {
+		if !allowGapHeadData && c.lastSeq != 0 && event.Seq > c.lastSeq+1 {
 			lastSeq := c.lastSeq
 			c.seqMu.Unlock()
 			return fmt.Errorf("notification sequence gap: received %d after %d", event.Seq, lastSeq)

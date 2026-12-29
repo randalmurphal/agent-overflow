@@ -106,6 +106,13 @@ func NewTrimController(
 	}
 }
 
+// Suspended reports whether WebView2 is currently suspended by this controller.
+func (c *TrimController) Suspended() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.suspended
+}
+
 // Reconcile aligns timers and WebView2 trim state with the live window state.
 // Wire it to minimise, un-minimise, inactive, and active window events.
 func (c *TrimController) Reconcile() {

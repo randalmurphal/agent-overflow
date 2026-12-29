@@ -270,7 +270,7 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 		open(h)
 		n = h.expectSends(n)
 		read(h)
-		h.expectSends(n, "retract thread:"+h.thread, "retract attention:"+h.thread)
+		h.expectSends(n, "retract attention:"+h.thread)
 	})
 	t.Run("no flag", func(t *testing.T) {
 		t.Parallel()
@@ -289,13 +289,33 @@ func TestWithdrawThreadReadDoesNotRetractNewerUnreadCompletion(t *testing.T) {
 	h.end()
 	n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
 
-	// Marking the thread unread after a completion leaves Unread=true, so a
-	// queued withdrawThreadRead sees the newer unread state and skips retraction.
-	if err := h.app.MarkThreadUnread(h.thread); err != nil {
+	// Record the completion timestamp of turn 1, then complete turn 2 at a
+	// strictly later timestamp. A stale MarkThreadReadShown carrying turn 1's
+	// shownAt must leave turn 2 unread and must NOT retract thread:<id>.
+	first, err := h.app.store.GetThread(h.thread)
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.withdrawThreadRead(h.thread)
+	shownAt := first.UpdatedAt
+	time.Sleep(5 * time.Millisecond)
+	h.start()
+	h.end()
+	n = h.expectSends(n, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
+
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, shownAt); err != nil {
+		t.Fatal(err)
+	}
 	h.expectSends(n)
+
+	// Reading through the newer completion DOES retract thread:<id>.
+	second, err := h.app.store.GetThread(h.thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, second.UpdatedAt+1000); err != nil {
+		t.Fatal(err)
+	}
+	h.expectSends(n, "retract thread:"+h.thread)
 }
 
 // A flag the retired thread_attention tool raised before the upgrade is the

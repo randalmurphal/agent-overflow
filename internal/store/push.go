@@ -37,6 +37,77 @@ type PushSenderCredential struct {
 	UpdatedAt      int64
 }
 
+// ErrPushSessionUnauthorized is returned when UpsertPushTokenForSession runs
+// against a device or session that is revoked, unconfirmed, expired without
+// renewal, or lacks `threads:read`.
+var ErrPushSessionUnauthorized = errors.New("store: push registration session is not authorized")
+
+// usablePushSessionWhere matches Session.Usable(renewable, now) AND requires
+// `threads:read` on a session alias `s` with timestamp parameter `nowParam`.
+// Including `s.activated_at IS NOT NULL` prevents a pending unconfirmed
+// re-pairing row from authorizing push.
+const usablePushSessionWhere = `s.activated_at IS NOT NULL
+   AND s.revoked_at IS NULL
+   AND (
+       s.expires_at > ?1
+       OR EXISTS (
+           SELECT 1 FROM refresh_secrets rs
+            WHERE rs.session_id = s.id
+              AND rs.consumed_at IS NULL
+              AND rs.expires_at > ?1
+       )
+   )
+   AND EXISTS (
+       SELECT 1 FROM json_each(s.scopes)
+        WHERE value = 'threads:read'
+   )`
+
+// UpsertPushTokenForSession atomically records a device's push registration
+// ONLY if the named session is still activated, unrevoked, usable at `now`,
+// holds `threads:read`, and belongs to an unrevoked `deviceID`. This closes
+// the TOCTOU window where revocation deletes a token between auth check and
+// upsert.
+func (s *Store) UpsertPushTokenForSession(sessionID, deviceID, platform, token string, now int64) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("%w: push token session id", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(deviceID) == "" {
+		return fmt.Errorf("%w: push token device id", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(platform) == "" {
+		return fmt.Errorf("%w: push token platform", ErrIdentityFieldRequired)
+	}
+	if strings.TrimSpace(token) == "" {
+		return fmt.Errorf("%w: push token", ErrIdentityFieldRequired)
+	}
+	result, err := s.db.Exec(
+		`INSERT INTO push_tokens (device_id, platform, token, updated_at)
+		 SELECT d.id, ?4, ?5, ?1
+		   FROM devices d
+		   JOIN sessions s ON s.device_id = d.id
+		  WHERE d.id = ?2
+		    AND d.revoked_at IS NULL
+		    AND s.id = ?3
+		    AND `+usablePushSessionWhere+`
+		 ON CONFLICT(device_id) DO UPDATE SET
+		     platform = excluded.platform,
+		     token = excluded.token,
+		     updated_at = excluded.updated_at`,
+		now, deviceID, sessionID, platform, token,
+	)
+	if err != nil {
+		return fmt.Errorf("store: upsert push token for session: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: upsert push token for session: %w", err)
+	}
+	if affected == 0 {
+		return ErrPushSessionUnauthorized
+	}
+	return nil
+}
+
 // UpsertPushToken records the registration for one device, replacing
 // whatever that device last registered.
 //
@@ -117,20 +188,7 @@ func (s *Store) LivePushTokens(now int64) (_ []PushToken, err error) {
 		       SELECT 1
 		         FROM sessions s
 		        WHERE s.device_id = t.device_id
-		          AND s.revoked_at IS NULL
-		          AND (
-		              s.expires_at > ?1
-		              OR EXISTS (
-		                  SELECT 1 FROM refresh_secrets rs
-		                   WHERE rs.session_id = s.id
-		                     AND rs.consumed_at IS NULL
-		                     AND rs.expires_at > ?1
-		              )
-		          )
-		          AND EXISTS (
-		              SELECT 1 FROM json_each(s.scopes)
-		               WHERE value = 'threads:read'
-		          )
+		          AND `+usablePushSessionWhere+`
 		   )
 		 ORDER BY t.device_id`, now)
 	if err != nil {

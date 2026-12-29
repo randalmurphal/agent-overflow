@@ -103,8 +103,12 @@ type fcmAndroid struct {
 }
 
 const (
-	fcmAlertTTL   = "300s"
-	fcmRetractTTL = "60s"
+	// Keep retraction TTL equal to alert TTL so a retraction queued for a
+	// Dozing or briefly offline phone never expires before the alert it
+	// withdraws. One hour covers realistic offline windows for pending
+	// approvals without Google's 4-week default.
+	fcmAlertTTL   = "3600s"
+	fcmRetractTTL = "3600s"
 )
 
 // fcmError is the refusal envelope, read only far enough to classify.

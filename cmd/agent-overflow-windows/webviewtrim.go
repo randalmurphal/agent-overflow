@@ -62,7 +62,7 @@ func (a wailsWebviewTrimActions) IsMinimised() bool { return a.w.IsMinimised() }
 // WindowKillFocus, which fires whenever focus moves into the child WebView2.
 // Returns a terminal stop function wired into OnShutdown as a backstop to
 // WindowClosing.
-func attachWebviewTrimController(w *application.WebviewWindow) func() {
+func attachWebviewTrimController(w *application.WebviewWindow) (stop func(), suspended func() bool) {
 	controller := uiwindow.NewTrimController(
 		wailsWebviewTrimActions{w: w},
 		suspendAfterMinimiseDelay,
@@ -87,7 +87,7 @@ func attachWebviewTrimController(w *application.WebviewWindow) func() {
 	w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
 		controller.Stop()
 	})
-	return controller.Stop
+	return controller.Stop, controller.Suspended
 }
 
 // trimRendererMemory answers one webview:trim directive with a
