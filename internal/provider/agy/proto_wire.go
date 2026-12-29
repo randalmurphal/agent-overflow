@@ -1,7 +1,9 @@
 package agy
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"unicode"
 	"unicode/utf8"
 )
@@ -33,10 +35,20 @@ func isValidProtoMessage(buf []byte) bool {
 	return walkProtoFieldsChecked(buf, nil)
 }
 
-func walkProtoFieldsChecked(buf []byte, fn func(fieldNum uint64, wireType byte, varint uint64, data []byte)) bool {
+type protoFieldSpan struct {
+	tag      uint64
+	fieldNum uint64
+	wireType byte
+	varint   uint64
+	data     []byte
+	raw      []byte // full wire bytes of this field [fieldStart:fieldEnd]
+}
+
+func walkProtoFieldSpans(buf []byte, fn func(span protoFieldSpan)) bool {
 	i := 0
 	fields := 0
 	for i < len(buf) {
+		fieldStart := i
 		tag, n := binary.Uvarint(buf[i:])
 		if n <= 0 {
 			return false
@@ -47,25 +59,24 @@ func walkProtoFieldsChecked(buf []byte, fn func(fieldNum uint64, wireType byte, 
 		if fieldNum == 0 || fieldNum > maxProtoFieldNum {
 			return false
 		}
+		var (
+			val  uint64
+			data []byte
+		)
 		switch wireType {
 		case protoWireVarint:
-			val, m := binary.Uvarint(buf[i:])
+			var m int
+			val, m = binary.Uvarint(buf[i:])
 			if m <= 0 {
 				return false
 			}
 			i += m
-			if fn != nil {
-				fn(fieldNum, wireType, val, nil)
-			}
 		case protoWireFixed64:
 			if i+8 > len(buf) {
 				return false
 			}
-			val := binary.LittleEndian.Uint64(buf[i : i+8])
+			val = binary.LittleEndian.Uint64(buf[i : i+8])
 			i += 8
-			if fn != nil {
-				fn(fieldNum, wireType, val, nil)
-			}
 		case protoWireBytes:
 			length, m := binary.Uvarint(buf[i:])
 			if m <= 0 {
@@ -76,25 +87,39 @@ func walkProtoFieldsChecked(buf []byte, fn func(fieldNum uint64, wireType byte, 
 				return false
 			}
 			end := i + int(length)
-			if fn != nil {
-				fn(fieldNum, wireType, 0, buf[i:end])
-			}
+			data = buf[i:end]
 			i = end
 		case protoWireFixed32:
 			if i+4 > len(buf) {
 				return false
 			}
-			val := uint64(binary.LittleEndian.Uint32(buf[i : i+4]))
+			val = uint64(binary.LittleEndian.Uint32(buf[i : i+4]))
 			i += 4
-			if fn != nil {
-				fn(fieldNum, wireType, val, nil)
-			}
 		default:
 			return false
+		}
+		if fn != nil {
+			fn(protoFieldSpan{
+				tag:      tag,
+				fieldNum: fieldNum,
+				wireType: wireType,
+				varint:   val,
+				data:     data,
+				raw:      buf[fieldStart:i],
+			})
 		}
 		fields++
 	}
 	return fields > 0
+}
+
+func walkProtoFieldsChecked(buf []byte, fn func(fieldNum uint64, wireType byte, varint uint64, data []byte)) bool {
+	if fn == nil {
+		return walkProtoFieldSpans(buf, nil)
+	}
+	return walkProtoFieldSpans(buf, func(s protoFieldSpan) {
+		fn(s.fieldNum, s.wireType, s.varint, s.data)
+	})
 }
 
 // extractProtoStrings decodes leaf UTF-8 string fields from a protobuf wire
@@ -143,4 +168,81 @@ func isPrintableProtoText(data []byte) bool {
 		return false
 	}
 	return true
+}
+
+// readProtoBytesField reads the last top-level length-delimited field with
+// targetField from a protobuf wire message (matching proto3 singular-field
+// last-wins semantics). Returns (nil, false, nil) when buf is empty or omits
+// targetField, and an error when buf is not a valid protobuf message.
+func readProtoBytesField(buf []byte, targetField uint64) ([]byte, bool, error) {
+	if len(buf) == 0 {
+		return nil, false, nil
+	}
+	if len(buf) > maxProtoParseBytes {
+		return nil, false, errors.New("protobuf message exceeds size limit")
+	}
+	var found []byte
+	var ok bool
+	if !walkProtoFieldsChecked(buf, func(fieldNum uint64, wireType byte, _ uint64, data []byte) {
+		if fieldNum == targetField && wireType == protoWireBytes {
+			found = data
+			ok = true
+		}
+	}) {
+		return nil, false, errors.New("corrupt protobuf message")
+	}
+	return found, ok, nil
+}
+
+// replaceProtoBytesField replaces every top-level length-delimited occurrence
+// of targetField in buf with replacement while preserving all other fields
+// byte-for-byte. If buf is empty or does not contain targetField (or already
+// matches replacement), changed is false and buf is returned unchanged.
+func replaceProtoBytesField(buf []byte, targetField uint64, replacement []byte) (out []byte, changed bool, err error) {
+	if len(buf) == 0 {
+		return buf, false, nil
+	}
+	if len(buf) > maxProtoParseBytes || len(replacement) > maxProtoParseBytes {
+		return nil, false, errors.New("protobuf message exceeds size limit")
+	}
+	var rebuilt bytes.Buffer
+	growCap := len(buf) + len(replacement)
+	if growCap > maxProtoParseBytes {
+		growCap = maxProtoParseBytes
+	}
+	rebuilt.Grow(growCap)
+	var overflow bool
+	ok := walkProtoFieldSpans(buf, func(s protoFieldSpan) {
+		if overflow {
+			return
+		}
+		if s.wireType == protoWireBytes && s.fieldNum == targetField && !bytes.Equal(s.data, replacement) {
+			var header [2 * binary.MaxVarintLen64]byte
+			k := binary.PutUvarint(header[:], s.tag)
+			k += binary.PutUvarint(header[k:], uint64(len(replacement)))
+			if rebuilt.Len()+k+len(replacement) > maxProtoParseBytes {
+				overflow = true
+				return
+			}
+			rebuilt.Write(header[:k])
+			rebuilt.Write(replacement)
+			changed = true
+			return
+		}
+		if rebuilt.Len()+len(s.raw) > maxProtoParseBytes {
+			overflow = true
+			return
+		}
+		rebuilt.Write(s.raw)
+	})
+	if !ok {
+		return nil, false, errors.New("corrupt protobuf message")
+	}
+	if overflow {
+		return nil, false, errors.New("protobuf message exceeds size limit")
+	}
+	if !changed {
+		return buf, false, nil
+	}
+	return rebuilt.Bytes(), true, nil
 }

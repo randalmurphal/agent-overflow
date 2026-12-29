@@ -1035,6 +1035,15 @@ func (a *App) spawnProviderSession(
 		}, nil
 
 	case string(provider.Agy):
+		if opts.Resume != "" {
+			repaired, repairErr := agy.RepairClonedRootConversationID(a.lifeCtx(), a.agyAppDataDir(), opts.Resume)
+			if repairErr != nil {
+				return session{}, fmt.Errorf("prepare antigravity conversation %s: %w", opts.Resume, repairErr)
+			}
+			if repaired {
+				log.Printf("agy: repaired stale root_conversation_id on cloned conversation %s", opts.Resume)
+			}
+		}
 		binary := a.providerBinaryPath(t.Provider)
 		env := a.sessionProcessEnv(t.Provider)
 		if opts.Context != nil {

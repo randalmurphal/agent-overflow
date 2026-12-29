@@ -111,3 +111,16 @@ describe('ProviderAccountsSettings reorder WAAPI release', () => {
     for (const anim of wave3) expectReleased(anim, `wave3 unmount ${anim.cardId}`);
   });
 });
+
+describe('ProviderAccountsSettings needsLogin copy', () => {
+  it('distinguishes a provider sign-out husk from missing saved credentials', async () => {
+    setBindingMock('ListProviderAccounts', async () => [
+      account('signed-out', { provider: 'claude', active: true, needsLogin: true, signedOut: true }),
+      account('missing', { provider: 'claude', active: false, needsLogin: true, signedOut: false }),
+    ]);
+
+    const view = render(ProviderAccountsSettings, { props: { provider: 'claude' } });
+    expect(await view.findByText('Claude signed out of this account.')).toBeTruthy();
+    expect(await view.findByText('Its saved Claude credentials are gone.')).toBeTruthy();
+  });
+});

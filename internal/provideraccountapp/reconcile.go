@@ -223,6 +223,11 @@ func (m *Manager) identifyCanonicalWithMutexHeld(
 		m.audit("left the canonical %s login unattributed: %v", providerName, err)
 		return canonicalState{credential: current, identified: true, refusal: err}, nil
 	}
+	if errors.Is(err, provideraccounts.ErrSignedOutCredential) {
+		m.mu.Unlock()
+		m.audit("%s canonical credential became a sign-out marker during reconciliation", providerName)
+		return canonicalState{credential: current, refusal: errClaudeCredentialSignedOut}, nil
+	}
 	if err == nil {
 		m.recordCanonicalLocked(providerName, current.Bytes())
 	}

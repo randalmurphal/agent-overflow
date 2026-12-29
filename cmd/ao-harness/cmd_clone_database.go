@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // snapshotDatabase copies the store with VACUUM INTO rather than copying
@@ -60,6 +62,7 @@ type scrubStatement struct {
 	what   string
 	table  string
 	sql    string
+	args   []any
 	detail func(rows int64) string
 }
 
@@ -96,6 +99,20 @@ func scrubStatements() []scrubStatement {
 			sql:   `DELETE FROM ui_state`,
 			detail: func(rows int64) string {
 				return fmt.Sprintf("%d row(s) deleted", rows)
+			},
+		},
+		{
+			// A clone copies no private device key, so it must not inherit the
+			// source computer's backend_id while own_devices still attributes
+			// that backend_id to the source key thumbprint.
+			what:  "store_meta",
+			table: "store_meta",
+			sql: `UPDATE store_meta
+		         SET backend_id = ?,
+		             replica_generation = ?`,
+			args: []any{uuid.NewString(), uuid.NewString()},
+			detail: func(rows int64) string {
+				return fmt.Sprintf("%d row(s), backend identity reminted", rows)
 			},
 		},
 	}
@@ -175,7 +192,7 @@ func scrubClonedDatabase(e *env, targetDB string) (_ []scrubResult, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("scrub %s in %s: %w", statement.table, targetDB, err)
 		}
-		result, err := db.Exec(statement.sql)
+		result, err := db.Exec(statement.sql, statement.args...)
 		if err != nil {
 			return nil, fmt.Errorf("scrub %s in %s: %w", statement.table, targetDB, err)
 		}

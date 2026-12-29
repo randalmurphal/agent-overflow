@@ -55,6 +55,15 @@ describe('providerAccountLoginExpiry', () => {
     expect(providerAccountLoginExpiry(account({ refreshTokenExpiresAt }), NOW)).toEqual(result);
   });
 
+  it('suppresses a future countdown once the account already needs login', () => {
+    expect(
+      providerAccountLoginExpiry(account({ needsLogin: true, refreshTokenExpiresAt: NOW + 2 * DAY }), NOW),
+    ).toBeNull();
+    expect(
+      providerAccountLoginExpiry(account({ needsLogin: true, refreshTokenExpiresAt: NOW - DAY }), NOW),
+    ).toEqual(expired);
+  });
+
   it('defaults to the current clock', () => {
     expect(providerAccountLoginExpiry(account({ refreshTokenExpiresAt: Date.now() - DAY }))).toEqual(
       { text: 'Login expired', urgent: true, expired: true },

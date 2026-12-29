@@ -29,6 +29,8 @@ type cloneSourceOptions struct {
 	// skipWorkItems builds a database with no workflow tables, which is
 	// what a store predating them looks like.
 	skipWorkItems bool
+	// skipStoreMeta builds a database with no store_meta table (predating v55).
+	skipStoreMeta bool
 }
 
 // The real paths the fixture carries. Every one of them must be gone from
@@ -126,6 +128,16 @@ func newCloneSource(t *testing.T, opts cloneSourceOptions) string {
 		    PRIMARY KEY (scope, key)
 		)`,
 		`INSERT INTO ui_state VALUES ('client:abc','panes','{"open":["t1"]}',1), ('client:abc','sidebar','w',1)`,
+	}
+	if !opts.skipStoreMeta {
+		statements = append(statements,
+			`CREATE TABLE store_meta (
+			    id                 INTEGER PRIMARY KEY CHECK (id = 1),
+			    backend_id         TEXT NOT NULL,
+			    replica_generation TEXT NOT NULL
+			)`,
+			`INSERT INTO store_meta (id, backend_id, replica_generation) VALUES (1, 'orig-backend-id', 'orig-replica-gen')`,
+		)
 	}
 	if !opts.skipWorkItems {
 		statements = append(statements,
@@ -293,6 +305,28 @@ func TestCloneClearsEverySessionRefColumn(t *testing.T) {
 	}
 }
 
+func TestCloneRemintsStoreMetaIdentity(t *testing.T) {
+	t.Parallel()
+	configRootFixture(t)
+	source := newCloneSource(t, cloneSourceOptions{leaveOpen: true})
+	_, targetDB := runCloneInto(t, source, filepath.Join(t.TempDir(), "root"))
+
+	db := openClone(t, targetDB)
+	var backendID, replicaGen string
+	if err := db.QueryRow(`SELECT backend_id, replica_generation FROM store_meta WHERE id = 1`).Scan(&backendID, &replicaGen); err != nil {
+		t.Fatal(err)
+	}
+	if backendID == "" || backendID == "orig-backend-id" {
+		t.Fatalf("backend_id = %q, want a freshly minted id", backendID)
+	}
+	if replicaGen == "" || replicaGen == "orig-replica-gen" {
+		t.Fatalf("replica_generation = %q, want a freshly minted id", replicaGen)
+	}
+	if backendID == replicaGen {
+		t.Fatalf("backend_id and replica_generation must be distinct, both = %q", backendID)
+	}
+}
+
 // A store predating a scrubbed table or the workflow tables is not a failed
 // clone. The skip is said out loud rather than skipped silently, because
 // "the scrub ran" is the claim this verb makes.
@@ -306,6 +340,7 @@ func TestCloneReportsAbsentTablesInsteadOfFailing(t *testing.T) {
 	}{
 		{"import state", cloneSourceOptions{skipImportState: true}, []string{"thread_import_state"}},
 		{"workflow", cloneSourceOptions{skipWorkItems: true}, []string{"work_items", "work_item_units"}},
+		{"store meta", cloneSourceOptions{skipStoreMeta: true}, []string{"store_meta"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := newCloneSource(t, tc.opts)

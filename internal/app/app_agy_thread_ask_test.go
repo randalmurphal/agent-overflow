@@ -47,15 +47,16 @@ func TestReadOnlySessionsAdmitEveryThreadToolOnEveryProvider(t *testing.T) {
 
 // TestAgyThreadAskIsAnsweredThroughThreadReply: an agy thread answers a
 // thread_ask from its read-only fork. The mock agy asks permission for
-// thread_reply as agy does, and calls it on the fork's ao-thread-tools
-// endpoint only if AO allows it; a denial ends the turn with other words.
+// thread_reply as agy does, reads root_conversation_id from the forked DB's
+// trajectory_metadata_blob (matching real agy 1.6.2), and calls thread_reply on
+// the fork's ao-thread-tools endpoint only if AO allows it.
 func TestAgyThreadAskIsAnsweredThroughThreadReply(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	attachFileAccountStoresForTest(t, f.app)
 	t.Cleanup(func() { _ = f.app.threadMCPServer().Close() })
 	wireLog := filepath.Join(t.TempDir(), "wire.log")
-	if _, err := f.app.settings.Update(map[string]any{"agyBinaryPath": writeAskReplyAgyBinary(t, wireLog)}); err != nil {
+	if _, err := f.app.settings.Update(map[string]any{"agyBinaryPath": writeAskReplyAgyBinary(t, wireLog, f.app.agyAppDataDir())}); err != nil {
 		t.Fatal(err)
 	}
 	source := agyThreadWithConversation(t, f.app)
@@ -72,6 +73,64 @@ func TestAgyThreadAskIsAnsweredThroughThreadReply(t *testing.T) {
 	}
 	if ack.Outcome != threadtools.OutcomeSettled || ack.AnswerKind != "reply" || ack.Answer != "three attempts" {
 		t.Fatalf("ack = %+v, want the thread_reply answer", ack)
+	}
+}
+
+// TestAgyResumeRefusesLaunchWhenRootRepairFails verifies that a failed
+// pre-resume root_conversation_id repair stops session launch before ACP sees
+// session/resume, while genuinely absent legacy metadata still resumes cleanly.
+func TestAgyResumeRefusesLaunchWhenRootRepairFails(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	attachFileAccountStoresForTest(t, f.app)
+	wireLog := filepath.Join(t.TempDir(), "wire.log")
+	if _, err := f.app.settings.Update(map[string]any{"agyBinaryPath": writeAskReplyAgyBinary(t, wireLog, f.app.agyAppDataDir())}); err != nil {
+		t.Fatal(err)
+	}
+	source := agyThreadWithConversation(t, f.app)
+
+	// Corrupt trajectory_metadata_blob so RepairClonedRootConversationID fails.
+	dbPath := filepath.Join(f.app.agyAppDataDir(), "conversations", source.SessionRef+".db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'`, []byte{0x32, 0x7f, 'a', 'b'}); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	err = f.app.startSessionTakingLock(t.Context(), source.ID)
+	if err == nil || !strings.Contains(err.Error(), "corrupt protobuf") {
+		t.Fatalf("startSessionTakingLock(corrupt metadata) = %v, want corrupt protobuf error", err)
+	}
+	wire, _ := os.ReadFile(wireLog)
+	if strings.Contains(string(wire), `"method":"session/resume"`) {
+		t.Fatalf("ACP received session/resume despite failed repair; wire:\n%s", wire)
+	}
+
+	// Dropping trajectory_metadata_blob models a legacy pre-1.6 conversation DB;
+	// absent metadata remains a successful no-op and resumes normally.
+	db, err = sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE trajectory_metadata_blob`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.startSessionTakingLock(t.Context(), source.ID); err != nil {
+		t.Fatalf("startSessionTakingLock(legacy without metadata table) = %v, want nil", err)
+	}
+	wire, _ = os.ReadFile(wireLog)
+	if !strings.Contains(string(wire), `"method":"session/resume"`) {
+		t.Fatalf("ACP did not receive session/resume for legacy DB; wire:\n%s", wire)
 	}
 }
 
@@ -96,12 +155,15 @@ func agyThreadWithConversation(t *testing.T, app *App) store.Thread {
 	if err != nil {
 		t.Fatal(err)
 	}
+	metaBlob := append([]byte{(6 << 3) | 2, byte(len(ref))}, []byte(ref)...)
 	_, err = db.Exec(`
 		CREATE TABLE trajectory_meta (trajectory_id TEXT, cascade_id TEXT);
-		INSERT INTO trajectory_meta VALUES ('traj', '` + ref + `');
+		INSERT INTO trajectory_meta VALUES ('traj', '`+ref+`');
+		CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY DEFAULT "main", data BLOB);
+		INSERT INTO trajectory_metadata_blob (id, data) VALUES ('main', ?);
 		CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, error_details BLOB, step_payload BLOB);
 		INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'01'), (1, 15, X'02');
-	`)
+	`, metaBlob)
 	if closeErr := db.Close(); err == nil {
 		err = closeErr
 	}
@@ -120,14 +182,56 @@ func agyThreadWithConversation(t *testing.T, app *App) store.Thread {
 // writeAskReplyAgyBinary is an agy whose turn asks permission for
 // mcp_ao-thread-tools-ro_thread_reply, in the single-underscore form agy uses,
 // and calls the tool over the session's ao-thread-tools-ro server with the
-// token the prompt names when the answer is allow_once.
-func writeAskReplyAgyBinary(t *testing.T, logPath string) string {
+// token the prompt names when the answer is allow_once. It reads field 6
+// (root_conversation_id) from trajectory_metadata_blob on disk just as real agy
+// does so a stale root_conversation_id in a cloned DB fails MCP caller routing.
+func writeAskReplyAgyBinary(t *testing.T, logPath, appDataDir string) string {
 	t.Helper()
 	options := `{"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"gemini-3.1-pro-high","options":[{"value":"gemini-3.1-pro-high","name":"Gemini 3.1 Pro (High)"}]}],"modes":{"currentModeId":"auto","availableModes":[{"id":"ask","name":"Ask"},{"id":"auto","name":"Auto"}]}}`
 	script := `#!/bin/bash
 LOG_FILE='` + logPath + `'
+APP_DATA_DIR='` + appDataDir + `'
 url=""
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
+read_root_id() {
+  /usr/bin/env python3 -c '
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+row = con.execute("SELECT data FROM trajectory_metadata_blob WHERE id = \"main\"").fetchone()
+con.close()
+if not row or not row[0]:
+    sys.exit(0)
+buf = bytes(row[0])
+i = 0
+root = ""
+while i < len(buf):
+    tag = 0; shift = 0
+    while True:
+        b = buf[i]; i += 1
+        tag |= (b & 0x7f) << shift
+        if not (b & 0x80): break
+        shift += 7
+    fnum, wtype = tag >> 3, tag & 7
+    if wtype == 0:
+        while buf[i] & 0x80: i += 1
+        i += 1
+    elif wtype == 1:
+        i += 8
+    elif wtype == 2:
+        ln = 0; shift = 0
+        while True:
+            b = buf[i]; i += 1
+            ln |= (b & 0x7f) << shift
+            if not (b & 0x80): break
+            shift += 7
+        val = buf[i:i+ln]; i += ln
+        if fnum == 6:
+            root = val.decode("utf-8")
+    elif wtype == 5:
+        i += 4
+print(root, end="")
+' "$1"
+}
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$LOG_FILE"
   id=$(/bin/echo "$line" | /usr/bin/grep -o '"id":[0-9]*' | /usr/bin/head -1 | /usr/bin/grep -o '[0-9]*')
@@ -146,6 +250,10 @@ while IFS= read -r line; do
   elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"'; then
     sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
     tok=$(/bin/echo "$line" | /usr/bin/grep -o 'thread_reply with token [0-9a-f-]*' | /usr/bin/head -1 | /usr/bin/awk '{print $4}')
+    if ! root_sid=$(read_root_id "$APP_DATA_DIR/conversations/$sid.db") || [ -z "$root_sid" ]; then
+      printf 'read_root_id failed for %s\n' "$sid" >> "$LOG_FILE"
+      root_sid="missing-root-id"
+    fi
     printf '{"jsonrpc":"2.0","id":9000,"method":"session/request_permission","params":{"sessionId":"%s","toolCall":{"toolCallId":"call-reply","name":"mcp_ao-thread-tools-ro_thread_reply","title":"thread_reply","kind":"other","status":"pending"},"options":[{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"once","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}\n' "$sid"
     answer=""
     while IFS= read -r resp; do
@@ -160,7 +268,7 @@ while IFS= read -r line; do
       # message event, and the client goes on without waiting for the
       # stream to close.
       exec 3< <(/usr/bin/curl -sN -X POST -H 'Content-Type: application/json' -H "Authorization: $auth" -H 'Accept: application/json, text/event-stream' \
-        --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"antigravity.google/conversation_id":"'"$sid"'","antigravity.google/root_conversation_id":"'"$sid"'"},"name":"thread_reply","arguments":{"token":"'"$tok"'","text":"three attempts"}}}' "$url")
+        --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"antigravity.google/conversation_id":"'"$sid"'","antigravity.google/root_conversation_id":"'"$root_sid"'"},"name":"thread_reply","arguments":{"token":"'"$tok"'","text":"three attempts"}}}' "$url")
       while IFS= read -r -u 3 event; do
         printf 'mcp: %s\n' "$event" >> "$LOG_FILE"
         case "$event" in data:*) break ;; esac

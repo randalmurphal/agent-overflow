@@ -3967,6 +3967,13 @@ export class ManagedProviderAccount {
     "needsLogin": boolean;
 
     /**
+     * SignedOut reports that the provider replaced the credential with its own
+     * sign-out husk (for example Claude on invalid_grant), distinguishing a
+     * provider sign-out from missing credentials.
+     */
+    "signedOut"?: boolean;
+
+    /**
      * SignInRequired is set only by SwitchProviderAccount, and only when the
      * switch was DECLINED because the target's login had already expired: the
      * call succeeds, nothing was activated, and the card is to show that the
@@ -4022,7 +4029,7 @@ export class ManagedProviderAccount {
     static createFrom($$source: any = {}): ManagedProviderAccount {
         const $$createField11_0 = $$createType63;
         const $$createField12_0 = $$createType65;
-        const $$createField18_0 = $$createType67;
+        const $$createField19_0 = $$createType67;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rateLimits" in $$parsedSource) {
             $$parsedSource["rateLimits"] = $$createField11_0($$parsedSource["rateLimits"]);
@@ -4031,7 +4038,7 @@ export class ManagedProviderAccount {
             $$parsedSource["usageResets"] = $$createField12_0($$parsedSource["usageResets"]);
         }
         if ("pendingReset" in $$parsedSource) {
-            $$parsedSource["pendingReset"] = $$createField18_0($$parsedSource["pendingReset"]);
+            $$parsedSource["pendingReset"] = $$createField19_0($$parsedSource["pendingReset"]);
         }
         return new ManagedProviderAccount($$parsedSource as Partial<ManagedProviderAccount>);
     }
