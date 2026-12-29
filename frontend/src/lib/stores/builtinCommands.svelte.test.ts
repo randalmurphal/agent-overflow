@@ -2562,6 +2562,23 @@ describe('sidebar.toggle command', () => {
     expect(isSidebarRail()).toBe(true);
   });
 
+  it.each([
+    { kind: 'project', rowKey: 'other' },
+    { kind: 'assistants' },
+  ] as const)('sidebar cursor activate chords go inert in a peek at a part of the sidebar ($kind)', (part) => {
+    register();
+    setSidebarCursorForTest('thread-9');
+    const enabled = () => ['sidebar.cursor.open', 'sidebar.cursor.openInNewPane']
+      .map((id) => isCommandEnabled(id, makeCommandContext(null, {}) as CommandContext));
+    setSidebarRail(true);
+    openSidebarPeek(part);
+    expect(sidebarPresentation()).toBe('peek');
+    expect(enabled()).toEqual([false, false]);
+    // The whole sidebar shows its list, and the cursor in it.
+    openSidebarPeek();
+    expect(enabled()).toEqual([true, true]);
+  });
+
   it('sidebar cursor activate chords go inert while the sidebar is hidden', () => {
     register();
     setSidebarCursorForTest('thread-9');

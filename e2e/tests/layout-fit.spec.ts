@@ -166,6 +166,47 @@ test('expanded sidebar and collapsed rail fit across widths and the full zoom ra
   }
 });
 
+test('a short window keeps every part of the rail in reach, and a peek its height as the window shrinks', async ({ harness, page }) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: Array.from({ length: 12 }, (_, i) => ({ name: `short-${i}`, repo: {}, threads: Array.from({ length: 4 }, (_, n) => thread(`Thread ${i}-${n}`)) })),
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await harness.open(page);
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  const rail = page.getByTestId('sidebar-rail');
+  const tiles = rail.getByTestId('sidebar-rail-project');
+  await expect(tiles).toHaveCount(12);
+  for (const [height, fontSize] of [[900, 13], [480, 13], [480, 26], [320, 26]] as const) {
+    await page.setViewportSize({ width: 1280, height });
+    await zoomTo(page, fontSize);
+    const at = `${height}px at ${fontSize}px text`;
+    expect((await fit(page)).faults, at).toEqual([]);
+    const tile = (await tiles.first().boundingBox())!;
+    expect((await rail.getByTestId('sidebar-rail-projects').boundingBox())!.height, at).toBeGreaterThanOrEqual(tile.height * 2);
+    // Reached by scrolling the rail where the window is too short for it all.
+    for (const part of [rail.getByTestId('sidebar-rail-settings'), tiles.last(), rail.getByTestId('sidebar-collapse-toggle')]) {
+      await part.scrollIntoViewIfNeeded();
+      await expect(part, at).toBeInViewport({ ratio: 0.99 });
+    }
+  }
+
+  // Opened in a tall window, low and high in its list, then made short.
+  await zoomTo(page, 13);
+  const peek = page.getByTestId('sidebar-peek');
+  for (const tile of [tiles.nth(8), tiles.last()]) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await tile.click();
+    await expect(peek).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 240 });
+    await expect.poll(async () => (await peek.boundingBox())!.height).toBeGreaterThanOrEqual(100);
+    const box = (await peek.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(240);
+    await page.keyboard.press('Escape');
+    await expect(peek).toHaveCount(0);
+  }
+});
+
 test('window shrink, collapse/expand, and zoomed drag preserve 100%-zoom preferred width', async ({ harness, page }) => {
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: 'shrink-restore', repo: {}, threads: [thread('Main')] }],

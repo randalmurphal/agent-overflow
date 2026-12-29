@@ -476,6 +476,29 @@ describe('ProjectItem action target', () => {
   });
 });
 
+describe('ProjectItem header keys', () => {
+  it('Enter and Space fold from the header and are left to what is inside it', async () => {
+    const p = makeProject('a', 'web', '/work/web');
+    addProjectLocal(p);
+    const onSetExpanded = vi.fn();
+    const view = render(ProjectItem, {
+      props: {
+        get entry() { return storeEntryFor(p.id); },
+        displayLabel: { prefix: '', name: p.name }, threads: [], pane: null, onSetExpanded,
+      } as never,
+    });
+    const header = view.getByTestId('project-item-label').closest<HTMLElement>('[role="button"]')!;
+    const inside = ['project-item-chevron', 'project-item-new-group', 'project-item-new-thread'].map((id) => view.getByTestId(id));
+    for (const key of ['Enter', ' ']) {
+      // fireEvent answers false for a press something prevented.
+      for (const el of inside) expect(await fireEvent.keyDown(el, { key }), el.dataset.testid).toBe(true);
+    }
+    expect(onSetExpanded).not.toHaveBeenCalled();
+    for (const key of ['Enter', ' ']) expect(await fireEvent.keyDown(header, { key })).toBe(false);
+    expect(onSetExpanded).toHaveBeenCalledTimes(2);
+  });
+});
+
 // A collapsed project's rollup dot carries its threads' status; one from a
 // computer unreachable for a while is its last report, shown still.
 describe('ProjectItem status rollup', () => {

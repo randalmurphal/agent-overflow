@@ -2,7 +2,7 @@
 // the tiles say, where a peek sits, and what does and does not close it.
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { tick } from 'svelte';
 import '../../../app.css';
 import Sidebar from './Sidebar.svelte';
@@ -14,15 +14,18 @@ import { entryRecordForTest, setEntryExpanded } from '../../stores/sidebarEntryC
 import {
   closeSidebarPeek,
   getSidebarPeek,
+  openSidebarPeek,
   setSidebarWidth,
   sidebarPresentation,
   toggleSidebarCollapsed,
 } from '../../stores/sidebarLayout.svelte';
+import { setAppShellWidth } from '../../stores/layoutMetrics.svelte';
+import { projectIcon } from '../../stores/projectIcons.svelte';
 import { setProjectSortMode } from '../../stores/sidebar.svelte';
 import { projectTurnStarted } from '../../stores/threadStatuses.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
-import { airspaceIntersects, airspaceSurfaces } from '../../utils/paneAirspace.svelte';
+import { airspaceIntersects, airspaceSurfaces, onAirspaceChange } from '../../utils/paneAirspace.svelte';
 import { portalToBodyAnchored } from '../../utils/popoverOwnership';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import type { ThreadPane } from '../../stores/thread.svelte';
@@ -177,8 +180,12 @@ describe('a peek at one project', () => {
     await openPeek('p0');
     expect(airspaceSurfaces()).toHaveLength(0);
     expect(airspaceIntersects(strip(100))).toBe(true);
-    // Moved to a tile lower down, the same size: judged where it is now.
+    // Moved to a tile lower down, the same size: views are told, and judged
+    // where it is now.
+    let coveredWhenTold: boolean | null = null;
+    onTestFinished(onAirspaceChange(() => { coveredWhenTold = airspaceIntersects(strip(60)); }));
     const panel = await openPeek('p15');
+    expect(coveredWhenTold).toBe(false);
     const box = panel.getBoundingClientRect();
     expect(Math.round(box.bottom)).toBe(Math.round(tile('p15').getBoundingClientRect().bottom));
     expect(airspaceIntersects(strip(box.top + 5))).toBe(true);
@@ -283,6 +290,138 @@ it('a tile\'s menu has no Rename, and the icon dialog it opens outlives the rail
   await tick();
   expect(shell.querySelector('[data-testid="sidebar-rail"]')).toBeNull();
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+it('a tile\'s menu open as the rail goes is not open when it comes back', async () => {
+  await mount(['one']);
+  await fireEvent.contextMenu(tile('one'));
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  toggleSidebarCollapsed();
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+  toggleSidebarCollapsed();
+  await tick();
+  expect(tile('one')).not.toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+describe('a dialog opened in a project\'s peek', () => {
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const button = (name: string) => [...dialog()!.querySelectorAll<HTMLElement>('button')]
+    .find((el) => (el.getAttribute('aria-label') ?? el.textContent!.trim()) === name)!;
+
+  async function openIconDialog(name: string): Promise<void> {
+    const panel = await openPeek(name);
+    await fireEvent.contextMenu(panel.querySelector('[data-testid="project-item-label"]')!);
+    const item = await waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent!.trim() === 'Project Icon…');
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await press(item);
+    expect(dialog()).not.toBeNull();
+  }
+
+  it.each([
+    ['the window widening', () => setAppShellWidth(1600)],
+    ['the sidebar toggled', () => toggleSidebarCollapsed()],
+    ['the search command', () => openSidebarPeek()],
+  ])('keeps its draft through %s, a folded project included', async (_name, change) => {
+    toggleSidebarCollapsed();
+    setAppShellWidth(700);
+    setEntryExpanded('two', false);
+    await mount(['one', 'two']);
+    await openIconDialog('two');
+    await press(button('Rocket'));
+    const opened = dialog();
+    change();
+    await tick();
+    await tick();
+    expect(dialog()).toBe(opened);
+    expect(button('Rocket').getAttribute('aria-pressed')).toBe('true');
+    await press(button('Save'));
+    expect(projectIcon('two')).toMatchObject({ kind: 'symbol', symbol: 'Rocket' });
+    await waitFor(() => expect(dialog()).toBeNull());
+    // Then the sidebar is what the change made it.
+    await waitFor(() => expect(shell.querySelector('[data-testid="sidebar-search-button"]')).not.toBeNull());
+    expect(entryRecordForTest('two').expanded).toBe(false);
+  });
+});
+
+describe('keys in a project\'s peek', () => {
+  async function chooseFromMenu(on: Element, label: string): Promise<void> {
+    await fireEvent.contextMenu(on);
+    const item = await waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent!.trim() === label);
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await press(item);
+  }
+
+  it.each([
+    ['a thread', '[data-sidebar-thread-id="t-one"]', 'Rename Thread', 'Rename Thread'],
+    ['a group', '[data-testid="thread-group-row"]', 'Rename Group', 'Rename Group'],
+    ['the project', '[data-testid="project-item-label"]', 'Rename Project', 'Rename Project'],
+  ])('Escape twice leaves the rename of %s, then the peek, for its tile', async (_name, row, item, field) => {
+    setBindingMock('ListThreadGroups', async () => [{ id: 'g', projectId: 'one', name: 'Group', createdAt: 0, updatedAt: 0 }]);
+    await mount(['one']);
+    const panel = await openPeek('one');
+    // Escapes the sidebar leaves alone, which are the thread's Interrupt.
+    const loose = vi.fn();
+    const onWindow = (event: KeyboardEvent) => { if (!event.defaultPrevented) loose(event.key); };
+    window.addEventListener('keydown', onWindow);
+    onTestFinished(() => window.removeEventListener('keydown', onWindow));
+    await chooseFromMenu(await waitFor(() => {
+      const el = panel.querySelector(row);
+      expect(el).not.toBeNull();
+      return el!;
+    }), item);
+    const input = await waitFor(() => {
+      const el = panel.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`);
+      expect(document.activeElement).toBe(el);
+      return el!;
+    });
+    await userEvent.keyboard('{Escape}');
+    expect(input.isConnected).toBe(false);
+    expect(peekEl()).toBe(panel);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    expect(peekEl()).toBeNull();
+    expect(document.activeElement).toBe(tile('one'));
+    expect(loose).not.toHaveBeenCalled();
+  });
+
+  it('the header\'s buttons and its rename field take Enter and Space', async () => {
+    const created = setBindingMock('CreateThreadGroup', vi.fn(async () => { throw new Error('not here'); }));
+    const renamed = setBindingMock('RenameProject', vi.fn(async (_id: string, name: string) => ({ ...project('one', 0).project, name })));
+    await mount(['one']);
+    const panel = await openPeek('one');
+    const newGroup = panel.querySelector<HTMLElement>('[data-testid="project-item-new-group"]')!;
+    newGroup.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+    newGroup.focus();
+    await userEvent.keyboard(' ');
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(2));
+    await chooseFromMenu(panel.querySelector('[data-testid="project-item-label"]')!, 'Rename Project');
+    await waitFor(() => expect(document.activeElement).toBe(panel.querySelector('input[aria-label="Rename Project"]')));
+    await userEvent.keyboard('Two words{Enter}');
+    await waitFor(() => expect(renamed).toHaveBeenCalledWith('one', 'Two words'));
+  });
+});
+
+it('a peek keeps half the height of a window made short under it', async () => {
+  await mount(Array.from({ length: 16 }, (_, i) => `p${i}`));
+  for (const name of ['p7', 'p15']) {
+    await page.viewport(1400, 800);
+    const panel = await openPeek(name);
+    const tall = panel.getBoundingClientRect().height;
+    await page.viewport(1400, 260);
+    const box = panel.getBoundingClientRect();
+    expect(box.height, name).toBeGreaterThanOrEqual(Math.min(tall, 260 / 2 - 8) - 1);
+    expect(box.top, name).toBeGreaterThanOrEqual(0);
+    expect(box.bottom, name).toBeLessThanOrEqual(260);
+  }
 });
 
 describe('moving between the sidebar and the rail', () => {

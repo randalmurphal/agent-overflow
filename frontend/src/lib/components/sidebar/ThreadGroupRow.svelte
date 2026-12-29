@@ -3,6 +3,7 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import type { ThreadGroup } from '../../types/models';
   import { toggleGroup } from '../../stores/sidebar.svelte';
+  import { focusRowAfterRename } from './renameFocus';
   import { consumePendingGroupRename } from '../../stores/threadGroups.svelte';
   import { getJumpHintsVisible, jumpLabelForGroup } from '../../stores/keyboardModifiers.svelte';
   import { chordHintForCommand } from '../../stores/keybindings.svelte';
@@ -139,6 +140,7 @@
     } else if (e.key === 'Escape') {
       e.preventDefault();
       cancelRename();
+      void focusRowAfterRename(rowEl);
     }
   }
 

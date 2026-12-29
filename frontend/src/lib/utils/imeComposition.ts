@@ -10,7 +10,9 @@
 //
 // The mirror rule is just as important: this must NOT be used to swallow keys
 // the IME does not own. Escape and the arrows still belong to the surface —
-// only the activation gestures are at issue.
+// only the activation gestures are at issue. A search field that does yield
+// its Escape also stops it there, or the window takes it for the thread's
+// Interrupt (PaneFindBar, Sidebar).
 
 /**
  * Structural shape rather than `KeyboardEvent` so callers can pass a plain

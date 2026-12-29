@@ -14,7 +14,8 @@
   import { asProviderID, providerLabel } from '../../providers/catalog';
   import ProviderIcon from '../shared/ProviderIcon.svelte';
   import { getSettings } from '../../stores/settings.svelte';
-  import { clearSidebarCursor, getSidebarCursorThreadId } from '../../stores/sidebarCursor.svelte';
+  import { focusRowAfterRename } from './renameFocus';
+  import { clearSidebarCursor, getSidebarCursorThreadId, isSidebarCursorShown } from '../../stores/sidebarCursor.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { getThreadById, getThreadLiveActivityAt } from '../../stores/threads.svelte';
   import {
@@ -130,7 +131,7 @@
       : false,
   );
   let isOpen = $derived(isThreadOpen(thread.id));
-  let isCursorTarget = $derived(getSidebarCursorThreadId() === thread.id);
+  let isCursorTarget = $derived(getSidebarCursorThreadId() === thread.id && isSidebarCursorShown());
   // Compact: no drag (a phone's long press is the menu, and Android starts a
   // drag on a held draggable), no text selection under a hold, taller rows.
   let compact = $derived(isCompactLayout());
@@ -316,6 +317,7 @@
     } else if (e.key === 'Escape') {
       e.preventDefault();
       cancelRename();
+      void focusRowAfterRename(rowEl);
     }
   }
 

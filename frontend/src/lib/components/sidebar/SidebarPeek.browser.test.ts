@@ -3,20 +3,21 @@
 // sidebarPeek.test.ts; the rail and the peeks its tiles open in
 // SidebarRail.browser.test.ts; the pointer paths run end to end in
 // e2e/tests/sidebar-peek.spec.ts.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
-import { page } from 'vitest/browser';
+import { page, server } from 'vitest/browser';
 import { tick } from 'svelte';
 import '../../../app.css';
 import Sidebar from './Sidebar.svelte';
 import { PEEK_LEAVE_GRACE_MS } from '../../pageTiming';
 import {
+  closeSidebarPeek,
   openSidebarPeek,
   setSidebarWidth,
   sidebarPresentation,
   toggleSidebarCollapsed,
 } from '../../stores/sidebarLayout.svelte';
-import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
+import { getThreadFilterQuery, setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { airspaceIntersects, airspaceSurfaces } from '../../utils/paneAirspace.svelte';
 import { portalToBodyAnchored } from '../../utils/popoverOwnership';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -50,6 +51,13 @@ async function mountPeek(): Promise<HTMLElement> {
   const panel = shell.querySelector<HTMLElement>('[data-testid="sidebar-peek"]');
   expect(panel).not.toBeNull();
   return panel!;
+}
+
+async function mountDocked(): Promise<HTMLElement> {
+  toggleSidebarCollapsed();
+  render(Sidebar, { target: shell, props: { pane: null } });
+  await tick();
+  return shell.querySelector<HTMLElement>('[data-testid="sidebar"]')!;
 }
 
 /** Where the peek's own content lives, for a surface a test opens from it. */
@@ -122,14 +130,30 @@ describe('sidebar peek', () => {
     expect(sidebarPresentation()).toBe('rail');
   });
 
-  it('an Escape that cancels an IME composition leaves the search as it is', async () => {
+  it.each([
+    ['isComposing', { isComposing: true }],
+    ['the IME key code', { keyCode: 229 }],
+  ])('an Escape that ends an IME composition stays in the search (%s)', async (_name, ime) => {
     const input = await openSearch(await mountPeek());
     setThreadFilterQuery('bug');
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+    // Where the thread's Interrupt listens.
+    const onWindow = vi.fn();
+    window.addEventListener('keydown', onWindow);
+    onTestFinished(() => window.removeEventListener('keydown', onWindow));
+    const composing = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...ime });
+    input.dispatchEvent(composing);
     await tick();
+    expect(onWindow).not.toHaveBeenCalled();
+    expect(composing.defaultPrevented).toBe(false);
     expect(sidebarPresentation()).toBe('peek');
     expect(input.value).toBe('bug');
     expect(document.activeElement).toBe(input);
+    const press = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    input.dispatchEvent(press);
+    await tick();
+    expect(press.defaultPrevented).toBe(true);
+    expect(sidebarPresentation()).toBe('rail');
+    expect(getThreadFilterQuery()).toBe('');
   });
 
   it('a press on the list beside an empty search field lands, and the field goes after it', async () => {
@@ -147,6 +171,74 @@ describe('sidebar peek', () => {
     await page.elementLocator(row).click();
     expect(clicked).toHaveBeenCalledOnce();
     await waitFor(() => expect(input.isConnected).toBe(false));
+  });
+
+  it('a tap on the list lands too: its mousedown comes after its pointerup', async () => {
+    const panel = await mountPeek();
+    const input = await openSearch(panel);
+    const row = document.createElement('button');
+    contents(panel).prepend(row);
+    let shownAtClick: boolean | null = null;
+    row.addEventListener('click', () => { shownAtClick = input.isConnected; });
+    const send = (event: Event) => row.dispatchEvent(event);
+    send(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+    send(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }));
+    send(new MouseEvent('mousedown', { bubbles: true }));
+    input.blur();
+    await tick();
+    send(new MouseEvent('mouseup', { bubbles: true }));
+    send(new MouseEvent('click', { bubbles: true }));
+    expect(shownAtClick).toBe(true);
+    await waitFor(() => expect(input.isConnected).toBe(false));
+  });
+
+  it('a press the window lost focus under is over: the field in use stays, one left then goes', async () => {
+    const panel = await mountDocked();
+    const input = await openSearch(panel);
+    const interrupt = async () => {
+      window.dispatchEvent(new Event('blur'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await tick();
+    };
+    panel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await interrupt();
+    expect(input.isConnected).toBe(true);
+    expect(document.activeElement).toBe(input);
+    // The mouseup went to another window: leaving by keyboard is not a press.
+    input.blur();
+    await tick();
+    expect(input.isConnected).toBe(false);
+
+    const again = await openSearch(panel);
+    panel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    again.blur();
+    await tick();
+    expect(again.isConnected).toBe(true);
+    await interrupt();
+    expect(again.isConnected).toBe(false);
+  });
+
+  it('takes the rail it covers out of reach, and gives focus back into it', async () => {
+    await mountPeekAgain();
+    closeSidebarPeek();
+    await tick();
+    const rail = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
+    const opener = rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-search"]')!;
+    expect(rail.inert).toBe(false);
+    opener.focus();
+    opener.click();
+    await tick();
+    await tick();
+    const input = shell.querySelector<HTMLInputElement>('[data-testid="sidebar-thread-search"]')!;
+    expect(document.activeElement).toBe(input);
+    expect(rail.inert).toBe(true);
+    // Let the browser settle the focus of what just went inert.
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    expect(document.activeElement).toBe(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick();
+    expect(rail.inert).toBe(false);
+    expect(document.activeElement).toBe(opener);
   });
 
   it('stays while focus or a menu it opened holds it, and closes when they let go', async () => {
@@ -404,7 +496,8 @@ describe('sidebar peek', () => {
     contents(panel).append(button);
     // A pointer press focuses without :focus-visible.
     await page.elementLocator(button).click();
-    expect(document.activeElement).toBe(button);
+    // WebKit does not focus a clicked button at all.
+    if (server.browser === 'chromium') expect(document.activeElement).toBe(button);
     expect(button.matches(':focus-visible')).toBe(false);
     leave(panel);
     vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);

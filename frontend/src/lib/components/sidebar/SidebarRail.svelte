@@ -42,6 +42,8 @@
     pane: ThreadPane | null;
     /** Whether the rail shows: the sidebar is collapsed, a peek open or not. */
     shown: boolean;
+    /** The full peek lies over the rail, which then takes no focus. */
+    covered: boolean;
     /** The part of the sidebar laid open beside the rail. */
     peek: SidebarPeekState;
     /** A tile was pressed: open its part of the sidebar, or close it again. */
@@ -52,7 +54,7 @@
     onOpenSettings?: () => void;
   }
 
-  let { model, pane, shown, peek, onTogglePeek, onOpenPeek, onSearch, onOpenSettings }: Props = $props();
+  let { model, pane, shown, covered, peek, onTogglePeek, onOpenPeek, onSearch, onOpenSettings }: Props = $props();
 
   const NO_THREADS: readonly Thread[] = [];
   const ASSISTANTS: SidebarPeekTarget = { kind: 'assistants' };
@@ -67,30 +69,39 @@
     return label ? formatPathLabel(label) : entry.name;
   }
 
-  // One menu for the rail, on the project its gesture named.
+  // One menu for the rail, on the project its gesture named. `menu` outlives
+  // the menu's close, for the dialogs it opened; the tile it hangs from is
+  // let go then, and when the rail goes.
   const actions = createProjectActions();
-  let menu = $state.raw<{ target: ProjectTarget; peek: SidebarPeekTarget; tile: HTMLElement } | null>(null);
-  let menuOpen = $state(false);
+  let menu = $state.raw<{ target: ProjectTarget; peek: SidebarPeekTarget } | null>(null);
+  let menuTile = $state.raw<HTMLElement | null>(null);
+
+  function closeMenu(): void {
+    menuTile = null;
+  }
 
   function openMenu(entry: SidebarEntry, tile: HTMLElement): void {
     menu = {
       target: projectTarget(entry, labelOf(entry)),
       peek: { kind: 'project', rowKey: entry.rowKey },
-      tile,
     };
-    menuOpen = true;
+    menuTile = tile;
   }
 </script>
 
 {#if shown}
   <aside
-    class="relative flex h-full w-12 shrink-0 flex-col items-center border-r border-border-subtle bg-surface-1 pt-3"
+    class="list-scroll-surface flex h-full w-12 shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border-subtle bg-surface-1 pt-3"
     aria-label="Sidebar rail"
     data-testid="sidebar-rail"
+    inert={covered}
     {@attach enter}
+    {@attach () => closeMenu}
   >
-    <SidebarToggleButton />
-    <div class="relative mt-2 flex min-h-0 w-full flex-1 flex-col">
+    <div class="flex shrink-0"><SidebarToggleButton /></div>
+    <!-- Never less than a few tiles: a window too short for that and the rest
+         scrolls the whole rail. -->
+    <div class="relative mt-2 flex min-h-24 w-full flex-1 flex-col">
       <div
         class="list-scroll-surface flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto scroll-py-5 py-1.5"
         data-testid="sidebar-rail-projects"
@@ -167,14 +178,14 @@
 {/if}
 
 {#if menu}
-  {@const { target, peek: rows, tile } = menu}
+  {@const { target, peek: rows } = menu}
   <ProjectContextMenu
     {target}
     {actions}
-    anchor={tile}
-    open={menuOpen && shown}
-    onClose={() => { menuOpen = false; }}
-    onRevealRows={() => onOpenPeek(rows, tile)}
+    anchor={menuTile ?? undefined}
+    open={menuTile !== null}
+    onClose={closeMenu}
+    onRevealRows={() => { if (menuTile) onOpenPeek(rows, menuTile); }}
     onNewThread={() => void newThreadInProject(pane, target.id)}
     onNewAssistant={() => openNewAssistantDialog({ projectId: target.id, targetPane: pane })}
     onNewTerminal={() => void openTerminalThread({ projectId: target.id })}

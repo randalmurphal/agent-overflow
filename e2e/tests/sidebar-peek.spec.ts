@@ -429,6 +429,47 @@ test('a dialog the sidebar opened survives the window crossing the collapse widt
   await expect(sidebar).toBeVisible();
 });
 
+test('an icon draft opened in a project\'s peek survives the window widening and saves', async ({ harness, page }) => {
+  await setUp(harness, page);
+  await page.clock.resume();
+  const sidebar = page.getByTestId('sidebar');
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  // Folded in the sidebar the window widens to.
+  await sidebar.getByRole('button', { name: 'Collapse Project', exact: true }).click();
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.getByTestId('sidebar-rail-project').click();
+  const peek = page.getByTestId('sidebar-peek');
+  await peek.getByTestId('project-item-label').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Project Icon…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Project Icon' });
+  await dialog.getByRole('button', { name: 'Rocket' }).click();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1600);
+  await expect(dialog.getByRole('button', { name: 'Rocket' })).toHaveAttribute('aria-pressed', 'true');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await expect(peek).toHaveCount(0);
+  await expect(sidebar.getByRole('button', { name: 'Expand Project', exact: true })).toHaveCount(1);
+  await expect(sidebar.getByTestId('project-item').getByTestId('project-monogram')).toHaveCount(0);
+});
+
+test.describe('on a touch screen wider than a phone', () => {
+  test.use({ hasTouch: true });
+
+  test('a tap on a row beside the empty search field opens it', async ({ harness, page }) => {
+    const seed = await setUp(harness, page);
+    await page.clock.resume();
+    await page.getByTestId('sidebar-collapse-toggle').click();
+    const sidebar = page.getByTestId('sidebar');
+    await sidebar.getByTestId('sidebar-search-button').click();
+    await expect(searchField(sidebar)).toBeFocused();
+    await sidebar.locator(`[data-sidebar-thread-id="${seed.projects[0].threadIds[1]}"]`).tap();
+    await expect(page.locator('section[data-pane-kind="thread"]').getByText('About Peek two', { exact: true })).toBeVisible();
+    await expect(searchField(sidebar)).toHaveCount(0);
+  });
+});
+
 test('a row dragged out and back over a pinned row reaches what is under it, not the hidden pin', async ({ harness, page }) => {
   const seed = await setUp(harness, page);
   const [oneId, twoId] = seed.projects[0].threadIds;

@@ -43,9 +43,11 @@
     searchEl?.focus();
   }
 
-  // A press outside takes focus before its click is over, and putting the
-  // field away then would move the list under the pointer and lose the
-  // click. So a leave made by a press is told once the press has ended.
+  // A press outside takes focus at its mousedown, before its click, and
+  // putting the field away then would move the list under the pointer and
+  // lose the click. So a leave made by a press is told once the press has
+  // ended. Mouse events, not pointer ones: a tap sends its mousedown after
+  // its pointerup.
   let pressed = false;
   let leftInPress = false;
   onMount(() => {
@@ -54,14 +56,18 @@
       pressed = false;
       if (!leftInPress) return;
       leftInPress = false;
-      // The click follows the pointerup in the same task.
+      // The click follows the mouseup in the same task.
       life.timeout(() => {
         if (!rootEl?.contains(document.activeElement)) onFocusWithin?.(false);
       }, 0);
     };
-    life.listen(window, 'pointerdown', () => { pressed = true; }, true);
-    life.listen(window, 'pointerup', endPress, true);
+    life.listen(window, 'mousedown', () => { pressed = true; }, true);
+    life.listen(window, 'mouseup', endPress, true);
+    // A press that became a drag has no mouseup, and one the window lost
+    // focus under may have none here.
     life.listen(window, 'pointercancel', endPress, true);
+    life.listen(window, 'dragend', endPress, true);
+    life.listen(window, 'blur', endPress);
     return life.dispose;
   });
 

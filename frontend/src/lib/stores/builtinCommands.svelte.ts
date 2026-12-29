@@ -79,6 +79,7 @@ import { requestThreadActionConfirmation } from './threadActionConfirmations.sve
 import {
   clearSidebarCursor,
   getSidebarCursorThreadId,
+  isSidebarCursorShown,
   stepSidebarCursor,
 } from './sidebarCursor.svelte';
 import {
@@ -1241,13 +1242,9 @@ export function makeCommandContext(pane: ThreadPane | null, extra: Partial<Comma
     sendInFlight: isSendInFlight(pane?.threadId ?? null, pane?.sendInFlight ?? false),
     hasPendingPrompt: pane ? pane.pendingApprovals.length > 0 || pane.pendingUserInputs.length > 0 : false,
     canForkActiveThread: !!thread?.sessionRef && providerSupports(thread?.provider, 'fork'),
-    // A collapsed sidebar renders no rows, so a cursor left over from
-    // before the collapse decorates nothing. Gating the flag (rather
-    // than clearing the cursor on collapse) keeps the highlight where
-    // the user left it for when the sidebar comes back, while making
-    // the activate chords inert — they would otherwise open a thread
-    // chosen by a selection nobody can see.
-    sidebarCursorActive: getSidebarCursorThreadId() !== null && sidebarPresentation() !== 'rail',
+    // The activate chords are inert while the cursor's list does not show:
+    // they would open a thread chosen by a selection nobody can see.
+    sidebarCursorActive: getSidebarCursorThreadId() !== null && isSidebarCursorShown(),
     jumpModifierHeld: isJumpModifierHeld(),
     anyPickerOpen: false,
     // The settings overlay and the tool panes scope their chords off these.

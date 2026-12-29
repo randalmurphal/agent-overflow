@@ -7,8 +7,9 @@
 // streaming) — an index would drift. The store reads the rendered
 // DOM order via `getVisibleSidebarThreadIds()` to step; consumers
 // (ThreadRow) read `getSidebarCursorThreadId()` reactively to draw
-// the decoration.
+// the decoration while `isSidebarCursorShown()`.
 
+import { getSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
 import { getVisibleSidebarThreadIds } from './sidebarThreadOrder';
 import { createStore } from '../utils/store.svelte';
 
@@ -17,6 +18,16 @@ const cursorThreadId = store.state<string | null>(() => null);
 
 export function getSidebarCursorThreadId(): string | null {
   return cursorThreadId.current;
+}
+
+/**
+ * Whether the list the cursor moves in shows. The rail lists no threads, and
+ * a peek at one project or at the assistants leaves out most of them, so
+ * there the cursor is neither drawn nor opened. It is kept for when the
+ * list is back; stepping it docks the sidebar.
+ */
+export function isSidebarCursorShown(): boolean {
+  return sidebarPresentation() === 'docked' || getSidebarPeek()?.kind === 'all';
 }
 
 export function clearSidebarCursor(): void {

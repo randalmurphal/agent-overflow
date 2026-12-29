@@ -276,8 +276,9 @@
           disabled={operateUngranted}
           title={ungrantedTitle}
           onSelect={() => {
-            onClose();
+            // While the menu is still open: closing it lets go of its anchor.
             onRevealRows?.();
+            onClose();
             void doNewGroup();
           }}
         />

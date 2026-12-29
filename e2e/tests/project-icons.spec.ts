@@ -1,8 +1,8 @@
 // The sidebar, its collapsed rail and the desktop header read the viewing client's project icon.
 // Uploaded thumbnails and the header preference survive reload independently.
 import type { Locator } from '@playwright/test';
-import { test, expect } from './fixtures.js';
-import { PNG_BYTES } from './attachment-fixture.js';
+import { test, expect, type SeedResult } from './fixtures.js';
+import { noisePng, PNG_BYTES } from './attachment-fixture.js';
 import { screenshot } from '../src/screenshot.js';
 
 async function boxOf(mark: Locator): Promise<number[]> {
@@ -98,4 +98,43 @@ test('set, replace and remove an icon without changing the project or thread nam
   await save.click();
   await expect(tile.getByTestId('project-monogram')).toHaveText('AO');
   expect(await boxOf(tile.getByTestId('project-monogram'))).toEqual([32, 32]);
+});
+
+test('a 48px icon saved before still shows, and a detailed 64px one is saved', async ({ harness, page }) => {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', { projects: [{ name: 'agent-overflow', repo: {} }] });
+  await harness.open(page);
+  const project = page.getByTestId('project-item');
+  const dialog = page.getByRole('dialog', { name: 'Project Icon' });
+  const pick = async (png: Buffer) => {
+    await page.getByTestId('project-item-label').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Project Icon…' }).click();
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  const mark = project.locator('img');
+  const width = () => mark.evaluate((img: HTMLImageElement) => img.naturalWidth);
+
+  // Noise does not compress: past the 16 KiB the store held at 48px.
+  await pick(noisePng(64, 64));
+  await expect(mark).toHaveCount(1);
+  const saved = (await mark.getAttribute('src'))!;
+  expect(saved.length).toBeGreaterThan(16 * 1024);
+  await page.reload();
+  await expect(mark).toHaveAttribute('src', saved);
+  await expect.poll(width).toBe(64);
+
+  // What an earlier version stored, in this browser's own record.
+  const old = `data:image/png;base64,${noisePng(48, 48).toString('base64')}`;
+  await page.evaluate(([from, to]) => {
+    const key = 'agent-overflow:frontend:projectIcons';
+    localStorage.setItem(key, localStorage.getItem(key)!.replace(from, to));
+  }, [saved, old]);
+  await page.reload();
+  await expect(mark).toHaveAttribute('src', old);
+  await expect.poll(width).toBe(48);
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  const tile = page.locator(`[data-testid="sidebar-rail-project"][data-project-id="${seed.projects[0].projectId}"]`);
+  await expect(tile.locator('img')).toHaveAttribute('src', old);
+  expect(await boxOf(tile.locator('img'))).toEqual([32, 32]);
 });

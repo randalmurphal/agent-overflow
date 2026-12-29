@@ -107,6 +107,9 @@ which adds the project's empty state and drop targets.
 - A peek at one project or at the assistants (`SidebarPeekState` in
   `stores/sidebarLayout.svelte.ts`) is `ProjectsSection.svelte` scoped to
   it. It shows open with no fold control and never writes a fold.
+  It stays while a dialog opened in it is up, whatever the sidebar became
+  meanwhile (`keptPeek` in `Sidebar.svelte`), since what replaces it does not
+  mount what opened the dialog.
 - `SidebarRail.svelte` stays mounted while the rail does not show, so what
   its project menu opened outlives the sidebar expanding.
 - A row's worker count and needs-you badge read

@@ -44,6 +44,7 @@
     type ProjectNewThreadHandler,
     type ProjectNewTerminalHandler,
   } from './projectNewThread';
+  import { focusRowAfterRename } from './renameFocus';
   import { newThreadGroupInProject } from './threadGroupActions';
   import {
     beginProjectDrag,
@@ -166,6 +167,8 @@
   }
 
   function handleRowKeydown(e: KeyboardEvent): void {
+    // The header's own buttons and its rename field keep their keys.
+    if (pinnedOpen || e.target !== e.currentTarget) return;
     if (isLocalEnter(e) || e.key === ' ') {
       e.preventDefault();
       toggle();
@@ -280,6 +283,7 @@
     } else if (e.key === 'Escape') {
       e.preventDefault();
       cancelRename();
+      void focusRowAfterRename(headerEl);
     }
   }
 
