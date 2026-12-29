@@ -9,7 +9,8 @@
 // asserting against a different instance than the code under test calls.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { wsClient } from '../transport/wsClient';
-import { installScreenPresence, refreshScreenPresence } from './screenPresence';
+import { isFocusedPaneAttended, installScreenPresence, refreshScreenPresence, setNativeAppLocked } from './screenPresence';
+import { browserLock } from './browserLock.svelte';
 
 // The two stores this module reads. Mocked rather than driven, because the
 // question here is the composition rule and building a real pane registry
@@ -125,5 +126,33 @@ describe('screen presence composition', () => {
       { focused: true, threads: ['t-a'] },
       { focused: true, threads: ['t-a'] },
     ]);
+  });
+
+  it('reports unattended and hides threads while the native biometric lock cover is up', () => {
+    panes.open = ['t-a'];
+    setDocument({ focused: true, hidden: false });
+    expect(isFocusedPaneAttended()).toBe(true);
+
+    setNativeAppLocked(true);
+    expect(isFocusedPaneAttended()).toBe(false);
+    expect(last()).toEqual({ focused: false, threads: [] });
+
+    setNativeAppLocked(false);
+    expect(isFocusedPaneAttended()).toBe(true);
+    expect(last()).toEqual({ focused: true, threads: ['t-a'] });
+  });
+
+  it('reports unattended while browserLock is locked', () => {
+    panes.open = ['t-a'];
+    setDocument({ focused: true, hidden: false });
+    const prev = Object.getOwnPropertyDescriptor(browserLock, 'locked');
+    Object.defineProperty(browserLock, 'locked', { configurable: true, get: () => true });
+    try {
+      refreshScreenPresence();
+      expect(isFocusedPaneAttended()).toBe(false);
+      expect(last()).toEqual({ focused: false, threads: [] });
+    } finally {
+      if (prev) Object.defineProperty(browserLock, 'locked', prev);
+    }
   });
 });

@@ -85,7 +85,7 @@ func (a *App) workflowApplication() *workflowapp.Service {
 					// Keyed on the item, so a run that rests twice replaces
 					// its own notification instead of stacking a second one
 					// beside a state that is no longer true.
-					return a.notifyOS(notify.Send{
+					return a.publishNotification(notify.Send{
 						ID:    "workflow-item:" + itemID,
 						Kind:  notify.KindWorkflowAttention,
 						Title: title,

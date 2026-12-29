@@ -208,24 +208,17 @@ test.describe.serial('phone push', () => {
     // the other transits a third party.
     expect((await completed).title).toBe('Rewrite the parser');
 
-    // A thread's ledger OPENS with a retraction, and that is not noise: a
-    // turn's start withdraws whatever rest notification that thread had,
-    // unconditionally and before any work happens, so a phone woken by the
-    // previous turn stops showing a stale prompt the moment the agent goes
-    // back to work. The two rode one serial queue, so their order is the
-    // contract rather than a race.
-    const [withdrawn, woken, ...extra] = await wakes(harness, 2);
-    expect(withdrawn.data.retract, 'a turn start withdraws before it works').toBe('1');
-    expect(extra, 'a completed turn wakes a registered phone exactly once').toEqual([]);
+    // A completed first turn wakes a registered phone exactly once (no empty
+    // retraction wake is sent when nothing was previously pushed for this thread).
+    const [woken, ...extra] = await wakes(harness, 1);
+    expect(extra, 'a completed first turn wakes a registered phone exactly once').toEqual([]);
     expect(woken.token).toBe(TOKEN);
     expect(woken.tag).toBe(`thread:${threadId}`);
     expect(woken.data.id).toBe(`thread:${threadId}`);
     // The sending backend's identity rides EVERY message, the withdrawal
     // included: the phone's tray tag is `<backend>|<id>`, composed the
-    // same way from a socket frame's origin, so one moment told twice is
-    // one notification and two machines' identical ids are two.
+    // same way from a socket frame's origin.
     expect(woken.data.backend, 'a wake names the backend it came from').toBeTruthy();
-    expect(withdrawn.data.backend).toBe(woken.data.backend);
     expect(woken.data.kind).toBe('turn-complete');
     // A fixed phrase, and the machine. Never the thread.
     expect(woken.data.title).toBe('Turn complete');
@@ -238,15 +231,15 @@ test.describe.serial('phone push', () => {
     // spells a `kind` and so does the notification's (`push.KeyTarget`).
     expect(JSON.parse(woken.data.target)).toMatchObject({ kind: 'thread', threadId });
 
-    // Working the thread again withdraws the wake under the same tag.
+    // Working the thread again withdraws the delivered wake under the same tag.
     await askAndWithdraw(harness, threadId, 'second question');
-    const recorded = await wakes(harness, 3);
+    const recorded = await wakes(harness, 2);
     const retractions = recorded.filter((message) => message.data.retract === '1');
-    expect(retractions.length, 'each turn start reaches the phone as its own retraction').toBe(2);
+    expect(retractions.length, 'working the thread again withdraws the delivered wake').toBe(1);
     for (const retraction of retractions) {
       expect(retraction.tag).toBe(`thread:${threadId}`);
       expect(retraction.data.id).toBe(`thread:${threadId}`);
-      expect(retraction.data.backend, 'the withdrawal names the backend, or cancel finds nothing').toBeTruthy();
+      expect(retraction.data.backend).toBe(woken.data.backend);
       // Nothing to render and nowhere to go: the narrower contract
       // `notify.ValidateSend` holds a retraction to.
       expect(retraction.data.title).toBeUndefined();
@@ -262,27 +255,31 @@ test.describe.serial('phone push', () => {
     harness,
   }) => {
     const client = await pairedPhone(harness);
-    // Written over the PHONE's connection, so it lands in that device's
-    // own settings bucket — the same one `pushAllowed` reads. The owner's
-    // desktop toggles are a different screen and do not move by this.
+    const threadId = await stagedThread(harness, 'push-prefs', 'Silenced thread');
+
+    // First deliver a wake while the toggle is ON, then silence turn-complete
+    // mid-flight so the retraction must still reach the phone while the next
+    // completion is suppressed.
+    await askAndSettle(harness, threadId, 'first question');
+    await wakes(harness, 1);
+
     answered(
       await client.call('UpdateSettings', { notifyTurnComplete: false }),
       "a paired device must be able to set its own screen's preferences",
     );
 
-    const threadId = await stagedThread(harness, 'push-prefs', 'Silenced thread');
-    await askAndSettle(harness, threadId, 'first question');
     await askAndWithdraw(harness, threadId, 'second question');
+    await askAndSettle(harness, threadId, 'third question');
 
-    const recorded = await wakes(harness, 1);
+    const recorded = await wakes(harness, 2);
     expect(
-      recorded.filter((message) => message.data.retract !== '1'),
-      'a device whose toggle is off must not be woken',
-    ).toEqual([]);
+      recorded.filter((message) => message.data.retract !== '1').length,
+      'only the pre-toggle completion wakes the phone; the silenced completion must not',
+    ).toBe(1);
     expect(
       recorded.filter((message) => message.data.retract === '1').length,
       'a retraction is never gated: a toggle flipped mid-flight must not strand a lock screen',
-    ).toBeGreaterThan(0);
+    ).toBe(1);
   });
 
   test('revoking the device stops every wake, whatever it registered', async ({ harness }) => {

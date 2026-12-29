@@ -47,7 +47,7 @@ func TestNotificationClientSubscribeChannelsFollowBrowserHostHandler(t *testing.
 	}
 
 	withHost, _ := newTestBrowserHostClient(t, "ws://127.0.0.1/ws", func(webview2host.Directive) {})
-	want := []string{notify.SendChannel, string(eventchan.BrowserHost)}
+	want := []string{notify.PresentChannel, string(eventchan.BrowserHost)}
 	if !slices.Equal(withHost.channels, want) {
 		t.Fatalf("channels = %v, want %v", withHost.channels, want)
 	}

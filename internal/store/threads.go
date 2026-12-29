@@ -690,6 +690,11 @@ type ThreadNotificationFacts struct {
 	// pending (Thread.AttentionPending), empty otherwise: one of a few
 	// fixed values, never the agent's reason.
 	Attention string
+	// Unread reports whether a completed turn or turn error on this thread
+	// is still newer than last_read_at (or untracked when last_read_at is
+	// NULL). Used to gate read-triggered notification retractions so a newer
+	// completion arriving after the read is never withdrawn.
+	Unread bool
 	// Owned is a thread the thread that spawned it owns
 	// (PlacementOwned): it has no sidebar row, and its answer goes to that
 	// thread rather than to the user.
@@ -697,13 +702,13 @@ type ThreadNotificationFacts struct {
 	Exists bool
 }
 
-// GetThreadNotificationFacts reads only the title, mode, placement and
-// pending attention flag. It is the narrow read for the OS-notification mapping,
-// which is allowed to say a thread's title and to know whether the thread
-// is on the sidebar, and nothing more about it — and it exists for the same reason
-// GetThreadProviderWorkspace does: GetThread's projection computes four
-// derived sidebar-state subqueries per call that such a caller would compute
-// and throw away.
+// GetThreadNotificationFacts reads only the title, mode, placement, read state
+// and pending attention flag. It is the narrow read for the OS-notification
+// mapping, which is allowed to say a thread's title and to know whether the
+// thread is on the sidebar, and nothing more about it — and it exists for the
+// same reason GetThreadProviderWorkspace does: GetThread's projection computes
+// four derived sidebar-state subqueries per call that such a caller would
+// compute and throw away.
 //
 // A thread that is gone answers Exists=false with no error. The caller is
 // reacting to an event about a thread that may since have been deleted, and
@@ -715,9 +720,15 @@ func (s *Store) GetThreadNotificationFacts(id string) (ThreadNotificationFacts, 
 		kind        string
 		attentionAt sql.NullInt64
 		lastReadAt  sql.NullInt64
+		completedAt sql.NullInt64
+		errorAt     sql.NullInt64
 	)
-	err := s.reader().QueryRow(`SELECT title, mode, placement = '`+PlacementOwned+`', attention_kind, attention_at, last_read_at
-	  FROM threads WHERE id = ?`, id).Scan(&facts.Title, &facts.Mode, &facts.Owned, &kind, &attentionAt, &lastReadAt)
+	err := s.reader().QueryRow(`SELECT title, mode, placement = '`+PlacementOwned+`', attention_kind, attention_at, last_read_at,
+	  (SELECT MAX(completed_at) FROM turns WHERE thread_id = threads.id AND completed_at IS NOT NULL),
+	  newest_turn_error_at
+	  FROM threads WHERE id = ?`, id).Scan(
+		&facts.Title, &facts.Mode, &facts.Owned, &kind, &attentionAt, &lastReadAt, &completedAt, &errorAt,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ThreadNotificationFacts{}, nil
 	}
@@ -730,6 +741,19 @@ func (s *Store) GetThreadNotificationFacts(id string) (ThreadNotificationFacts, 
 	}
 	if attentionAt.Valid && attentionPending(attentionAt.Int64, marker) {
 		facts.Attention = kind
+	}
+	var newestRest int64
+	hasRest := false
+	if completedAt.Valid {
+		newestRest = completedAt.Int64
+		hasRest = true
+	}
+	if errorAt.Valid && (!hasRest || errorAt.Int64 > newestRest) {
+		newestRest = errorAt.Int64
+		hasRest = true
+	}
+	if hasRest && (marker == nil || newestRest > *marker) {
+		facts.Unread = true
 	}
 	facts.Exists = true
 	return facts, nil

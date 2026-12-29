@@ -37,7 +37,7 @@ func TestNotificationClientSubscribeChannelsFollowWebviewTrimHandler(t *testing.
 	}
 
 	withTrim, _ := newTestTrimClient(t, func(string) {})
-	want := []string{notify.SendChannel, string(eventchan.WebviewTrim)}
+	want := []string{notify.PresentChannel, string(eventchan.WebviewTrim)}
 	if !slices.Equal(withTrim.channels, want) {
 		t.Fatalf("channels = %v, want %v", withTrim.channels, want)
 	}

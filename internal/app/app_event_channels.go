@@ -32,6 +32,7 @@ const (
 	highlightDiffSeedChannel            = eventchan.Typed[HighlightDiffSeedEvent](eventchan.HighlightDiffSeed)
 	highlightLiveChannel                = eventchan.Typed[HighlightLiveCodeEvent](eventchan.HighlightLive)
 	notificationActivatedChannel        = eventchan.Typed[notify.Target](eventchan.NotificationActivated)
+	notificationPresentChannel          = eventchan.Typed[notify.Send](eventchan.NotificationPresent)
 	notificationSendChannel             = eventchan.Typed[notify.Send](eventchan.NotificationSend)
 	notificationSoundChannel            = eventchan.Typed[notify.SoundCue](eventchan.NotificationSound)
 	prCILogChannel                      = eventchan.Typed[PRCILogEvent](eventchan.PRCILog)

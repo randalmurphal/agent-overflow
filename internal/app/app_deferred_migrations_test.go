@@ -242,8 +242,8 @@ func TestDeferredMigrationFailureNoticesAndTheNextStartRetries(t *testing.T) {
 	notice := sends[0]
 	if notice.ID != deferredMigrationNoticeID || notice.Kind != notify.KindAppUpdate || notice.Retract ||
 		notice.Title != "History repair incomplete" ||
-		!strings.HasPrefix(notice.Body, "1 item failed; retrying on next start.") ||
-		!strings.Contains(notice.Body, "injected fault") ||
+		notice.Body != "1 item failed; retrying on next start." ||
+		strings.Contains(notice.Body, "injected fault") ||
 		notice.Target != (notify.Target{Kind: notify.TargetNone, BackendID: "backend-under-test"}) {
 		t.Fatalf("notice = %#v", notice)
 	}
@@ -281,7 +281,8 @@ func TestDeferredMigrationRunErrorNotices(t *testing.T) {
 	app.reportDeferredMigrations(false, errors.New("record watermark: disk I/O error"))
 	sends := recorder.snapshot()
 	if len(sends) != 1 || sends[0].Title != "Database maintenance incomplete" ||
-		sends[0].Body != "record watermark: disk I/O error. Retrying on next start." || sends[0].Kind != notify.KindAppUpdate {
+		sends[0].Body != "Retrying on next start. Check the app log for details." ||
+		strings.Contains(sends[0].Body, "disk I/O") || sends[0].Kind != notify.KindAppUpdate {
 		t.Fatalf("sends = %#v", sends)
 	}
 

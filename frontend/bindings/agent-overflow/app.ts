@@ -5346,10 +5346,9 @@ export function RegisterOwnDevice(member: app$0.OwnDeviceMember): $CancellablePr
  * RegisterPushToken records the platform registration token of the calling
  * device, so this backend can wake it.
  * 
- * At the SESSION FLOOR, on the same argument as the ui_state calls: the
- * authority is decided by the caller's own identity rather than by a grant,
- * because this call reaches exactly one row — the calling device's — and no
- * other. A session that was granted nothing still owns its own phone.
+ * Requires `threads:read`, matching the `notification:send` channel: a
+ * session without thread-read authority must not enroll for push alerts
+ * carrying thread routes, kinds, and backend names.
  */
 export function RegisterPushToken(platform: string, token: string): $CancellablePromise<void> {
     return $Call.ByID(2641306153, platform, token);

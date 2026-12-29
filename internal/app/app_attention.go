@@ -44,3 +44,15 @@ func (a *App) withdrawAttention(threadIDs ...string) {
 		})
 	}
 }
+
+// withdrawThreadRead takes back a thread's rest/error notification after a
+// read stamp landed. Re-checking Unread inside the notification queue
+// ensures a newer completion or error arriving after the read is never
+// withdrawn.
+func (a *App) withdrawThreadRead(threadIDs ...string) {
+	for _, threadID := range threadIDs {
+		a.queueNotification(func() (notify.Notification, bool) {
+			return notify.MapThreadRead(notify.ThreadRead{Thread: a.notificationThreadRef(threadID)})
+		})
+	}
+}

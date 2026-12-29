@@ -24,6 +24,7 @@ import (
 // directly.
 const (
 	ActivatedChannel = string(eventchan.NotificationActivated)
+	PresentChannel   = string(eventchan.NotificationPresent)
 	SendChannel      = string(eventchan.NotificationSend)
 )
 

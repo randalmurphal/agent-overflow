@@ -6,8 +6,20 @@ import (
 	"testing"
 )
 
+func seedPushSession(t *testing.T, s *Store, owner User, device Device, key SigningKey, scopes []string, expiresAt int64, refresh RefreshGrant) Session {
+	t.Helper()
+	sess := newTestSession("sess-"+device.ID, owner, device, key, expiresAt)
+	sess.Scopes = scopes
+	if err := s.CreateDeviceSession(DeviceSession{Device: device, Session: sess, Refresh: refresh}); err != nil {
+		t.Fatalf("CreateDeviceSession(%s): %v", device.ID, err)
+	}
+	return sess
+}
+
 func TestUpsertPushTokenKeepsOneRowPerDevice(t *testing.T) {
-	s, _, device := seedOwnerDevice(t)
+	s, owner, device := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
 
 	if err := s.UpsertPushToken(device.ID, "android", "token-one", 100); err != nil {
 		t.Fatalf("UpsertPushToken: %v", err)
@@ -16,7 +28,7 @@ func TestUpsertPushTokenKeepsOneRowPerDevice(t *testing.T) {
 		t.Fatalf("re-register: %v", err)
 	}
 
-	live, err := s.LivePushTokens()
+	live, err := s.LivePushTokens(500)
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -50,7 +62,9 @@ func TestARevokedDeviceIsNeverSentTo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDevice: %v", err)
 	}
+	key := seedSigningKey(t, s)
 	for _, device := range []Device{first, second} {
+		seedPushSession(t, s, owner, device, key, []string{"threads:read"}, 10_000, RefreshGrant{})
 		if err := s.UpsertPushToken(device.ID, "android", "token-"+device.ID, 100); err != nil {
 			t.Fatalf("UpsertPushToken: %v", err)
 		}
@@ -60,7 +74,7 @@ func TestARevokedDeviceIsNeverSentTo(t *testing.T) {
 		t.Fatalf("RevokeDevice: %v", err)
 	}
 
-	live, err := s.LivePushTokens()
+	live, err := s.LivePushTokens(500)
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -68,17 +82,18 @@ func TestARevokedDeviceIsNeverSentTo(t *testing.T) {
 		t.Fatalf("live tokens = %+v, want only the unrevoked device", live)
 	}
 
-	// Restoring puts it back, because the row was never deleted — the
-	// revocation is a filter and not a destruction.
+	// Restoring the device row alone does NOT resume push because RevokeDevice
+	// ended all of its sessions and removed its push_tokens row; a device must
+	// re-establish a live session and re-register.
 	if _, err := s.RestoreDevice(second.ID); err != nil {
 		t.Fatalf("RestoreDevice: %v", err)
 	}
-	live, err = s.LivePushTokens()
+	live, err = s.LivePushTokens(500)
 	if err != nil {
 		t.Fatalf("LivePushTokens after restore: %v", err)
 	}
-	if len(live) != 2 {
-		t.Fatalf("live tokens after restore = %d, want 2", len(live))
+	if len(live) != 1 || live[0].DeviceID != first.ID {
+		t.Fatalf("live tokens after restore without new session = %+v, want only first device", live)
 	}
 }
 
@@ -109,12 +124,89 @@ func TestDeletingADeviceCascadesToItsPushToken(t *testing.T) {
 	if rows != 0 {
 		t.Fatalf("push_tokens rows = %d, want 0: the cascade must take the registration with the device", rows)
 	}
-	live, err := s.LivePushTokens()
+	live, err := s.LivePushTokens(500)
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
 	if len(live) != 0 {
 		t.Fatalf("live tokens = %+v, want none after the device was forgotten", live)
+	}
+}
+
+func TestLivePushTokensEnforcesSessionUsabilityAndThreadsReadScope(t *testing.T) {
+	s, owner, noScopeDev := seedOwnerDevice(t)
+	key := seedSigningKey(t, s)
+	renewableDev, err := s.CreateDevice(owner.ID, "Phone B", "phone", "android")
+	if err != nil {
+		t.Fatalf("CreateDevice: %v", err)
+	}
+	revokedSessDev, err := s.CreateDevice(owner.ID, "Phone C", "phone", "android")
+	if err != nil {
+		t.Fatalf("CreateDevice: %v", err)
+	}
+
+	// Device 1: live session without threads:read must not be eligible.
+	seedPushSession(t, s, owner, noScopeDev, key, []string{"files:read"}, 10_000, RefreshGrant{})
+	// Device 2: access token expires at 1500, unconsumed refresh secret valid to 5000.
+	seedPushSession(t, s, owner, renewableDev, key, []string{"threads:read"}, 1_500, RefreshGrant{
+		Hash: []byte("rs-hash"), CreatedAt: 1_000, ExpiresAt: 5_000,
+	})
+	// Device 3: session revoked while device itself stays unrevoked.
+	revokedSess := seedPushSession(t, s, owner, revokedSessDev, key, []string{"threads:read"}, 10_000, RefreshGrant{})
+
+	for _, dev := range []Device{noScopeDev, renewableDev, revokedSessDev} {
+		if err := s.UpsertPushToken(dev.ID, "android", "tok-"+dev.ID, 100); err != nil {
+			t.Fatalf("UpsertPushToken: %v", err)
+		}
+	}
+	if _, _, err := s.RevokeSession(revokedSess.ID, 1_200); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+
+	// At now=2000: only renewableDev is eligible (access expired at 1500, refresh valid until 5000).
+	live, err := s.LivePushTokens(2_000)
+	if err != nil {
+		t.Fatalf("LivePushTokens(2000): %v", err)
+	}
+	if len(live) != 1 || live[0].DeviceID != renewableDev.ID {
+		t.Fatalf("LivePushTokens(2000) = %+v, want only renewableDev", live)
+	}
+	// At now=6000: refresh expired too, so none remain eligible.
+	live, err = s.LivePushTokens(6_000)
+	if err != nil {
+		t.Fatalf("LivePushTokens(6000): %v", err)
+	}
+	if len(live) != 0 {
+		t.Fatalf("LivePushTokens(6000) = %+v, want empty once refresh expires", live)
+	}
+	// Ending revokedSessDev's last session also removed its push_tokens row via endSessionsTx.
+	var remaining int
+	if err := s.db.QueryRow(`SELECT count(*) FROM push_tokens WHERE device_id = ?`, revokedSessDev.ID).Scan(&remaining); err != nil {
+		t.Fatalf("count push_tokens: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("revokedSessDev push_tokens count = %d, want 0", remaining)
+	}
+}
+
+func TestDeletePushTokenIfMatchPreservesRotatedToken(t *testing.T) {
+	s, _, device := seedOwnerDevice(t)
+	if err := s.UpsertPushToken(device.ID, "android", "token-new", 200); err != nil {
+		t.Fatalf("UpsertPushToken: %v", err)
+	}
+	removed, err := s.DeletePushTokenIfMatch(device.ID, "token-old")
+	if err != nil {
+		t.Fatalf("DeletePushTokenIfMatch(old): %v", err)
+	}
+	if removed {
+		t.Fatal("DeletePushTokenIfMatch deleted a newer rotated token")
+	}
+	removed, err = s.DeletePushTokenIfMatch(device.ID, "token-new")
+	if err != nil {
+		t.Fatalf("DeletePushTokenIfMatch(new): %v", err)
+	}
+	if !removed {
+		t.Fatal("DeletePushTokenIfMatch failed to delete matching token")
 	}
 }
 

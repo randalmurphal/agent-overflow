@@ -276,27 +276,14 @@ func (a *App) observeProviderAuth(providerName string, signedOut bool) notify.Pr
 }
 
 // queueNotification runs one mapping on the notification queue and sends
-// whatever it produces.
+// whatever it produces through the single canonical publish funnel.
 func (a *App) queueNotification(build func() (notify.Notification, bool)) {
 	a.notifications.queue.Go(func() {
 		notification, ok := build()
 		if !ok {
 			return
 		}
-		send := notification.Send
-		// Only a presentation carries a route to attribute; a retraction
-		// carries an id and a kind and nothing else, by contract.
-		if !send.Retract {
-			send.Target.BackendID = a.notificationBackendID()
-		}
-		a.logNotificationFailure(a.notifyOS(send))
-		// The phones get the SAME send, not a second mapping of the same
-		// moment. Handing it on after notifyOS rather than instead of it is
-		// what makes a phone's tray and the desktop's toast two views of one
-		// fact — including the withdrawal, which reaches both or neither.
-		// The fan-out hands the work to its own queue and returns; a slow
-		// Google cannot delay the next toast. See app_push.go.
-		a.pushFanout(send)
+		_ = a.publishNotification(notification.Send)
 	})
 }
 
@@ -371,6 +358,7 @@ func (a *App) notificationThreadRef(threadID string) notify.ThreadRef {
 		ref.Hidden = paused
 	}
 	ref.Owned = facts.Owned
+	ref.Unread = facts.Unread
 	ref.Attention = facts.Attention
 	return ref
 }

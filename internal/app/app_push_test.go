@@ -224,8 +224,13 @@ func TestAPhoneDecidesHiddenThreadsOnItsOwn(t *testing.T) {
 
 	before := len(sender.messages())
 	firedPush(t, app, retractSend())
-	if len(sender.messages()) != before+2 {
-		t.Fatalf("messages = %d, want both phones told to withdraw", len(sender.messages())-before)
+	// Only the loud phone actually received the hidden-thread push, so only
+	// it gets the retraction wake; the quiet phone is not woken unnecessarily.
+	if len(sender.messages()) != before+1 {
+		t.Fatalf("messages = %d, want only the delivered phone told to withdraw", len(sender.messages())-before)
+	}
+	if got := sender.messages()[before].Token; got != "token-loud" {
+		t.Fatalf("retract token = %q, want token-loud", got)
 	}
 }
 
@@ -263,13 +268,25 @@ func TestAPhoneSilencesTheTwoLateKindsOnItsOwn(t *testing.T) {
 	}
 }
 
-// A RETRACTION IS NEVER GATED — the same rule notifyOS holds, for the same
-// reason: a toggle flipped between a send and its withdrawal must not strand
-// the notification it was flipped to stop.
+// A RETRACTION IS NEVER GATED — a toggle flipped AFTER a notification was
+// pushed must still let its withdrawal reach the phone. Conversely, a
+// retraction for an ID never pushed to that phone sends nothing.
 func TestARetractionReachesAPhoneThatTurnedTheKindOff(t *testing.T) {
 	t.Parallel()
-	app, _ := pushApp(t)
+	app, sender := pushApp(t)
 	phone := pairPhone(t, app, "thumb-phone", "token-phone")
+
+	// Retracting before anything was ever pushed sends nothing.
+	firedPush(t, app, retractSend())
+	if len(sender.messages()) != 0 {
+		t.Fatalf("messages = %d, want 0 for an undelivered retraction", len(sender.messages()))
+	}
+
+	// Deliver the notification, then turn notifications off on that phone.
+	firedPush(t, app, turnCompleteSend())
+	if len(sender.messages()) != 1 {
+		t.Fatalf("messages = %d, want 1", len(sender.messages()))
+	}
 	if _, err := app.UpdateSettings(callFrom(phone.ID, false), map[string]any{
 		"notificationsEnabled": false,
 	}); err != nil {
@@ -277,14 +294,20 @@ func TestARetractionReachesAPhoneThatTurnedTheKindOff(t *testing.T) {
 	}
 
 	messages := firedPush(t, app, retractSend())
-	if len(messages) != 1 {
+	if len(messages) != 2 {
 		t.Fatalf("messages = %d, want the retraction to have gone out anyway", len(messages))
 	}
-	if messages[0].Data[push.KeyRetract] != push.RetractValue {
-		t.Errorf("data = %v, want a retraction", messages[0].Data)
+	retractMsg := messages[1]
+	if retractMsg.Data[push.KeyRetract] != push.RetractValue {
+		t.Errorf("data = %v, want a retraction", retractMsg.Data)
 	}
-	if _, ok := messages[0].Data[push.KeyTitle]; ok {
+	if _, ok := retractMsg.Data[push.KeyTitle]; ok {
 		t.Error("a retraction carried a title; withdrawing something says nothing")
+	}
+	// A duplicate retraction after it was already cleared sends nothing.
+	messages = firedPush(t, app, retractSend())
+	if len(messages) != 2 {
+		t.Fatalf("duplicate retraction sent %d total messages, want 2", len(messages))
 	}
 }
 
@@ -318,7 +341,7 @@ func TestABackendWithNoCredentialRecordsAndSendsNothing(t *testing.T) {
 	if len(sender.messages()) != 0 {
 		t.Fatal("a backend with no sender sent something")
 	}
-	live, err := app.store.LivePushTokens()
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -340,7 +363,7 @@ func TestADeadRegistrationIsDroppedAndTheRestStillGo(t *testing.T) {
 	if got := sender.tokens(); len(got) != 2 {
 		t.Fatalf("attempted = %v, want both devices tried", got)
 	}
-	live, err := app.store.LivePushTokens()
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -396,7 +419,7 @@ func TestRegistrationBelongsToTheCallingSession(t *testing.T) {
 	app, _ := pushApp(t)
 	phone := pairPhone(t, app, "thumb-phone", "token-phone")
 
-	live, err := app.store.LivePushTokens()
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -410,7 +433,7 @@ func TestRegistrationBelongsToTheCallingSession(t *testing.T) {
 	if err := app.UnregisterPushToken(callFrom(phone.ID, false)); err != nil {
 		t.Fatalf("UnregisterPushToken: %v", err)
 	}
-	live, err = app.store.LivePushTokens()
+	live, err = app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -496,7 +519,7 @@ func TestClearingTheCredentialKeepsTheRegistrations(t *testing.T) {
 	if err := app.ClearPushSenderCredential(); err != nil {
 		t.Fatalf("ClearPushSenderCredential: %v", err)
 	}
-	live, err := app.store.LivePushTokens()
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -573,7 +596,7 @@ func TestARegistrationThatCouldNeverWakeAPhoneIsRefused(t *testing.T) {
 
 	// And the registration this device already had is untouched: a refused
 	// call is not a way to unregister.
-	live, err := app.store.LivePushTokens()
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
@@ -593,11 +616,87 @@ func TestASurroundedTokenIsStoredTrimmed(t *testing.T) {
 	if err := app.RegisterPushToken(callFrom(phone.ID, false), "android", "  token-fresh\n"); err != nil {
 		t.Fatalf("RegisterPushToken: %v", err)
 	}
-	live, err := app.store.LivePushTokens()
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
 	if err != nil {
 		t.Fatalf("LivePushTokens: %v", err)
 	}
 	if len(live) != 1 || live[0].Token != "token-fresh" {
 		t.Fatalf("live = %+v, want one registration holding the trimmed token", live)
 	}
+}
+
+func TestLateTokenGoneDoesNotDeleteRotatedToken(t *testing.T) {
+	t.Parallel()
+	app, _ := pushApp(t)
+	phone := pairPhone(t, app, "thumb-phone", "token-old")
+
+	// Simulate the phone rotating to token-new while an in-flight send for
+	// token-old is about to fail with ErrTokenGone.
+	app.installPushSender(&funcPushSender{fn: func(_ context.Context, msg push.Message) error {
+		if err := app.RegisterPushToken(callFrom(phone.ID, false), "android", "token-new"); err != nil {
+			return err
+		}
+		return push.ErrTokenGone
+	}}, "p", "e")
+
+	app.pushFanout(turnCompleteSend())
+	app.push.queue.Wait()
+
+	live, err := app.store.LivePushTokens(app.identityState().sessions.Now())
+	if err != nil {
+		t.Fatalf("LivePushTokens: %v", err)
+	}
+	if len(live) != 1 || live[0].Token != "token-new" {
+		t.Fatalf("live = %+v, want rotated token-new preserved", live)
+	}
+}
+
+func TestOneDevicesSuccessDoesNotClearAnothersPushError(t *testing.T) {
+	t.Parallel()
+	app, sender := pushApp(t)
+	pairPhone(t, app, "thumb-a", "token-a")
+	pairPhone(t, app, "thumb-b", "token-b")
+	sender.answer["token-a"] = errors.New("phone A failed")
+
+	firedPush(t, app, turnCompleteSend())
+	status, err := app.GetPushSenderStatus()
+	if err != nil {
+		t.Fatalf("GetPushSenderStatus: %v", err)
+	}
+	if !strings.Contains(status.LastError, "phone A failed") {
+		t.Fatalf("LastError = %q, want phone A's error preserved even though phone B succeeded", status.LastError)
+	}
+}
+
+func TestClearPushSenderCredentialStopsQueuedSend(t *testing.T) {
+	t.Parallel()
+	app, sender := pushApp(t)
+	pairPhone(t, app, "thumb-phone", "token-phone")
+
+	gate := make(chan struct{})
+	app.installPushSender(&blockingPushSender{inner: sender, gate: gate}, "p", "e")
+
+	// Queue two sends: the first blocks on gate; the second waits behind it.
+	app.pushFanout(turnCompleteSend())
+	app.pushFanout(notify.Send{
+		ID: "thread:second", Kind: notify.KindTurnComplete, Title: "Done",
+		Target: notify.Target{Kind: "thread", ThreadID: "second"},
+	})
+	if err := app.ClearPushSenderCredential(); err != nil {
+		t.Fatalf("ClearPushSenderCredential: %v", err)
+	}
+	close(gate)
+	app.push.queue.Wait()
+
+	if got := len(sender.messages()); got != 1 {
+		t.Fatalf("messages sent = %d, want 1 (the second queued send must see cleared sender)", got)
+	}
+}
+
+type funcPushSender struct {
+	fn func(context.Context, push.Message) error
+}
+
+func (f *funcPushSender) Send(ctx context.Context, message push.Message) error {
+	return f.fn(ctx, message)
 }

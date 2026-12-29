@@ -170,19 +170,20 @@ func (a *App) reportDeferredMigrations(hadFailure bool, runErr error) {
 	case runErr != nil:
 		log.Printf("app: deferred migrations: %v", runErr)
 		send = deferredMigrationNotice("Database maintenance incomplete",
-			fmt.Sprintf("%s. Retrying on next start.", truncateRunes(runErr.Error(), deferredMigrationNoticeErrorRunes)))
+			"Retrying on next start. Check the app log for details.")
 	case err != nil:
 		log.Printf("app: deferred migrations: %v", err)
 		send = deferredMigrationNotice("Database maintenance incomplete",
-			fmt.Sprintf("%s. Retrying on next start.", truncateRunes(err.Error(), deferredMigrationNoticeErrorRunes)))
+			"Retrying on next start. Check the app log for details.")
 	case failure != nil:
 		items := "items"
 		if failure.Failures == 1 {
 			items = "item"
 		}
+		log.Printf("app: deferred migrations (%s): %d %s failed; first error: %s",
+			failure.Title, failure.Failures, items, truncateRunes(failure.FirstError, deferredMigrationNoticeErrorRunes))
 		send = deferredMigrationNotice(failure.Title+" incomplete",
-			fmt.Sprintf("%d %s failed; retrying on next start. First error: %s",
-				failure.Failures, items, truncateRunes(failure.FirstError, deferredMigrationNoticeErrorRunes)))
+			fmt.Sprintf("%d %s failed; retrying on next start.", failure.Failures, items))
 	case hadFailure:
 		send = notify.Send{ID: deferredMigrationNoticeID, Kind: notify.KindAppUpdate, Retract: true}
 	default:
@@ -191,11 +192,7 @@ func (a *App) reportDeferredMigrations(hadFailure bool, runErr error) {
 	if !send.Retract {
 		send.Target = notify.Target{Kind: notify.TargetNone, BackendID: a.notificationBackendID()}
 	}
-	// Logged here rather than through logNotificationFailure, whose
-	// once-per-code record belongs to the notification queue's goroutine.
-	// The preference and attended-screen refusals are the user's choice,
-	// not a failure.
-	if err := a.notifyOS(send); err != nil {
+	if err := a.publishNotification(send); err != nil {
 		var refusal *NotificationError
 		if errors.As(err, &refusal) && (refusal.Code == NotificationSuppressed || refusal.Code == NotificationScreenAttended) {
 			return

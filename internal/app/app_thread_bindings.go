@@ -508,6 +508,7 @@ func (a *App) MarkThreadReadShown(ctx context.Context, threadID string, shownAt 
 	}
 	if changed {
 		a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, true)
+		a.withdrawThreadRead(threadID)
 	}
 	if flagRead {
 		a.withdrawAttention(threadID)
@@ -553,9 +554,12 @@ func (a *App) markThreadsRead(ids []string) ([]store.Thread, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	readIDs := make([]string, 0, len(rows))
 	for _, row := range rows {
 		a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, true)
+		readIDs = append(readIDs, row.ID)
 	}
+	a.withdrawThreadRead(readIDs...)
 	a.withdrawAttention(flagsRead...)
 	return rows, refused, nil
 }

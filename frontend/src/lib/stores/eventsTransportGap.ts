@@ -572,6 +572,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     case 'window:background':
     case 'webview:trim':
     case 'notification:activated':
+    case 'notification:present':
     case 'notification:send':
     case 'notification:sound':
       return;

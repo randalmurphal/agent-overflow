@@ -149,12 +149,35 @@ func TestASendIsDataOnlyAndCarriesTheMintedBearer(t *testing.T) {
 		t.Errorf("Authorization = %q, want the token the exchange minted", auth)
 	}
 	want := `{"message":{"token":"device-token","data":{"id":"thread:t-1","kind":"turn-complete"},` +
-		`"android":{"priority":"high","collapse_key":"thread:t-1"}}}`
+		`"android":{"priority":"high","ttl":"300s"}}}`
 	if body != want {
 		t.Errorf("body =\n%s\nwant\n%s", body, want)
 	}
 	if strings.Contains(body, `"notification"`) {
 		t.Error("the request carried a notification block; a push must be data-only so the phone renders and a retraction is expressible")
+	}
+	if strings.Contains(body, `"collapse_key"`) {
+		t.Error("the request carried a collapse_key; FCM retains only four collapse keys per device and bare IDs collide across hosts")
+	}
+}
+
+func TestARetractionSendsAtNormalPriorityWithShortTTL(t *testing.T) {
+	capture := newCapture(t)
+	retract := Message{
+		Token: "device-token",
+		Tag:   "thread:t-1",
+		Data:  map[string]string{KeyID: "thread:t-1", KeyKind: "turn-complete", KeyRetract: RetractValue},
+	}
+	if err := capture.sender(t).Send(context.Background(), retract); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	capture.mu.Lock()
+	body := string(capture.body)
+	capture.mu.Unlock()
+	want := `{"message":{"token":"device-token","data":{"id":"thread:t-1","kind":"turn-complete","retract":"1"},` +
+		`"android":{"priority":"normal","ttl":"60s"}}}`
+	if body != want {
+		t.Errorf("body =\n%s\nwant\n%s", body, want)
 	}
 }
 
@@ -181,41 +204,18 @@ func TestTheAccessTokenIsMintedOnceForManySends(t *testing.T) {
 	}
 }
 
-// UNREGISTERED is the one refusal a caller acts on, and it has two
-// spellings. Both answer ErrTokenGone, because the action — drop the row —
-// is the same and a proxy may preserve only one of them.
+// Only a typed FCM 404 UNREGISTERED refusal drops a token; a bare 404 from
+// a misrouted proxy or bad project path must not unregister every phone.
 func TestAnUnregisteredTokenIsTheOneActionableRefusal(t *testing.T) {
-	for _, row := range []struct {
-		name   string
-		status int
-		body   string
-	}{
-		{
-			name:   "the documented 404 with the error code",
-			status: http.StatusNotFound,
-			body: `{"error":{"code":404,"status":"NOT_FOUND","details":[` +
-				`{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`,
-		},
-		{
-			name:   "the error code alone, behind another status",
-			status: http.StatusBadRequest,
-			body: `{"error":{"code":400,"status":"INVALID_ARGUMENT","details":[` +
-				`{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`,
-		},
-		{
-			name:   "a bare 404 with no body a proxy preserved",
-			status: http.StatusNotFound,
-			body:   "",
-		},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			capture := newCapture(t)
-			capture.refuse(row.status, row.body)
-			err := capture.sender(t).Send(context.Background(), sampleMessage())
-			if !errors.Is(err, ErrTokenGone) {
-				t.Fatalf("Send = %v, want ErrTokenGone", err)
-			}
-		})
+	capture := newCapture(t)
+	capture.refuse(
+		http.StatusNotFound,
+		`{"error":{"code":404,"status":"NOT_FOUND","details":[`+
+			`{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`,
+	)
+	err := capture.sender(t).Send(context.Background(), sampleMessage())
+	if !errors.Is(err, ErrTokenGone) {
+		t.Fatalf("Send = %v, want ErrTokenGone", err)
 	}
 }
 
@@ -231,6 +231,7 @@ func TestAReachFailureIsNotATokenFailure(t *testing.T) {
 	}{
 		{"a server error", http.StatusInternalServerError, `{"error":{"status":"INTERNAL"}}`},
 		{"a refused credential", http.StatusUnauthorized, `{"error":{"status":"UNAUTHENTICATED"}}`},
+		{"a bare 404 without FCM UNREGISTERED detail", http.StatusNotFound, ""},
 		{
 			"an argument refusal with no UNREGISTERED code",
 			http.StatusBadRequest,

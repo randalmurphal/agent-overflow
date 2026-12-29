@@ -188,6 +188,10 @@ type ThreadRef struct {
 	// notifies the user, and its prompts still notify while the user is to
 	// answer them.
 	Owned bool
+	// Unread reports whether a completed turn or turn error on this thread
+	// is still unread. Read-triggered retractions check this so a newer
+	// completion arriving after the read is never withdrawn.
+	Unread bool
 	// Attention is the kind of the thread's pending attention flag
 	// (store.AttentionDecision and the rest), empty when none is pending.
 	// A fixed value, never the reason the agent gave: that is the thread's
@@ -545,6 +549,26 @@ func MapWatchRecovered(recovered WatchRecovered) (Notification, bool) {
 	return Notification{Send: Send{
 		ID:      watchNotificationID(recovered.WakeID),
 		Kind:    KindError,
+		Retract: true,
+	}}, true
+}
+
+// ThreadRead is the thread's read state after a user read stamp landed.
+type ThreadRead struct {
+	Thread ThreadRef
+}
+
+// MapThreadRead retracts a thread's rest/error notification once the thread
+// has no unread completion or error left. Re-checking Unread inside the
+// notification queue guarantees a newer completion arriving after the read
+// is never withdrawn.
+func MapThreadRead(read ThreadRead) (Notification, bool) {
+	if read.Thread.ID == "" || read.Thread.Unread {
+		return Notification{}, false
+	}
+	return Notification{Send: Send{
+		ID:      threadNotificationID(read.Thread.ID),
+		Kind:    KindTurnComplete,
 		Retract: true,
 	}}, true
 }

@@ -1278,6 +1278,7 @@ export const EVENT_CHANNELS = [
   'mcp:oauth-completed',
   'mcp:status',
   'notification:activated',
+  'notification:present',
   'notification:send',
   'notification:sound',
   'own-devices:changed',
@@ -1440,6 +1441,7 @@ export interface EventPayloadMap {
   'mcp:oauth-completed': MCPOAuthCompletedEvent;
   'mcp:status': MCPServerStatus;
   'notification:activated': NotificationTarget;
+  'notification:present': NotificationSendEvent;
   'notification:send': NotificationSendEvent;
   'notification:sound': NotificationSoundEvent;
   'own-devices:changed': Record<string, never>;

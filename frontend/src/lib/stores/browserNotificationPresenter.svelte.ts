@@ -54,6 +54,7 @@ interface NotificationSend {
   title?: unknown;
   body?: unknown;
   retract?: unknown;
+  silent?: unknown;
   hiddenThread?: unknown;
   target?: unknown;
 }
@@ -184,26 +185,12 @@ function present(send: NotificationSend, origin: EventOrigin, _sequence: number 
   );
   if (refusal !== null) return;
 
-  const cue = soundCueFor(settings, text(send.kind));
-  raise(send, tag, cue);
-  // THE CUE IS THE SECOND PRESENTATION, and it rides the one decision above
-  // rather than asking again — the same structure `notifyOS` holds, so a
-  // sound can never fire where a banner was suppressed. It plays even where
-  // `raise` put nothing on screen, because a screen with no notification
-  // permission still has speakers.
-  //
-  // `system` names the platform's own banner sound, which `raise` asked for
-  // by leaving `silent` false. Playing a cue for it too would be the double
-  // sound the host's `hostBannerSilentIn` exists to prevent.
-  //
-  // NOT FOR A REPLAYED FRAME. A banner re-raised after a reconnect replaces
-  // itself by tag and still describes something true; a cue names a MOMENT,
-  // and one replayed minutes later is a noise with nothing behind it.
+  const quiet = send.silent === true;
+  const cue = quiet ? null : soundCueFor(settings, text(send.kind));
+  // Replayed frames never replay any sound — including the OS banner's system
+  // sound — because a sound names a moment, not a reconnect catch-up.
+  raise(send, tag, replayed ? null : cue);
   if (cue !== null && cue !== 'system' && !replayed) {
-    // The event travels so a `custom:<id>` this screen's listing has lost
-    // falls back to that event's default rather than to silence — the same
-    // substitution a host-sent frame gets, and the reason that frame carries
-    // its event at all.
     playNotificationCue(cue, soundEventFor(text(send.kind)) ?? undefined);
   }
 }

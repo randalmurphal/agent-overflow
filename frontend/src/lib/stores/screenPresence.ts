@@ -53,8 +53,19 @@ function documentAttended(): boolean {
 // The last sample, written on every focus, blur and visibility edge. Readers
 // answer from a fresh sample; this cell is what wakes them on an edge.
 const attended = store.raw(documentAttended);
+// Whether the native shell's biometric lock cover is currently up. Updated by
+// native/boot.ts from installAppLock so threads cannot mark read or report
+// presence while covered.
+const nativeLocked = store.raw(() => false);
 function resampleAttended(): void {
   attended.current = documentAttended();
+}
+
+/** Update whether the native biometric lock cover is covering the screen. */
+export function setNativeAppLocked(locked: boolean): void {
+  if (nativeLocked.current === locked) return;
+  nativeLocked.current = locked;
+  refreshScreenPresence();
 }
 
 export interface ScreenPresence {
@@ -88,10 +99,12 @@ function threadsOnScreen(): string[] {
 function composePresence(): ScreenPresence {
   if (typeof document === 'undefined') return { focused: false, threads: [] };
   const threads = threadsOnScreen();
-  // A hidden document is a screen showing nothing at all — another tab, or a
-  // minimised window. Both halves go with it, so a backgrounded tab does not
-  // keep claiming its panes are on screen.
-  if (document.hidden) return { focused: false, threads: [] };
+  // A hidden document or active lock cover is a screen showing nothing at
+  // all — another tab, a minimised window, or a locked screen. Both halves go
+  // with it so a locked or backgrounded screen never suppresses alerts.
+  if (document.hidden || browserLock.locked || nativeLocked.current) {
+    return { focused: false, threads: [] };
+  }
   // Focus is the app being in front, which is what "quiet while I am already
   // looking" means. A visible window sitting behind another app keeps its
   // panes but is not focused, which is exactly the case the second rule is for.
@@ -100,21 +113,17 @@ function composePresence(): ScreenPresence {
 
 /**
  * Whether the person can see this screen's focused pane right now: the page
- * is visible, its window is in front, the browser lock's cover is down, and
- * under the compact layout the strip shows the focused pane or a panel
- * companion of it, not the list or another pane. The read mark (components/chat/ChatView.svelte) gates on it, so a
- * thread's completion, flag, failure or interruption stays unread while
- * nobody is looking, and is read when they come back. Reactive.
- *
- * The document is sampled on every call, so a platform that misses a blur
- * cannot mark a thread read while the person is away. A sample that
- * disagrees with the cell means an edge was missed; correcting the cell
- * wakes the readers as the edge would have.
+ * is visible, its window is in front, neither the browser lock nor the native
+ * biometric lock cover is up, and under the compact layout the strip shows
+ * the focused pane or a panel companion of it, not the list or another pane.
+ * The read mark (components/chat/ChatView.svelte) gates on it, so a thread's
+ * completion, flag, failure or interruption stays unread while nobody is
+ * looking (or behind the lock cover), and is read once they unlock and look.
  */
 export function isFocusedPaneAttended(): boolean {
   const now = documentAttended();
   if (attended.current !== now) queueMicrotask(resampleAttended);
-  if (!now || browserLock.locked) return false;
+  if (!now || browserLock.locked || nativeLocked.current) return false;
   if (!isCompactLayout()) return true;
   const shown = compactShownThreadPane();
   return shown !== null && shown.paneId === getFocusedThreadPaneId();

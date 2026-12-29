@@ -52,7 +52,7 @@ func TestNotificationClientReconnectsReplaysAndPostsActivation(t *testing.T) {
 			serverErrors <- err
 			return
 		}
-		if subscribe.Type != "subscribe" || len(subscribe.Channels) != 1 || subscribe.Channels[0] != notify.SendChannel {
+		if subscribe.Type != "subscribe" || len(subscribe.Channels) != 1 || subscribe.Channels[0] != notify.PresentChannel {
 			serverErrors <- &testNotificationClientError{"unexpected notification subscription"}
 			return
 		}
@@ -67,7 +67,7 @@ func TestNotificationClientReconnectsReplaysAndPostsActivation(t *testing.T) {
 			return
 		}
 		replayMu.Lock()
-		replaySeqs = append(replaySeqs, replay.LastSeqByChannel[notify.SendChannel])
+		replaySeqs = append(replaySeqs, replay.LastSeqByChannel[notify.PresentChannel])
 		replayMu.Unlock()
 
 		sequence := uint64(connection)
@@ -80,7 +80,7 @@ func TestNotificationClientReconnectsReplaysAndPostsActivation(t *testing.T) {
 		})
 		frame, _ := json.Marshal(notificationServerFrame{
 			notificationEvent: notificationEvent{
-				Channel: notify.SendChannel,
+				Channel: notify.PresentChannel,
 				Seq:     sequence,
 				Data:    payload,
 			},
@@ -189,7 +189,7 @@ func TestNotificationClientSequenceGapKeepsReplayCheckpoint(t *testing.T) {
 	}
 	client.lastSeq = 4
 	err = client.handleEvent(notificationEvent{
-		Channel: notify.SendChannel,
+		Channel: notify.PresentChannel,
 		Seq:     6,
 		Data:    json.RawMessage(`null`),
 	})
@@ -198,6 +198,67 @@ func TestNotificationClientSequenceGapKeepsReplayCheckpoint(t *testing.T) {
 	}
 	if client.lastSeq != 4 {
 		t.Fatalf("last sequence = %d, want checkpoint 4 preserved", client.lastSeq)
+	}
+}
+
+func TestNotificationClientAcceptsReplayGapWithoutWedging(t *testing.T) {
+	presented := make([]string, 0, 2)
+	client, err := NewNotificationClient(NotificationClientConfig{
+		WSURL: "ws://127.0.0.1/ws",
+		Token: "test-token",
+		Present: func(send notify.Send) error {
+			presented = append(presented, send.ID)
+			return nil
+		},
+		Logf: t.Logf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Evicted replay ring: server reports standalone Gap at head=20 after lastSeq=4.
+	client.lastSeq = 4
+	if err := client.handleEvent(notificationEvent{
+		Channel: notify.PresentChannel,
+		Seq:     20,
+		Gap:     true,
+		Data:    json.RawMessage(`null`),
+	}); err != nil {
+		t.Fatalf("evicted replay gap returned error (would wedge bridge): %v", err)
+	}
+	if client.lastSeq != 20 {
+		t.Fatalf("lastSeq = %d, want 20", client.lastSeq)
+	}
+	payload21, _ := json.Marshal(notify.Send{
+		ID: "after-eviction", Kind: notify.KindTurnComplete, Title: "Ready", Target: notify.Target{Kind: "none"},
+	})
+	if err := client.handleEvent(notificationEvent{
+		Channel: notify.PresentChannel, Seq: 21, Data: payload21,
+	}); err != nil {
+		t.Fatalf("live frame after evicted gap: %v", err)
+	}
+
+	// Restarted backend ring-absent reset: Gap at seq=0 resets lastSeq so seq=1 passes.
+	if err := client.handleEvent(notificationEvent{
+		Channel: notify.PresentChannel,
+		Seq:     0,
+		Gap:     true,
+	}); err != nil {
+		t.Fatalf("ring-absent gap reset returned error: %v", err)
+	}
+	if client.lastSeq != 0 {
+		t.Fatalf("lastSeq after reset = %d, want 0", client.lastSeq)
+	}
+	payload1, _ := json.Marshal(notify.Send{
+		ID: "after-restart", Kind: notify.KindTurnComplete, Title: "Ready", Target: notify.Target{Kind: "none"},
+	})
+	if err := client.handleEvent(notificationEvent{
+		Channel: notify.PresentChannel, Seq: 1, Data: payload1,
+	}); err != nil {
+		t.Fatalf("live frame after restart gap: %v", err)
+	}
+	if got := strings.Join(presented, ","); got != "after-eviction,after-restart" {
+		t.Fatalf("presented = %q, want after-eviction,after-restart", got)
 	}
 }
 
@@ -225,7 +286,7 @@ func TestNotificationClientOrdersLiveEventBehindReplayEvent(t *testing.T) {
 		if marshalErr != nil {
 			t.Fatal(marshalErr)
 		}
-		return notificationEvent{Channel: notify.SendChannel, Seq: seq, Data: payload}
+		return notificationEvent{Channel: notify.PresentChannel, Seq: seq, Data: payload}
 	}
 
 	if err := client.handleReplayEvents([]notificationEvent{event(2), event(1)}); err != nil {
@@ -262,7 +323,7 @@ func TestABridgedNotificationCarriesItsSilentAnswer(t *testing.T) {
 	silent := `{"id":"thread:t1","kind":"turn-complete","title":"Ready","body":"Completed",` +
 		`"target":{"kind":"none"},"silent":true}`
 	if err := client.handleEvent(notificationEvent{
-		Channel: notify.SendChannel, Seq: 1, Data: json.RawMessage(silent),
+		Channel: notify.PresentChannel, Seq: 1, Data: json.RawMessage(silent),
 	}); err != nil {
 		t.Fatalf("handleEvent: %v", err)
 	}
@@ -271,7 +332,7 @@ func TestABridgedNotificationCarriesItsSilentAnswer(t *testing.T) {
 	audible := `{"id":"thread:t2","kind":"turn-complete","title":"Ready","body":"Completed",` +
 		`"target":{"kind":"none"}}`
 	if err := client.handleEvent(notificationEvent{
-		Channel: notify.SendChannel, Seq: 2, Data: json.RawMessage(audible),
+		Channel: notify.PresentChannel, Seq: 2, Data: json.RawMessage(audible),
 	}); err != nil {
 		t.Fatalf("handleEvent: %v", err)
 	}
@@ -302,7 +363,7 @@ func TestABridgedRetractionCarryingSilentIsDropped(t *testing.T) {
 	}
 	frame := `{"id":"thread:t1","kind":"turn-complete","retract":true,"silent":true}`
 	if err := client.handleEvent(notificationEvent{
-		Channel: notify.SendChannel, Seq: 1, Data: json.RawMessage(frame),
+		Channel: notify.PresentChannel, Seq: 1, Data: json.RawMessage(frame),
 	}); err != nil {
 		t.Fatalf("handleEvent = %v, want nil (an invalid payload must not kill the connection)", err)
 	}

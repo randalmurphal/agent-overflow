@@ -53,16 +53,19 @@ import (
 type pushDispatch struct {
 	queue serialqueue.Queue
 
-	mu          sync.Mutex
-	sender      push.Sender
-	projectID   string
-	clientEmail string
-	// lastError is the first failure since the last success, which is what
-	// makes a dead credential visible from the phone that stopped being
-	// woken. Cleared by a success, so it never outlives the fault.
-	lastError string
+	mu           sync.Mutex
+	sender       push.Sender
+	projectID    string
+	clientEmail  string
+	deviceErrors map[string]string
+	lastError    string
 
+	// Queue-only state (touched solely inside push.queue jobs).
 	loggedKinds map[notify.Kind]struct{}
+	// delivered tracks which notification IDs were actually pushed to each
+	// device so retractions (e.g. MapThreadResumed on turn start or read
+	// withdrawals) never wake phones that never received the alert.
+	delivered map[string]map[string]struct{}
 }
 
 // pushDrainTimeout bounds shutdown's wait for the queue. Longer than the
@@ -125,6 +128,7 @@ func (a *App) installPushSender(sender push.Sender, projectID, clientEmail strin
 	a.push.sender = sender
 	a.push.projectID = projectID
 	a.push.clientEmail = clientEmail
+	a.push.deviceErrors = nil
 	a.push.lastError = ""
 }
 
@@ -151,31 +155,43 @@ func (a *App) pushFanout(send notify.Send) {
 	if a.store == nil {
 		return
 	}
-	sender := a.currentPushSender()
-	if sender == nil {
+	if a.currentPushSender() == nil {
 		return
 	}
 	// The identity is the SAME one every frame this backend pushes over a
 	// socket is stamped with (`notificationBackendID`), which is what lets
-	// the phone's two presenters compose one tray tag for one moment.
+	// the phone's presenters compose one tray tag for one moment.
 	backendID := a.notificationBackendID()
 	name := a.backendDisplayName()
-	a.push.queue.Go(func() { a.deliverPush(sender, backendID, name, send) })
+	a.push.queue.Go(func() { a.deliverPush(backendID, name, send) })
 }
+
+// maxTrackedPushDeliveriesPerDevice bounds the in-memory delivered ledger
+// per device so a long-running backend cannot grow without limit.
+const maxTrackedPushDeliveriesPerDevice = 256
 
 // deliverPush is the fan-out body, on the push queue. It waits for the
 // boot's steps before clients, which on a trial follow the commit, because a
 // push reaches the network and a rolled-back trial cannot take one back.
-func (a *App) deliverPush(sender push.Sender, backendID, backendName string, send notify.Send) {
+func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	if err := a.waitForBootSteps(a.lifeCtx()); err != nil {
 		return
 	}
-	tokens, err := a.store.LivePushTokens()
+	// Re-read the current sender inside the queue job so ClearPushSenderCredential
+	// or a sender swap takes effect immediately for queued deliveries.
+	sender := a.currentPushSender()
+	if sender == nil {
+		return
+	}
+	tokens, err := a.store.LivePushTokens(time.Now().UnixMilli())
 	if err != nil {
-		a.recordPushFailure(send.Kind, fmt.Errorf("read push registrations: %w", err))
+		a.recordPushFailure("", send.Kind, fmt.Errorf("read push registrations: %w", err))
 		return
 	}
 	for _, token := range tokens {
+		if send.Retract && !a.wasPushDelivered(token.DeviceID, send.ID) {
+			continue
+		}
 		if !a.pushAllowed(token, send) {
 			continue
 		}
@@ -184,10 +200,47 @@ func (a *App) deliverPush(sender push.Sender, backendID, backendName string, sen
 			// The mapping produced something the contract refuses. It is
 			// the same message for every device, so one report is the
 			// whole story and the loop has nothing left to do.
-			a.recordPushFailure(send.Kind, err)
+			a.recordPushFailure("", send.Kind, err)
 			return
 		}
-		a.sendOnePush(sender, token, message, send.Kind)
+		a.sendOnePush(sender, token, message, send)
+	}
+}
+
+func (a *App) wasPushDelivered(deviceID, sendID string) bool {
+	if a.push.delivered == nil {
+		return false
+	}
+	_, ok := a.push.delivered[deviceID][sendID]
+	return ok
+}
+
+func (a *App) markPushDelivered(deviceID, sendID string) {
+	if a.push.delivered == nil {
+		a.push.delivered = make(map[string]map[string]struct{})
+	}
+	byID := a.push.delivered[deviceID]
+	if byID == nil {
+		byID = make(map[string]struct{})
+		a.push.delivered[deviceID] = byID
+	}
+	if len(byID) >= maxTrackedPushDeliveriesPerDevice {
+		clear(byID)
+	}
+	byID[sendID] = struct{}{}
+}
+
+func (a *App) clearPushDelivered(deviceID, sendID string) {
+	if a.push.delivered == nil {
+		return
+	}
+	byID := a.push.delivered[deviceID]
+	if byID == nil {
+		return
+	}
+	delete(byID, sendID)
+	if len(byID) == 0 {
+		delete(a.push.delivered, deviceID)
 	}
 }
 
@@ -212,52 +265,57 @@ func (a *App) pushAllowed(token store.PushToken, send notify.Send) bool {
 
 // sendOnePush delivers to one device and reacts to the one failure that has
 // a reaction.
-func (a *App) sendOnePush(sender push.Sender, token store.PushToken, message push.Message, kind notify.Kind) {
+func (a *App) sendOnePush(sender push.Sender, token store.PushToken, message push.Message, send notify.Send) {
 	// Detached from the app context: the shutdown drain lets a send in
 	// flight finish after Step 1b cancels it, bounded by the sender's own
 	// timeout.
 	err := sender.Send(context.WithoutCancel(a.lifeCtx()), message)
 	switch {
 	case err == nil:
-		a.notePushSuccess()
+		a.notePushSuccess(token.DeviceID)
+		if send.Retract {
+			a.clearPushDelivered(token.DeviceID, send.ID)
+		} else {
+			a.markPushDelivered(token.DeviceID, send.ID)
+		}
 	case errors.Is(err, push.ErrTokenGone):
-		// The registration is dead, not the credential. Drop the row and
-		// say nothing: the phone mints a new token and re-registers on its
-		// next launch, so this is routine rather than a fault, and
-		// recording it as lastError would show the owner a problem that
-		// has already fixed itself.
-		if _, delErr := a.store.DeletePushToken(token.DeviceID); delErr != nil {
+		// Delete conditionally on the exact token that failed so a late
+		// UNREGISTERED for an older token never deletes a newly rotated token.
+		delete(a.push.delivered, token.DeviceID)
+		a.notePushSuccess(token.DeviceID)
+		if _, delErr := a.store.DeletePushTokenIfMatch(token.DeviceID, token.Token); delErr != nil {
 			log.Printf("push: drop the dead registration for device %s: %v", token.DeviceID, delErr)
 		}
 	default:
-		a.recordPushFailure(kind, err)
+		a.recordPushFailure(token.DeviceID, send.Kind, err)
 	}
 }
 
-// notePushSuccess clears the standing fault. A send that worked is the only
-// evidence that whatever was wrong no longer is.
-func (a *App) notePushSuccess() {
+// notePushSuccess clears the standing fault for deviceID without hiding
+// another device's standing failure.
+func (a *App) notePushSuccess(deviceID string) {
 	a.push.mu.Lock()
-	a.push.lastError = ""
-	a.push.mu.Unlock()
+	defer a.push.mu.Unlock()
+	if deviceID != "" && a.push.deviceErrors != nil {
+		delete(a.push.deviceErrors, deviceID)
+	}
+	a.recomputePushLastErrorLocked()
 }
 
-// recordPushFailure keeps the first failure since the last success for the
-// owner to read, and logs ONCE per kind.
-//
-// The log-once ledger mirrors logNotificationFailure's argument: a bad
-// credential fails every send, and one line says that as well as a line per
-// completed turn for the rest of the day. It is keyed by notification KIND
-// rather than by error, because the kinds are a closed set of six while the
-// errors Google returns are not.
-func (a *App) recordPushFailure(kind notify.Kind, err error) {
+// recordPushFailure keeps the standing failure per device (or global when
+// deviceID is empty) and logs ONCE per kind.
+func (a *App) recordPushFailure(deviceID string, kind notify.Kind, err error) {
 	if err == nil {
 		return
 	}
 	a.push.mu.Lock()
-	if a.push.lastError == "" {
-		a.push.lastError = err.Error()
+	if a.push.deviceErrors == nil {
+		a.push.deviceErrors = make(map[string]string)
 	}
+	if _, exists := a.push.deviceErrors[deviceID]; !exists {
+		a.push.deviceErrors[deviceID] = err.Error()
+	}
+	a.recomputePushLastErrorLocked()
 	a.push.mu.Unlock()
 
 	if a.push.loggedKinds == nil {
@@ -268,6 +326,25 @@ func (a *App) recordPushFailure(kind notify.Kind, err error) {
 	}
 	a.push.loggedKinds[kind] = struct{}{}
 	log.Printf("push: %v (further %s failures are not logged)", err, kind)
+}
+
+func (a *App) recomputePushLastErrorLocked() {
+	if len(a.push.deviceErrors) == 0 {
+		a.push.lastError = ""
+		return
+	}
+	if global, ok := a.push.deviceErrors[""]; ok {
+		a.push.lastError = global
+		return
+	}
+	// Pick deterministically by device ID so status output is stable.
+	var firstKey string
+	for k := range a.push.deviceErrors {
+		if firstKey == "" || k < firstKey {
+			firstKey = k
+		}
+	}
+	a.push.lastError = a.push.deviceErrors[firstKey]
 }
 
 // drainPush lets in-flight sends finish before the process goes away, beside
@@ -333,12 +410,11 @@ func (a *App) callerPushDevice(ctx context.Context) (store.Device, error) {
 // RegisterPushToken records the platform registration token of the calling
 // device, so this backend can wake it.
 //
-// At the SESSION FLOOR, on the same argument as the ui_state calls: the
-// authority is decided by the caller's own identity rather than by a grant,
-// because this call reaches exactly one row — the calling device's — and no
-// other. A session that was granted nothing still owns its own phone.
+// Requires `threads:read`, matching the `notification:send` channel: a
+// session without thread-read authority must not enroll for push alerts
+// carrying thread routes, kinds, and backend names.
 //
-//ao:scope session
+//ao:scope threads:read
 //ao:route home
 //ao:remote
 func (a *App) RegisterPushToken(ctx context.Context, platform, token string) error {
@@ -483,7 +559,7 @@ func (a *App) GetPushSenderStatus() (PushSenderStatus, error) {
 	if a.store == nil {
 		return PushSenderStatus{}, fmt.Errorf("push: the store is unavailable")
 	}
-	tokens, err := a.store.LivePushTokens()
+	tokens, err := a.store.LivePushTokens(time.Now().UnixMilli())
 	if err != nil {
 		return PushSenderStatus{}, err
 	}

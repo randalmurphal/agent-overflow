@@ -37,7 +37,7 @@ func TestNotificationClientSubscribeChannelsFollowKeepAwakeHandler(t *testing.T)
 	}
 
 	with, _ := newTestKeepAwakeClient(t, func(string) {})
-	want := []string{notify.SendChannel, string(eventchan.PowerKeepAwake)}
+	want := []string{notify.PresentChannel, string(eventchan.PowerKeepAwake)}
 	if !slices.Equal(with.channels, want) {
 		t.Fatalf("channels = %v, want %v", with.channels, want)
 	}

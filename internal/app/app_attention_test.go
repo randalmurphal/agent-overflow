@@ -212,15 +212,15 @@ func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
 			if err := tc.read(h); err != nil {
 				t.Fatal(err)
 			}
-			n = h.expectSends(n, string(notify.KindThreadAttention)+" "+attention, "retract "+attention)
+			n = h.expectSends(n, string(notify.KindThreadAttention)+" "+attention, "retract "+rest, "retract "+attention)
 			// The flag read, the next turn completes as with no flag, and
-			// reading that completion covers no pending flag.
+			// reading that completion withdraws its rest notification too.
 			h.start()
 			h.end()
 			if err := tc.read(h); err != nil {
 				t.Fatal(err)
 			}
-			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
+			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest, "retract "+rest)
 		})
 	}
 }
@@ -270,7 +270,7 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 		open(h)
 		n = h.expectSends(n)
 		read(h)
-		h.expectSends(n, "retract attention:"+h.thread)
+		h.expectSends(n, "retract thread:"+h.thread, "retract attention:"+h.thread)
 	})
 	t.Run("no flag", func(t *testing.T) {
 		t.Parallel()
@@ -279,8 +279,23 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 		n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
 		open(h)
 		read(h)
-		h.expectSends(n)
+		h.expectSends(n, "retract thread:"+h.thread)
 	})
+}
+
+func TestWithdrawThreadReadDoesNotRetractNewerUnreadCompletion(t *testing.T) {
+	t.Parallel()
+	h := newTurnHarness(t, "read-race-newer")
+	h.end()
+	n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
+
+	// Marking the thread unread after a completion leaves Unread=true, so a
+	// queued withdrawThreadRead sees the newer unread state and skips retraction.
+	if err := h.app.MarkThreadUnread(h.thread); err != nil {
+		t.Fatal(err)
+	}
+	h.app.withdrawThreadRead(h.thread)
+	h.expectSends(n)
 }
 
 // A flag the retired thread_attention tool raised before the upgrade is the

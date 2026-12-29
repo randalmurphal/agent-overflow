@@ -93,15 +93,19 @@ type fcmMessage struct {
 }
 
 type fcmAndroid struct {
-	// Priority is high because a data-only message at normal priority is
-	// held until the phone leaves Doze, and the moments this pipe carries
-	// are exactly the ones a person is waiting on. The phone still decides
-	// whether to make a sound: the tray channel is the device's.
+	// Priority is high for user-visible alerts so they wake a Dozing device,
+	// and normal for retractions because invisible high-priority data wakes
+	// risk FCM priority deprioritization.
 	Priority string `json:"priority"`
-	// CollapseKey is the moment's id, so an offline phone that comes back
-	// receives the LAST state of a moment rather than its whole history.
-	CollapseKey string `json:"collapse_key,omitempty"`
+	// TTL bounds how long FCM holds an undelivered message instead of using
+	// Google's 4-week default.
+	TTL string `json:"ttl,omitempty"`
 }
+
+const (
+	fcmAlertTTL   = "300s"
+	fcmRetractTTL = "60s"
+)
 
 // fcmError is the refusal envelope, read only far enough to classify.
 type fcmError struct {
@@ -124,10 +128,14 @@ type fcmError struct {
 // malformed payload of OUR OWN gets, and a bug in this package must not
 // unregister every phone the owner has on its way out.
 func (s *FCMSender) Send(ctx context.Context, message Message) (err error) {
+	android := fcmAndroid{Priority: "high", TTL: fcmAlertTTL}
+	if message.Data[KeyRetract] == RetractValue {
+		android = fcmAndroid{Priority: "normal", TTL: fcmRetractTTL}
+	}
 	body, err := json.Marshal(fcmRequest{Message: fcmMessage{
 		Token:   message.Token,
 		Data:    message.Data,
-		Android: fcmAndroid{Priority: "high", CollapseKey: message.Tag},
+		Android: android,
 	}})
 	if err != nil {
 		return fmt.Errorf("push: encode the message: %w", err)
@@ -163,13 +171,12 @@ func (s *FCMSender) Send(ctx context.Context, message Message) (err error) {
 	return fmt.Errorf("push: FCM answered %d: %s", response.StatusCode, refusal)
 }
 
-// tokenGone reads Google's two spellings of "this registration is dead":
-// the HTTP 404, and the `UNREGISTERED` code in the error details. Either
-// alone is enough — the status is what a proxy would preserve and the code
-// is what the API documents.
+// tokenGone reads Google's typed UNREGISTERED error detail. A bare HTTP 404
+// without FCM's UNREGISTERED detail (e.g. a misrouted proxy or bad project
+// path) is NOT treated as a dead device token.
 func tokenGone(status int, body []byte) bool {
-	if status == http.StatusNotFound {
-		return true
+	if status != http.StatusNotFound {
+		return false
 	}
 	var refusal fcmError
 	if err := json.Unmarshal(body, &refusal); err != nil {

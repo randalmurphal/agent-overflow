@@ -280,43 +280,41 @@ func TestChannelPolicyFailsClosedForUnregisteredChannels(t *testing.T) {
 	}
 }
 
-// TestNotificationChannelsReachRemoteButStayHostProduced pins the pairing
-// the notification audience rests on.
-//
-// Both channels are AudienceAny, so an attached remote client is told a
-// turn finished and follows the reveal a click produces — the reason to
-// attach one at all. That is only sound because PRODUCING either frame is
-// host-side: `notification:send` comes from App.notifyOS, which no RPC
-// exposes, and `notification:activated` comes from the
-// `NotificationActivated` binding, which is `//ao:scope host` — a call
-// with no remote form, admitted by host presence and by no grant any
-// session can hold. Re-scope it and the audience change becomes "any
-// paired client can steer every attached client's pane focus" — the
-// receive side stays innocuous only while the send side stays host-only.
-// The two decisions live in different files, so this is where they are
-// held together.
+// TestNotificationChannelsReachRemoteButStayHostProduced pins the audience
+// split across the three notification channels:
+//   - notification:send is the ungated canonical fact for remote screens (AudienceAny, ScopeThreadsRead).
+//   - notification:present is the host-gated launcher command (AudienceLoopbackOnly, ScopeHost).
+//   - notification:activated is a local OS-banner click reveal (AudienceLoopbackOnly) so a
+//     click at the desk never yanks an attached phone or remote browser.
 func TestNotificationChannelsReachRemoteButStayHostProduced(t *testing.T) {
+	if !eventVisibleToOrigin(string(eventchan.NotificationSend), false) {
+		t.Errorf("%s must reach a non-loopback client", eventchan.NotificationSend)
+	}
+	if !eventVisibleToOrigin(string(eventchan.NotificationSend), true) {
+		t.Errorf("%s must reach a loopback client", eventchan.NotificationSend)
+	}
+	for _, localOnly := range []eventchan.Channel{
+		eventchan.NotificationActivated,
+		eventchan.NotificationPresent,
+	} {
+		if eventVisibleToOrigin(string(localOnly), false) {
+			t.Errorf("%s must stay loopback-only", localOnly)
+		}
+		if !eventVisibleToOrigin(string(localOnly), true) {
+			t.Errorf("%s must reach a loopback client", localOnly)
+		}
+	}
 	for _, channel := range []eventchan.Channel{
 		eventchan.NotificationSend,
+		eventchan.NotificationPresent,
 		eventchan.NotificationActivated,
 	} {
-		if !eventVisibleToOrigin(string(channel), false) {
-			t.Errorf("%s must reach a non-loopback client", channel)
-		}
-		if !eventVisibleToOrigin(string(channel), true) {
-			t.Errorf("%s must still reach a loopback client", channel)
-		}
-		// The launcher replays notification:send by cursor after a
-		// reconnect, and an activation can arrive before the desktop
-		// window's first socket exists. Neither survives a zero-capacity
-		// or capacity-1 ring.
 		if got := channelRetention(string(channel)); got != RetentionDefault {
 			t.Errorf("%s retention = %v, want %v", channel, got, RetentionDefault)
 		}
 	}
 	if got := classify("NotificationActivated").Scope; got != ScopeHost {
-		t.Errorf("NotificationActivated carries scope %q while notification:activated reaches remote clients: "+
-			"any session granted %[1]q could now steer every attached client's pane focus", got)
+		t.Errorf("NotificationActivated carries scope %q, want %q", got, ScopeHost)
 	}
 }
 

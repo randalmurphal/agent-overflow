@@ -893,16 +893,15 @@ func (b *EventBus) RemoteReceiverCount(channel string) int {
 // no thread behind it (a signed-out provider, an update notice, a workflow
 // item) has to ask.
 //
-// ORed over subscribers rather than answered by one, because "this machine's
-// screen" is not one connection: the embedded webview and a `--connect`
-// browser tab beside it are two, and either one being looked at is a person
-// looking. Loopback is what makes a subscriber local — the same flag
-// eventVisibleToOrigin reads, so the two cannot disagree about which
-// connections are this machine's own. A subscriber with no origin recorded
-// (the harness waiter and every other non-connection subscriber) is not a
-// screen and does not count, and neither does a remote one: a phone in
-// another room being focused must not silence the desk.
-func (b *EventBus) LocalScreenPresence(threadID string) (focused, threadVisible bool) {
+// LocalScreenAttended evaluates match(focused, threadVisible) PER loopback
+// subscriber and returns whether ANY local screen matches, along with the
+// aggregate focused/visible summary for decision logging.
+//
+// Evaluating per subscriber rather than ORing focused and threadVisible
+// independently prevents two separate windows (Window A focused on thread B,
+// Window B unfocused showing thread A) from falsely synthesizing
+// "focused AND threadVisible" for thread A.
+func (b *EventBus) LocalScreenAttended(threadID string, match func(focused, threadVisible bool) bool) (attended, anyFocused, anyVisible bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, subscriber := range b.subList {
@@ -917,18 +916,56 @@ func (b *EventBus) LocalScreenPresence(threadID string) (focused, threadVisible 
 		if presence == nil {
 			continue
 		}
-		if presence.focused {
-			focused = true
-		}
+		subFocused := presence.focused
+		subVisible := false
 		if threadID != "" {
-			if _, ok := presence.threads[threadID]; ok {
-				threadVisible = true
-			}
+			_, subVisible = presence.threads[threadID]
 		}
-		if focused && (threadVisible || threadID == "") {
-			break
+		if subFocused {
+			anyFocused = true
+		}
+		if subVisible {
+			anyVisible = true
+		}
+		if match != nil && match(subFocused, subVisible) {
+			attended = true
 		}
 	}
+	return attended, anyFocused, anyVisible
+}
+
+// HasLoopbackSoundReceiver reports whether at least one open loopback
+// subscriber can receive `notification:sound` (i.e. an unfiltered SPA page
+// or a subscriber explicitly subscribed to NotificationSound). Narrow
+// launcher bridges that subscribe only to directive channels are excluded.
+// When false (e.g. a headless host or a minimized/suspended renderer whose
+// socket dropped), the OS banner falls back to the platform sound instead
+// of going completely silent.
+func (b *EventBus) HasLoopbackSoundReceiver() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	channel := string(eventchan.NotificationSound)
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback == nil || !*loopback {
+			continue
+		}
+		if subscriber.accepts(channel) {
+			return true
+		}
+	}
+	return false
+}
+
+// LocalScreenPresence answers what the BACKEND MACHINE's own screen is
+// already showing, ORed across loopback subscribers. Callers evaluating
+// correlated predicates like focused && threadVisible must use
+// LocalScreenAttended so two different windows cannot combine their flags.
+func (b *EventBus) LocalScreenPresence(threadID string) (focused, threadVisible bool) {
+	_, focused, threadVisible = b.LocalScreenAttended(threadID, nil)
 	return focused, threadVisible
 }
 

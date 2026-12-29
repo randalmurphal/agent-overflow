@@ -81,25 +81,58 @@ func (s *Store) DeletePushToken(deviceID string) (bool, error) {
 	return affected > 0, nil
 }
 
-// LivePushTokens returns every registration whose device is not revoked.
+// DeletePushTokenIfMatch forgets one device's registration ONLY when its
+// stored token still matches token. A late UNREGISTERED answer for an older
+// token must never delete a replacement token the phone rotated to meanwhile.
+func (s *Store) DeletePushTokenIfMatch(deviceID, token string) (bool, error) {
+	result, err := s.db.Exec(`DELETE FROM push_tokens WHERE device_id = ? AND token = ?`, deviceID, token)
+	if err != nil {
+		return false, fmt.Errorf("store: delete matching push token: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: delete matching push token: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// LivePushTokens returns every registration whose device is unrevoked AND
+// holds a usable (active or renewable at now) session granting `threads:read`.
 //
-// THE ONE QUERY THE FAN-OUT USES, and the join is the point rather than a
-// convenience. "Which phones may be woken" and "which devices are still
-// allowed in" are one question: reading the tokens and filtering revoked
-// devices in Go would be two reads that can disagree, and the way they
-// disagree is that a revoked phone keeps receiving notifications from a
-// backend the owner believes it has been cut off from. The cascade on
-// `devices` covers deletion; this covers revocation, which leaves the row.
+// Checking device revocation alone is insufficient: a propagated group removal,
+// session-only revocation, expired refresh window, or narrowed scope ends
+// authority without stamping devices.revoked_at. Checking usability mirrors
+// Session.Usable(renewable, now) so ordinary 1h access expiry never breaks
+// push for a sleeping phone while an expired 30-day refresh window stops it.
 //
 // Ordered by device id so a fan-out is deterministic and a test can assert
 // on the sequence.
-func (s *Store) LivePushTokens() (_ []PushToken, err error) {
+func (s *Store) LivePushTokens(now int64) (_ []PushToken, err error) {
 	rows, err := s.reader().Query(
 		`SELECT t.device_id, d.class, t.platform, t.token, t.updated_at
 		 FROM push_tokens t
 		 JOIN devices d ON d.id = t.device_id
 		 WHERE d.revoked_at IS NULL
-		 ORDER BY t.device_id`)
+		   AND EXISTS (
+		       SELECT 1
+		         FROM sessions s
+		        WHERE s.device_id = t.device_id
+		          AND s.revoked_at IS NULL
+		          AND (
+		              s.expires_at > ?1
+		              OR EXISTS (
+		                  SELECT 1 FROM refresh_secrets rs
+		                   WHERE rs.session_id = s.id
+		                     AND rs.consumed_at IS NULL
+		                     AND rs.expires_at > ?1
+		              )
+		          )
+		          AND EXISTS (
+		              SELECT 1 FROM json_each(s.scopes)
+		               WHERE value = 'threads:read'
+		          )
+		   )
+		 ORDER BY t.device_id`, now)
 	if err != nil {
 		return nil, fmt.Errorf("store: list push tokens: %w", err)
 	}

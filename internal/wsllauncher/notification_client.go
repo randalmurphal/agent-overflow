@@ -2,6 +2,7 @@ package wsllauncher
 
 import (
 	"agent-overflow/internal/dispatchrefusal"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -181,7 +182,7 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 	if logf == nil {
 		logf = log.Printf
 	}
-	channels := []string{notify.SendChannel}
+	channels := []string{notify.PresentChannel}
 	if config.HandleUpdateInstall != nil {
 		channels = append(channels, selfupdate.ChannelInstall)
 	}
@@ -334,7 +335,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 	lastSeq := c.lastSeq
 	c.seqMu.Unlock()
 	cursors := make(map[string]uint64, 1+len(c.levelChannels))
-	cursors[notify.SendChannel] = lastSeq
+	cursors[notify.PresentChannel] = lastSeq
 	for _, channel := range c.levelChannels {
 		cursors[channel] = 0
 	}
@@ -393,7 +394,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 // A live frame can arrive ahead of an older replay. Order both before
 // dispatch, even for a level whose cursor starts at zero on every dial.
 func (c *NotificationClient) replayed(channel string) bool {
-	return channel == notify.SendChannel || slices.Contains(c.levelChannels, channel)
+	return channel == notify.PresentChannel || slices.Contains(c.levelChannels, channel)
 }
 
 func (c *NotificationClient) handleReplayEvents(events []notificationEvent) error {
@@ -443,24 +444,33 @@ func (c *NotificationClient) handleEvent(event notificationEvent) error {
 		c.handleKeepAwakeDirective(event.Data)
 		return nil
 	}
-	if event.Channel != notify.SendChannel {
+	if event.Channel != notify.PresentChannel {
 		return nil
 	}
 	c.seqMu.Lock()
-	if event.Seq <= c.lastSeq {
-		c.seqMu.Unlock()
-		return nil
-	}
-	if c.lastSeq != 0 && event.Seq > c.lastSeq+1 {
-		lastSeq := c.lastSeq
-		c.seqMu.Unlock()
-		return fmt.Errorf("notification sequence gap: received %d after %d", event.Seq, lastSeq)
-	}
-	c.lastSeq = event.Seq
-	c.seqMu.Unlock()
 	if event.Gap {
+		// Authoritative control gap (evicted cursor jump or ring-absent reset
+		// to 0). Check Gap before sequence arithmetic so an evicted cursor
+		// advances cleanly instead of wedging the launcher bridge forever.
+		c.lastSeq = event.Seq
+		c.seqMu.Unlock()
 		c.logf("notifications: launcher bridge replay gap at sequence %d", event.Seq)
-		return nil
+		trimmed := bytes.TrimSpace(event.Data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return nil
+		}
+	} else {
+		if event.Seq <= c.lastSeq {
+			c.seqMu.Unlock()
+			return nil
+		}
+		if c.lastSeq != 0 && event.Seq > c.lastSeq+1 {
+			lastSeq := c.lastSeq
+			c.seqMu.Unlock()
+			return fmt.Errorf("notification sequence gap: received %d after %d", event.Seq, lastSeq)
+		}
+		c.lastSeq = event.Seq
+		c.seqMu.Unlock()
 	}
 
 	var notification notify.Send

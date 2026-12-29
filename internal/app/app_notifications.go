@@ -152,13 +152,51 @@ func (a *App) notifyOS(send notify.Send) error {
 		// stays quiet.
 		// A send that arrives Silent asks for no sound at all: a quiet
 		// report, such as an update that committed.
+		// When sounds are enabled with an in-app cue (not "system"), the
+		// OS banner is silenced ONLY while a loopback renderer is connected
+		// to play the cue; if the renderer is gone or suspended (e.g.
+		// minimized Windows WebView2), fall back to the banner's system sound
+		// so the notification does not go completely mute.
 		quiet := send.Silent
-		send.Silent = quiet || hostBannerSilentIn(current, send.Kind)
+		bannerSilent := quiet || hostBannerSilentIn(current, send.Kind)
+		if !quiet && bannerSilent {
+			if event, ok := notify.SoundEventFor(send.Kind); ok {
+				if _, enabled := notificationSoundCueIn(current, event); enabled {
+					bus := a.eventBus.Load()
+					if bus != nil && !bus.HasLoopbackSoundReceiver() {
+						bannerSilent = false
+					}
+				}
+			}
+		}
+		send.Silent = bannerSilent
 		if !quiet {
 			a.publishNotificationSound(current, send.Kind)
 		}
 	}
 	return a.notifyOSUngated(send)
+}
+
+// publishNotification is the single canonical notification funnel: validates
+// once, stamps this backend's identity on presentations, broadcasts the
+// ungated fact on `notification:send` for remote screens (browsers, paired
+// desktops), runs the local host presenter (notifyOS), and queues mobile push.
+func (a *App) publishNotification(send notify.Send) error {
+	if err := notify.ValidateSend(send); err != nil {
+		return err
+	}
+	if !send.Retract && send.Target.BackendID == "" {
+		send.Target.BackendID = a.notificationBackendID()
+	}
+	if bus := a.eventBus.Load(); bus != nil {
+		if _, err := bus.EmitEvent(notificationSendChannel.With(send)); err != nil {
+			log.Printf("notifications: broadcast notification:send: %v", err)
+		}
+	}
+	hostErr := a.notifyOS(send)
+	a.logNotificationFailure(hostErr)
+	a.pushFanout(send)
+	return hostErr
 }
 
 // backendScreenSettings reads the preferences of the screen this process
@@ -433,8 +471,11 @@ func (a *App) screenIsAlreadyLooking(current settings.Settings, send notify.Send
 		threadID = send.Target.ThreadID
 	}
 	presence.read = "read"
-	presence.focused, presence.threadVisible = bus.LocalScreenPresence(threadID)
-	return screenAttendedIn(current.NotifyQuietWhen, presence.focused, presence.threadVisible, presence.hasThreadTarget), presence
+	attended, anyFocused, anyVisible := bus.LocalScreenAttended(threadID, func(focused, threadVisible bool) bool {
+		return screenAttendedIn(current.NotifyQuietWhen, focused, threadVisible, presence.hasThreadTarget)
+	})
+	presence.focused, presence.threadVisible = anyFocused, anyVisible
+	return attended, presence
 }
 
 // screenPresence is what screenIsAlreadyLooking read. read says whether the
@@ -582,12 +623,12 @@ func (s *transportNotificationSender) send(payload notify.Send) error {
 			Cause: errors.New("notification transport is not configured"),
 		}
 	}
-	if bus.ChannelSubscriberCount(notify.SendChannel) == 0 {
+	if bus.ChannelSubscriberCount(notify.PresentChannel) == 0 {
 		s.noSubscriberOnce.Do(func() {
 			log.Printf("notifications: bridge accepted notification with no connected launcher subscriber")
 		})
 	}
-	if _, err := bus.EmitEvent(notificationSendChannel.With(payload)); err != nil {
+	if _, err := bus.EmitEvent(notificationPresentChannel.With(payload)); err != nil {
 		return fmt.Errorf("publish notification to launcher: %w", err)
 	}
 	return nil

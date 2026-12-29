@@ -480,7 +480,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "RefreshTrackerWorklogs", ID: 2905282814, Scope: "tracker:read", Route: "home"},                                                   // main.App.RefreshTrackerWorklogs
 	{Name: "RegenerateThreadTitle", ID: 3682640111, Scope: "threads:operate", Route: "thread"},                                               // main.App.RegenerateThreadTitle
 	{Name: "RegisterOwnDevice", ID: 111779378, Scope: "session", Route: "home", Remote: true},                                                // main.App.RegisterOwnDevice
-	{Name: "RegisterPushToken", ID: 2641306153, Scope: "session", Route: "home", Remote: true},                                               // main.App.RegisterPushToken
+	{Name: "RegisterPushToken", ID: 2641306153, Scope: "threads:read", Route: "home", Remote: true},                                          // main.App.RegisterPushToken
 	{Name: "RegisterQueueItem", ID: 1034543696, Scope: "threads:operate", Route: "thread"},                                                   // main.App.RegisterQueueItem
 	{Name: "ReleaseReadAloudTicket", ID: 3381314677, Scope: "threads:operate", Route: "selected"},                                            // main.App.ReleaseReadAloudTicket
 	{Name: "ReleaseReviewDiff", ID: 504085501, Scope: "session", Route: "home"},                                                              // main.App.ReleaseReviewDiff

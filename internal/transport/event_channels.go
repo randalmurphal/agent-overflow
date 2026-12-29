@@ -450,44 +450,44 @@ var channelPolicies = []ChannelPolicy{
 	},
 	{
 		Channel:   eventchan.NotificationActivated,
-		Audience:  AudienceAny,
+		Audience:  AudienceLoopbackOnly,
 		Retention: RetentionDefault,
 		Scope:     ScopeThreadsRead,
-		Why: "A reveal-this-target directive following a notification click. " +
-			"Every attached client is the same owner's session, and acting on " +
-			"a notification away from the desk is the reason remote access " +
-			"exists, so an attached remote client follows the same reveal. " +
-			"The target names a thread or work item by id, which such a " +
-			"client already reads over its ordinary RPCs. PRODUCING one stays " +
-			"host-only — the NotificationActivated RPC is `host`-scoped, which " +
-			"no session may be granted — so a remote client can receive a " +
-			"reveal and never inject one. " +
+		Why: "A reveal-this-target directive following a local OS notification click. " +
+			"LOOPBACK ONLY because clicking a banner on the desktop machine belongs " +
+			"to that machine's own window — broadcasting it to every paired client " +
+			"would yank an attached phone or remote browser onto a thread the person " +
+			"clicked at their desk. PRODUCING one stays host-only " +
+			"(NotificationActivated carries scope `host`). " +
 			"Retained, because a click can cold-launch the desktop window " +
-			"before its first connection; only a loopback page asks for that " +
-			"ring, since a remote page was not launched by a toast on this " +
-			"host (frontend/src/lib/transport/wsClient.ts).",
+			"before its first connection.",
+	},
+	{
+		Channel:   eventchan.NotificationPresent,
+		Audience:  AudienceLoopbackOnly,
+		Retention: RetentionDefault,
+		Scope:     ScopeHost,
+		Why: "Host-gated OS notification presentation command for the local " +
+			"Windows launcher. Carries the backend machine's own resolved Silent " +
+			"answer and is emitted only after App.notifyOS's host preference and " +
+			"attended-screen gates pass. Separated from `notification:send` so host " +
+			"suppression or in-process desktop presenters never hide notifications " +
+			"from attached remote screens. Retained because the launcher replays it " +
+			"by cursor after a reconnect.",
 	},
 	{
 		Channel:   eventchan.NotificationSend,
 		Audience:  AudienceAny,
 		Retention: RetentionDefault,
 		Scope:     ScopeThreadsRead,
-		Why: "Instructs a presenter to raise, replace or withdraw a " +
-			"notification. The host-side presenter (the Windows launcher's " +
-			"notification client) is one consumer; an attached remote client " +
-			"is the other, and being told a turn finished while away from " +
-			"the desk is the whole point of attaching one. It carries a " +
-			"bounded thread TITLE and a fixed phrase, never message text, " +
-			"tool output or provider prose — internal/notify's mapping is " +
-			"the redaction boundary, and a notification is the one surface " +
-			"that renders outside the app's window. Even the title is not a " +
-			"new disclosure to a client that reads it over its ordinary " +
-			"RPCs. Emitting is host-side only (App.notifyOS), so no client " +
-			"can make another client raise one. Retained: the launcher " +
-			"replays this channel by cursor after a reconnect " +
-			"(wsllauncher/notification_client.go), so it must NOT become " +
-			"ephemeral or latest-only — and a retraction is ordered behind " +
-			"the send it withdraws, which only a real ring preserves.",
+		Why: "Canonical ungated notification fact emitted by publishNotification " +
+			"for every host (macOS, Linux, WSL, headless). Remote browsers and " +
+			"paired desktop clients run their own screen preference and focus gates " +
+			"against it; host-screen suppression never withholds it, and Silent " +
+			"carries only the producer's intentional-quiet flag (e.g. a committed " +
+			"update), never host sound muting. Carries bounded privacy-safe title " +
+			"and fixed phrase, never message text or provider prose. Retained so " +
+			"reconnecting clients observe ordered send/retract pairs.",
 	},
 	{
 		Channel:   eventchan.NotificationSound,
