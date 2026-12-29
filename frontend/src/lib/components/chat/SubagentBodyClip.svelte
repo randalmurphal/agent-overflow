@@ -1,7 +1,6 @@
 <script lang="ts" generics="T">
   import { untrack, type Snippet } from 'svelte';
   import { createRowEstimate } from '../../utils/virtual/priors';
-  import type { ControlledVirtualizerScrollHost } from '../../utils/scroll/types';
   import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
@@ -9,6 +8,7 @@
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import type { PaneScrollController } from '../../stores/threadPaneShared';
   import { createClipWindowController } from './clipWindowController';
+  import { installTimelineReconnect } from './timelineReconnect';
 
   let {
     nodes,
@@ -24,6 +24,10 @@
     renderNode: Snippet<[T]>;
     windowOwner?: {
       readonly lastLiveContentAt: number | undefined;
+      readonly hasMoreNewer?: boolean;
+      readonly threadId?: string | null;
+      readonly projectId?: string | null;
+      readonly timelineRevision?: number;
       attach(controller: PaneScrollController): void;
       detach(controller: PaneScrollController): void;
       itemIds(node: T): Iterable<string>;
@@ -36,21 +40,38 @@
   const stick = createUseStickToBottomController({
     lastLiveContentAt: () => windowOwner?.lastLiveContentAt,
   });
-  // A layout pause inside a clip leaves the bottom edge in charge.
-  const scrollHost: ControlledVirtualizerScrollHost = {
-    ...stick.virtualizerHost,
-    followsBottom: () => stick.owner === 'following',
-  };
 
   let scrollEl = $state<HTMLElement | undefined>();
   let listRef = $state<TimelineVirtualizerHandle | undefined>();
   let fadedTop = $state(false);
 
+  $effect(() => {
+    const owner = windowOwner;
+    const threadId = owner?.threadId ?? null;
+    if (!owner || !threadId) return;
+    return untrack(() => installTimelineReconnect({
+      pane: {
+        get threadId() { return owner.threadId ?? null; },
+        get thread() { return { projectId: owner.projectId ?? null }; },
+        get timelineRevision() { return owner.timelineRevision; },
+      },
+      threadId,
+      stick,
+      getList: () => listRef,
+    }));
+  });
+
   function registerClipWindow(): (() => void) | undefined {
     const owner = windowOwner;
     const list = listRef;
     if (!owner || !list) return;
-    const controller = createClipWindowController({ stick, list, nodes: () => nodes, itemIds: owner.itemIds });
+    const controller = createClipWindowController({
+      stick,
+      list,
+      nodes: () => nodes,
+      itemIds: owner.itemIds,
+      hasMoreNewer: () => owner.hasMoreNewer === true,
+    });
     untrack(() => owner.attach(controller));
     return () => owner.detach(controller);
   }
@@ -89,7 +110,7 @@
       bufferSize={480}
       renderAll={IS_HAPPY_DOM}
       onscroll={handleScroll}
-      {scrollHost}
+      scrollHost={stick.virtualizerHost}
     >
       {#snippet children(node)}
         {@render renderNode(node)}

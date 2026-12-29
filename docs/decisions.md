@@ -88,7 +88,12 @@ Mechanism in
   spinner or color there. Its thread rows dim, and its banner shows, only
   after it has been unreachable for 30 seconds without a break, and both
   clear when it is reached; the composer in one of its threads says at once
-  that a message cannot be sent (ruling 2026-11-21).
+  that a message cannot be sent (ruling 2026-11-21). Transient connection
+  banners (checking, syncing, reconnecting, disconnected, and paired outages
+  returning from the background) stay hidden until the connection has gone
+  4 seconds in the foreground without inbound progress; terminal refusals,
+  protocol mismatches, restart startup progress, and notices show immediately
+  (ruling 2026-12-29).
 - A computer's projects, the threads under them and their groups list in the
   sidebar as one set, with no exception. A computer that has never listed a
   complete tree shows no project header, no project row and no New Thread
@@ -151,8 +156,11 @@ Mechanism in
 - Keep [scroll layer promotion](architecture/timeline-rendering.md#composer-and-row-layout)
   stable. Changing promotion on a mounted element can flash while it
   rasterizes again.
-- A resume or stall discontinuity with more than a viewport of backlog
-  snaps fully; "jump to one viewport short, glide the rest" was rejected.
+- A resume, reconnect, or stall discontinuity glides only for a short tail
+  (at most 160 CSS px and 25% of the usable viewport, roughly 4 to 6 lines)
+  and snaps cleanly to the measured bottom for anything larger; "jump to
+  one viewport short, glide the rest" was rejected (ruling 2026-12-29,
+  replacing the earlier full-viewport glide threshold).
 - Nothing force-snaps hidden panes in the background; visible-again must
   simply already be right.
 - The loaded timeline window is a bounded range around the reader, not a

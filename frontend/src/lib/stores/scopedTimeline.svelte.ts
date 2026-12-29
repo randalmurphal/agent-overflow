@@ -312,10 +312,24 @@ export function createScopedTimeline(thread: Thread, selection: TimelineSelectio
     };
     await awaitBackendReplay(backend);
     if (!current()) return superseded();
-    const saved = getThreadScrollSnapshot(key);
-    const response = await readTimelineWindow(thread.id, selection, getItems(), window, runs,
-      saved?.kind === 'anchor' ? saved.itemId : '', current);
+    const heldItems = getItems();
+    const liveVisible = scroll.controller?.visibleTimelineItemIds?.() ?? null;
+    const liveAnchor = liveVisible && liveVisible.size > 0
+      ? heldItems.find((item) => liveVisible.has(item.id))?.id ?? ''
+      : '';
+    // A mounted, populated follower overrides a stale saved anchor; empty
+    // initial restoration and unmounted reads still restore from the saved one.
+    const mountedPopulatedFollower = Boolean(scroll.controller && heldItems.length > 0 && liveVisible === null);
+    const saved = liveAnchor || mountedPopulatedFollower ? null : getThreadScrollSnapshot(key);
+    const anchor = liveAnchor || (saved?.kind === 'anchor' ? saved.itemId : '');
+    const response = await readTimelineWindow(thread.id, selection, heldItems, window, runs, anchor, current);
     if (!current()) return superseded();
+    const commitVisible = scroll.controller?.visibleTimelineItemIds?.() ?? null;
+    const commitScrolledUp = Boolean(commitVisible && commitVisible.size > 0);
+    if (anchor === '' && commitScrolledUp) return superseded();
+    if (liveAnchor !== '' && scroll.controller && !window.hasMoreNewer && !commitScrolledUp && response.page?.hasMoreNewer) {
+      return superseded();
+    }
     if (response.page?.items.some(item => snapshot.unheldMutations.has(item.id))) snapshot.missedStreamUpdate = true;
     return { kind: 'snapshot', page: response.page, scope: response.scope, gone: response.status === 'gone',
       touched: snapshot.touched, unheldItems: snapshot.unheldItems, contextVersion: contextAtRead };

@@ -312,6 +312,7 @@ export class PerItemSmoother {
       this.rafHandle = null;
     }
     this.lastTickFrameAt = null;
+    this.lastTickAt = this.clock.now();
     if (this.revealedEnd >= this.receivedLength) return;
     const delta = this.sliceReceived(this.revealedEnd, this.receivedLength);
     this.revealedEnd = this.receivedLength;

@@ -39,7 +39,15 @@ vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => ({
 import TransportStatusBanner from './TransportStatusBanner.svelte';
 import { setApkOffer, setApkUpdateDriver, setApkUpdatePhase } from '../../stores/apkUpdate.svelte';
 import ComputerTransportStatus from './ComputerTransportStatus.svelte';
-import { __setBackendStatusForTest, UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
+import {
+  __setBackendBannerStalledForTest,
+  __setBackendStatusForTest,
+  backendBannerStalled,
+  BANNER_STALL_MS,
+  markBannerRetryRequested,
+  UNREACHABLE_SETTLE_MS,
+} from '../../stores/transportStatus.svelte';
+import { setClientLease } from '../../transport/lease';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { formatCalendarDate, formatTimeOfDay } from '../../utils/format';
 import {
@@ -118,9 +126,13 @@ describe('<TransportStatusBanner>', () => {
     expect(container.querySelector('.min-h-7')).toBeNull();
   });
 
-  it('shows resume verification and offers a working retry without a dismiss', async () => {
+  it('stays quiet during a brief resume check and shows Checking connection once stalled', async () => {
     h.snapshot = { status: 'connected', nextAttemptAt: null, checkingConnection: true };
     const view = render(TransportStatusBanner);
+    await tick();
+    expect(view.queryByTestId('transport-status-banner')).toBeNull();
+
+    __setBackendBannerStalledForTest('', true);
     await tick();
     expect(view.getByTestId('transport-status-banner')).toHaveTextContent('Checking connection…');
     expect(view.queryByTestId('transport-status-dismiss')).toBeNull();
@@ -128,9 +140,14 @@ describe('<TransportStatusBanner>', () => {
     expect(h.retry).toHaveBeenCalledOnce();
   });
 
-  it('keeps sync visible until this computer finishes recovery and removes the subscription', async () => {
+  it('keeps sync visible once stalled until this computer finishes recovery and removes the subscription', async () => {
     h.recovering.set('', true);
     const view = render(TransportStatusBanner);
+    await tick();
+    // Brief resync stays quiet before the no-progress stall threshold.
+    expect(view.queryByTestId('transport-status-banner')).toBeNull();
+
+    __setBackendBannerStalledForTest('', true);
     await tick();
     expect(view.getByTestId('transport-status-banner')).toHaveTextContent('Syncing…');
     expect(view.queryByTestId('transport-status-dismiss')).toBeNull();
@@ -146,7 +163,8 @@ describe('<TransportStatusBanner>', () => {
     expect(h.recoveryListeners.size).toBe(0);
   });
 
-  it('shows sync for a reconnect and nothing for the first connection\'s recovery', async () => {
+  it('shows sync for a stalled reconnect and nothing for the first connection\'s recovery', async () => {
+    __setBackendBannerStalledForTest('', true);
     const view = render(TransportStatusBanner);
     await tick();
     recover('', 'start', false);
@@ -179,6 +197,7 @@ describe('<TransportStatusBanner>', () => {
     for (const compact of [true, false]) {
       setCompactLayoutForTest(compact);
       try {
+        __setBackendBannerStalledForTest('', true);
         h.recovering.set('', true);
         const view = render(TransportStatusBanner);
         await tick();
@@ -221,6 +240,7 @@ describe('<TransportStatusBanner>', () => {
     try {
       for (const compact of [true, false]) {
         setCompactLayoutForTest(compact);
+        __setBackendBannerStalledForTest('', true);
         h.recovering.set('', true);
         const view = render(TransportStatusBanner);
         await tick();
@@ -243,6 +263,7 @@ describe('<TransportStatusBanner>', () => {
 
       // Leaving the compact layout during a tap drops the row it held.
       setCompactLayoutForTest(true);
+      __setBackendBannerStalledForTest('', true);
       h.recovering.set('', true);
       const view = render(TransportStatusBanner);
       await tick();
@@ -410,7 +431,7 @@ describe('<TransportStatusBanner>', () => {
   // A resume check runs while the socket is still open, on every return to
   // the app. A paired computer's strip waits for the settle time for that
   // reason too; this computer's says it is checking at once.
-  it('shows no resume check for a paired computer, and shows it for this computer', async () => {
+  it('shows no resume check for a paired computer, and shows it for this computer once stalled', async () => {
     stageBackend();
     try {
       __setBackendStatusForTest('laptop', { status: 'connected', nextAttemptAt: null, checkingConnection: true });
@@ -422,10 +443,89 @@ describe('<TransportStatusBanner>', () => {
       h.snapshot = { status: 'connected', nextAttemptAt: null, checkingConnection: true };
       const home = render(TransportStatusBanner);
       await settleBootGrace();
+      expect(home.queryByTestId('transport-status-banner')).toBeNull();
+      __setBackendBannerStalledForTest('', true);
+      await tick();
       expect(home.getByTestId('transport-status-banner')).toHaveTextContent('Checking connection…');
     } finally {
       resetStagedBackends();
     }
+  });
+
+  it('postpones the stall timer while real inbound progress arrives and trips after 4s of silence', async () => {
+    const laptop = stageBackend({ id: 'laptop', status: 'reconnecting' });
+    try {
+      expect(backendBannerStalled('laptop')).toBe(false);
+
+      // Repeated progress every 3s (< 4s) keeps the banner suppressed indefinitely.
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(BANNER_STALL_MS - 1_000);
+        expect(backendBannerStalled('laptop')).toBe(false);
+        laptop.emitProgress();
+      }
+
+      // 4s without progress trips stalled.
+      await vi.advanceTimersByTimeAsync(BANNER_STALL_MS - 1);
+      expect(backendBannerStalled('laptop')).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(backendBannerStalled('laptop')).toBe(true);
+    } finally {
+      resetStagedBackends();
+    }
+  });
+
+  it('clears stall state on background enter and grants fresh foreground grace on return', async () => {
+    stageBackend({ id: 'laptop', status: 'reconnecting' });
+    try {
+      await vi.advanceTimersByTimeAsync(BANNER_STALL_MS);
+      expect(backendBannerStalled('laptop')).toBe(true);
+
+      // Entering background immediately clears stalled so visibility/lease order cannot flash.
+      setClientLease('background');
+      expect(backendBannerStalled('laptop')).toBe(false);
+      await vi.advanceTimersByTimeAsync(BANNER_STALL_MS * 3);
+      expect(backendBannerStalled('laptop')).toBe(false);
+
+      // Returning to foreground starts a fresh 4s grace window.
+      setClientLease('active');
+      expect(backendBannerStalled('laptop')).toBe(false);
+      await vi.advanceTimersByTimeAsync(BANNER_STALL_MS - 1);
+      expect(backendBannerStalled('laptop')).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(backendBannerStalled('laptop')).toBe(true);
+    } finally {
+      setClientLease('active');
+      resetStagedBackends();
+    }
+  });
+
+  it('marks stalled immediately when the user presses Retry', () => {
+    stageBackend({ id: 'laptop', status: 'reconnecting' });
+    try {
+      expect(backendBannerStalled('laptop')).toBe(false);
+      markBannerRetryRequested('laptop');
+      expect(backendBannerStalled('laptop')).toBe(true);
+    } finally {
+      resetStagedBackends();
+    }
+  });
+
+  it('keeps rendering a persistent notice instead of Reconnecting/Retry during an unstalled transient drop', async () => {
+    h.snapshot = { status: 'connected', nextAttemptAt: null };
+    const { getByTestId, queryByTestId } = render(TransportStatusBanner);
+    await tick();
+
+    // Transient reconnect after having connected, before the 4s stall threshold:
+    // the persistent notice must stay clean without flipping to Reconnecting/Retry.
+    h.snapshot = { status: 'reconnecting', nextAttemptAt: Date.now() + 2_000 };
+    __setBackendBannerStalledForTest('', false);
+    noteBundleReady('0.0.21');
+    await tick();
+    const banner = getByTestId('transport-status-banner');
+    expect(banner.textContent).toContain('A newer Agent Overflow is ready.');
+    expect(banner.textContent).not.toContain('Reconnecting');
+    expect(queryByTestId('transport-status-retry')).toBeNull();
+    expect(queryByTestId('transport-status-dismiss')).not.toBeNull();
   });
 
   it('names the day a paired computer was last reached once it is not today, and nothing it never had', async () => {

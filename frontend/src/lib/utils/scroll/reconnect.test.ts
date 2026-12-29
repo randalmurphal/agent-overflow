@@ -69,29 +69,64 @@ describe('createReconnectRecovery', () => {
         return () => state.released++;
       },
       readBottomGeometry: () => ({ target: state.bounds.height - VIEWPORT, scrollTop: 400 }),
-      spring: { cancel: () => {}, start: () => state.glides++ },
+      spring: {
+        cancel: () => {},
+        start: () => state.glides++,
+        isActive: () => false,
+        clearStructuralAppend: () => {},
+        consumeDocumentResume: () => {},
+      },
       snapToBottom: (target) => state.snaps.push(target),
     });
     return { state, begin };
   }
 
-  it('snaps to the bottom after more than a viewport of growth', () => {
+  it('snaps to the bottom after more than the catch-up glide limit of distance', () => {
     const { state, begin } = setup();
     const recovery = begin();
     expect(state.paused).toBe(1);
-    state.bounds.height += VIEWPORT * 2;
+    state.bounds.height += 300;
     recovery.finish();
     expect(state.released).toBe(1);
     expect(state.snaps).toEqual([state.bounds.height - VIEWPORT]);
   });
 
-  it('glides through growth smaller than a viewport', () => {
+  it('glides through a short few-line catch-up within the glide limit', () => {
     const { state, begin } = setup();
     const recovery = begin();
     state.bounds.height += 100;
     recovery.finish();
     expect(state.snaps).toEqual([]);
     expect(state.glides).toBe(1);
+  });
+
+  it('catches up when hadChange is reported even if net height did not grow (sliding cut)', () => {
+    const scrollEl = document.createElement('div');
+    Object.defineProperty(scrollEl, 'clientHeight', { value: VIEWPORT });
+    const snaps: number[] = [];
+    let consumed = 0;
+    const customBegin = createReconnectRecovery({
+      scrollEl: () => scrollEl,
+      contentEl: () => undefined,
+      externalGeometry: () => ({ height: 1000, width: 400 }),
+      following: () => true,
+      inputRevision: () => 0,
+      escapeRevision: () => 0,
+      pauseFollow: () => () => {},
+      readBottomGeometry: () => ({ target: 400, scrollTop: 150 }),
+      spring: {
+        cancel: () => {},
+        start: () => {},
+        isActive: () => false,
+        clearStructuralAppend: () => {},
+        consumeDocumentResume: () => { consumed += 1; },
+      },
+      snapToBottom: (target) => snaps.push(target),
+    });
+    const rec = customBegin();
+    expect(rec.finish({ hadChange: true })).toBe('snap');
+    expect(snaps).toEqual([400]);
+    expect(consumed).toBe(1);
   });
 
   it.each([

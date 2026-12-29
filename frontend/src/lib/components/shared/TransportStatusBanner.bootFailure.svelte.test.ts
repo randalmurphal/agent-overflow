@@ -18,7 +18,10 @@ vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => ({
 import TransportStatusBanner from './TransportStatusBanner.svelte';
 import ComputerTransportStatus from './ComputerTransportStatus.svelte';
 import { stageBackend } from '../../../test/helpers/backends';
-import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
+import {
+  __setBackendBannerStalledForTest,
+  __setTransportHelloForTest,
+} from '../../stores/transportStatus.svelte';
 import { noteBundleReady } from '../../stores/bundleNotice.svelte';
 
 const crashedTurns: BootFailure = {
@@ -101,6 +104,7 @@ describe('<TransportStatusBanner> and failed boot phases', () => {
     expect(view.getByTestId('transport-status-banner')).toHaveTextContent('Settling worktree setups failed at startup');
 
     snapshot = { status: 'reconnecting', nextAttemptAt: null };
+    __setBackendBannerStalledForTest('', true);
     await tick();
     expect(view.getByTestId('transport-status-banner')).toHaveTextContent('Reconnecting…');
     expect(view.queryByTestId('transport-status-dismiss')).toBeNull();
@@ -108,6 +112,7 @@ describe('<TransportStatusBanner> and failed boot phases', () => {
     await tick();
     expect(view.getByTestId('transport-status-banner')).toHaveTextContent('Checking connection…');
     expect(view.getByTestId('transport-status-banner').className).toContain('text-fg-muted');
+    __setBackendBannerStalledForTest('', false);
 
     snapshot = { status: 'connected', nextAttemptAt: null };
     await tick();

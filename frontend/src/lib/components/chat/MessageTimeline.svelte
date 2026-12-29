@@ -273,7 +273,25 @@
     },
   });
 
-  $effect(() => installTimelineReconnect({ pane, threadId: pane.threadId, stick, getList: () => listRef }));
+  let catchupActive = false;
+  let catchupSnapMasked = $state(false);
+  $effect(() => {
+    const currentPane = pane;
+    const currentThreadId = pane.threadId;
+    return untrack(() => installTimelineReconnect({
+      pane: currentPane,
+      threadId: currentThreadId,
+      stick,
+      getList: () => listRef,
+      onActiveChange: (active) => {
+        catchupActive = active;
+      },
+      onSnapMaskChange: (masked) => {
+        catchupSnapMasked = masked;
+      },
+      onSettled: () => quietWork.schedule(),
+    }));
+  });
 
   function markMarkdownSettled(): void {
     if (anyMarkdownSettledSinceArm) return;
@@ -313,7 +331,7 @@
     }
     if (!listRef) return;
     listRef.revalidate();
-    if (!pane.hasMoreNewer && stick.owner === 'following') windowAnchor.repinBottom();
+    if (!catchupActive && !pane.hasMoreNewer && stick.owner === 'following') windowAnchor.repinBottom();
   }
 
   // ============================================================
@@ -395,7 +413,7 @@
   // another pass measures the list. See timeline-viewport.md#quiet-work.
   const quietWork = createTimelineQuietWork({
     isTest: IS_TEST,
-    autoScrollInFlight: () => stick.autoScrollInFlight(),
+    autoScrollInFlight: () => catchupActive || stick.autoScrollInFlight(),
     readerScrollActive: () => stick.readerScrollActive(),
     passes: [
       {
@@ -477,9 +495,12 @@
     persistSizePriors: () => sizePriors.persistSizePriorsFinal(),
   };
 
-  // Avoid exposing the initial measurement pass on long histories.
+  // Avoid exposing the initial measurement pass on long histories or the
+  // 1-frame post-snap measurement pass when landing on unmeasured tail rows.
   const WARMUP_HIDE_THRESHOLD = 5;
-  let hideContentForWarmup = $derived(!stick.isWarm && pane.items.length > WARMUP_HIDE_THRESHOLD);
+  let hideContentForWarmup = $derived(
+    (!stick.isWarm && pane.items.length > WARMUP_HIDE_THRESHOLD) || catchupSnapMasked,
+  );
 
   // Publish the controller on the pane so external surfaces (sidebar
   // resizers, resizable drawers) can acquire a `pauseAutoScroll()` lease
@@ -801,7 +822,7 @@
            scroll-to-bottom button read them, and all three sit outside here. -->
       <div class="w-[100cqw]">
         <div class="ao-reset-composer-height">
-          <div style={hideContentForWarmup ? 'visibility:hidden' : undefined}>
+          <div data-testid="message-timeline-content-mask" style={hideContentForWarmup ? 'visibility:hidden' : undefined}>
         {#key pane.threadId}
         <TimelineVirtualizer
           bind:this={listRef}

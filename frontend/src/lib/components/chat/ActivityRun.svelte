@@ -41,6 +41,7 @@
   import { navigationKeyScrollDelta, ScrollGesture, TouchDrag, UnclaimedTravel } from '../../utils/scroll/readerInput';
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import { createLifetime, type Lifetime } from '../../utils/lifetime';
+  import { installTimelineReconnect } from './timelineReconnect';
   import { nowMs } from '../../utils/clock';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import ActivityRunBoundary from './ActivityRunBoundary.svelte';
@@ -102,6 +103,21 @@
   // Only the newest visible run needs a spring. Closing prose can already
   // exist behind the reveal gate while this row is still the visible tail.
   let stick = $state.raw<UseStickToBottomController | null>(null);
+
+  $effect(() => {
+    const controller = stick;
+    const threadId = pane.threadId;
+    if (!controller || !threadId) return;
+    return untrack(() => installTimelineReconnect({
+      pane: {
+        get threadId() { return pane.threadId; },
+        get thread() { return pane.thread; },
+        get timelineRevision() { return pane.timelineRevision; },
+      },
+      threadId,
+      stick: controller,
+    }));
+  });
 
   function createStick(): UseStickToBottomController {
     return createUseStickToBottomController({

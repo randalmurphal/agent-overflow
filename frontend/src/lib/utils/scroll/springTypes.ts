@@ -59,6 +59,8 @@ export interface SpringChase {
   markStructuralAppend(): void;
   structuralAppendPending(): boolean;
   clearStructuralAppend(): void;
+  /** Mark the latest document-resume epoch handled by a managed catch-up landing. */
+  consumeDocumentResume(): void;
   sentinelTarget(): number;
   sentinelClampWitnessed(): boolean;
   refusalLatched(): boolean;

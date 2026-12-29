@@ -172,8 +172,10 @@ export type ReadingPosition = ScrollDestination | {
   offset?: number;
 };
 
+export type CatchupLandingDecision = 'none' | 'snap' | 'glide';
+
 export interface ReconnectScrollRecovery {
-  finish(): void;
+  finish(options?: { hadChange?: boolean }): CatchupLandingDecision;
   cancel(): void;
 }
 

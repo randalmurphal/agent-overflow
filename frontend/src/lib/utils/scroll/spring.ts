@@ -1,6 +1,6 @@
 // Chase lifecycle, geometry arbitration and recovery. Continuous motion lives in motion.ts.
-import { ARRIVAL_DISTANCE_PX, withinArrivalBand } from './resolver';
-import { installDocumentResumeTracking, msSinceDocumentResume } from './documentResume';
+import { ARRIVAL_DISTANCE_PX, catchupGlideLimitPx, withinArrivalBand } from './resolver';
+import { documentResumeSeq, installDocumentResumeTracking, msSinceDocumentResume } from './documentResume';
 import { nowMs } from '../clock';
 import { createLifetime, type Lifetime } from '../lifetime';
 import { trace } from './trace';
@@ -25,7 +25,6 @@ const SIXTY_FPS_INTERVAL_MS = 1000 / 60;
 const SPRING_STALL_TICK_FRAMES = 3;
 export const RETAIN_ANIMATION_DURATION_MS = 350;
 const ARRIVAL_VELOCITY_THRESHOLD = 0.5;
-const SPRING_MAX_CHASE_DISTANCE_VIEWPORTS = 1;
 const STALL_RESUME_GAP_MS = 1000;
 const RESUME_CLAMP_WINDOW_MS = 2000;
 
@@ -98,6 +97,7 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
   let lastTargetChangedAt = 0;
   let structuralAppendSpringUntil = 0;
   let springStartedFromStructuralAppend = false;
+  let consumedResumeSeq = documentResumeSeq();
 
   // Only a live consumer waiting for retirement needs an expiry wake-up.
   // A running chase, even during selection, always reports its own end.
@@ -542,11 +542,13 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
           sentinelEntryTarget = -1;
           sentinelEntryClampSeq = -1;
           const tickGapMs = previousTickAt === null ? 0 : now - previousTickAt;
-          const resumedFromDiscontinuity =
-            tickGapMs >= STALL_RESUME_GAP_MS
-            || msSinceDocumentResume() <= RESUME_CLAMP_WINDOW_MS;
+          const currentResumeSeq = documentResumeSeq();
+          const unconsumedResume = currentResumeSeq !== consumedResumeSeq
+            && msSinceDocumentResume() <= RESUME_CLAMP_WINDOW_MS;
+          const resumedFromDiscontinuity = tickGapMs >= STALL_RESUME_GAP_MS || unconsumedResume;
           if (resumedFromDiscontinuity) {
-            const chaseLimitPx = el.clientHeight * SPRING_MAX_CHASE_DISTANCE_VIEWPORTS;
+            if (unconsumedResume) consumedResumeSeq = currentResumeSeq;
+            const chaseLimitPx = catchupGlideLimitPx(el.clientHeight);
             if (chaseLimitPx > 0 && Math.abs(target - current) > chaseLimitPx) {
               const catchupOutcome = deps.pinBottom('spring.catchupSnap', target);
               if (catchupOutcome.status === 'applied' && catchupOutcome.top !== current) {
@@ -654,6 +656,9 @@ export function createSpringChase(deps: SpringChaseDeps): SpringChase {
       structuralAppendSpringUntil = 0;
       springStartedFromStructuralAppend = false;
       flightChanged?.();
+    },
+    consumeDocumentResume: () => {
+      consumedResumeSeq = documentResumeSeq();
     },
     sentinelTarget: () => {
       if (sentinelEntryTarget < 0) return -1;

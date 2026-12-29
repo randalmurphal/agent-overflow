@@ -53,9 +53,10 @@ export function applyTimelineMutation(threadId: string, mutation: TimelineMutati
   }
 }
 
-/** Snap every registered surface; one failure does not skip the others. */
-export function snapTimelineSurfacesToReceived(): void {
+/** Snap every registered surface (or those matching `shouldSnap`); one failure does not skip the others. */
+export function snapTimelineSurfacesToReceived(shouldSnap?: (backend: BackendKey | undefined) => boolean): void {
   for (const surface of surfaces) {
+    if (shouldSnap && !shouldSnap(surface.backend())) continue;
     try {
       surface.snapToReceived();
     } catch (error) {

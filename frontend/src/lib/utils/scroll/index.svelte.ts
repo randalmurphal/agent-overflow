@@ -786,7 +786,7 @@ export function createUseStickToBottomController(
     liveScrollTopForMutation,
     captureShiftMark: ledger.captureShiftMark,
     readerInputRevision: () => scrollInputRevision,
-    followsBottom: isSticky,
+    followsBottom: () => intent.owner === 'following',
   };
 
   return {

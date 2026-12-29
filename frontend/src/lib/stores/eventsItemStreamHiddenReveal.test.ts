@@ -8,7 +8,12 @@ import { createAgentScopeView, type AgentScopeView } from './agentScopeView.svel
 import { createThreadPane, __setSmoothingClockForTest, type ThreadPane } from './thread.svelte';
 import { installPaneMocks, installTimelineScopeCapability, makeItem, makeThread } from '../../test/helpers/chat';
 import { FakeSmoothingClock } from '../../test/helpers/smoothingClock';
-import { applyItemStreamEvent, flushItemEventQueue, snapAllTimelinesToReceived } from './eventsItemStream';
+import {
+  applyItemStreamEvent,
+  flushItemEventQueue,
+  registerCatchupSnapGate,
+  snapAllTimelinesToReceived,
+} from './eventsItemStream';
 import { registerPaneForTest, resetPaneRegistry } from './panes.svelte';
 import { THINKING_TAIL_RUNES, trimToTailRunes } from './threadPaneShared';
 import type { Item, ItemKind } from '../types/models';
@@ -152,5 +157,41 @@ describe('snapAllTimelinesToReceived', () => {
     expect(clock.pendingCount()).toBe(0);
     expect(pane.getItemById('answer')?.summary).toBe(answer.join(''));
     expect(view.pane.getItemById('child')?.summary).toBe(child.join(''));
+  });
+
+  it('snaps flushed events while a catch-up epoch is open even when visible, and skips when none is open', async () => {
+    const { pane, view } = await setup();
+    let catchingUp = true;
+    const unregister = registerCatchupSnapGate({
+      hasOpen: () => catchingUp,
+      matches: () => catchingUp,
+    });
+    try {
+      const backlog = words('backlog', 25);
+      open('answer', 'assistant_text', 1);
+      open('child', 'assistant_text', 1, agent.id);
+      flushItemEventQueue();
+      stream('answer', 'assistant_text', backlog);
+      stream('child', 'assistant_text', backlog, agent.id);
+      complete('answer', 'assistant_text');
+      complete('child', 'assistant_text', agent.id);
+      flushItemEventQueue();
+
+      expect(pane.__itemSmootherCountForTest()).toBe(0);
+      expect(view.pane.__itemSmootherCountForTest()).toBe(0);
+      expect(pane.getItemById('answer')?.summary).toBe(backlog.join(''));
+
+      // Once the epoch closes, live streaming resumes normal frame-driven reveal.
+      catchingUp = false;
+      open('live', 'assistant_text', 2);
+      flushItemEventQueue();
+      stream('live', 'assistant_text', words('live', 20));
+      complete('live', 'assistant_text');
+      flushItemEventQueue();
+      expect(pane.__itemSmootherCountForTest()).toBe(1);
+      expect(pane.getItemById('live')?.summary).toBe('');
+    } finally {
+      unregister();
+    }
   });
 });

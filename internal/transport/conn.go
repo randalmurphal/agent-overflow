@@ -688,7 +688,7 @@ func (h *connHandler) readLoop(ctx context.Context) error {
 
 		switch frame.Type {
 		case frameTypePing:
-			if err := h.writeRaw(ctx, heartbeatFrame); err != nil {
+			if err := h.handlePing(ctx, frame); err != nil {
 				return err
 			}
 		case frameTypeRPC:
@@ -1160,19 +1160,20 @@ func (h *connHandler) pumpEvents(ctx context.Context) {
 		case <-h.sub.latestReady():
 			h.flushDeferred(buf, &deltas)
 		case r := <-h.replies:
-			h.flushQueued(buf, &deltas)
+			h.flushQueued(buf, &deltas, r.flushDeltas)
 			r.err = h.writeRaw(r.ctx, r.frame)
 			close(r.done)
 		}
 	}
 }
 
-// replyWrite is one RPC reply handed to the pump.
+// replyWrite is one ordered server frame handed to the pump.
 type replyWrite struct {
-	ctx   context.Context
-	frame []byte
-	err   error
-	done  chan struct{}
+	ctx         context.Context
+	frame       []byte
+	flushDeltas bool
+	err         error
+	done        chan struct{}
 }
 
 // writeReply writes an RPC reply behind every event already queued for this
@@ -1192,19 +1193,42 @@ var rpcFrameBufPool = sync.Pool{
 	},
 }
 
+func (h *connHandler) handlePing(ctx context.Context, frame ClientFrame) error {
+	if frame.ID == "" {
+		return h.writeRaw(ctx, heartbeatFrame)
+	}
+	if len(frame.ID) > MaxPingIDBytes {
+		h.writeError(ctx, "", &FrameError{
+			Code:    ErrCodeBadParams,
+			Message: "ping id too long",
+		})
+		return nil
+	}
+	buf, err := json.Marshal(ServerFrame{Type: frameTypePing, ID: frame.ID})
+	if err != nil {
+		log.Printf("transport: marshal ping echo: %v", err)
+		return nil
+	}
+	return h.writeOrderedRaw(ctx, buf, true)
+}
+
 func (h *connHandler) writeReply(ctx context.Context, frame ServerFrame) {
 	buf, err := json.Marshal(frame)
 	if err != nil {
 		log.Printf("transport: marshal server frame: %v", err)
 		return
 	}
-	h.writeReplyRaw(ctx, buf)
+	h.writeOrderedRaw(ctx, buf, false)
 }
 
 func (h *connHandler) writeReplyRaw(ctx context.Context, buf []byte) {
+	_ = h.writeOrderedRaw(ctx, buf, false)
+}
+
+func (h *connHandler) writeOrderedRaw(ctx context.Context, buf []byte, flushDeltas bool) error {
 	var err error
 	if h.replies != nil {
-		req := replyWrite{ctx: ctx, frame: buf, done: make(chan struct{})}
+		req := replyWrite{ctx: ctx, frame: buf, flushDeltas: flushDeltas, done: make(chan struct{})}
 		select {
 		case h.replies <- req:
 			<-req.done
@@ -1218,6 +1242,7 @@ func (h *connHandler) writeReplyRaw(ctx context.Context, buf []byte) {
 	if err != nil && !isClosedError(err) {
 		log.Printf("transport: ws write: %v", err)
 	}
+	return err
 }
 
 // replyError writes an RPC's refusal or failure through writeReply.
@@ -1264,11 +1289,15 @@ func (h *connHandler) drainQueued(buf *coalesceBuffer, deltas *deltaCoalescer) {
 	}
 }
 
-// flushQueued writes every event queued for this connection except the held
-// lease merges, in the order the pump would have written them, ahead of a
-// reply.
-func (h *connHandler) flushQueued(buf *coalesceBuffer, deltas *deltaCoalescer) {
+// flushQueued writes every event queued for this connection in the order the
+// pump would have written them, ahead of a reply or tagged ping echo. Held
+// background-lease delta merges are flushed only when requested by an active
+// delivery-boundary ping, never by ordinary RPC replies.
+func (h *connHandler) flushQueued(buf *coalesceBuffer, deltas *deltaCoalescer, flushDeltas bool) {
 	h.drainQueued(buf, deltas)
+	if flushDeltas && !h.leaseBackground.Load() {
+		deltas.flushAll()
+	}
 	buf.flushNow()
 }
 

@@ -197,6 +197,26 @@ describe('resume snap', () => {
     frame();
     expect(catchupSnaps(h)[0]?.value).toBe(5000);
     expect(h.getScrollTop()).toBe(5000);
+
+    // One-shot per resume: a subsequent live structural mount within 2s glides.
+    h.setTarget(5400);
+    h.spring.markTargetChanged();
+    frame();
+    expect(catchupSnaps(h)).toHaveLength(1);
+    expect(h.getScrollTop()).toBeLessThan(5400);
+  });
+
+  it('does not snap live content within 2s after a managed catch-up consumed the resume', () => {
+    const h = makeHarness({ clientHeight: 600 });
+    setDocumentResumeAtForTest(now());
+    h.spring.consumeDocumentResume();
+    h.setTarget(400);
+    h.spring.markTargetChanged();
+    h.spring.start();
+    frame();
+    expect(catchupSnaps(h)).toHaveLength(0);
+    expect(h.getScrollTop()).toBeGreaterThan(0);
+    expect(h.getScrollTop()).toBeLessThan(400);
   });
 
   it('stops snapping a fresh chase once the resume window has passed', () => {
@@ -217,19 +237,21 @@ describe('resume snap', () => {
     expect(catchupSnaps(h)).toHaveLength(0);
   });
 
-  it('never engages on a sub-viewport backlog even under a stall gap', () => {
+  it('never engages on a short few-line backlog even under a stall gap', () => {
     const h = makeHarness({ clientHeight: 600 });
-    h.setTarget(100);
+    h.setTarget(40);
     h.spring.markTargetChanged();
     h.spring.start();
     frame();
 
-    h.setTarget(500);
+    // Remaining distance (~110px) is below min(160px, 25% of 600px = 150px),
+    // so it glides smoothly instead of snapping.
+    h.setTarget(120);
     h.spring.markTargetChanged();
     frame(5000);
     for (let i = 0; i < 60; i++) frame();
     expect(catchupSnaps(h)).toHaveLength(0);
-    expect(h.getScrollTop()).toBeGreaterThan(450);
+    expect(h.getScrollTop()).toBeGreaterThan(100);
   });
 
   it('snaps a shrink-follow backlog symmetrically', () => {

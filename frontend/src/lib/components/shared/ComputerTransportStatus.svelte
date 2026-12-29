@@ -61,9 +61,11 @@
   import { startupMetaText, startupStatusText } from '../../transport/startupProgress';
   import { formatTimeWithDate, relativeTime } from '../../utils/format';
   import {
+    backendBannerStalled,
     backendUnreachableSettled,
     getTransportStatus,
     getTransportStatusFor,
+    markBannerRetryRequested,
     redialAfterSignIn,
     retryTransport,
   } from '../../stores/transportStatus.svelte';
@@ -159,6 +161,7 @@
     checking: snapshot.checkingConnection === true,
     resyncing,
     unreachableSettled: backendUnreachableSettled(backend),
+    stalled: backendBannerStalled(backend),
     hasEverConnected,
     bootGraceExpired,
     notice: connectedNotice !== '',
@@ -259,7 +262,7 @@
     if (showingBootFailure) {
       return 'bg-error/15 border-error/30 text-error';
     }
-    if (snapshot.status === 'connected' || starting) {
+    if (reason === 'notice' || checking || syncing || starting) {
       return 'bg-fg/10 border-fg/20 text-fg-muted';
     }
     if (snapshot.status === 'reconnecting') {
@@ -310,6 +313,7 @@
 
   let message = $derived.by(() => {
     if (showingMismatch && protocolMismatch) return protocolMismatch.message;
+    if (reason === 'notice') return connectedNotice;
     if (checking) return 'Checking connection…';
     if (syncing) return 'Syncing…';
     if (snapshot.status === 'connected') return connectedNotice;
@@ -338,6 +342,7 @@
   });
 
   function handleRetry(): void {
+    markBannerRetryRequested(backend);
     if (backend === HOME_BACKEND) retryTransport();
     else backendById(backend)?.client.triggerReconnect();
   }
@@ -362,7 +367,7 @@
     else dismissBundleNotice();
   }
 
-  let terminal = $derived(isTerminalConnectionStatus(snapshot.status));
+  let terminal = $derived(reason === 'outage' && isTerminalConnectionStatus(snapshot.status));
   let signInOffered = $derived(terminal && backend === HOME_BACKEND && !isNativeShell() && !hasHomeEndpoint() && passkeysUsable());
   // The shell's recovery instead. A browser is one navigation away from a
   // new pairing link; a fixed-origin page has nothing to navigate to, so
@@ -371,7 +376,10 @@
   // An offline computer this page holds the pairing for: its addresses and
   // their checks are one click away, in Settings on that computer's card.
   let detailsOffered = $derived(
-    !terminal && !starting && snapshot.status !== 'connected' && computerConnectionDetailsAvailable(backend),
+    reason === 'outage' && !terminal && !starting && computerConnectionDetailsAvailable(backend),
+  );
+  let retryOffered = $derived(
+    (reason === 'outage' && !starting) || reason === 'checking',
   );
   let signingIn = $state(false);
   let signInError = $state('');
@@ -458,7 +466,7 @@
          unreadable (the two-line clamp still cut the bundle notice on a
          real phone, 2026-09-04). A backend's hostname can be one
          unbreakable token, hence the wrap anywhere. -->
-    <p class="flex-1 min-w-0 [overflow-wrap:anywhere] compact:basis-auto">{computerName && !showingMismatch && (snapshot.status !== 'connected' || checking || syncing || showingBootFailure) ? `${computerName}: ` : ''}{signInError || message}</p>
+    <p class="flex-1 min-w-0 [overflow-wrap:anywhere] compact:basis-auto">{computerName && !showingMismatch && (reason !== 'notice' || showingBootFailure) ? `${computerName}: ` : ''}{signInError || message}</p>
     {#if showingMismatch && protocolMismatch?.action}
       <button
         type="button"
@@ -502,7 +510,7 @@
       </button>
     {/if}
     <!-- No Retry while starting: the client already asks every half second. -->
-    {#if (snapshot.status !== 'connected' || checking) && !starting}
+    {#if retryOffered}
       <button
         type="button"
         onclick={handleRetry}

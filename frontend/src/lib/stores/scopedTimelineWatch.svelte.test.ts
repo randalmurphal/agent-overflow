@@ -4,6 +4,7 @@
 // context resolution names another scope, and releases them on dispose.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createThreadPane } from './thread.svelte';
+import { refreshTimelineSurfaces } from './timelineSurfaces';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread } from '../../test/helpers/chat';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
@@ -100,6 +101,45 @@ it('a top-level agent\'s view watches only its own scope and reads once', async 
     expect(reads()).toBe(1);
     expect(lastWatchBefore(log.indexOf('read agent'))).toBe('watch t/agent');
     expect(log.filter(entry => entry.startsWith('watch')).every(entry => entry === 'watch t/agent')).toBe(true);
+  } finally {
+    view.dispose();
+    pane.clear();
+  }
+});
+
+it('anchors a scoped timeline refresh on the mounted scroll controller visible ids', async () => {
+  const { createAgentScopeView } = await import('./agentScopeView.svelte');
+  const pane = createThreadPane();
+  const launch = makeItem({ id: 'agent', threadId: 't', itemIndex: 1, kind: 'tool_call', toolName: 'Agent', status: 'running' });
+  const c1 = makeItem({ id: 'c-1', threadId: 't', parentId: 'agent', itemIndex: 2 });
+  const c2 = makeItem({ id: 'c-2', threadId: 't', parentId: 'agent', itemIndex: 3 });
+  installPaneMocks([launch, c1, c2]);
+  await pane.switchThread(makeThread({ id: 't' }));
+  const anchors: string[] = [];
+  const slice = getBindingMock('ListThreadSliceAround')!;
+  setBindingMock('SyncThreadWindow', async (threadId: unknown, req: unknown) => {
+    const r = req as { anchorItemId?: string; selection?: { scopeRootId?: string } };
+    anchors.push(r.anchorItemId ?? '');
+    const page = await slice(threadId, r.anchorItemId ?? '', 0, req);
+    return { status: 'stale', epoch: 1, rev: 1, generation: 'test-generation', page };
+  });
+
+  const view = createAgentScopeView(pane, 'agent', { viewKey: 'agent', openAgentPane: () => {} });
+  let visibleIds: Set<string> | null = null;
+  view.pane.attachScrollController({
+    observe: vi.fn(),
+    visibleTimelineItemIds: () => visibleIds,
+  } as unknown as Parameters<typeof view.pane.attachScrollController>[0]);
+  view.start();
+  try {
+    await vi.waitFor(() => expect(view.pane.loading).toBe(false));
+    expect(anchors).toEqual(['']);
+
+    // Reader scrolls up inside the mounted digest clip (no saved snapshot exists):
+    // refresh must anchor on the live controller's visible row.
+    visibleIds = new Set(['c-1']);
+    refreshTimelineSurfaces({ threads: new Set(['t']) });
+    await vi.waitFor(() => expect(anchors.at(-1)).toBe('c-1'));
   } finally {
     view.dispose();
     pane.clear();

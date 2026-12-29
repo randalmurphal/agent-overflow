@@ -20,8 +20,11 @@ export const REMOTE_BACKEND_UUID = '99999999-8888-4777-8666-555555555555';
 export interface StagedBackend {
   readonly reconnect: () => void;
   readonly notifyReachable: () => void;
+  readonly probeDeliveryBoundary: ReturnType<typeof vi.fn>;
   /** Publish a replay boundary; `resumed` defaults to a reconnect. */
   replay(phase: 'start' | 'complete' | 'cancel', resumed?: boolean): void;
+  /** Signal inbound frame progress on this staged backend. */
+  emitProgress(): void;
   /** Flip the backend's reachability; the status box wakes synchronously. */
   setStatus: (status: TransportStatusSnapshot['status']) => void;
   /** State this backend's hello; the hello box and its edge listeners wake. */
@@ -33,9 +36,10 @@ export function stageBackend(
   overrides: Partial<BackendDescriptor> & {
     status?: TransportStatusSnapshot['status'];
     hello?: TransportHello | null;
+    probe?: () => Promise<void>;
   } = {},
 ): StagedBackend {
-  const { status = 'connected', hello = null, ...descriptorOverrides } = overrides;
+  const { status = 'connected', hello = null, probe, ...descriptorOverrides } = overrides;
   let snapshot: TransportStatusSnapshot = { status, nextAttemptAt: null } as TransportStatusSnapshot;
   const listeners = new Set<(next: TransportStatusSnapshot) => void>();
   // The store subscribes to BOTH per attached backend, so a fake missing
@@ -44,6 +48,7 @@ export function stageBackend(
   let helloSnapshot: TransportHello | null = hello;
   const helloListeners = new Set<(next: TransportHello | null) => void>();
   const replayListeners = new Set<(phase: 'start' | 'complete' | 'cancel', resumed: boolean) => void>();
+  const progressListeners = new Set<() => void>();
   const client = {
     callByID: vi.fn(async () => undefined),
     callByName: vi.fn(async () => undefined),
@@ -53,6 +58,11 @@ export function stageBackend(
       replayListeners.add(listener);
       return () => replayListeners.delete(listener);
     }),
+    onInboundProgress: vi.fn((listener: () => void) => {
+      progressListeners.add(listener);
+      return () => progressListeners.delete(listener);
+    }),
+    probeDeliveryBoundary: vi.fn(probe ?? (async () => undefined)),
     setLease: vi.fn(),
     setWatchedThreads: vi.fn(),
     setPresence: vi.fn(),
@@ -88,7 +98,9 @@ export function stageBackend(
   return {
     reconnect: client.triggerReconnect,
     notifyReachable: client.notifyBackendReachable,
+    probeDeliveryBoundary: client.probeDeliveryBoundary,
     replay(phase, resumed = true) { for (const listener of replayListeners) listener(phase, resumed); },
+    emitProgress() { for (const listener of progressListeners) listener(); },
     setStatus(next) {
       snapshot = { status: next, nextAttemptAt: null } as TransportStatusSnapshot;
       for (const listener of listeners) listener(snapshot);

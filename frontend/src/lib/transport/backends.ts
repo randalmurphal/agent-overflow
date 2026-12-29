@@ -1070,6 +1070,12 @@ export function __attachBackendForTest(
   descriptor: BackendDescriptor,
   client: WSClient,
 ): BackendEntry {
+  if (typeof client.onInboundProgress !== 'function') {
+    (client as { onInboundProgress: WSClient['onInboundProgress'] }).onInboundProgress = () => () => {};
+  }
+  if (typeof client.probeDeliveryBoundary !== 'function') {
+    (client as { probeDeliveryBoundary: WSClient['probeDeliveryBoundary'] }).probeDeliveryBoundary = () => Promise.resolve();
+  }
   stagedClients.set(descriptor.id, client);
   const held = byId.get(descriptor.id);
   if (held !== undefined) held.client = client;

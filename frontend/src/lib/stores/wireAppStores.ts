@@ -9,6 +9,7 @@
 // the stores layer cannot import) installs its own wiring as it loads;
 // `lib/architecture.test.ts` holds both rules.
 import { wireAgentPane } from './agentPane.svelte';
+import { wireAppForeground } from './appForeground';
 import { wireBackgroundTaskOutput } from './backgroundTaskOutput.svelte';
 import { wireBrowserActions } from './browserActions';
 import { wireBrowserActionWire } from './browserActionWire';
@@ -42,9 +43,11 @@ import { wireThreadTitleGeneration } from './threadTitleGeneration.svelte';
 import { wireThreadWakes } from './threadWakes.svelte';
 import { wireThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
 import { wireTicketPanes } from './ticketPanes.svelte';
+import { wireTimelineCatchup } from './timelineCatchup';
 import { wireTimelineSurfaces } from './timelineSurfaces';
 import { wireTrackerConnections } from './trackerConnections.svelte';
 import { wireTrackerProjectBoards } from './trackerProjectBoards.svelte';
+import { wireTransportStatus } from './transportStatus.svelte';
 import { wireWorkflowRuns } from './workflowRuns.svelte';
 import { wireWorkflowsOverlay } from './workflowsOverlay.svelte';
 import { wireWorkingSprites } from './workingSprites.svelte';
@@ -53,6 +56,7 @@ import { createStore } from '../utils/store.svelte';
 /** Every startup module's wiring. */
 const APP_STORE_WIRING: readonly (() => () => void)[] = [
   wireAgentPane,
+  wireAppForeground,
   wireBackgroundTaskOutput,
   wireBrowserActions,
   wireBrowserActionWire,
@@ -86,9 +90,11 @@ const APP_STORE_WIRING: readonly (() => () => void)[] = [
   wireThreadWakes,
   wireThreadWorkerSummaries,
   wireTicketPanes,
+  wireTimelineCatchup,
   wireTimelineSurfaces,
   wireTrackerConnections,
   wireTrackerProjectBoards,
+  wireTransportStatus,
   wireWorkflowRuns,
   wireWorkflowsOverlay,
   wireWorkingSprites,

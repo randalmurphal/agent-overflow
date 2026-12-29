@@ -664,11 +664,15 @@ the heartbeat period and does not judge browser-hidden intervals where timers
 and delivery may be throttled.
 
 After `hello`, the client arms the stale-socket watchdog before the first ping
-and may send a client `ping` frame requesting an immediate heartbeat. Resume
-uses this probe to verify an open socket; repeated wake signals do not extend
-its deadline. The connection banner distinguishes resume verification
-from replay and snapshot recovery, and reports recovery only for a connection
-that replaced an earlier one of the same client.
+and may send a client `ping` frame requesting an immediate heartbeat. A client
+`ping` carrying a bounded `id` (at most `MaxPingIDBytes`) is echoed through the
+event pump after draining queued events and, when the lease is active, flushing
+held background-lease deltas, providing an ordered delivery boundary on wake.
+Resume uses this probe to verify an open socket; repeated wake signals do not
+extend its deadline. The connection banner suppresses transient resume checks,
+resyncs, and reconnects until the backend has gone 4 seconds in the foreground
+without inbound progress, while showing terminal
+refusals, protocol mismatches, and restart progress immediately.
 
 ## Session lifetime and revocation
 

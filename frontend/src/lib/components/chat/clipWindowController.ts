@@ -8,10 +8,11 @@ export function createClipWindowController<T>(options: {
   list: TimelineVirtualizerHandle;
   nodes(): readonly T[];
   itemIds(node: T): Iterable<string>;
+  hasMoreNewer?: () => boolean;
 }): PaneScrollController {
   const { stick, list } = options;
   function visibleTimelineItemIds(): ReadonlySet<string> | null {
-    if (stick.owner === 'following') return null;
+    if (stick.owner === 'following' && !options.hasMoreNewer?.()) return null;
     const nodes = options.nodes();
     if (!nodes.length) return null;
     const offset = list.getScrollOffset();
