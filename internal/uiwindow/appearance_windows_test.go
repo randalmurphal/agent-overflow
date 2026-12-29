@@ -57,7 +57,9 @@ func TestApplyCaptionAndAppearanceMessageOnHiddenHWND(t *testing.T) {
 	}
 	defer func() {
 		delete(windowCaptions, hwnd)
-		destroyWindow.Call(hwnd)
+		if ok, _, destroyErr := destroyWindow.Call(hwnd); ok == 0 {
+			t.Errorf("DestroyWindow failed: %v", destroyErr)
+		}
 	}()
 
 	for _, hex := range []string{"#00212b", "#fdf6e3", "#00212b"} {
@@ -67,11 +69,32 @@ func TestApplyCaptionAndAppearanceMessageOnHiddenHWND(t *testing.T) {
 	}
 
 	windowCaptions[hwnd] = captionFor(BackgroundColour("#fdf6e3"))
-	if _, handled := AppearanceMessage(hwnd, 0x031a, 0, 0); handled {
-		t.Fatal("WM_THEMECHANGED must not consume Wails message handling")
-	}
-	if _, handled := AppearanceMessage(hwnd, 0x001a, 0x0043, 0); handled {
-		t.Fatal("WM_SETTINGCHANGE/SPI_SETHIGHCONTRAST must not consume Wails message handling")
+	for _, tc := range []struct {
+		name   string
+		msg    uint32
+		wParam uintptr
+	}{
+		{"WM_THEMECHANGED", 0x031a, 0},
+		{"WM_SETTINGCHANGE/SPI_SETHIGHCONTRAST", 0x001a, 0x0043},
+	} {
+		if windowsBuild >= 18985 {
+			dark := uint32(1)
+			if err := windows.DwmSetWindowAttribute(windows.HWND(hwnd), 20, unsafe.Pointer(&dark), uint32(unsafe.Sizeof(dark))); err != nil {
+				t.Fatalf("%s: seed dark attribute 20: %v", tc.name, err)
+			}
+		}
+		if _, handled := AppearanceMessage(hwnd, tc.msg, tc.wParam, 0); handled {
+			t.Fatalf("%s must not consume Wails message handling", tc.name)
+		}
+		if windowsBuild >= 18985 {
+			var got uint32 = 1
+			if err := windows.DwmGetWindowAttribute(windows.HWND(hwnd), 20, unsafe.Pointer(&got), uint32(unsafe.Sizeof(got))); err != nil {
+				t.Fatalf("%s: read attribute 20: %v", tc.name, err)
+			}
+			if got != 0 {
+				t.Fatalf("%s: attribute 20 = %d, want 0 after light refresh", tc.name, got)
+			}
+		}
 	}
 	if _, ok := windowCaptions[hwnd]; !ok {
 		t.Fatal("window caption entry dropped before WM_NCDESTROY")
