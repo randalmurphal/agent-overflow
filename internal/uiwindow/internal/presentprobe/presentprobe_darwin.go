@@ -6,9 +6,43 @@ package presentprobe
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework AppKit
+#cgo LDFLAGS: -framework AppKit -framework WebKit
 
 #import <AppKit/AppKit.h>
+#import <WebKit/WebKit.h>
+
+typedef struct {
+	NSRect frame, content, web, lights[3];
+	bool hitWeb;
+} aoChrome;
+
+static aoChrome aoChromeProbe(void *ptr) {
+	NSWindow *window = (__bridge NSWindow *)ptr;
+	NSView *content = window.contentView;
+	[content layoutSubtreeIfNeeded];
+	aoChrome c = { .frame = window.frame, .content = content.bounds };
+	// The browser pane places its own clip views in this same content view.
+	for (NSView *view in content.subviews) {
+		if (![view isKindOfClass:WKWebView.class]) continue;
+		c.web = view.frame;
+		// At the collapsed toggle, the toolbar must pass the press to WebKit.
+		NSPoint point = NSMakePoint(103, content.flipped ? 26 : NSHeight(content.bounds) - 26);
+		NSView *root = content;
+		while (root.superview) root = root.superview;
+		NSView *hit = [root hitTest:[content convertPoint:point toView:nil]];
+		c.hitWeb = [hit isDescendantOf:view];
+	}
+	NSWindowButton buttons[] = { NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton };
+	for (int i = 0; i < 3; i++) {
+		NSButton *b = [window standardWindowButton:buttons[i]];
+		if (b && !b.hiddenOrHasHiddenAncestor) {
+			NSRect rect = [b convertRect:b.bounds toView:content];
+			if (!content.flipped) rect.origin.y = NSHeight(content.bounds) - NSMaxY(rect);
+			c.lights[i] = rect;
+		}
+	}
+	return c;
+}
 
 typedef struct {
 	bool appActive;
@@ -92,5 +126,25 @@ func Read(window unsafe.Pointer) Presentation {
 		SharingNone:         bool(p.sharingNone),
 		Alpha:               float64(p.alpha),
 		AboveNormal:         p.level >= p.floatingLevel,
+	}
+}
+
+type Rect struct{ X, Y, Width, Height float64 }
+
+type Chrome struct {
+	Frame, Content, Web Rect
+	Lights              [3]Rect
+	HitWeb              bool
+}
+
+func ReadChrome(window unsafe.Pointer) Chrome {
+	c := C.aoChromeProbe(window)
+	rect := func(r C.NSRect) Rect {
+		return Rect{float64(r.origin.x), float64(r.origin.y), float64(r.size.width), float64(r.size.height)}
+	}
+	return Chrome{
+		Frame: rect(c.frame), Content: rect(c.content), Web: rect(c.web),
+		Lights: [3]Rect{rect(c.lights[0]), rect(c.lights[1]), rect(c.lights[2])},
+		HitWeb: bool(c.hitWeb),
 	}
 }

@@ -303,8 +303,8 @@ require (
 
 tool github.com/wailsapp/wails/v3/cmd/wails3
 
-// Fork pin: branch ao-v3.1.0, 17 commits on top of upstream v3.1.0
-// (4b454e443) through da3ad80a9. Rebased from v3.0.0-beta.4; retired upstreamed
+// Fork pin: branch ao-v3.1.0, 18 commits on top of upstream v3.1.0
+// (4b454e443) through c022a689f. Rebased from v3.0.0-beta.4; retired upstreamed
 // patches: Linux notification dismiss-vs-click (#6367), w32.GetStockObject
 // (#5875), base WebView2 ProcessFailed recovery + async rebuild + DComp target
 // release (#6002), and COM runtime error survival (#6302).
@@ -367,7 +367,11 @@ tool github.com/wailsapp/wails/v3/cmd/wails3
 //     setup, before the first navigation, and the controller is rebuilt
 //     once after the exit. At most 2 terminations per window per 10 minutes;
 //     past that the page is left alone.
-replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261210090728-da3ad80a9c66
+//
+// 11. macOS integrated titlebar (c022a689f): preserve the outer frame with
+//     FullSizeContent and guard startDrag against missing or unrelated events
+//     on cgo and purego. Report childFrame on purego script messages.
+replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261229174941-c022a689f767
 
 // Local patch on top of modernc.org/memory v1.12.1
 // (https://gitlab.com/cznic/memory/-/work_items/6): Darwin uses

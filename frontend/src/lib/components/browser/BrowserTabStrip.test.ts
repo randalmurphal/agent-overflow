@@ -1,6 +1,7 @@
 import { tick } from 'svelte';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { installMacWindowChrome } from '../../native/macWindowChrome.svelte';
 import BrowserTabStrip, { TAB_MAX_WIDTH, TAB_MIN_WIDTH } from './BrowserTabStrip.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
@@ -116,6 +117,14 @@ describe('<BrowserTabStrip>', () => {
     const { view, onAct } = mount([page('a'), page('b')]);
     tabOf(view, 'b').querySelector<HTMLElement>('[data-testid="browser-tab"]')!.click();
     expect(onAct).toHaveBeenCalledWith({ kind: 'activate', pageId: 'b' });
+  });
+
+  it('leaves a blank double-click for native window zoom in an integrated window', async () => {
+    vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
+    onTestFinished(installMacWindowChrome());
+    const { view, onEmptyDoubleClick } = mount([page('a')]);
+    await fireEvent.dblClick(view.getByTestId('browser-tab-strip-space'));
+    expect(onEmptyDoubleClick).not.toHaveBeenCalled();
   });
 
   it('toggles on a double-click of the strip\'s empty space, never of a tab or a button', async () => {

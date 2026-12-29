@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { hasMacIntegratedChrome } from '../../native/macWindowChrome.svelte';
   import Bot from '@lucide/svelte/icons/bot';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Globe from '@lucide/svelte/icons/globe';
@@ -206,6 +207,7 @@
   }
 
   function stripDoubleClick(event: MouseEvent): void {
+    if (hasMacIntegratedChrome()) return;
     if ((event.target as Element).closest('[data-tab-id], button')) return;
     onEmptyDoubleClick?.();
   }
@@ -213,7 +215,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="relative flex h-9 shrink-0 items-end bg-surface-1 pl-1.5 pr-1 pt-1.5 compact:h-11"
+  class="pane-titlebar tab-strip relative flex h-9 shrink-0 items-end bg-surface-1 pl-1.5 pr-1 pt-1.5 compact:h-11"
   data-testid="browser-tab-strip"
   onmousedown={(event) => {
     // Middle-press would start OS autoscroll; on a tab strip it closes tabs.
@@ -345,3 +347,13 @@
     onDismiss={() => (menu = null)}
   />
 {/if}
+
+<style>
+  /* Keep the active tab joined to the address bar at the new height. */
+  :global(.mac-window) .tab-strip {
+    padding-block: 0;
+  }
+  :global(.mac-window) .tab-strip > :is(button, span) {
+    margin-bottom: 0;
+  }
+</style>

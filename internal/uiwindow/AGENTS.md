@@ -14,6 +14,12 @@ history too. The real-window tests run with `AO_NATIVE_WINDOW_SMOKE=1`
 (undo_darwin_test.go); their windows are hidden or transparent and the app
 never activates.
 
+On macOS New uses MacTitleBarHiddenInsetUnified. The page owns the top
+52px and drag hit testing. Keep InvisibleTitleBarHeight zero. Only the
+window advertises integrated chrome and live fullscreen state to each
+document. Keep automatic event forwarding off and skip unchanged writes
+to preserve WebKit user activation.
+
 Route live window background and caption updates through
 `uiwindow.SetBackgroundColour`. Every `application.New` hosting these windows
 must set `Windows.WndProcInterceptor` to `uiwindow.AppearanceMessage` so

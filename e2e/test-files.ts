@@ -49,6 +49,7 @@ export const PROJECT_FILES = {
       /[\\/]compact-send-next-draft\.spec\.ts$/,
       /[\\/]chat-width\.spec\.ts$/,
       /[\\/]interface-scale\.spec\.ts$/,
+      /[\\/]mac-window-chrome\.spec\.ts$/,
       /[\\/]scroll-dpr\.spec\.ts$/,
       /[\\/]timeline-reading-position\.spec\.ts$/,
       /[\\/]timeline-wheel\.spec\.ts$/,

@@ -26,7 +26,7 @@
 </script>
 
 <section
-  class="flex h-full min-w-full flex-1 items-center justify-center bg-transparent px-8"
+  class="pane-placeholder flex h-full min-w-full flex-1 items-center justify-center bg-transparent px-8"
   data-testid="startup-screen"
 >
   {#if starting !== null}

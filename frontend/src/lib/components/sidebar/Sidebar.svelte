@@ -234,8 +234,12 @@
     const above = box.top - rail.top;
     const below = rail.bottom - box.bottom;
     const [edge, inset] = above <= below ? ['top', above] : ['bottom', below];
-    const offset = `min(${Math.max(PEEK_EDGE_GAP_PX, Math.round(inset))}px,50%)`;
-    return `${edge}:${offset};max-height:calc(100% - ${offset} - ${PEEK_EDGE_GAP_PX}px)`;
+    // The rail starts below the Mac titlebar. Resolve both anchors in
+    // that same available height, including after a window resize.
+    const band = 'var(--ao-mac-titlebar-h)';
+    const offset = `min(${Math.max(PEEK_EDGE_GAP_PX, Math.round(inset))}px,(100% - ${band}) / 2)`;
+    const position = edge === 'top' ? `calc(${band} + ${offset})` : offset;
+    return `${edge}:${position};max-height:calc(100% - ${band} - ${offset} - ${PEEK_EDGE_GAP_PX}px)`;
   }
 
   async function openPeekBeside(target: SidebarPeekTarget, tile: HTMLElement): Promise<void> {
@@ -444,8 +448,7 @@
 -->
 {#snippet fullBody()}
   {#if !compact}
-    <!-- The toggle keeps the place it has in the rail. -->
-    <div class="flex items-center gap-1 px-2.5 pt-3 pb-1">
+    <div class="sidebar-toolbar flex items-center gap-1 px-2.5 pt-3 pb-1">
       <SidebarToggleButton />
       <IconButton
         label={`Search${chordHintSuffix('sidebar.focus-search')}`}
@@ -518,7 +521,7 @@
       : [
         'absolute flex flex-col bg-surface-1 shadow-menu focus:outline-none',
         scopedPeek
-          ? 'left-12 max-w-[calc(100%-3.5rem)] overflow-hidden rounded-[var(--radius-card)] border border-border'
+          ? 'sidebar-scoped-peek left-12 max-w-[calc(100%-3.5rem)] overflow-hidden rounded-[var(--radius-card)] border border-border'
           : 'inset-y-0 left-0 border-r border-border-subtle',
         dragFromPeek ? 'z-[55]' : 'z-[35]',
         dragLeftPeek ? 'invisible pointer-events-none opacity-0' : '',

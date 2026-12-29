@@ -72,7 +72,7 @@
         {#await panelLoad then PanelComponent}
           <PanelComponent ctx={panelContext} />
         {:catch err}
-          <div class="flex h-full min-h-0 items-center justify-center px-4 text-sm text-error" data-testid="companion-pane-load-error">
+          <div class="pane-placeholder flex h-full min-h-0 items-center justify-center px-4 text-sm text-error" data-testid="companion-pane-load-error">
             Failed to load panel: {errString(err)}
           </div>
         {/await}
@@ -81,7 +81,7 @@
   </aside>
 {:else}
   <div
-    class="flex h-full min-h-0 items-center justify-center px-4 text-sm text-error"
+    class="pane-placeholder flex h-full min-h-0 items-center justify-center px-4 text-sm text-error"
     data-testid="companion-pane-broken"
     data-companion-pane-id={paneId}
     data-companion-source-pane-id={sourcePaneId}

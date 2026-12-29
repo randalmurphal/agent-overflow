@@ -175,7 +175,11 @@
 
 <!-- Wraps: a narrow pane carries the counts and the icon run on a second
      row instead of clipping them. -->
-<div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-2" data-testid="review-toolbar">
+<div
+  class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-2"
+  class:pane-titlebar={promotePaneId !== null}
+  data-testid="review-toolbar"
+>
   {#if scopeOptions.length > 0}
     <ReviewToolbarMenu ariaLabel="Review scope" testId="review-scope-select" disabled={!review}>
       {#snippet label()}<span>{scopeLabel}</span>{/snippet}

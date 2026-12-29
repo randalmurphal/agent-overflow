@@ -572,11 +572,11 @@
        them back in the eager startup graph that LazyThreadTerminalDrawer
        exists to keep them out of. -->
   {#await import('../terminal/TerminalView.svelte')}
-    <div class="flex h-full items-center justify-center text-xs text-fg-muted">Loading terminal...</div>
+    <div class="pane-placeholder flex h-full items-center justify-center text-xs text-fg-muted">Loading terminal...</div>
   {:then { default: TerminalView }}
     <TerminalView {pane} {onPaneDragStart} />
   {:catch err}
-    <div class="flex h-full items-center justify-center text-xs text-error" data-testid="terminal-pane-load-error">
+    <div class="pane-placeholder flex h-full items-center justify-center text-xs text-error" data-testid="terminal-pane-load-error">
       Failed to load terminal: {errString(err)}
     </div>
   {/await}
@@ -603,7 +603,7 @@
     data-ui-surface="chat-empty"
     data-thread-id=""
     data-testid="chat-empty"
-    class="flex h-full w-full items-center justify-center bg-transparent px-8"
+    class="pane-placeholder flex h-full w-full items-center justify-center bg-transparent px-8"
   >
     <p class="text-sm text-fg-muted">Select a thread or create a new one to get started.</p>
   </div>

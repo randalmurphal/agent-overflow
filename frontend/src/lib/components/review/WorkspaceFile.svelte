@@ -91,7 +91,7 @@
   }
 </script>
 
-<header class="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
+<header class="pane-titlebar flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
   <button type="button" class="text-fg-muted hover:text-fg" onclick={onReview}>Review</button>
   <span class="text-fg-subtle">/</span>
   <span title={absolute} class="min-w-0 flex-1 truncate font-mono text-fg">{name}</span>

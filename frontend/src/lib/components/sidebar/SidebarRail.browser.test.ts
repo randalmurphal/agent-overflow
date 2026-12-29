@@ -5,6 +5,7 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { page, userEvent } from 'vitest/browser';
 import { tick } from 'svelte';
 import '../../../app.css';
+import { installMacWindowChrome } from '../../native/macWindowChrome.svelte';
 import Sidebar from './Sidebar.svelte';
 import { PEEK_LEAVE_GRACE_MS } from '../../pageTiming';
 import type { Project, ProjectWithCounts, Thread } from '../../types/models';
@@ -447,4 +448,24 @@ describe('moving between the sidebar and the rail', () => {
     expect(getComputedStyle(docked).opacity).toBe('1');
     expect(getComputedStyle(docked).transform).toBe('none');
   });
+});
+
+it('anchors Mac peeks to the rail below the titlebar and keeps both in native airspace', async () => {
+  vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
+  onTestFinished(installMacWindowChrome());
+  const rail = await mount(['one']);
+  const panel = await openPeek('one');
+  const box = panel.getBoundingClientRect();
+  expect(rail.getBoundingClientRect().top).toBe(52);
+  expect(box.left).toBe(48);
+  expect(Math.round(box.top)).toBe(Math.round(tile('one').getBoundingClientRect().top));
+  expect(airspaceIntersects({ left: 80, right: 130, top: 0, bottom: 52 })).toBe(false);
+  expect(airspaceIntersects({ left: 80, right: 130, top: box.top + 2, bottom: box.bottom })).toBe(true);
+  await press(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-search"]')!);
+  const full = peekEl()!;
+  await waitFor(() => expect(getComputedStyle(full).opacity).toBe('1'));
+  expect(full.getBoundingClientRect().left).toBe(0);
+  expect(full.querySelector('.sidebar-toolbar')!.getBoundingClientRect().height).toBe(52);
+  expect(airspaceIntersects({ left: 80, right: 130, top: 0, bottom: 52 })).toBe(true);
+  expect(airspaceSurfaces()).toHaveLength(0);
 });
