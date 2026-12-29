@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/startuppage"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/wsllauncher"
 )
@@ -49,7 +50,7 @@ func TestStartupFailurePageUsesObservedCauseWithoutLeakingErrorContent(t *testin
 		{"other failure", "local backend could not be opened", errors.New(secret), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := string(startupFailureHTML(fmt.Errorf("%s: %w", secret, tc.err)))
+			body := string(startupFailurePage(fmt.Errorf("%s: %w", secret, tc.err)).HTML("#fdf6e3"))
 			if !strings.Contains(body, tc.want) {
 				t.Fatalf("page does not explain %q: %s", tc.want, body)
 			}
@@ -73,7 +74,7 @@ func TestStartupFailurePageUsesObservedCauseWithoutLeakingErrorContent(t *testin
 // bound RetryMigration by the name Wails registers it under. The other
 // failure pages have no button and no script.
 func TestMigrationRetryPageCallsRetryMigration(t *testing.T) {
-	body := string(migrationRetryPageHTML("Title <b>", "Reason: <script>x</script>"))
+	body := string(migrationRetryPage("Title <b>", "Reason: <script>x</script>").HTML("#fdf6e3"))
 	if !strings.Contains(body, "<h1>Title &lt;b&gt;</h1><p>Reason: &lt;script&gt;x&lt;/script&gt;</p>") {
 		t.Fatalf("the copy is not escaped: %s", body)
 	}
@@ -91,7 +92,8 @@ func TestMigrationRetryPageCallsRetryMigration(t *testing.T) {
 	if !strings.Contains(body, `"/wails/runtime"`) || !strings.Contains(body, `args: { "call-id": callId, methodName: method, args: [] }`) {
 		t.Fatalf("the Retry call is not Wails' CallBinding shape: %s", body)
 	}
-	for _, page := range [][]byte{failurePageHTML("t", "d", "a"), startupFailureHTML(errLaunchFailed)} {
+	for _, failure := range []startuppage.Failure{failurePage("t", "d", "a"), startupFailurePage(errLaunchFailed)} {
+		page := failure.HTML("#fdf6e3")
 		if strings.Contains(string(page), `id="ao-retry"`) || strings.Contains(string(page), "<script") {
 			t.Fatalf("a failure page without a remembered upgrade offers Retry: %s", page)
 		}

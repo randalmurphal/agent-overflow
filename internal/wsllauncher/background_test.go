@@ -66,6 +66,50 @@ func TestBackgroundCacheIsolationAndRecovery(t *testing.T) {
 	}
 }
 
+func TestBackgroundCacheSkipsReplaysAndRetriesFailedWrites(t *testing.T) {
+	dir := t.TempDir()
+	cache := NewBackgroundCache(dir, appidentity.ModeProd, "Ubuntu")
+	if err := cache.Save("#abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(cache.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewBackgroundCache(dir, appidentity.ModeProd, "Ubuntu")
+	if _, err := reopened.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*BackgroundCache{&cache, &reopened} {
+		if err := c.Save("#ABCDEF"); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(c.path)
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatalf("unchanged color replaced the cache: %v", err)
+		}
+	}
+	// A directory in place of the file makes the atomic rename fail.
+	if err := os.Remove(cache.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cache.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Save("#00212b"); err == nil {
+		t.Fatal("expected failed write")
+	}
+	if err := os.Remove(cache.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Save("#00212b"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := cache.Load(); err != nil || got != "#00212b" {
+		t.Fatalf("retry saved %q, %v", got, err)
+	}
+}
+
 func TestWindowBackgroundRejectsInvalidDirectives(t *testing.T) {
 	var paints []string
 	client, err := NewNotificationClient(NotificationClientConfig{

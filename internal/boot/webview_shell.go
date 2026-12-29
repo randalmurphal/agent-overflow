@@ -238,7 +238,7 @@ func (s webviewShell) windowOptions() (application.WebviewWindowOptions, error) 
 		Height:           800,
 		MinWidth:         800,
 		MinHeight:        600,
-		BackgroundColour: bootWindowBackgroundColour(),
+		BackgroundColour: s.pages.backgroundColour(),
 		// A background window is ordered in by PresentInBackground, never
 		// by Wails' show, which would make it key.
 		Hidden: s.background,

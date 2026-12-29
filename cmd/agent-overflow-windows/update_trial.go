@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"agent-overflow/internal/selfupdate"
+	"agent-overflow/internal/startuppage"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/supervise"
 	"agent-overflow/internal/wsldistro"
@@ -544,7 +545,7 @@ func (a *launcherApp) migrateBeforeLaunch(ctx context.Context, distro, payload s
 	})
 	if !end.Launch && end.Retry {
 		a.migrationRetry.Store(&launchTarget{distro: distro, transient: transient})
-		a.showFailurePage(migrationRetryPageHTML(end.Title, end.Detail))
+		a.showFailurePage(migrationRetryPage(end.Title, end.Detail))
 		return false
 	}
 	if !end.Launch {
@@ -557,11 +558,11 @@ func (a *launcherApp) migrateBeforeLaunch(ctx context.Context, distro, payload s
 
 // showUpdateFailure puts a fixed-copy failure page in the window.
 func (a *launcherApp) showUpdateFailure(title, detail string) {
-	a.showFailurePage(failurePageHTML(title, detail, ""))
+	a.showFailurePage(failurePage(title, detail, ""))
 }
 
 // showFailurePage puts page in the window as the startup failure.
-func (a *launcherApp) showFailurePage(page []byte) {
+func (a *launcherApp) showFailurePage(page startuppage.Failure) {
 	a.startupFailure.Store(&page)
 	if w := a.win(); w != nil {
 		w.SetURL("/startup-error")

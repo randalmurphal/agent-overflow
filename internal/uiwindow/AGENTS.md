@@ -14,6 +14,12 @@ history too. The real-window tests run with `AO_NATIVE_WINDOW_SMOKE=1`
 (undo_darwin_test.go); their windows are hidden or transparent and the app
 never activates.
 
+Route live window background and caption updates through
+`uiwindow.SetBackgroundColour`. Every `application.New` hosting these windows
+must set `Windows.WndProcInterceptor` to `uiwindow.AppearanceMessage` so
+Windows high-contrast changes refresh the caption and HWND destruction
+releases its saved colors.
+
 PresentInBackground orders a hidden macOS window in transparent,
 click-through, out of screen capture and above normal windows without
 making it key; isolated

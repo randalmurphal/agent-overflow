@@ -116,7 +116,7 @@ func runClient(rawURL string) {
 		Height:           800,
 		MinWidth:         800,
 		MinHeight:        600,
-		BackgroundColour: windowBackgroundColour(appearanceDir),
+		BackgroundColour: uiwindow.BackgroundColour(theme.WindowBackground(appearanceDir)),
 		URL:              stub.AppURL(),
 		KeyBindings:      uikeys.WithDevTools(uikeys.BrowserWithReload(stub.AppURL)),
 	})
@@ -179,7 +179,7 @@ func runDesktop(listenAddr string, helper supervise.ProcessRef) {
 		startErr = err
 		startErrMu.Unlock()
 	}
-	pages := newDesktopPages("")
+	pages := newDesktopPages("", theme.WindowBackground(bootSettingsDir()))
 
 	shell := webviewShell{
 		title:          appidentity.AppTitle(nativeSingleInstanceMode()),
@@ -326,24 +326,6 @@ func reconcileDesktopUpdate(appService *appservice.App) (desktopGate, desktopBoo
 	appservice.RefusePendingMigrations(appService)
 	gate := newDesktopGate(heldBackendLock.file)
 	return gate, gate.reconcile(context.Background())
-}
-
-// bootWindowBackgroundColour resolves the native window's construction
-// color — the ground visible while a resize outruns the webview's paint
-// — from the frontend's cached `themes/appearance.json#windowBackground`.
-//
-// This runs before the App service exists, so it goes through the
-// package-level reader rather than the theme Service: one small file
-// read on the boot path, and any failure (no config dir, absent file,
-// malformed value) keeps the compiled-in dark default. Getting it wrong
-// costs a wrong-colored resize flash, never a failed boot — which is why
-// nothing here is fatal and nothing here creates a directory.
-func bootWindowBackgroundColour() application.RGBA {
-	return windowBackgroundColour(bootSettingsDir())
-}
-
-func windowBackgroundColour(dir string) application.RGBA {
-	return uiwindow.BackgroundColour(theme.WindowBackground(dir))
 }
 
 // loadPersistedWindowGeometry reads the saved desktop window placement from

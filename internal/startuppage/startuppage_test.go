@@ -54,7 +54,7 @@ func TestReportFollowsTheLaunch(t *testing.T) {
 func TestServeAnswersItsRoutesUncached(t *testing.T) {
 	report := Report{Title: "Starting Agent Overflow", Status: "Applying migration 1 of 2 a", Phase: "store.migrate", Step: 1, Steps: 2, ElapsedMs: 42}
 	failure := []byte("first failure")
-	loading := Loading("Waiting <for> it")
+	loading := Loading("Waiting <for> it", "")
 	serve := func(path string) (*httptest.ResponseRecorder, bool) {
 		rec := httptest.NewRecorder()
 		served := Serve(rec, httptest.NewRequest("GET", path, nil), loading,
@@ -116,7 +116,7 @@ func TestServeAnswersItsRoutesUncached(t *testing.T) {
 // Retry method has the button, which calls that method the way Wails
 // registers a bound call.
 func TestFailurePageEscapesItsCopyAndOffersRetryOnlyWhenAsked(t *testing.T) {
-	plain := string(Failure{Title: "Title <b>", Detail: "Reason: <script>x</script>", Action: "Do <this>", Log: `/home/u/<log>`}.HTML())
+	plain := string(Failure{Title: "Title <b>", Detail: "Reason: <script>x</script>", Action: "Do <this>", Log: `/home/u/<log>`}.HTML(""))
 	for _, want := range []string{
 		"<h1>Title &lt;b&gt;</h1><p>Reason: &lt;script&gt;x&lt;/script&gt;</p><p>Do &lt;this&gt;</p>",
 		"<p>Startup details: <code>/home/u/&lt;log&gt;</code></p>",
@@ -128,12 +128,12 @@ func TestFailurePageEscapesItsCopyAndOffersRetryOnlyWhenAsked(t *testing.T) {
 	if strings.Contains(plain, `id="ao-retry"`) || strings.Contains(plain, "<script") {
 		t.Fatalf("a page without Retry offers it: %s", plain)
 	}
-	if strings.Contains(string(Failure{Title: "t", Detail: "d", Log: "l"}.HTML()), "<p></p>") {
+	if strings.Contains(string(Failure{Title: "t", Detail: "d", Log: "l"}.HTML("")), "<p></p>") {
 		t.Fatal("a page without an action renders an empty paragraph")
 	}
 
 	method := `main.helper"App.RetryMigration`
-	retry := string(Failure{Title: "t", Detail: "d", Log: "l", Retry: method}.HTML())
+	retry := string(Failure{Title: "t", Detail: "d", Log: "l", Retry: method}.HTML(""))
 	if n := strings.Count(retry, `<button id="ao-retry"`); n != 1 {
 		t.Fatalf("the page has %d Retry buttons", n)
 	}
@@ -145,15 +145,18 @@ func TestFailurePageEscapesItsCopyAndOffersRetryOnlyWhenAsked(t *testing.T) {
 	}
 }
 
-func TestLoadingOnUsesCachedBackgroundAndContrastingText(t *testing.T) {
-	for _, tc := range []struct{ hex, want string }{
-		{"#fdf6e3", "background: #fdf6e3; color: #000"},
-		{"#00212b", "background: #00212b; color: #fff"},
-		{"</style>", "background: #16161e; color: #fff"},
+func TestStartupPagesUseCachedBackgroundAndContrastingText(t *testing.T) {
+	for _, tc := range []struct{ hex, ground, palette string }{
+		{"#fdf6e3", "background: #fdf6e3; color: #000", "--accent: #17489b; --error: #971b36; --code: #e5edff"},
+		{"#00212b", "background: #00212b; color: #fff", "--accent: #93baff; --error: #ff9baa; --code: #1a1b26"},
+		{"#757575", "background: #757575; color: #fff", "--accent: #fff; --error: #fff"},
+		{"#767676", "background: #767676; color: #000", "--accent: #000; --error: #000"},
+		{"</style>", "background: #16161e; color: #fff", "--accent: #93baff"},
 	} {
-		page := string(LoadingOn("Starting", tc.hex))
-		if !strings.Contains(page, tc.want) || strings.Count(page, "</style>") != 1 {
-			t.Fatalf("background %q: %s", tc.hex, page)
+		for _, page := range []string{string(Loading("Starting", tc.hex)), string(Failure{Retry: "Retry"}.HTML(tc.hex))} {
+			if !strings.Contains(page, tc.ground) || !strings.Contains(page, tc.palette) || strings.Count(page, "</style>") != 1 {
+				t.Fatalf("background %q: %s", tc.hex, page)
+			}
 		}
 	}
 }

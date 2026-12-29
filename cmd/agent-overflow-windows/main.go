@@ -631,7 +631,9 @@ type launcherApp struct {
 	// backend cannot answer a fresh one. atomic.Pointer because the writer
 	// is launchAndShow (goroutine) and the reader is the Wails event loop.
 	backendURL     atomic.Pointer[string]
-	startupFailure atomic.Pointer[[]byte]
+	startupFailure atomic.Pointer[startuppage.Failure]
+	startupDistro  string
+	startupCache   wsllauncher.BackgroundCache
 	// loading is what /loading.json reports while the backend starts.
 	loading startuppage.Status
 }
@@ -810,7 +812,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 		l, bs, err = a.launchAndProbe(ctx, distro, binPath)
 	}
 	if err != nil {
-		page := startupFailureHTML(err)
+		page := startupFailurePage(err)
 		a.startupFailure.Store(&page)
 		if errors.Is(err, wsllauncher.ErrBackendUnreachable) {
 			w.SetURL("/connectivity-error")
@@ -1452,7 +1454,9 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		singleInstance = nil
 		services = []application.Service{application.NewService(a)}
 	}
-	hex, err := backgroundCache(chosen).Load()
+	a.startupDistro = chosen
+	a.startupCache = backgroundCache(chosen)
+	hex, err := a.startupCache.Load()
 	if err != nil {
 		log.Printf("launcher: read window background: %v", err)
 	}
@@ -1468,11 +1472,11 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		})),
 		Services: services,
 		Assets: application.AssetOptions{
-			Handler: pickerAssetHandler(distros, hex, func() []byte {
+			Handler: pickerAssetHandler(distros, hex, func() startuppage.Failure {
 				if page := a.startupFailure.Load(); page != nil {
 					return *page
 				}
-				return startupFailureHTML(nil)
+				return startupFailurePage(nil)
 			}, func() startuppage.Report { return a.loading.Report(time.Now()) }),
 		},
 		Windows: webviewBrowserOptions(mode, profileDir, diagnosticsDir, !applier, disableGPUVsync),
@@ -1628,7 +1632,15 @@ func (a *launcherApp) afterWindow(chosen string, transient bool) {
 }
 
 func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap, distro string) error {
-	cache := backgroundCache(distro)
+	// The picker can select a different distro from the original launch.
+	// The ordered background handler owns this copy for all reconnects.
+	cache := a.startupCache
+	if !strings.EqualFold(distro, a.startupDistro) {
+		cache = backgroundCache(distro)
+		if _, err := cache.Load(); err != nil {
+			log.Printf("launcher: read window background: %v", err)
+		}
+	}
 	client, err := wsllauncher.NewNotificationClient(wsllauncher.NotificationClientConfig{
 		WSURL:   fmt.Sprintf("ws://127.0.0.1:%d/ws", bs.Port),
 		Token:   bs.Token,

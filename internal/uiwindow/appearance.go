@@ -12,10 +12,7 @@ import (
 // BackgroundColour resolves a cached ground for window construction.
 // A missing or corrupt cache uses the same dark fallback in both shells.
 func BackgroundColour(hex string) application.RGBA {
-	r, g, b, err := theme.ParseHexColor(hex)
-	if err != nil {
-		return application.NewRGBA(22, 22, 30, 255)
-	}
+	r, g, b := theme.WindowBackgroundRGB(hex)
 	return application.NewRGBA(r, g, b, 255)
 }
 
@@ -26,8 +23,8 @@ type caption struct {
 
 func captionFor(c application.RGBA) caption {
 	result := caption{background: uint32(c.Red) | uint32(c.Green)<<8 | uint32(c.Blue)<<16}
-	if theme.DarkBackground(c.Red, c.Green, c.Blue) {
-		result.dark = true
+	result.dark, _ = theme.BackgroundContrast(c.Red, c.Green, c.Blue)
+	if result.dark {
 		result.text = 0xffffff
 	}
 	return result

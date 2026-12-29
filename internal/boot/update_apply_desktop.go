@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/startuppage"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/theme"
 	"agent-overflow/internal/uiwindow"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -131,7 +132,7 @@ func runDesktopApplyWindow(flags desktopApplyFlags) int {
 		return 1
 	}
 	title := appidentity.AppTitle(nativeSingleInstanceMode())
-	window := &desktopApplyWindow{pages: newDesktopPages("Preparing the update")}
+	window := &desktopApplyWindow{pages: newDesktopPages("Preparing the update", theme.WindowBackground(bootSettingsDir()))}
 	window.running.Store(true)
 	window.applier = &desktopApplier{
 		flags:       flags,
@@ -165,7 +166,7 @@ func runDesktopApplyWindow(flags desktopApplyFlags) int {
 			Height:           800,
 			MinWidth:         800,
 			MinHeight:        600,
-			BackgroundColour: bootWindowBackgroundColour(),
+			BackgroundColour: window.pages.backgroundColour(),
 			URL:              startuppage.LoadingPath,
 		}, loadPersistedWindowGeometry(), nil)
 		w.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
