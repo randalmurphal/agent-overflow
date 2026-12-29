@@ -421,8 +421,10 @@ func applyRows(target *Settings, rows map[string]string, want Tier) {
 	applyLegacyNotifyRows(target, rows, want)
 }
 
-// applyLegacyNotifyRows preserves pre-collapse mutes from the retired 7-kind
-// device keys until the screen saves a value under the 3 category keys.
+// applyLegacyNotifyRows preserves pre-collapse mutes from all 7 retired
+// per-kind device keys until the screen saves a value under the 3 category keys.
+//
+//ao:compat-expire v0.1.3
 func applyLegacyNotifyRows(target *Settings, rows map[string]string, want Tier) {
 	if want != TierDevice {
 		return
@@ -430,10 +432,16 @@ func applyLegacyNotifyRows(target *Settings, rows map[string]string, want Tier) 
 	if _, hasNew := rows["notifyFinished"]; !hasNew && rows["notifyTurnComplete"] == "false" {
 		target.NotifyFinished = false
 	}
-	if _, hasNew := rows["notifyNeedsYou"]; !hasNew && rows["notifyApprovalNeeded"] == "false" {
+	if _, hasNew := rows["notifyNeedsYou"]; !hasNew &&
+		(rows["notifyApprovalNeeded"] == "false" ||
+			rows["notifyThreadAttention"] == "false" ||
+			rows["notifyWorkflowAttention"] == "false") {
 		target.NotifyNeedsYou = false
 	}
-	if _, hasNew := rows["notifyProblems"]; !hasNew && rows["notifyError"] == "false" {
+	if _, hasNew := rows["notifyProblems"]; !hasNew &&
+		(rows["notifyError"] == "false" ||
+			rows["notifyProviderSignedOut"] == "false" ||
+			rows["notifyAppUpdate"] == "false") {
 		target.NotifyProblems = false
 	}
 }
@@ -507,6 +515,14 @@ func (s *Service) seedTiers() {
 		log.Printf("settings: decode %s for tier seeding: %v", s.path, err)
 		return
 	}
+	// Preserve pre-collapse mutes stored in settings.json under the retired
+	// 7-kind keys when seeding into the backend screen's device bucket.
+	//ao:compat-expire v0.1.3
+	rawStr := make(map[string]string, len(raw))
+	for k, v := range raw {
+		rawStr[k] = string(v)
+	}
+	applyLegacyNotifyRows(&loaded, rawStr, TierDevice)
 	values, err := keyValues(sanitizeLoadedSettings(loaded))
 	if err != nil {
 		log.Printf("settings: project file for tier seeding: %v", err)
@@ -550,6 +566,22 @@ func (s *Service) seedTiers() {
 				continue
 			}
 			entries[key] = value
+		}
+		if target.tier == TierDevice {
+			// Also seed migrated category keys derived from retired 7-kind keys
+			// in settings.json (which were not named directly in raw).
+			//ao:compat-expire v0.1.3
+			for _, key := range []string{"notifyNeedsYou", "notifyFinished", "notifyProblems"} {
+				if _, taken := existing[key]; taken {
+					continue
+				}
+				if _, already := entries[key]; already {
+					continue
+				}
+				if value, ok := values[key]; ok && value != defaults[key] {
+					entries[key] = value
+				}
+			}
 		}
 		if len(entries) == 0 {
 			continue

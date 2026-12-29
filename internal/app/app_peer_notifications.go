@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,28 +19,33 @@ import (
 
 // Multi-desktop paired notification feed:
 //
-// A desktop host with an OS notification presenter subscribes over a single
-// narrow WebSocket (`channels: ["notification:send"]`) to each paired personal
-// computer. Incoming canonical facts are origin-authenticated (`Target.BackendID`
-// forced to the dialed peer), namespaced as `<backendId>|<id>`, attributed with
-// the computer name, and routed through `a.notifyOS` so this machine's own
-// preferences, sounds, and attended-screen presence apply uniformly to local
-// and remote threads alike.
+// A desktop host with an active desktop/launcher presenter subscribes over one
+// narrow WebSocket (`channels: ["notification:send"]`) to each personal paired
+// computer (`ConnectedOwnDeviceIDs`). Incoming canonical facts are reconciled
+// through the shared `notify.StreamCursor` (handling live-before-replay, gap
+// ties, restart baselines, and silent folded catch-up), origin-authenticated
+// (`Target.BackendID` forced to the dialed peer), namespaced with
+// `notify.ScopedID`, attributed with the computer's current display name, and
+// routed through `a.notifyOS`.
 //
-// The same lightweight connection reports this desktop's OS-level activity
-// (`presence` frame with `active: true/false`) so the paired computer holds
-// phone pushes while the owner is actively working on this desktop and flushes
-// them promptly when this desktop goes idle, locks, or disconnects.
+// The same lightweight connection reports `a.localDesktopActive()` on its
+// `presence` frame so the paired computer holds phone pushes while the owner
+// is active on this desktop (native OS idle on macOS/Windows, or loopback
+// launcher/SPA activity on WSL/Linux) without ever feeding remote activity
+// back in a cycle.
 
 const (
-	peerNotifyMinBackoff  = 1 * time.Second
-	peerNotifyMaxBackoff  = 30 * time.Second
-	peerNotifyIdlePoll    = 10 * time.Second
-	peerNotifyWriteTimout = 10 * time.Second
+	peerNotifyMinBackoff   = 1 * time.Second
+	peerNotifyMaxBackoff   = 30 * time.Second
+	peerNotifyOfflineWait  = 5 * time.Minute
+	peerNotifyIdlePoll     = 10 * time.Second
+	peerNotifyWriteTimeout = 10 * time.Second
+	maxPendingPeerNotifies = 64
 )
 
 type peerNotificationFeed struct {
 	mu       sync.Mutex
+	eligible bool
 	started  bool
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -50,6 +54,7 @@ type peerNotificationFeed struct {
 	dialHook func(ctx context.Context, id string) (*attachedbackends.PeerNotificationConn, error)
 	listHook func() []transport.AttachedProfile
 	idlePoll time.Duration
+	pending  chan struct{}
 }
 
 type peerNotifyWorker struct {
@@ -80,15 +85,25 @@ type peerNotifyServerFrame struct {
 	Events  []peerNotifyEvent `json:"events,omitempty"`
 }
 
+// SetPeerNotificationsEnabled marks this process as owning a real desktop
+// notification surface (native desktop window or WSL launcher bridge), as
+// opposed to headless `serve` or test harnesses.
+func SetPeerNotificationsEnabled(a *App, enabled bool) {
+	a.peerNotify.mu.Lock()
+	a.peerNotify.eligible = enabled
+	a.peerNotify.mu.Unlock()
+}
+
 // startPeerNotifications starts lightweight `notification:send` subscriptions
-// to all paired computers on desktop hosts that own an OS presenter.
+// to all personal paired computers. Runs inside startUnattendedWork (after the
+// supervisor activation gate commits), never during initStores.
 func (a *App) startPeerNotifications() {
 	if a.osNotifications == nil {
 		return
 	}
 	a.peerNotify.mu.Lock()
 	hasHooks := a.peerNotify.dialHook != nil && a.peerNotify.listHook != nil
-	if !hasHooks && (a.backends == nil || a.netReach.LoopbackOnly()) {
+	if !hasHooks && (!a.peerNotify.eligible || a.backends == nil || a.netReach.LoopbackOnly()) {
 		a.peerNotify.mu.Unlock()
 		return
 	}
@@ -101,6 +116,7 @@ func (a *App) startPeerNotifications() {
 	a.peerNotify.ctx = ctx
 	a.peerNotify.cancel = cancel
 	a.peerNotify.workers = make(map[string]*peerNotifyWorker)
+	a.peerNotify.pending = make(chan struct{}, maxPendingPeerNotifies)
 	a.peerNotify.started = true
 	a.peerNotify.mu.Unlock()
 
@@ -131,29 +147,35 @@ func (a *App) reconcilePeerNotifications() {
 		return
 	}
 	listFn := a.peerNotify.listHook
-	if listFn == nil && a.backends != nil {
-		listFn = a.backends.Attached
-	}
-	a.peerNotify.mu.Unlock()
-	if listFn == nil {
-		return
-	}
-
 	selfID := a.notificationBackendID()
-	attached := listFn()
-	wanted := make(map[string]struct{}, len(attached))
-	for _, profile := range attached {
-		if profile.BackendID == "" || profile.BackendID == selfID {
-			continue
+	var wanted map[string]struct{}
+	if listFn != nil {
+		profiles := listFn()
+		wanted = make(map[string]struct{}, len(profiles))
+		for _, p := range profiles {
+			if p.BackendID != "" && p.BackendID != selfID {
+				wanted[p.BackendID] = struct{}{}
+			}
 		}
-		wanted[profile.BackendID] = struct{}{}
-	}
-
-	a.peerNotify.mu.Lock()
-	if !a.peerNotify.started {
+	} else if a.backends != nil {
+		// Only dial personal own-device computers — never shared/guest pairings.
+		ids, err := a.backends.ConnectedOwnDeviceIDs()
+		if err != nil {
+			a.peerNotify.mu.Unlock()
+			log.Printf("notifications: list personal paired computers: %v", err)
+			return
+		}
+		wanted = make(map[string]struct{}, len(ids))
+		for _, id := range ids {
+			if id != "" && id != selfID {
+				wanted[id] = struct{}{}
+			}
+		}
+	} else {
 		a.peerNotify.mu.Unlock()
 		return
 	}
+
 	for id, worker := range a.peerNotify.workers {
 		if _, keep := wanted[id]; !keep {
 			worker.cancel()
@@ -193,25 +215,31 @@ func (a *App) wakePeerNotification(backendID string) {
 
 func (a *App) runPeerNotificationWorker(ctx context.Context, backendID string, wake <-chan struct{}) {
 	wait := peerNotifyMinBackoff
-	var lastLaunchID string
-	var lastSeq uint64
+	cursor := notify.NewStreamCursor(true)
 
 	for ctx.Err() == nil {
 		started := time.Now()
-		connected, err := a.runPeerNotificationConn(ctx, backendID, &lastLaunchID, &lastSeq)
+		connected, err := a.runPeerNotificationConn(ctx, backendID, cursor)
 		if ctx.Err() != nil {
-			return
-		}
-		if errors.Is(err, deviceclient.ErrSessionEnded) || errors.Is(err, deviceclient.ErrNoSession) {
 			return
 		}
 		if err != nil {
 			log.Printf("notifications: paired computer %s feed disconnected: %v", backendID, err)
 		}
-		if connected && time.Since(started) >= 5*time.Second {
+		// Never exit permanently on transient session errors while the worker
+		// is still registered; membership changes own worker cancellation.
+		// When the peer is offline or protocol-mismatched, park on SetReachable
+		// wakes (with a 5m fallback) instead of hammering every 30s.
+		nextWait := wait
+		if !connected && (deviceclient.IsUnreachable(err) || isProtocolMismatch(err)) {
+			nextWait = peerNotifyOfflineWait
+		} else if connected && time.Since(started) >= 5*time.Second {
 			wait = peerNotifyMinBackoff
+			nextWait = wait
+		} else if errors.Is(err, notify.ErrStreamReconnect) {
+			nextWait = peerNotifyMinBackoff
 		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(nextWait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -220,18 +248,22 @@ func (a *App) runPeerNotificationWorker(ctx context.Context, backendID string, w
 			timer.Stop()
 			wait = peerNotifyMinBackoff
 		case <-timer.C:
-			if wait < peerNotifyMaxBackoff {
+			if nextWait == wait && wait < peerNotifyMaxBackoff {
 				wait = min(wait*2, peerNotifyMaxBackoff)
 			}
 		}
 	}
 }
 
+func isProtocolMismatch(err error) bool {
+	_, ok := transport.AsProtocolMismatch(err)
+	return ok
+}
+
 func (a *App) runPeerNotificationConn(
 	ctx context.Context,
 	backendID string,
-	lastLaunchID *string,
-	lastSeq *uint64,
+	cursor *notify.StreamCursor,
 ) (bool, error) {
 	a.peerNotify.mu.Lock()
 	dialFn := a.peerNotify.dialHook
@@ -272,7 +304,7 @@ func (a *App) runPeerNotificationConn(
 		if err != nil {
 			return err
 		}
-		wCtx, wCancel := context.WithTimeout(connCtx, peerNotifyWriteTimout)
+		wCtx, wCancel := context.WithTimeout(connCtx, peerNotifyWriteTimeout)
 		defer wCancel()
 		writeMu.Lock()
 		defer writeMu.Unlock()
@@ -286,79 +318,45 @@ func (a *App) runPeerNotificationConn(
 		return true, err
 	}
 
-	// On first connect or peer restart (LaunchID changed), seed lastSeq from
-	// the peer's current head so cold-booting a laptop does not replay a
-	// storm of historical toasts. On reconnect within the same launch, replay
-	// from the last seen sequence so alerts missed during a brief drop arrive.
-	if peerConn.LaunchID != "" && peerConn.LaunchID != *lastLaunchID {
-		*lastLaunchID = peerConn.LaunchID
-		*lastSeq = peerConn.ReplayBaseline[notify.SendChannel]
-	}
+	replayFrom := cursor.BeginConnection(peerConn.LaunchID, peerConn.ReplayBaseline[notify.SendChannel])
 	if err := writeFrame(peerNotifyClientFrame{
 		Type:             "replay",
-		LastSeqByChannel: map[string]uint64{notify.SendChannel: *lastSeq},
+		LastSeqByChannel: map[string]uint64{notify.SendChannel: replayFrom},
 	}); err != nil {
 		return true, err
 	}
 
-	// Report this desktop's OS-level activity to the paired computer so it
-	// holds/flushes phone pushes accurately while we are working here.
-	a.push.mu.Lock()
-	idleProbe := a.push.osIdleActive
-	a.push.mu.Unlock()
-	if idleProbe != nil {
-		go func() {
-			last := idleProbe()
-			if err := writeFrame(peerNotifyClientFrame{Type: "presence", Active: last}); err != nil {
+	// Report THIS desktop's own local activity (OS-idle probe on macOS/Windows,
+	// or loopback launcher/SPA activity on WSL/Linux — never remote peers) so
+	// the paired computer holds/flushes phone pushes accurately.
+	go func() {
+		last := a.localDesktopActive()
+		if err := writeFrame(peerNotifyClientFrame{Type: "presence", Active: last}); err != nil {
+			return
+		}
+		ticker := time.NewTicker(idleInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-connCtx.Done():
 				return
-			}
-			ticker := time.NewTicker(idleInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-connCtx.Done():
+			case <-ticker.C:
+				cur := a.localDesktopActive()
+				if cur == last {
+					continue
+				}
+				last = cur
+				if err := writeFrame(peerNotifyClientFrame{Type: "presence", Active: cur}); err != nil {
 					return
-				case <-ticker.C:
-					cur := idleProbe()
-					if cur == last {
-						continue
-					}
-					last = cur
-					if err := writeFrame(peerNotifyClientFrame{Type: "presence", Active: cur}); err != nil {
-						return
-					}
 				}
 			}
-		}()
-	}
+		}
+	}()
 
-	handleEvent := func(ev peerNotifyEvent) {
-		if ev.Channel != notify.SendChannel {
-			return
+	dispatchSends := func(sends []notify.Send) {
+		for _, send := range sends {
+			a.presentPeerNotification(connCtx, peerConn.BackendID, peerConn.BackendName, send)
 		}
-		if ev.Gap {
-			if ev.Seq > *lastSeq {
-				*lastSeq = ev.Seq
-			}
-			if len(ev.Data) == 0 {
-				return
-			}
-		}
-		if ev.Seq > 0 && ev.Seq <= *lastSeq {
-			return
-		}
-		if ev.Seq > *lastSeq {
-			*lastSeq = ev.Seq
-		}
-		if len(ev.Data) == 0 {
-			return
-		}
-		var send notify.Send
-		if err := json.Unmarshal(ev.Data, &send); err != nil {
-			log.Printf("notifications: ignore malformed frame from paired computer %s: %v", backendID, err)
-			return
-		}
-		a.presentPeerNotification(peerConn.BackendID, peerConn.BackendName, send)
 	}
 
 	for {
@@ -371,44 +369,98 @@ func (a *App) runPeerNotificationConn(
 			continue
 		}
 		switch frame.Type {
+		case "replay":
+			sends, err := cursor.EndReplay()
+			if err != nil {
+				return true, err
+			}
+			dispatchSends(sends)
 		case "event":
-			handleEvent(peerNotifyEvent{
-				Channel: frame.Channel,
-				Seq:     frame.Seq,
-				Data:    frame.Data,
-				Gap:     frame.Gap,
+			if frame.Channel != notify.SendChannel {
+				continue
+			}
+			sends, err := cursor.Push(notify.StreamEvent{
+				Seq:  frame.Seq,
+				Data: frame.Data,
+				Gap:  frame.Gap,
 			})
+			if err != nil {
+				return true, err
+			}
+			dispatchSends(sends)
 		case "batch":
 			for _, ev := range frame.Events {
-				handleEvent(ev)
+				if ev.Channel != notify.SendChannel {
+					continue
+				}
+				sends, err := cursor.Push(notify.StreamEvent{
+					Seq:  ev.Seq,
+					Data: ev.Data,
+					Gap:  ev.Gap,
+				})
+				if err != nil {
+					return true, err
+				}
+				dispatchSends(sends)
 			}
 		}
 	}
 }
 
+func (a *App) currentPeerDisplayName(backendID, fallback string) string {
+	if a.backends != nil {
+		if profile, ok, err := a.backends.Lookup(backendID); err == nil && ok && profile.Name != "" {
+			return profile.Name
+		}
+	}
+	return fallback
+}
+
 // presentPeerNotification authenticates, namespaces, attributes, and routes a
 // paired computer's notification through this desktop's local presenter gate.
-func (a *App) presentPeerNotification(backendID, backendName string, send notify.Send) {
-	if err := notify.ValidateSend(send); err != nil {
+func (a *App) presentPeerNotification(connCtx context.Context, backendID, fallbackName string, send notify.Send) {
+	if connCtx.Err() != nil {
 		return
 	}
-	send.ID = backendID + "|" + send.ID
+	if err := notify.ValidateSend(send); err != nil {
+		log.Printf("notifications: drop invalid frame from paired computer %s: %v", backendID, err)
+		return
+	}
+	send.ID = notify.ScopedID(backendID, send.ID)
 	if !send.Retract {
 		// Origin authentication: never let a paired computer target another backend.
 		send.Target.BackendID = backendID
-		if backendName != "" {
-			switch {
-			case send.Body == "":
-				send.Body = backendName
-			case !strings.Contains(send.Body, backendName):
-				send.Body = backendName + " · " + send.Body
+		if name := a.currentPeerDisplayName(backendID, fallbackName); name != "" {
+			if send.Body == "" {
+				send.Body = name
+			} else {
+				send.Body = name + " · " + send.Body
 			}
 		}
 	}
 	if err := notify.ValidateSend(send); err != nil {
+		log.Printf("notifications: drop invalid scoped frame from paired computer %s: %v", backendID, err)
 		return
 	}
+
+	// Bound queued peer work so a misbehaving peer cannot flood the shared
+	// local notification queue.
+	pending := a.peerNotify.pending
+	if pending != nil {
+		select {
+		case pending <- struct{}{}:
+		default:
+			log.Printf("notifications: peer notification queue saturated; dropping frame from %s", backendID)
+			return
+		}
+	}
 	a.notifications.queue.Go(func() {
+		if pending != nil {
+			defer func() { <-pending }()
+		}
+		if connCtx.Err() != nil {
+			return
+		}
 		a.logNotificationFailure(a.notifyOS(send))
 	})
 }

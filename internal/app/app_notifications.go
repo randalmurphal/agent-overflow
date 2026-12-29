@@ -360,11 +360,11 @@ func (a *App) PreviewNotificationSound(event string) error {
 func notificationPreviewFor(event notify.SoundEvent) (notify.Kind, string, bool) {
 	switch event {
 	case notify.SoundTurnComplete:
-		return notify.KindTurnComplete, "This is the turn complete sound.", true
+		return notify.KindTurnComplete, "This is the finished sound.", true
 	case notify.SoundInputNeeded:
-		return notify.KindApprovalNeeded, "This is the approval needed sound.", true
+		return notify.KindApprovalNeeded, "This is the needs you sound.", true
 	case notify.SoundAttention:
-		return notify.KindError, "This is the attention sound.", true
+		return notify.KindError, "This is the problems and updates sound.", true
 	default:
 		return "", "", false
 	}

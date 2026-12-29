@@ -38,6 +38,10 @@
 import { setPresenceEverywhere } from '../transport/backends';
 import { isNativeShell } from '../native/platform';
 import { isCompactLayout } from './layoutMode.svelte';
+import {
+  browserNotificationPermission,
+  pagePresentsNotificationsLocally,
+} from './browserNotificationPresenter.svelte';
 import { getFocusedThreadPaneId, getThreadPaneOf, openThreadIds, paneCommandTarget } from './panes.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
@@ -119,9 +123,12 @@ function composePresence(): ScreenPresence {
   // Focus is the app being in front, which is what "quiet while I am already
   // looking" means. A visible window sitting behind another app keeps its
   // panes but is not focused, which is exactly the case the second rule is for.
+  // A remote browser that cannot display web notifications (permission not
+  // granted) must not claim active desktop presence to hold phone pushes.
+  const canPresent = !pagePresentsNotificationsLocally() || browserNotificationPermission() === 'granted';
   return {
     focused: documentAttended(),
-    active: !isNativeShell() && activeInput,
+    active: !isNativeShell() && activeInput && canPresent,
     threads,
   };
 }
@@ -220,7 +227,11 @@ export function installScreenPresence(): () => void {
   onChange();
   return () => {
     clearInPageIdleTimer();
+    const wasActive = inPageActive.current;
     inPageActive.current = false;
     life.dispose();
+    if (wasActive) {
+      refreshScreenPresence();
+    }
   };
 }

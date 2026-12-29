@@ -55,6 +55,10 @@ func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsO
 			}
 		}
 
+		// Complete replay handshake before streaming live frames.
+		replayDone, _ := json.Marshal(map[string]any{"type": "replay"})
+		_ = conn.Write(ctx, websocket.MessageText, replayDone)
+
 		// Emit a presentation carrying a spoofed target.backendId, followed by
 		// its retraction.
 		sendPayload, _ := json.Marshal(notify.Send{
@@ -109,6 +113,13 @@ func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsO
 	defer server.Close()
 
 	app, recorder := newNotificationMappingApp(t)
+	bus := transport.NewEventBus(32)
+	t.Cleanup(bus.Close)
+	app.SetEventBus(bus)
+	localSub := bus.Subscribe()
+	defer localSub.Close()
+	localSub.SetOriginLoopback(true)
+	localSub.SetPersonalDesktop(true)
 	var osActive atomic.Bool
 	osActive.Store(true)
 	SetOSIdleProbe(app, osActive.Load)
@@ -192,4 +203,19 @@ func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsO
 		t.Fatalf("subscribed channels = %v, want [%s]", gotSub, notify.SendChannel)
 	}
 	close(leaveCh)
+}
+
+func TestPeerNotificationFeedSkipsHeadlessServeWithoutDesktopEligibility(t *testing.T) {
+	t.Parallel()
+	app, _ := newNotificationMappingApp(t)
+	// Simulate headless serve: osNotifications is non-nil, backends nil/ineligible,
+	// eligible flag stays false.
+	app.startPeerNotifications()
+	defer app.stopPeerNotifications()
+	app.peerNotify.mu.Lock()
+	started := app.peerNotify.started
+	app.peerNotify.mu.Unlock()
+	if started {
+		t.Fatal("headless non-eligible host started peer notification feeds")
+	}
 }

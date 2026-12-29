@@ -65,6 +65,7 @@
 
   const onPhoneShell = isNativeShell();
   const quietWhenHint = settingsFieldHint('notifications.quiet-when') ?? '';
+  const hiddenThreadsHint = settingsFieldHint('notifications.hidden-threads') ?? '';
 
   const QUIET_WHEN_OPTIONS: Array<{
     value: NotifyQuietWhen;
@@ -197,9 +198,14 @@
   });
 
   async function openPhoneNotificationSettings(): Promise<void> {
+    previewError = '';
     try {
       const bridge = await pushPlugin();
-      await bridge?.openNotificationSettings();
+      if (!bridge || typeof bridge.openNotificationSettings !== 'function') {
+        previewError = 'Open notification settings from Android Settings or update the Android app.';
+        return;
+      }
+      await bridge.openNotificationSettings();
     } catch (cause) {
       previewError = userFacingError(cause, 'Could not open system notification settings.');
     }
@@ -457,7 +463,7 @@
       <SettingsField
         id="notifications.hidden-threads"
         label="Threads not in the sidebar"
-        hint="Workflow threads and other threads the sidebar does not list. Off keeps them silent even when their category is on."
+        hint={hiddenThreadsHint}
       >
         <ToggleSwitch
           checked={settings.notifyHiddenThreads}
@@ -481,6 +487,11 @@
             Open system settings
           </Button>
         </SettingsField>
+        {#if previewError}
+          <SettingsCallout tone="error">
+            <span data-testid="phone-notification-settings-error">{previewError}</span>
+          </SettingsCallout>
+        {/if}
       {:else}
         <!-- The second stack, headed rather than sectioned: desktop and browser
              screens choose when the open window suppresses banners. Phones use

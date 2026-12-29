@@ -688,4 +688,11 @@ describe('<NotificationsSection> on the phone shell', () => {
     expect(queryByRole('switch', { name: 'Toggle notification sounds' })).toBeNull();
     expect(queryByTestId('phone-push-block')).toBeNull();
   });
+
+  it('surfaces an error callout when opening Android notification settings is unavailable', async () => {
+    const { getByTestId, findByTestId } = render(NotificationsSection);
+    await fireEvent.click(getByTestId('open-phone-notification-settings'));
+    const err = await findByTestId('phone-notification-settings-error');
+    expect(err.textContent?.trim().length).toBeGreaterThan(0);
+  });
 });

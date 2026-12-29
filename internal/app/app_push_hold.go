@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 //       * Needs-you notifications (approvals, attention flags, workflow
 //         attention) hold for at most urgentPushHoldCap (60s), escalating to
 //         phones if still unresolved, or flushing immediately on departure.
+//         Replacements for the same ID preserve the original 60s deadline so
+//         repeated flags cannot postpone escalation.
 //
 // All hold map mutations run exclusively on `a.push.queue`, so timers and
 // activity edges never race with delivery or retraction.
@@ -79,26 +82,42 @@ func SetOSIdleProbe(a *App, probe func() bool) {
 	a.push.mu.Unlock()
 }
 
-// hasActivePersonalDesktop reports whether the owner is currently active at
-// any personal desktop or browser (either a connected personal-desktop peer
-// reporting active=true on its presence frame, or this local desktop when a
-// local client is connected and OS input is recent and unlocked).
-func (a *App) hasActivePersonalDesktop() bool {
+// localDesktopActive reports whether THIS desktop machine itself is actively
+// attended by the user (never consulting remote peer subscribers, so two
+// paired computers can never keep each other active in a cycle):
+//   - When a native OS-idle probe is installed (macOS/Windows desktop), the OS
+//     probe is authoritative for this machine: locking the screen or idling
+//     past 2 minutes overrides any lingering in-page active bit immediately.
+//   - Otherwise (WSL backend where the Windows launcher sends OS-idle over
+//     loopback, or Linux desktop where the SPA sends in-page input), loopback
+//     personal-desktop subscriber activity answers.
+func (a *App) localDesktopActive() bool {
 	bus := a.eventBus.Load()
 	if bus == nil {
 		return false
 	}
-	if bus.HasActivePersonalDesktop() {
-		return true
-	}
 	a.push.mu.Lock()
 	probe := a.push.osIdleActive
 	a.push.mu.Unlock()
-	return probe != nil && bus.HasLoopbackPersonalDesktop() && probe()
+	if probe != nil {
+		return bus.HasLoopbackPersonalDesktop() && probe()
+	}
+	return bus.HasActiveLoopbackPersonalDesktop()
+}
+
+// hasActivePersonalDesktop reports whether the owner is currently active at
+// any personal desktop or browser (local desktop OR a paired own-device peer).
+func (a *App) hasActivePersonalDesktop() bool {
+	if a.localDesktopActive() {
+		return true
+	}
+	bus := a.eventBus.Load()
+	return bus != nil && bus.HasActiveRemotePersonalDesktop()
 }
 
 // onPersonalDesktopInactive is called by EventBus when the last active
-// personal-desktop subscriber goes inactive or disconnects.
+// personal-desktop subscriber goes inactive, loses personal membership, or
+// disconnects.
 func (a *App) onPersonalDesktopInactive() {
 	if a.store == nil || a.currentPushSender() == nil {
 		return
@@ -106,20 +125,34 @@ func (a *App) onPersonalDesktopInactive() {
 	a.push.queue.Go(a.checkHeldPushActivity)
 }
 
-// holdPushLocked stores a presentation on the push queue until retracted,
-// escalated (60s for Needs-you kinds), or flushed when the desktop goes idle.
+// holdPush stores a presentation on the push queue until retracted, escalated
+// (60s for Needs-you kinds), or flushed when the desktop goes idle.
 // Runs exclusively on a.push.queue.
 func (a *App) holdPush(backendID, backendName string, send notify.Send) {
 	if a.push.held == nil {
 		a.push.held = make(map[string]*heldPush)
 	}
+	// If an entry for this ID is already held, update its content in place and
+	// preserve any already-running urgent escalation timer so repeated flags on
+	// the same ID cannot indefinitely reset the 60s urgent deadline.
 	if prev, exists := a.push.held[send.ID]; exists {
-		if prev.escalate != nil {
+		prev.backendID = backendID
+		prev.backendName = backendName
+		prev.send = send
+		if isUrgentPushKind(send.Kind) && prev.escalate == nil {
+			id := send.ID
+			gen := prev.gen
+			prev.escalate = a.pushClock().AfterFunc(urgentPushHoldCap, func() {
+				a.push.queue.Go(func() { a.escalateHeldPush(id, gen) })
+			})
+		} else if !isUrgentPushKind(send.Kind) && prev.escalate != nil {
 			prev.escalate.Stop()
+			prev.escalate = nil
 		}
-		delete(a.push.held, send.ID)
-		a.push.heldOrder = slices.DeleteFunc(a.push.heldOrder, func(id string) bool { return id == send.ID })
+		a.ensureHeldIdlePoll()
+		return
 	}
+
 	for len(a.push.held) >= maxHeldPushes && len(a.push.heldOrder) > 0 {
 		oldestID := a.push.heldOrder[0]
 		a.push.heldOrder = a.push.heldOrder[1:]
@@ -128,7 +161,7 @@ func (a *App) holdPush(backendID, backendName string, send notify.Send) {
 				oldest.escalate.Stop()
 			}
 			delete(a.push.held, oldestID)
-			a.dispatchPushNow(oldest.backendID, oldest.backendName, oldest.send, false)
+			a.dispatchPushNow(a.lifeCtx(), oldest.backendID, oldest.backendName, oldest.send, false)
 		}
 	}
 
@@ -140,10 +173,9 @@ func (a *App) holdPush(backendID, backendName string, send notify.Send) {
 		backendName: backendName,
 		send:        send,
 	}
-	clock := a.pushClock()
 	if isUrgentPushKind(send.Kind) {
 		id := send.ID
-		entry.escalate = clock.AfterFunc(urgentPushHoldCap, func() {
+		entry.escalate = a.pushClock().AfterFunc(urgentPushHoldCap, func() {
 			a.push.queue.Go(func() { a.escalateHeldPush(id, gen) })
 		})
 	}
@@ -152,8 +184,8 @@ func (a *App) holdPush(backendID, backendName string, send notify.Send) {
 	a.ensureHeldIdlePoll()
 }
 
-// cancelHeldPush removes a held presentation when a retraction arrives before
-// it was ever pushed. Returns true if an unsent held entry was cancelled.
+// cancelHeldPush removes a held presentation when a retraction or newer
+// immediate send supersedes it. Returns true if a held entry was removed.
 // Runs exclusively on a.push.queue.
 func (a *App) cancelHeldPush(sendID string) bool {
 	if a.push.held == nil {
@@ -184,7 +216,7 @@ func (a *App) escalateHeldPush(sendID string, gen uint64) {
 	if len(a.push.held) == 0 {
 		a.stopHeldIdlePoll()
 	}
-	a.dispatchPushNow(entry.backendID, entry.backendName, entry.send, false)
+	a.dispatchPushNow(a.lifeCtx(), entry.backendID, entry.backendName, entry.send, false)
 }
 
 func (a *App) checkHeldPushActivity() {
@@ -196,10 +228,10 @@ func (a *App) checkHeldPushActivity() {
 		a.armHeldIdlePoll()
 		return
 	}
-	a.flushAllHeldPushes()
+	a.flushAllHeldPushes(a.lifeCtx())
 }
 
-func (a *App) flushAllHeldPushes() {
+func (a *App) flushAllHeldPushes(ctx context.Context) {
 	a.stopHeldIdlePoll()
 	if len(a.push.held) == 0 {
 		return
@@ -216,19 +248,11 @@ func (a *App) flushAllHeldPushes() {
 		if entry.escalate != nil {
 			entry.escalate.Stop()
 		}
-		a.dispatchPushNow(entry.backendID, entry.backendName, entry.send, false)
-	}
-}
-
-func (a *App) cancelAllHeldPushes() {
-	a.stopHeldIdlePoll()
-	for _, entry := range a.push.held {
-		if entry.escalate != nil {
-			entry.escalate.Stop()
+		if ctx.Err() != nil {
+			continue
 		}
+		a.dispatchPushNow(ctx, entry.backendID, entry.backendName, entry.send, false)
 	}
-	a.push.held = nil
-	a.push.heldOrder = nil
 }
 
 func (a *App) ensureHeldIdlePoll() {

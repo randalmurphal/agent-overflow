@@ -345,24 +345,38 @@ func TestBackendScreenReadsTheBackendMachinesOwnBucket(t *testing.T) {
 }
 
 func TestLegacySevenKindMutesPreserveUntilCategorySaved(t *testing.T) {
-	svc, store := tieredService(t)
-	if err := store.SetUIState("device:legacy", map[string]string{
-		"notifyTurnComplete":   "false",
-		"notifyApprovalNeeded": "false",
-		"notifyError":          "false",
-	}); err != nil {
-		t.Fatalf("seed legacy ui_state: %v", err)
+	cases := []struct {
+		legacyKey string
+		checkOff  func(Settings) bool
+		newKey    string
+	}{
+		{"notifyTurnComplete", func(s Settings) bool { return !s.NotifyFinished }, "notifyFinished"},
+		{"notifyApprovalNeeded", func(s Settings) bool { return !s.NotifyNeedsYou }, "notifyNeedsYou"},
+		{"notifyThreadAttention", func(s Settings) bool { return !s.NotifyNeedsYou }, "notifyNeedsYou"},
+		{"notifyWorkflowAttention", func(s Settings) bool { return !s.NotifyNeedsYou }, "notifyNeedsYou"},
+		{"notifyError", func(s Settings) bool { return !s.NotifyProblems }, "notifyProblems"},
+		{"notifyProviderSignedOut", func(s Settings) bool { return !s.NotifyProblems }, "notifyProblems"},
+		{"notifyAppUpdate", func(s Settings) bool { return !s.NotifyProblems }, "notifyProblems"},
 	}
-	got := svc.For("device:legacy").Get()
-	if got.NotifyFinished || got.NotifyNeedsYou || got.NotifyProblems {
-		t.Fatalf("legacy mutes not preserved: %+v", got)
-	}
-	if _, err := svc.For("device:legacy").Update(map[string]any{"notifyFinished": true}); err != nil {
-		t.Fatalf("update notifyFinished: %v", err)
-	}
-	after := svc.For("device:legacy").Get()
-	if !after.NotifyFinished || after.NotifyNeedsYou || after.NotifyProblems {
-		t.Fatalf("after saving notifyFinished: %+v", after)
+	for _, tc := range cases {
+		t.Run(tc.legacyKey, func(t *testing.T) {
+			svc, store := tieredService(t)
+			bucket := "device:legacy-" + tc.legacyKey
+			if err := store.SetUIState(bucket, map[string]string{tc.legacyKey: "false"}); err != nil {
+				t.Fatalf("seed legacy ui_state: %v", err)
+			}
+			got := svc.For(bucket).Get()
+			if !tc.checkOff(got) {
+				t.Fatalf("legacy mute %q not preserved: %+v", tc.legacyKey, got)
+			}
+			if _, err := svc.For(bucket).Update(map[string]any{tc.newKey: true}); err != nil {
+				t.Fatalf("update %s: %v", tc.newKey, err)
+			}
+			after := svc.For(bucket).Get()
+			if tc.checkOff(after) {
+				t.Fatalf("new key %s did not override legacy mute %q: %+v", tc.newKey, tc.legacyKey, after)
+			}
+		})
 	}
 }
 

@@ -1650,7 +1650,12 @@ func connSessionInit(settings connSettings, profile connProfile) (connProfile, e
 		profile.personalDesktop = false
 	} else {
 		profile.hostPresent = profile.isLoopback && status.LocalChannel
-		profile.personalDesktop = profile.hostPresent || status.PersonalDesktop
+		profile.personalDesktop = profile.hostPresent
+		if !profile.personalDesktop {
+			if pd, ok := settings.sessions.(PersonalDesktopAuthority); ok {
+				profile.personalDesktop = pd.IsPersonalDesktop(profile.sessionID)
+			}
+		}
 	}
 	profile.hostWindow = profile.hostPresent && profile.hostWindow
 	return profile, sessionScopeFilter(granted, profile.hostPresent), refusal

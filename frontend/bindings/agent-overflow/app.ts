@@ -2556,11 +2556,10 @@ export function GetServiceUpdateStatus(): $CancellablePromise<app$0.ServiceUpdat
  * 
  * Resolved PER CALLER. The host and user tiers are global to this backend;
  * the device tier comes out of the calling connection's own ui_state bucket
- * over its DEVICE-CLASS defaults (docs/specs/remote-access.md §6,
- * internal/settings/classdefaults.go), so two screens attached to one backend
+ * (docs/specs/remote-access.md §6), so two screens attached to one backend
  * keep independent notification preferences while sharing host and user
  * settings. A caller with no device behind it — a background saga, a test —
- * reads the desktop class's defaults.
+ * reads the global defaults.
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {
     return $Call.ByID(2554697378).then(($result: any) => {

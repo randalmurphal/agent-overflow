@@ -12,10 +12,11 @@
   import { errString } from '../../utils/errors';
 
   import SettingsField from './SettingsField.svelte';
+  import { settingsFieldHint } from './fields';
 
   const COPY = {
     label: 'Phone push',
-    hint: 'Wakes paired phones with end-to-end encrypted notifications when you are away.',
+    hint: settingsFieldHint('notifications.phone-push') ?? '',
     gatedByToggles: "Each phone's own notification toggles decide what it is woken for.",
     disabled: 'Unavailable on this host.',
     loadFailed: 'Could not read the push status',

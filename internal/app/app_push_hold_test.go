@@ -1,12 +1,16 @@
 package app
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/identity"
 	"agent-overflow/internal/notify"
+	"agent-overflow/internal/push"
 	"agent-overflow/internal/transport"
 )
 
@@ -233,5 +237,194 @@ func TestPushHoldLocalOSIdleProbeFlushesOnLockOrIdle(t *testing.T) {
 	app.push.queue.Wait()
 	if got := len(sender.messages()); got != 1 {
 		t.Fatalf("messages after local OS idle = %d, want 1", got)
+	}
+}
+
+func TestPushHoldOSLockOverridesStaleInPageActiveBit(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, clock := pushHoldTestApp(t)
+
+	var osActive atomic.Bool
+	osActive.Store(true)
+	SetOSIdleProbe(app, osActive.Load)
+
+	// Local embedded webview reported in-page active=true.
+	localSub := bus.Subscribe()
+	defer localSub.Close()
+	localSub.SetOriginLoopback(true)
+	localSub.SetPersonalDesktop(true)
+	localSub.SetPresenceState(true, true, nil)
+
+	firedPush(t, app, turnCompleteSend())
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("messages while OS active = %d, want 0", got)
+	}
+
+	// User locks screen (OS probe flips false) while the page's stale active bit
+	// is still true -> OS probe wins and held alert flushes promptly.
+	osActive.Store(false)
+	clock.Advance(localIdlePollInterval)
+	app.push.queue.Wait()
+	if got := len(sender.messages()); got != 1 {
+		t.Fatalf("messages after OS lock despite stale page active bit = %d, want 1", got)
+	}
+}
+
+func TestPushHoldRepeatedUrgentReplacementPreservesOriginal60sDeadline(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, clock := pushHoldTestApp(t)
+
+	desktopSub := bus.Subscribe()
+	defer desktopSub.Close()
+	desktopSub.SetPersonalDesktop(true)
+	desktopSub.SetPresenceState(false, true, nil)
+
+	first := approvalSend()
+	first.Title = "First flag"
+	firedPush(t, app, first)
+
+	// At 45s, a replacement with the same ID arrives -> must NOT reset the 60s timer.
+	clock.Advance(45 * time.Second)
+	app.push.queue.Wait()
+	replacement := approvalSend()
+	replacement.Title = "Updated flag"
+	firedPush(t, app, replacement)
+
+	// 15s later (60s total from the original hold): escalates with updated content!
+	clock.Advance(15 * time.Second)
+	app.push.queue.Wait()
+	msgs := sender.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("messages at 60s total = %d, want 1", len(msgs))
+	}
+	env, err := push.DecryptEnvelope("grant-phone", testPushKeyBytes(1), msgs[0].Payload)
+	if err != nil {
+		t.Fatalf("DecryptEnvelope: %v", err)
+	}
+	if env.Title != "Updated flag" {
+		t.Fatalf("escalated title = %q, want Updated flag", env.Title)
+	}
+}
+
+func TestPushHoldImmediateSendSupersedesStaleHeldSameID(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, clock := pushHoldTestApp(t)
+
+	var osActive atomic.Bool
+	osActive.Store(true)
+	SetOSIdleProbe(app, osActive.Load)
+
+	localSub := bus.Subscribe()
+	defer localSub.Close()
+	localSub.SetOriginLoopback(true)
+	localSub.SetPersonalDesktop(true)
+
+	stale := turnCompleteSend()
+	stale.Title = "Old completion"
+	firedPush(t, app, stale)
+
+	// OS goes idle BEFORE the poll tick fires, and a newer send with the same ID arrives.
+	osActive.Store(false)
+	newer := turnCompleteSend()
+	newer.Title = "New failure"
+	firedPush(t, app, newer)
+
+	// When the poll tick runs later, the superseded stale entry must NOT flush.
+	clock.Advance(localIdlePollInterval)
+	app.push.queue.Wait()
+
+	msgs := sender.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("messages = %d, want 1 (stale held entry must not flush after newer send)", len(msgs))
+	}
+	env, err := push.DecryptEnvelope("grant-phone", testPushKeyBytes(1), msgs[0].Payload)
+	if err != nil {
+		t.Fatalf("DecryptEnvelope: %v", err)
+	}
+	if env.Title != "New failure" {
+		t.Fatalf("delivered title = %q, want New failure", env.Title)
+	}
+}
+
+func TestPushHoldShutdownDrainFlushesHeldAlerts(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, _ := pushHoldTestApp(t)
+
+	var osActive atomic.Bool
+	osActive.Store(true)
+	SetOSIdleProbe(app, osActive.Load)
+
+	localSub := bus.Subscribe()
+	defer localSub.Close()
+	localSub.SetOriginLoopback(true)
+	localSub.SetPersonalDesktop(true)
+
+	firedPush(t, app, turnCompleteSend())
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("messages before drain = %d, want 0", got)
+	}
+
+	if err := app.drainPush(context.Background(), time.Second); err != nil {
+		t.Fatalf("drainPush: %v", err)
+	}
+	if got := len(sender.messages()); got != 1 {
+		t.Fatalf("messages after shutdown drain = %d, want 1 flushed alert", got)
+	}
+}
+
+func pairOwnDeviceOverTLS(t *testing.T, app *App, class, label string) string {
+	t.Helper()
+	invite, err := app.mintDevicePairingPurpose(class, "full", "", "own-device", false)
+	if err != nil {
+		t.Fatalf("mintDevicePairingPurpose(%s): %v", class, err)
+	}
+	payload, err := deviceclient.DecodeLink(invite.URL)
+	if err != nil {
+		t.Fatalf("DecodeLink: %v", err)
+	}
+	client, _, err := pairTestDevice(t, t.TempDir(), payload, label, "darwin")
+	if err != nil {
+		t.Fatalf("pairTestDevice(%s): %v", class, err)
+	}
+	t.Cleanup(client.Retire)
+	if err := app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
+		t.Fatalf("ConfirmDevicePairing: %v", err)
+	}
+	if err := client.AwaitActivation(context.Background()); err != nil {
+		t.Fatalf("AwaitActivation: %v", err)
+	}
+	return client.Session().SessionID
+}
+
+func TestPersonalDesktopAuthorityExcludesSharedBrowsersAndPhones(t *testing.T) {
+	t.Parallel()
+	b := newPairedBackend(t)
+	manager, err := newTestBackends(t, t.TempDir(), "Host", "test")
+	if err != nil {
+		t.Fatalf("newTestBackends: %v", err)
+	}
+	SetAttachedBackends(b.app, manager)
+	if err := b.app.enableOwnDevices(); err != nil {
+		t.Fatalf("enableOwnDevices: %v", err)
+	}
+	auth := SessionAuthority(b.app).(transport.PersonalDesktopAuthority)
+
+	// A shared/invited browser minted under the owner user WITHOUT own_devices
+	// membership must NOT qualify as PersonalDesktop.
+	_, guestBrowserSess := pairDeviceOfClass(t, b.app, identity.DeviceBrowser, "Friend browser", "thumb-guest-browser")
+	if auth.IsPersonalDesktop(guestBrowserSess.ID) {
+		t.Fatal("shared browser without own-device membership qualified as PersonalDesktop")
+	}
+
+	// An own-device desktop DOES qualify.
+	ownDeskSessID := pairOwnDeviceOverTLS(t, b.app, "desktop", "My MacBook")
+	if !auth.IsPersonalDesktop(ownDeskSessID) {
+		t.Fatal("own-device desktop did not qualify as PersonalDesktop")
+	}
+
+	// An own-device phone must NOT qualify (phones never hold phone pushes).
+	ownPhoneSessID := pairOwnDeviceOverTLS(t, b.app, "phone", "My Phone")
+	if auth.IsPersonalDesktop(ownPhoneSessID) {
+		t.Fatal("own-device phone qualified as PersonalDesktop")
 	}
 }

@@ -125,7 +125,6 @@ describe('without remote access, every offered page renders exactly its register
     const offered = new Set(settingsFields().map((f) => f.id));
     for (const id of [
       'notifications.phone-push',
-      'notifications.phone-push-credential',
       'theme.copy-files',
       'working-indicator.copy-files',
       'remote.tailnet',

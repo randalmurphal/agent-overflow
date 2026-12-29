@@ -17,7 +17,9 @@ static double aoIdleSeconds(void) {
 static int aoScreenLocked(void) {
 	CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
 	if (dict == NULL) {
-		return 0;
+		// Fail safe: if session lock state cannot be read (e.g. non-GUI
+		// session), treat as locked/inactive so phone pushes are never held.
+		return 1;
 	}
 	int locked = 0;
 	const void *val = CFDictionaryGetValue(dict, CFSTR("CGSSessionScreenIsLocked"));

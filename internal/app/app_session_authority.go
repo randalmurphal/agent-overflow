@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -17,6 +19,7 @@ type sessionAuthority struct{ app *App }
 func (s sessionAuthority) Resolve(r *http.Request) transport.SessionAuthResult {
 	return SessionForRequest(s.app, r)
 }
+
 func (s sessionAuthority) Check(id string) transport.SessionStatus {
 	state := s.app.identityState()
 	if state == nil {
@@ -31,18 +34,41 @@ func (s sessionAuthority) Check(id string) transport.SessionStatus {
 		LocalChannel: row.ProcessBound(),
 		LoopbackOnly: identity.BindingClass(row.BindingClass) == identity.BindingLoopbackOnly,
 	}
-	if row.ProcessBound() {
-		result.PersonalDesktop = true
-	} else {
+	if !row.ProcessBound() {
 		result.Deadline = time.UnixMilli(row.ExpiresAt)
-		if s.app.store != nil {
-			if dev, err := s.app.store.GetDevice(row.DeviceID); err == nil &&
-				(dev.Class == string(identity.DeviceDesktop) || dev.Class == string(identity.DeviceBrowser)) {
-				if user, err := s.app.store.GetUser(row.UserID); err == nil && user.Role == store.UserRoleOwner {
-					result.PersonalDesktop = true
-				}
-			}
-		}
 	}
 	return result
+}
+
+// IsPersonalDesktop implements transport.PersonalDesktopAuthority. Called once
+// at WebSocket upgrade and on periodic session watch ticks (never per RPC).
+// Only the local process-bound channel or an active non-removed own-device
+// member whose device class is desktop or browser qualifies; shared/guest
+// invitations (which also use the owner user ID) and phones return false.
+func (s sessionAuthority) IsPersonalDesktop(id string) bool {
+	if id == "" || s.app.store == nil {
+		return false
+	}
+	state := s.app.identityState()
+	if state == nil {
+		return false
+	}
+	row, reason := state.sessions.Live(id)
+	if reason.Refused() {
+		return false
+	}
+	if row.ProcessBound() {
+		return true
+	}
+	member, err := s.app.store.OwnDeviceForSession(id)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("notifications: resolve own-device membership for session %s: %v", id, err)
+		}
+		return false
+	}
+	if member.Removed {
+		return false
+	}
+	return member.DeviceClass == string(identity.DeviceDesktop) || member.DeviceClass == string(identity.DeviceBrowser)
 }

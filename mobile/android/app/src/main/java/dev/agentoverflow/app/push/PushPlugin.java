@@ -210,12 +210,16 @@ public class PushPlugin extends Plugin {
 
     @PluginMethod
     public void openNotificationSettings(PluginCall call) {
-        Context appCtx = getContext().getApplicationContext();
-        Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.getPackageName())
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        appCtx.startActivity(intent);
-        call.resolve();
+        try {
+            Context appCtx = getContext().getApplicationContext();
+            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.getPackageName())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            appCtx.startActivity(intent);
+            call.resolve();
+        } catch (RuntimeException e) {
+            call.reject("could not open system notification settings", e);
+        }
     }
 
     @PluginMethod

@@ -45,7 +45,8 @@ func platformIdleDuration() (time.Duration, bool) {
 
 func platformScreenLocked() bool {
 	if err := procOpenInputDesktop.Find(); err != nil {
-		return false
+		// Fail safe: unknown lock state => not active.
+		return true
 	}
 	hdesk, _, _ := procOpenInputDesktop.Call(0, 0, desktopReadObjects)
 	if hdesk == 0 {

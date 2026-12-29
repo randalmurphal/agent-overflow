@@ -121,16 +121,27 @@ function validatedDeviceSettings(value: object): Partial<BackendSettings> {
     if (typeof entry === 'string') return entry.length <= 4096;
     return typeof entry === 'boolean';
   })) as Partial<BackendSettings>;
-  // Preserve pre-collapse mutes from retired 7-kind keys until the user writes
-  // under the 3 category keys.
+  // Preserve pre-collapse mutes from all 7 retired per-kind keys until the
+  // user writes under the 3 category keys.
+  //ao:compat-expire v0.1.3
   const raw = value as Record<string, unknown>;
   if (out.notifyFinished === undefined && raw.notifyTurnComplete === false) {
     out.notifyFinished = false;
   }
-  if (out.notifyNeedsYou === undefined && raw.notifyApprovalNeeded === false) {
+  if (
+    out.notifyNeedsYou === undefined
+    && (raw.notifyApprovalNeeded === false
+      || raw.notifyThreadAttention === false
+      || raw.notifyWorkflowAttention === false)
+  ) {
     out.notifyNeedsYou = false;
   }
-  if (out.notifyProblems === undefined && raw.notifyError === false) {
+  if (
+    out.notifyProblems === undefined
+    && (raw.notifyError === false
+      || raw.notifyProviderSignedOut === false
+      || raw.notifyAppUpdate === false)
+  ) {
     out.notifyProblems = false;
   }
   return out;
@@ -323,10 +334,27 @@ export function seedFrontendPreferences(
 ): void {
   const allowClient = options.includeClientPreferences === true;
   const keysToCheck = allowClient ? FRONTEND_SETTINGS_KEYS : DEVICE_SETTINGS_KEYS;
+  // Wails' generated Settings.createFrom synthesizes `false` for boolean fields
+  // absent on an older backend. Guard against seeding all three new category
+  // keys as false when an older host returned notificationsEnabled: true.
+  //ao:compat-expire v0.1.3
+  const likelySynthesizedCategoryDefaults =
+    rawWireSettings.notificationsEnabled !== false
+    && rawWireSettings.notifyNeedsYou === false
+    && rawWireSettings.notifyFinished === false
+    && rawWireSettings.notifyProblems === false;
   const missing = Object.fromEntries(keysToCheck
-    .filter((key) => !Object.hasOwn(preferences.current, key)
-      && Object.hasOwn(rawWireSettings, key)
-      && rawWireSettings[key] !== undefined)
+    .filter((key) => {
+      if (Object.hasOwn(preferences.current, key)) return false;
+      if (!Object.hasOwn(rawWireSettings, key) || rawWireSettings[key] === undefined) return false;
+      if (
+        likelySynthesizedCategoryDefaults
+        && (key === 'notifyNeedsYou' || key === 'notifyFinished' || key === 'notifyProblems')
+      ) {
+        return false;
+      }
+      return true;
+    })
     .map((key) => [key, rawWireSettings[key]]));
   if (Object.keys(missing).length === 0) return;
   const validated = validatedFrontendPreferences(missing);

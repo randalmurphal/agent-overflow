@@ -135,17 +135,21 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	}
 	if send.Retract {
 		cancelledHeld := a.cancelHeldPush(send.ID)
-		a.dispatchPushNow(backendID, backendName, send, cancelledHeld)
+		a.dispatchPushNow(a.lifeCtx(), backendID, backendName, send, cancelledHeld)
 		return
 	}
 	if a.hasActivePersonalDesktop() {
 		a.holdPush(backendID, backendName, send)
 		return
 	}
-	a.dispatchPushNow(backendID, backendName, send, false)
+	// Supersede any stale held entry for the same ID BEFORE dispatching the
+	// newer immediate send so a pending idle flush can never overwrite newer
+	// content with a higher revision.
+	a.cancelHeldPush(send.ID)
+	a.dispatchPushNow(a.lifeCtx(), backendID, backendName, send, false)
 }
 
-func (a *App) dispatchPushNow(backendID, backendName string, send notify.Send, cancelledHeld bool) {
+func (a *App) dispatchPushNow(ctx context.Context, backendID, backendName string, send notify.Send, cancelledHeld bool) {
 	sender, gen := a.currentPushSenderState()
 	if sender == nil {
 		return
@@ -167,6 +171,9 @@ func (a *App) dispatchPushNow(backendID, backendName string, send notify.Send, c
 	}
 
 	for i, grant := range grants {
+		if ctx.Err() != nil {
+			return
+		}
 		// Re-fetch current authorized row after revision write and after any
 		// previous blocking send so revocations, sender swaps, or mid-flight
 		// grant rotations use fresh authority and credentials.
@@ -207,7 +214,7 @@ func (a *App) dispatchPushNow(backendID, backendName string, send notify.Send, c
 			a.recordPushFailure(gen, grant.DeviceID, send.Kind, err)
 			continue
 		}
-		a.sendOnePush(sender, gen, grant, message, send)
+		a.sendOnePush(ctx, sender, gen, grant, message, send)
 	}
 }
 
@@ -297,11 +304,11 @@ func (a *App) pushAllowed(grant store.PushGrant, send notify.Send) bool {
 	return notificationPreferenceRefusalIn(current, send) == nil
 }
 
-func (a *App) sendOnePush(sender push.Sender, gen uint64, grant store.PushGrant, message push.Message, send notify.Send) {
+func (a *App) sendOnePush(ctx context.Context, sender push.Sender, gen uint64, grant store.PushGrant, message push.Message, send notify.Send) {
 	if !send.Retract {
 		a.markPushDelivered(grant.DeviceID, send.ID)
 	}
-	err := sender.Send(context.WithoutCancel(a.lifeCtx()), message)
+	err := sender.Send(ctx, message)
 	switch {
 	case err == nil:
 		a.notePushSuccess(gen, grant.DeviceID)
@@ -406,7 +413,12 @@ func (a *App) recomputePushLastErrorLocked() {
 }
 
 func (a *App) drainPush(ctx context.Context, timeout time.Duration) error {
-	a.push.queue.Go(a.cancelAllHeldPushes)
+	// Flush any held alerts within the bounded shutdown budget so quitting the
+	// desktop app while OS-active delivers pending phone alerts instead of
+	// stranding them, while never exceeding the drain timeout.
+	flushCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	a.push.queue.Go(func() { a.flushAllHeldPushes(flushCtx) })
 	return drainSerialQueue(ctx, &a.push.queue, timeout)
 }
 

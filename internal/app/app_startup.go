@@ -305,6 +305,7 @@ func (a *App) reconcileProviderHome() error {
 func (a *App) startUnattendedWork() []bootStep {
 	return []bootStep{
 		infallibleBootStep(a.startOwnDeviceConnections),
+		infallibleBootStep(a.startPeerNotifications),
 		// The activity recorder's flushes write and prune its tables.
 		infallibleBootStep(a.startActivity),
 		infallibleBootStep(a.startRemoteMCPRefresh),
@@ -557,7 +558,6 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	// it is read here because the fan-out's own no-credential branch must
 	// be a nil check and not a per-notification database read.
 	a.loadPushSender()
-	a.startPeerNotifications()
 	accountStore, err := provideraccounts.NewStore(dbDir)
 	if err != nil {
 		closeErr := st.Close()

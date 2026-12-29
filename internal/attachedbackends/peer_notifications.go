@@ -73,7 +73,18 @@ func (m *Manager) DialNotificationStream(ctx context.Context, id string) (*PeerN
 			return errors.New("computer redirects are refused")
 		},
 	}
-	conn, response, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: httpClient})
+	dialCtx, dialCancel := context.WithTimeout(ctx, peerNotificationHelloTimeout)
+	if held.leaveCh != nil {
+		go func() {
+			select {
+			case <-held.leaveCh:
+				dialCancel()
+			case <-dialCtx.Done():
+			}
+		}()
+	}
+	conn, response, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPClient: httpClient})
+	dialCancel()
 	if err != nil {
 		var dialErr error
 		var requestError *url.Error

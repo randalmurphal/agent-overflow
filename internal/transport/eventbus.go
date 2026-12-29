@@ -971,6 +971,50 @@ func (b *EventBus) HasActivePersonalDesktop() bool {
 	return b.hasActivePersonalDesktopLocked()
 }
 
+// HasActiveLoopbackPersonalDesktop reports whether at least one local loopback
+// personal-desktop subscriber reports active=true (e.g. Windows WSL launcher
+// reporting OS idle, or Linux local webview reporting in-page input).
+func (b *EventBus) HasActiveLoopbackPersonalDesktop() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() || !subscriber.personalDesktop.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback == nil || !*loopback {
+			continue
+		}
+		presence := subscriber.presence.Load()
+		if presence != nil && presence.active {
+			return true
+		}
+	}
+	return false
+}
+
+// HasActiveRemotePersonalDesktop reports whether at least one non-loopback
+// personal-desktop subscriber (e.g. a paired MacBook or own-device browser)
+// reports active=true.
+func (b *EventBus) HasActiveRemotePersonalDesktop() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() || !subscriber.personalDesktop.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback != nil && *loopback {
+			continue
+		}
+		presence := subscriber.presence.Load()
+		if presence != nil && presence.active {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *EventBus) hasActivePersonalDesktopLocked() bool {
 	for _, subscriber := range b.subList {
 		if subscriber.closed.Load() || !subscriber.personalDesktop.Load() {
@@ -1320,7 +1364,13 @@ func (s *Subscriber) SetBackground(background bool) {
 // SetPersonalDesktop marks whether this subscriber represents a trusted
 // personal desktop/browser screen eligible to hold phone pushes while active.
 func (s *Subscriber) SetPersonalDesktop(personal bool) {
-	s.personalDesktop.Store(personal)
+	prev := s.personalDesktop.Swap(personal)
+	if prev && !personal && s.bus != nil {
+		p := s.presence.Load()
+		if p != nil && p.active && !s.bus.HasActivePersonalDesktop() {
+			s.bus.notifyPersonalDesktopInactive()
+		}
+	}
 }
 
 // SetPresence records what this connection's screen is showing (presence.go).
