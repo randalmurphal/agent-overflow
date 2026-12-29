@@ -4,7 +4,7 @@
   // Keep this file a layout-only file — if you're tempted to add a
   // handler here, it probably belongs in the relevant child.
 
-  import { flushSync, onDestroy, onMount, tick } from 'svelte';
+  import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte';
   import Search from '@lucide/svelte/icons/search';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { subscribeJumpHints, trackSidebarJumpRows } from '../../stores/keyboardModifiers.svelte';
@@ -14,6 +14,7 @@
     getSidebarPeekWidth,
     getSidebarShownWidth,
     isSamePeek,
+    keepSidebarPeek,
     openSidebarPeek,
     persistSidebarWidth,
     pruneSidebarTransientState,
@@ -76,15 +77,13 @@
   onDestroy(releaseLinkedThreadSetups);
 
   let compact = $derived(isCompactLayout());
-  // A scoped peek kept past its end for the dialog it opened (below).
-  let keptPeek = $state.raw<SidebarPeekTarget | null>(null);
   // Compact has no rail and no resizer: the list IS the root screen, so
   // collapsing it would leave nothing (sidebarPresentation is `docked`
   // there). The stored flag is kept, not cleared, so a window widened
   // back honours the user's choice. A narrow desktop window shows the
   // rail without touching the stored flag.
-  let presentation = $derived(keptPeek === null ? sidebarPresentation() : 'peek');
-  let peek = $derived(keptPeek ?? getSidebarPeek());
+  let presentation = $derived(sidebarPresentation());
+  let peek = $derived(getSidebarPeek());
   // A peek at one project or at the assistants, not the whole sidebar.
   let scopedPeek = $derived(peek !== null && peek.kind !== 'all');
 
@@ -111,12 +110,16 @@
   let bodyEl: HTMLElement | null = null;
   // The peek the DOM shows, which the store may have left behind.
   let shownPeek: SidebarPeekState = null;
+  let peekKept = false;
   $effect.pre(() => {
     const nextPresentation = sidebarPresentation();
     const nextPeek = getSidebarPeek();
     if (bodyEl === null || !hasOpenSurfaceOwnedBy(bodyEl)) return;
     if (shownPeek !== null && shownPeek.kind !== 'all') {
-      if (!isSamePeek(nextPeek, shownPeek)) keptPeek = shownPeek;
+      if (!isSamePeek(nextPeek, shownPeek)) {
+        peekKept = true;
+        keepSidebarPeek(shownPeek);
+      }
     } else if (nextPresentation === 'rail') openSidebarPeek();
   });
   $effect(() => {
@@ -126,8 +129,11 @@
   // Once the closed dialog has left the DOM, which its release can precede.
   async function releaseKeptPeek(): Promise<void> {
     await tick();
-    if (keptPeek !== null && (bodyEl === null || !hasOpenSurfaceOwnedBy(bodyEl))) keptPeek = null;
+    if (bodyEl !== null && hasOpenSurfaceOwnedBy(bodyEl)) return;
+    peekKept = false;
+    keepSidebarPeek(null);
   }
+  onDestroy(() => keepSidebarPeek(null));
 
   function sidebarBody(node: HTMLElement): () => void {
     bodyEl = node;
@@ -154,7 +160,10 @@
   }
   onMount(() => registerFocusSearch?.(() => void focusSearch()));
 
+  // A search asked for while a peek is kept for its dialog has no field to
+  // focus until the dialog is gone: the field takes the focus as it comes.
   function searchRow(): () => void {
+    if (untrack(() => searchOpen)) void tick().then(() => searchField?.focus());
     return () => {
       searchReturnFocus = null;
     };
@@ -374,7 +383,7 @@
     });
     // A menu or dialog the peek opened closing is a release too.
     life.add(onAirspaceChange(() => {
-      if (keptPeek !== null) void releaseKeptPeek();
+      if (peekKept) void releaseKeptPeek();
       peekIntent.release();
     }));
     return () => {

@@ -510,8 +510,9 @@ Mechanism in
 - The rail is a column of icons to work from: the toggle, a tile per listed
   project (and one for the assistants), the tools, Search and Settings.
   Resting the mouse on it shows tooltips and opens nothing; a peek opens on
-  a click (2026-12-29, replacing the peek on hover of 2026-12-11). A tile opens its project, or the assistants, beside the rail,
-  shown open without writing its fold, and stays until it is dismissed.
+  a click (2026-12-29, replacing the peek on hover of 2026-12-11). A tile
+  opens its project, or the assistants, beside the rail, shown open without
+  writing its fold, and stays until it is dismissed.
   Search, from the rail or by its chord, lays the whole sidebar over the
   panes with the search focused instead of expanding the sidebar for good.
   No peek moves the panes or saves anything. Stepping the sidebar row cursor

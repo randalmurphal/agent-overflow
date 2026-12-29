@@ -12,7 +12,8 @@
 // gives focus back, and the sidebar stays collapsed across a reload. Escape
 // in a rename inside it cancels the rename and keeps it; it paints above a
 // promoted pane and below Settings; a dialog the sidebar opened survives the
-// window crossing the collapse width both ways; and a drag that left it
+// window crossing the collapse width both ways, and chords pressed under one
+// opened in a project's peek open nothing out of sight; and a drag that left it
 // reaches what is under it, even over a pinned row's pin.
 import type { Locator, Page } from '@playwright/test';
 import { PEEK_LEAVE_GRACE_MS } from '../../frontend/src/lib/pageTiming.ts';
@@ -453,6 +454,57 @@ test('an icon draft opened in a project\'s peek survives the window widening and
   await expect(sidebar.getByRole('button', { name: 'Expand Project', exact: true })).toHaveCount(1);
   await expect(sidebar.getByTestId('project-item').getByTestId('project-monogram')).toHaveCount(0);
 });
+
+for (const [name, dock] of [
+  ['the window widening', (page: Page) => page.setViewportSize({ width: 1600, height: 900 })],
+  ['Mod+B', (page: Page) => page.keyboard.press('ControlOrMeta+b')],
+  ['nothing else', async () => {}],
+] as const) {
+  test(`chords under a dialog in a project\'s peek open no unseen thread, and search waits for it: ${name}`, async ({ harness, page }) => {
+    const seed = await setUp(harness, page);
+    await page.clock.resume();
+    const [, twoId] = seed.projects[0].threadIds;
+    const sidebar = page.getByTestId('sidebar');
+    const peek = page.getByTestId('sidebar-peek');
+    const shown = (text: string) => page.locator('section[data-pane-kind="thread"]').getByText(text, { exact: true });
+    // The cursor on the thread the pane does not show, then the rail.
+    await page.keyboard.press('ControlOrMeta+j');
+    await expect(sidebar).toBeVisible();
+    const cursor = page.locator('[data-cursor-target="true"] [data-sidebar-thread-id]');
+    await expect(cursor).toHaveCount(1);
+    if (await cursor.getAttribute('data-sidebar-thread-id') !== twoId) await page.keyboard.press('ControlOrMeta+j');
+    await expect(cursor).toHaveAttribute('data-sidebar-thread-id', twoId);
+    if (name === 'the window widening') await page.setViewportSize({ width: 700, height: 900 });
+    else await page.keyboard.press('ControlOrMeta+b');
+    await page.getByTestId('sidebar-rail-project').click();
+    await peek.getByTestId('project-item-label').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Project Icon…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Project Icon' });
+    const rocket = dialog.getByRole('button', { name: 'Rocket' });
+    await rocket.click();
+    await dock(page);
+    // What the dialog opened from is still what shows, with no cursor in it.
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1600);
+    await expect(peek).toBeVisible();
+    await expect(cursor).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await page.keyboard.press('ControlOrMeta+Shift+Enter');
+    await page.keyboard.press('ControlOrMeta+/');
+    await expect(rocket).toHaveAttribute('aria-pressed', 'true');
+    await expect(rocket).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // The search asked for under the dialog has its field and the focus.
+    const body = name === 'nothing else' ? peek : sidebar;
+    await expect(searchField(body)).toBeFocused();
+    await expect(shown('About Peek one')).toBeVisible();
+    await expect(page.locator('section[data-pane-kind="thread"]')).toHaveCount(1);
+    // The cursor is back with its list, and opens the thread now in sight.
+    await expect(cursor).toHaveAttribute('data-sidebar-thread-id', twoId);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(shown('About Peek two')).toBeVisible();
+  });
+}
 
 test.describe('on a touch screen wider than a phone', () => {
   test.use({ hasTouch: true });

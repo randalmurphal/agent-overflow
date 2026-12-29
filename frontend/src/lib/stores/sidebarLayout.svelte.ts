@@ -100,6 +100,7 @@ const width = store.state(readPersistedWidth);
 const collapsed = store.state(readPersistedCollapsed);
 const narrowPinned = store.state(() => false);
 const peek = store.raw<SidebarPeekState>(() => null);
+const keptPeek = store.raw<SidebarPeekState>(() => null);
 
 /** Stored preferred width at 100% zoom. */
 export function getSidebarWidth(): number {
@@ -137,16 +138,18 @@ export type SidebarPresentation = 'docked' | 'rail' | 'peek';
 
 /**
  * What the sidebar shows. Compact always shows the list (it is a screen
- * there, never a rail), whatever the desktop choice.
+ * there, never a rail), whatever the desktop choice. A kept peek comes
+ * before either.
  */
 export function sidebarPresentation(): SidebarPresentation {
+  if (keptPeek.current) return 'peek';
   if (isCompactLayout() || !hiddenToRail()) return 'docked';
   return peek.current ? 'peek' : 'rail';
 }
 
 /** What the peek shows; null while the sidebar is docked or only its rail shows. */
 export function getSidebarPeek(): SidebarPeekState {
-  return sidebarPresentation() === 'peek' ? peek.current : null;
+  return keptPeek.current ?? (sidebarPresentation() === 'peek' ? peek.current : null);
 }
 
 export function isSamePeek(a: SidebarPeekState, b: SidebarPeekState): boolean {
@@ -163,6 +166,16 @@ export function openSidebarPeek(target: SidebarPeekTarget = PEEK_ALL): void {
 
 export function closeSidebarPeek(): void {
   peek.current = null;
+}
+
+/**
+ * Keeps `shown` on screen, whatever else is asked for or the window's width
+ * calls for, until released with null: the sidebar then shows what it was
+ * last asked to. `Sidebar.svelte` keeps a peek at a part of the sidebar for
+ * the dialog opened in it.
+ */
+export function keepSidebarPeek(shown: SidebarPeekState): void {
+  keptPeek.current = shown;
 }
 
 /** The peek's width: the preferred width at the current zoom, never below

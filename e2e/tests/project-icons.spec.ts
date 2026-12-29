@@ -7,7 +7,8 @@ import { screenshot } from '../src/screenshot.js';
 
 async function boxOf(mark: Locator): Promise<number[]> {
   const box = (await mark.boundingBox())!;
-  return [box.width, box.height];
+  // Read during a slide, a box can be off by a rounding error.
+  return [box.width, box.height].map((size) => Math.round(size * 100) / 100);
 }
 
 test('set, replace and remove an icon without changing the project or thread name', async ({ harness, page }) => {
