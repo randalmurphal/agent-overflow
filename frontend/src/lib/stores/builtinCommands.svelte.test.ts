@@ -2,7 +2,7 @@
 // honest about the live pane / terminal-focus state.
 
 import { isSidebarRail, setSidebarRail } from '../../test/helpers/sidebarLayout';
-import { isSidebarNarrow, openSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
+import { getSidebarPeek, isSidebarNarrow, openSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
 import { setAppShellWidth } from './layoutMetrics.svelte';
 import { appStorageGet } from './appStorage';
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
@@ -2532,6 +2532,17 @@ describe('sidebar.toggle command', () => {
     expect(sidebarPresentation()).toBe('peek');
   });
 
+  it('sidebar.focus-search from a peek at one project opens the whole sidebar, which has the search', async () => {
+    let peekAtFocus: string | undefined;
+    register({ focusThreadSearch: () => { peekAtFocus = getSidebarPeek()?.kind; } });
+    setSidebarRail(true);
+    openSidebarPeek({ kind: 'project', rowKey: 'one' });
+    runCommand('sidebar.focus-search', makeCommandContext(null, {}) as CommandContext);
+    expect(peekAtFocus).toBeUndefined();
+    await tick();
+    expect(peekAtFocus).toBe('all');
+  });
+
   it('sidebar.focus-search stays synchronous when already expanded', () => {
     let focusCount = 0;
     register({ focusThreadSearch: () => { focusCount += 1; } });
@@ -2549,6 +2560,23 @@ describe('sidebar.toggle command', () => {
     await tick();
     expect(jumps).toEqual([3]);
     expect(isSidebarRail()).toBe(true);
+  });
+
+  it.each([
+    { kind: 'project', rowKey: 'other' },
+    { kind: 'assistants' },
+  ] as const)('sidebar cursor activate chords go inert in a peek at a part of the sidebar ($kind)', (part) => {
+    register();
+    setSidebarCursorForTest('thread-9');
+    const enabled = () => ['sidebar.cursor.open', 'sidebar.cursor.openInNewPane']
+      .map((id) => isCommandEnabled(id, makeCommandContext(null, {}) as CommandContext));
+    setSidebarRail(true);
+    openSidebarPeek(part);
+    expect(sidebarPresentation()).toBe('peek');
+    expect(enabled()).toEqual([false, false]);
+    // The whole sidebar shows its list, and the cursor in it.
+    openSidebarPeek();
+    expect(enabled()).toEqual([true, true]);
   });
 
   it('sidebar cursor activate chords go inert while the sidebar is hidden', () => {

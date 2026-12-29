@@ -3,10 +3,9 @@ import { readSidebarCatalogs } from '../../../../test/helpers/sidebarCatalogs';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { applySettingsSnapshot } from '../../../stores/settings.svelte';
 import { makeSettings } from '../../../../test/helpers/settings';
-import { render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
-import ProjectsSection from '../ProjectsSection.svelte';
+import { renderProjectsSection } from '../../../../test/helpers/projectsSection';
 import { createThreadPane } from '../../../../test/helpers/paneFactory';
 import { updateThreadTitle } from '../../../stores/threads.svelte';
 import { listCatalogTreesForTest, loadSidebarCatalogs } from '../../../stores/sidebarCatalogs';
@@ -47,7 +46,7 @@ beforeEach(async () => {
 });
 
 it('rebuilds the tree of the project whose thread changed and of no other', async () => {
-  const view = render(ProjectsSection, { props: { pane: createThreadPane() } });
+  const view = renderProjectsSection({ pane: createThreadPane() });
   await tick();
   const built = () => vi.mocked(buildSidebarThreadTree).mock.calls.map(([input]) => input.threads.map((row) => row.id).join(','));
   expect(built()).toEqual(expect.arrayContaining(['a1,a2', 'b1,b2']));
@@ -69,7 +68,7 @@ it('rebuilds neither the Assistants section nor a project with a placed worker f
     thread('b2', 'beta'),
   ] as Thread[]);
   await loadSidebarCatalogs();
-  const view = render(ProjectsSection, { props: { pane: createThreadPane() } });
+  const view = renderProjectsSection({ pane: createThreadPane() });
   await tick();
   const built = () => vi.mocked(buildSidebarThreadTree).mock.calls.map(([input]) => input.threads.map((row) => row.id).join(','));
   expect(built()).toEqual(expect.arrayContaining(['ag', 'a1,a3', 'b1,b2']));

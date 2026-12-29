@@ -22,6 +22,7 @@ import { __resetEntityIndexForTest, noteProject, noteThread } from '../../transp
 import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import type { Thread } from '../../types/models';
+import { disambiguatedPathLabels } from '../../utils/pathDisplay';
 import { setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
 
 function makeProject(id: string, name: string, path: string): Project {
@@ -127,6 +128,7 @@ describe('ProjectList label', () => {
     return render(ProjectList, {
       props: {
         get entries() { return storeEntries(); },
+        get labels() { return disambiguatedPathLabels(storeEntries()); },
         threadsByProject: new Map(),
         pane: null,
       } as never,
@@ -471,6 +473,29 @@ describe('ProjectItem action target', () => {
     await fireEvent.keyDown(input, { key: 'Enter' });
     await vi.waitFor(() => expect(rename).toHaveBeenCalledTimes(1));
     expect(rename).toHaveBeenCalledWith(home.id, 'renamed');
+  });
+});
+
+describe('ProjectItem header keys', () => {
+  it('Enter and Space fold from the header and are left to what is inside it', async () => {
+    const p = makeProject('a', 'web', '/work/web');
+    addProjectLocal(p);
+    const onSetExpanded = vi.fn();
+    const view = render(ProjectItem, {
+      props: {
+        get entry() { return storeEntryFor(p.id); },
+        displayLabel: { prefix: '', name: p.name }, threads: [], pane: null, onSetExpanded,
+      } as never,
+    });
+    const header = view.getByTestId('project-item-label').closest<HTMLElement>('[role="button"]')!;
+    const inside = ['project-item-chevron', 'project-item-new-group', 'project-item-new-thread'].map((id) => view.getByTestId(id));
+    for (const key of ['Enter', ' ']) {
+      // fireEvent answers false for a press something prevented.
+      for (const el of inside) expect(await fireEvent.keyDown(el, { key }), el.dataset.testid).toBe(true);
+    }
+    expect(onSetExpanded).not.toHaveBeenCalled();
+    for (const key of ['Enter', ' ']) expect(await fireEvent.keyDown(header, { key })).toBe(false);
+    expect(onSetExpanded).toHaveBeenCalledTimes(2);
   });
 });
 

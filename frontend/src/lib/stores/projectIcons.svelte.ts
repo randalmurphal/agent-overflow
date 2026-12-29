@@ -5,7 +5,7 @@ import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from '.
 import { projectEntryKey } from './projects.svelte';
 import type { RecordKeyChanges } from './sidebar.svelte';
 
-export const symbols = ['Code', 'Terminal', 'Globe', 'Box', 'Layers', 'Database', 'Server', 'Bot', 'Rocket', 'Gamepad', 'Book', 'Music', 'Flask', 'Heart', 'Star'] as const;
+export const symbols = ['Folder', 'Code', 'Terminal', 'Globe', 'Box', 'Layers', 'Database', 'Server', 'Bot', 'Rocket', 'Gamepad', 'Book', 'Music', 'Flask', 'Heart', 'Star'] as const;
 export const colors = ['Accent', 'Red', 'Yellow', 'Green', 'Cyan', 'Blue', 'Purple', 'Pink'] as const;
 export type ProjectIcon =
   | { kind: 'symbol'; symbol: typeof symbols[number]; color: typeof colors[number] }
@@ -13,6 +13,9 @@ export type ProjectIcon =
   | { kind: 'image'; png: string };
 
 const KEY = 'projectIcons';
+// Holds any 64px thumbnail (ProjectIconDialog): uncompressed RGBA is 16 KiB,
+// 22 KiB in base64.
+const MAX_PNG_LENGTH = 28 * 1024;
 
 function valid(value: unknown): value is ProjectIcon {
   if (!value || typeof value !== 'object' || !('kind' in value)) return false;
@@ -22,7 +25,7 @@ function valid(value: unknown): value is ProjectIcon {
       return 'symbol' in value && symbols.some(s => s === value.symbol)
         && 'color' in value && colors.some(c => c === value.color);
     case 'image':
-      return 'png' in value && typeof value.png === 'string' && value.png.length < 16384
+      return 'png' in value && typeof value.png === 'string' && value.png.length < MAX_PNG_LENGTH
         && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(value.png);
     default: return false;
   }

@@ -3,6 +3,7 @@ import {
   SIDEBAR_MIN_WIDTH,
   closeSidebarPeek,
   getSidebarMaxWidth,
+  getSidebarPeek,
   getSidebarPeekWidth,
   openSidebarPeek,
   getSidebarMinWidth,
@@ -263,8 +264,36 @@ describe('sidebar layout store', () => {
       expect(sidebarPresentation()).toBe('rail');
     });
 
-    it('revealing a pane (opening a thread) closes the peek', () => {
-      arrange({ collapsed: true, peek: true });
+    it('peeks at one project, another, the assistants or everything, one at a time', () => {
+      arrange({ collapsed: true });
+      expect(getSidebarPeek()).toBeNull();
+      const one = { kind: 'project', rowKey: 'one' } as const;
+      openSidebarPeek(one);
+      expect(sidebarPresentation()).toBe('peek');
+      expect(getSidebarPeek()).toBe(one);
+      // Asked for what it already shows, it stays the same peek.
+      openSidebarPeek({ kind: 'project', rowKey: 'one' });
+      expect(getSidebarPeek()).toBe(one);
+      for (const target of [{ kind: 'project', rowKey: 'two' }, { kind: 'assistants' }, { kind: 'all' }] as const) {
+        openSidebarPeek(target);
+        expect(getSidebarPeek()).toEqual(target);
+      }
+      closeSidebarPeek();
+      expect(getSidebarPeek()).toBeNull();
+      expect(sidebarPresentation()).toBe('rail');
+    });
+
+    it('a docked sidebar takes no peek at a project', () => {
+      arrange({});
+      openSidebarPeek({ kind: 'project', rowKey: 'one' });
+      expect(getSidebarPeek()).toBeNull();
+      toggleSidebarCollapsed();
+      expect(sidebarPresentation()).toBe('rail');
+    });
+
+    it.each([{ kind: 'all' }, { kind: 'project', rowKey: 'one' }] as const)('revealing a pane (opening a thread) closes the $kind peek', (target) => {
+      arrange({ collapsed: true });
+      openSidebarPeek(target);
       revealPane('pane-1');
       expect(sidebarPresentation()).toBe('rail');
     });

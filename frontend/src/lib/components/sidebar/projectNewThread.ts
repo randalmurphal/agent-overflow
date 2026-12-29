@@ -1,4 +1,8 @@
+import type { ThreadPane } from '../../stores/thread.svelte';
+import { openDraftThreadForProject } from '../../stores/threadCreation.svelte';
+import { addErrorToast } from '../../stores/toast.svelte';
 import { isModClick } from '../../utils/modClick';
+import { userFacingError } from '../../utils/userFacingError';
 
 export interface ProjectNewThreadOptions {
   openInNewPane?: boolean;
@@ -11,6 +15,23 @@ export type ProjectNewThreadHandler = (
 
 export function shouldOpenProjectThreadInNewPane(event: MouseEvent): boolean {
   return isModClick(event);
+}
+
+/** Opens a chat draft in the project: a row's "+" and the menus' New Thread. */
+export async function newThreadInProject(
+  pane: ThreadPane | null,
+  projectId: string,
+  options: ProjectNewThreadOptions = {},
+): Promise<void> {
+  try {
+    await openDraftThreadForProject({
+      projectId,
+      targetPane: pane,
+      openInNewPane: options.openInNewPane ?? false,
+    });
+  } catch (err) {
+    addErrorToast(userFacingError(err), err);
+  }
 }
 
 /**

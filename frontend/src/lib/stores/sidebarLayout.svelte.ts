@@ -18,9 +18,8 @@
 // beside one pane at the minimum pane width, where the strip would start
 // to scroll) and `narrowPinned` (the person expanded it while narrow).
 // A narrow window shows the rail without writing `collapsed`, so widening
-// it back restores the sidebar. While the rail shows, `peekOpen` lays the
-// whole sidebar over the panes without moving them
-// (`components/sidebar/sidebarPeek.ts` owns when).
+// it back restores the sidebar. While the rail shows, `peek` lays the whole
+// sidebar, one project or the assistants over the panes without moving them.
 
 import {
   appStorageAdoptLegacyKey,
@@ -86,11 +85,22 @@ export function readPersistedCollapsed(): boolean {
   return appStorageGet(COLLAPSED_KEY) === '1';
 }
 
+/** What is laid over the panes while the rail shows; null for nothing. */
+export type SidebarPeekState =
+  | null
+  | { readonly kind: 'all' }
+  | { readonly kind: 'project'; readonly rowKey: string }
+  | { readonly kind: 'assistants' };
+export type SidebarPeekTarget = NonNullable<SidebarPeekState>;
+
+const PEEK_ALL: SidebarPeekTarget = { kind: 'all' };
+
 const store = createStore();
 const width = store.state(readPersistedWidth);
 const collapsed = store.state(readPersistedCollapsed);
 const narrowPinned = store.state(() => false);
-const peekOpen = store.state(() => false);
+const peek = store.raw<SidebarPeekState>(() => null);
+const keptPeek = store.raw<SidebarPeekState>(() => null);
 
 /** Stored preferred width at 100% zoom. */
 export function getSidebarWidth(): number {
@@ -128,20 +138,44 @@ export type SidebarPresentation = 'docked' | 'rail' | 'peek';
 
 /**
  * What the sidebar shows. Compact always shows the list (it is a screen
- * there, never a rail), whatever the desktop choice.
+ * there, never a rail), whatever the desktop choice. A kept peek comes
+ * before either.
  */
 export function sidebarPresentation(): SidebarPresentation {
+  if (keptPeek.current) return 'peek';
   if (isCompactLayout() || !hiddenToRail()) return 'docked';
-  return peekOpen.current ? 'peek' : 'rail';
+  return peek.current ? 'peek' : 'rail';
 }
 
-/** Lays the sidebar over the panes while it shows its rail. */
-export function openSidebarPeek(): void {
-  if (sidebarPresentation() === 'rail') peekOpen.current = true;
+/** What the peek shows; null while the sidebar is docked or only its rail shows. */
+export function getSidebarPeek(): SidebarPeekState {
+  return keptPeek.current ?? (sidebarPresentation() === 'peek' ? peek.current : null);
+}
+
+export function isSamePeek(a: SidebarPeekState, b: SidebarPeekState): boolean {
+  if (a?.kind === 'project' && b?.kind === 'project') return a.rowKey === b.rowKey;
+  return a?.kind === b?.kind;
+}
+
+/** Lays the sidebar, or the part of it `target` names, over the panes while
+ *  the rail shows, in place of what the peek showed. */
+export function openSidebarPeek(target: SidebarPeekTarget = PEEK_ALL): void {
+  if (sidebarPresentation() === 'docked' || isSamePeek(peek.current, target)) return;
+  peek.current = target;
 }
 
 export function closeSidebarPeek(): void {
-  peekOpen.current = false;
+  peek.current = null;
+}
+
+/**
+ * Keeps `shown` on screen, whatever else is asked for or the window's width
+ * calls for, until released with null: the sidebar then shows what it was
+ * last asked to. `Sidebar.svelte` keeps a peek at a part of the sidebar for
+ * the dialog opened in it.
+ */
+export function keepSidebarPeek(shown: SidebarPeekState): void {
+  keptPeek.current = shown;
 }
 
 /** The peek's width: the preferred width at the current zoom, never below
@@ -173,7 +207,7 @@ function setPersistedCollapsed(next: boolean): void {
  */
 export function revealSidebar(): void {
   if (isSidebarNarrow()) narrowPinned.current = true;
-  peekOpen.current = false;
+  peek.current = null;
   setPersistedCollapsed(false);
 }
 
@@ -207,7 +241,7 @@ export function toggleSidebarCollapsed(): void {
  */
 export function pruneSidebarTransientState(): void {
   if (narrowPinned.current && !isSidebarNarrow()) narrowPinned.current = false;
-  if (peekOpen.current && sidebarPresentation() === 'docked') peekOpen.current = false;
+  if (peek.current && sidebarPresentation() === 'docked') peek.current = null;
 }
 
 /**

@@ -5,7 +5,7 @@ import { TransportError, type TransportStatusSnapshot } from '../../transport/ws
 import { __setTransportStatusForTest } from '../../stores/transportStatus.svelte';
 import { normalizedTextContent } from '../../../test/helpers/textContent';
 import { tick } from 'svelte';
-import ProjectsSection from './ProjectsSection.svelte';
+import { renderProjectsSection } from '../../../test/helpers/projectsSection';
 import SidebarDeviceFilter from './SidebarDeviceFilter.svelte';
 import { stageNoRemoteBuild } from '../../../test/helpers/buildVariant';
 import { stageBackend } from '../../../test/helpers/backends';
@@ -55,7 +55,7 @@ for (const compact of [false, true]) it(`filters merged projects and search with
   upsertThreadGroup({ id: 'remote-group', projectId: 'remote-project', name: 'GPU work', createdAt: 0, updatedAt: 0 });
   const pane = createThreadPane(); pane.replaceThread(elsewhere);
   setSelectedBackend('remote');
-  const view = render(ProjectsSection, { props: { pane } });
+  const view = renderProjectsSection({ pane });
   await tick();
   expect(view.container.querySelectorAll('[data-testid="project-item"]')).toHaveLength(1);
   await fireEvent.click(view.getByRole('button', { name: 'Filter projects by computer' }));
@@ -116,7 +116,7 @@ for (const compact of [false, true]) it(`names each computer's state in its menu
   setBindingMock('ListThreadGroups', async () => []);
   try {
     await loadSidebarCatalogs();
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     await tick();
     expect(view.queryByTestId('sidebar-catalog-status')).toBeNull();
     await fireEvent.click(view.getByRole('button', { name: 'Filter projects by computer' }));
@@ -196,7 +196,7 @@ it('names the connection before a kept load error, and offers Retry only while i
   setBindingMock('ListThreadGroups', async () => []);
   try {
     await loadSidebarCatalogs();
-    const view = render(ProjectsSection, { props: { pane: null } });
+    const view = renderProjectsSection();
     await tick();
     await fireEvent.click(view.getByRole('button', { name: 'Filter projects by computer' }));
     const row = () => view.getByTestId('sidebar-device-remote-id');
@@ -232,7 +232,7 @@ for (const compact of [false, true]) it(`labels only visible projects across fil
   // The persisted filter is already active when an older offline catalog arrives.
   setSidebarDeviceVisible('remote-id', false);
   addProjectLocal(local); addProjectLocal(cached);
-  const view = render(ProjectsSection, { pane: null });
+  const view = renderProjectsSection();
   const labels = () => [...view.container.querySelectorAll('[data-testid="project-item-label"]')].map(el => el.textContent?.replace(/\s+/g, ''));
   await waitFor(() => expect(labels()).toEqual(['app']));
   await fireEvent.contextMenu(view.getByTestId('project-item'));
@@ -273,7 +273,7 @@ it('ranks an entry by the members it shows', async () => {
   noteProject(shown.id, ''); noteProject(hidden.id, 'remote'); noteProject(other.id, '');
   addProjectLocal(shown); addProjectLocal(hidden); addProjectLocal(other);
   setSidebarDeviceVisible('remote-id', false);
-  const view = render(ProjectsSection, { pane: null });
+  const view = renderProjectsSection();
   const ids = () => [...view.container.querySelectorAll('[data-testid="project-item"]')]
     .map(el => el.getAttribute('data-project-id'));
   await waitFor(() => expect(ids()).toEqual(['other', 'shown']));
@@ -309,7 +309,7 @@ it('keeps tied rows of the manual order where they are through the filter, both 
     noteProject(row.id, backend);
     addProjectLocal(row);
   }
-  const view = render(ProjectsSection, { pane: null });
+  const view = renderProjectsSection();
   const ids = () => [...view.container.querySelectorAll('[data-testid="project-item"]')].map(el => el.getAttribute('data-project-id'));
   await waitFor(() => expect(ids()).toEqual(['b', 'a']));
   const mac = sidebarDevices().find((device) => device.name === 'Mac')!.id;

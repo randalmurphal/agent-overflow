@@ -2,7 +2,6 @@
 // entry's members and reads their live activity, which a comparator would
 // repeat for every pair it compares.
 import { beforeEach, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { readSidebarCatalogs } from '../../../../test/helpers/sidebarCatalogs';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
@@ -23,7 +22,7 @@ vi.mock('../sidebarEntries', async (importOriginal) => {
   };
 });
 
-import ProjectsSection from '../ProjectsSection.svelte';
+import { renderProjectsSection } from '../../../../test/helpers/projectsSection';
 
 const COUNT = 8;
 
@@ -41,7 +40,7 @@ beforeEach(() => {
 
 it('ranks each entry once when a beat re-sorts the list', async () => {
   setBindingMock('ListProjects', async () => Array.from({ length: COUNT }, (_, index) => row(index)));
-  const { container } = render(ProjectsSection, { props: { pane: null } });
+  const { container } = renderProjectsSection();
   await readSidebarCatalogs();
   for (let i = 0; i < 4; i++) await tick();
   expect(container.querySelectorAll('[data-testid="project-item"]')).toHaveLength(COUNT);

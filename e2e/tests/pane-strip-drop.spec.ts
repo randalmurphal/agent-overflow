@@ -23,6 +23,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { pressToDragText } from '../src/pointer.js';
+import { openSidebarSearch } from './sidebar-search-helpers.js';
 
 function sections(page: Page): Locator {
   return page.locator('[data-testid="pane-host"] > section[data-pane-id]');
@@ -405,7 +406,9 @@ test('a thread row, a pane title and a project row are not text: a text box take
   await twoThreads(page);
   await page.getByRole('button', { name: /^Sort Projects/ }).click();
   await page.getByRole('menuitemradio', { name: 'Manual' }).or(page.getByRole('menuitem', { name: 'Manual' })).click();
-  const search = page.getByTestId('sidebar-thread-search');
+  // Filtering, the field stays up while a drag starts elsewhere.
+  const search = await openSidebarSearch(page);
+  await search.fill('task');
   const sources: Array<[string, Locator]> = [
     ['a thread row', page.getByTestId('thread-row').filter({ hasText: 'Gamma task' })],
     ['a pane title', sections(page).nth(1).getByTestId('chat-header-title')],
@@ -418,7 +421,7 @@ test('a thread row, a pane title and a project row are not text: a text box take
     await dragInto(page, source, search, 0.5, async () => {});
     // The drag ran, and carried no plain text.
     expect(await dragStarted, what).not.toContain('text/plain');
-    await expect(search, what).toHaveValue('');
+    await expect(search, what).toHaveValue('task');
   }
   expect(await stripKinds(page)).toEqual(['thread', 'thread']);
 });

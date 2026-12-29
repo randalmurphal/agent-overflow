@@ -147,21 +147,63 @@ test('expanded sidebar and collapsed rail fit across widths and the full zoom ra
   });
   expect(headerTruncation).toEqual({ projectsTruncated: true, assistantsMounted: true });
 
-  // Collapsed rail scales with zoom so its toggle button never overflows.
+  // The collapsed rail scales with zoom, so its tiles and buttons never
+  // overflow it.
   await page.setViewportSize({ width: 1280, height: 1080 });
   await page.getByTestId('sidebar-collapse-toggle').click();
   await expect(page.getByTestId('sidebar-rail')).toBeVisible();
   const expectedRailByZoom: ReadonlyArray<[number, number]> = [
-    [8, 22],
-    [13, 36],
-    [20, 55],
-    [26, 72],
+    [8, 30],
+    [13, 48],
+    [20, 74],
+    [26, 96],
   ];
   for (const [fontSize, expectedRailWidth] of expectedRailByZoom) {
     await zoomTo(page, fontSize);
     const collapsed = await fit(page);
     expect(collapsed.faults, `collapsed rail at ${fontSize}px text`).toEqual([]);
     expect(collapsed.sidebarWidth, `rail at ${fontSize}px`).toBe(expectedRailWidth);
+  }
+});
+
+test('a short window keeps every part of the rail in reach, and a peek its height as the window shrinks', async ({ harness, page }) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: Array.from({ length: 12 }, (_, i) => ({ name: `short-${i}`, repo: {}, threads: Array.from({ length: 4 }, (_, n) => thread(`Thread ${i}-${n}`)) })),
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await harness.open(page);
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  const rail = page.getByTestId('sidebar-rail');
+  const tiles = rail.getByTestId('sidebar-rail-project');
+  await expect(tiles).toHaveCount(12);
+  for (const [height, fontSize] of [[900, 13], [480, 13], [480, 26], [320, 26]] as const) {
+    await page.setViewportSize({ width: 1280, height });
+    await zoomTo(page, fontSize);
+    const at = `${height}px at ${fontSize}px text`;
+    expect((await fit(page)).faults, at).toEqual([]);
+    const tile = (await tiles.first().boundingBox())!;
+    expect((await rail.getByTestId('sidebar-rail-projects').boundingBox())!.height, at).toBeGreaterThanOrEqual(tile.height * 2);
+    // Reached by scrolling the rail where the window is too short for it all.
+    for (const part of [rail.getByTestId('sidebar-rail-settings'), tiles.last(), rail.getByTestId('sidebar-collapse-toggle')]) {
+      await part.scrollIntoViewIfNeeded();
+      await expect(part, at).toBeInViewport({ ratio: 0.99 });
+    }
+  }
+
+  // Opened in a tall window, low and high in its list, then made short.
+  await zoomTo(page, 13);
+  const peek = page.getByTestId('sidebar-peek');
+  for (const tile of [tiles.nth(8), tiles.last()]) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await tile.click();
+    await expect(peek).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 240 });
+    await expect.poll(async () => (await peek.boundingBox())!.height).toBeGreaterThanOrEqual(100);
+    const box = (await peek.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(240);
+    await page.keyboard.press('Escape');
+    await expect(peek).toHaveCount(0);
   }
 });
 

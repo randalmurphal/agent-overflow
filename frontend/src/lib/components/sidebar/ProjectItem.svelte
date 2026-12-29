@@ -2,7 +2,7 @@
   import { isLocalEnter } from '../../utils/localEnter';
   import { projectScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
-  // A single project row. Chevron + folder + name + new-group and new-thread
+  // A single project row. Chevron + icon + name + new-group and new-thread
   // actions on the right. Right-click opens a small context menu
   // (Rename / Archive / Delete) rendered via ProjectContextMenu.
   //
@@ -24,11 +24,6 @@
   import { RefreshProjectIdentity, RenameProject } from '../../stores/bindings';
   import { updateProjectLocal } from '../../stores/projects.svelte';
   import { getProjectSortMode } from '../../stores/sidebar.svelte';
-  import {
-    getEffectiveThreadStatus,
-    getThreadWaitingOn,
-  } from '../../stores/threadStatuses.svelte';
-  import { unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { userFacingError } from '../../utils/userFacingError';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -43,13 +38,13 @@
   import SidebarRowMenuButton from './SidebarRowMenuButton.svelte';
   import ProjectThreadList from './ProjectThreadList.svelte';
   import ThreadRow from './ThreadRow.svelte';
-  import { rollupProjectThreads, sameThreadStatusPill } from '../../utils/sidebarTreeView';
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import {
     shouldOpenProjectThreadInNewPane,
     type ProjectNewThreadHandler,
     type ProjectNewTerminalHandler,
   } from './projectNewThread';
+  import { focusRowAfterRename } from './renameFocus';
   import { newThreadGroupInProject } from './threadGroupActions';
   import {
     beginProjectDrag,
@@ -64,6 +59,7 @@
   import { formatPathLabel, type PathLabel } from '../../utils/pathDisplay';
   import { projectTarget, type ProjectTarget, type SidebarEntry } from './sidebarEntries';
   import { createProjectActions } from './projectActions.svelte';
+  import { createStatusRollup, threadShownIn } from './sidebarModel.svelte';
 
   interface Props {
     /** Everything this row shows and acts on (./sidebarEntries.ts). */
@@ -94,6 +90,8 @@
     onSetExpanded?: (entry: SidebarEntry, expanded: boolean) => void;
     /** A search shows this row open whatever its fold. */
     searchOpened?: boolean;
+    /** The row shows open and has no fold control: its project's own peek. */
+    pinnedOpen?: boolean;
     /** Draws the hairline divider that separates this project from the one above. */
     separatedFromPrevious?: boolean;
   }
@@ -110,6 +108,7 @@
     onReorder,
     onSetExpanded,
     searchOpened = false,
+    pinnedOpen = false,
     separatedFromPrevious = false,
   }: Props = $props();
 
@@ -141,52 +140,18 @@
   let renameRun = $derived(actions.current?.kind === 'rename' ? actions.current : null);
   let renameInputEl: HTMLInputElement | undefined = $state(undefined);
 
-  let expanded = $derived(entry.expanded || searchOpened);
+  let expanded = $derived(entry.expanded || searchOpened || pinnedOpen);
 
-  // Single-pass status rollup when the project is collapsed — avoids
-  // building or sorting a full sidebar tree just to pick the top status
-  // dot, and keeps object identity stable across unchanged beats.
-  let prevRollup: ReturnType<typeof rollupProjectThreads> = null;
-  let rollup = $derived.by(() => {
-    if (expanded) {
-      prevRollup = null;
-      return null;
-    }
-    const next = rollupProjectThreads({
-      threads,
-      statusOf: (thread) => getEffectiveThreadStatus(thread),
-      waitingOnOf: getThreadWaitingOn,
-      unreachableMachineOf: (thread) => unreachableThreadMachineName(thread.id, thread.projectId),
-    });
-    if (
-      prevRollup !== null && next !== null
-      && prevRollup.liveStatus === next.liveStatus
-      && sameThreadStatusPill(prevRollup.pill, next.pill)
-    ) {
-      return prevRollup;
-    }
-    prevRollup = next;
-    return next;
-  });
+  // The status dot of a collapsed project; its rows show their own.
+  const statusRollup = createStatusRollup(() => (expanded ? null : threads));
+  let rollup = $derived(statusRollup.current);
 
-  // When collapsed, find the active-thread row (if any) so we render
-  // it inline beneath the project row. Uses the pane's per-thread signal
-  // when available so thread switches in other projects do not wake this
-  // collapsed project.
-  let activeWhenCollapsed = $derived.by<Thread | null>(() => {
-    if (expanded || !pane) return null;
-    if (typeof pane.isShowingThread === 'function') {
-      for (const t of threads) {
-        if (pane.isShowingThread(t.id)) return t;
-      }
-      return null;
-    }
-    const activeId = pane.threadId;
-    if (!activeId) return null;
-    return threads.find((t) => t.id === activeId) ?? null;
-  });
+  // When collapsed, the active-thread row (if any) renders inline beneath
+  // the project row.
+  let activeWhenCollapsed = $derived(expanded ? null : threadShownIn(pane, threads));
 
   function toggle(): void {
+    if (pinnedOpen) return;
     onSetExpanded?.(entry, !expanded);
   }
 
@@ -202,6 +167,8 @@
   }
 
   function handleRowKeydown(e: KeyboardEvent): void {
+    // The header's own buttons and its rename field keep their keys.
+    if (pinnedOpen || e.target !== e.currentTarget) return;
     if (isLocalEnter(e) || e.key === ' ') {
       e.preventDefault();
       toggle();
@@ -316,6 +283,7 @@
     } else if (e.key === 'Escape') {
       e.preventDefault();
       cancelRename();
+      void focusRowAfterRename(headerEl);
     }
   }
 
@@ -332,6 +300,7 @@
     .join('\n'));
 
   let manualMode = $derived(getProjectSortMode() === 'manual');
+  let reorderable = $derived(manualMode && !compact && !pinnedOpen);
   let isDragging = $derived(getDraggingProjectId() === entry.id);
   let dropMarker = $derived.by<'before' | 'after' | null>(() => {
     if (getDropTargetProjectId() !== entry.id) return null;
@@ -339,7 +308,7 @@
   });
 
   function handleDragStart(e: DragEvent): void {
-    if (!manualMode) {
+    if (!reorderable) {
       e.preventDefault();
       return;
     }
@@ -406,19 +375,20 @@
       class="absolute -top-px left-2 right-2 h-0.5 bg-accent rounded-full pointer-events-none"
     ></div>
   {/if}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (a button unless the row is pinned open) -->
   <div
     bind:this={headerEl}
     data-sidebar-motion-anchor
-    role="button"
-    tabindex={0}
-    aria-expanded={expanded}
-    draggable={manualMode && !compact}
+    role={pinnedOpen ? 'presentation' : 'button'}
+    tabindex={pinnedOpen ? undefined : 0}
+    aria-expanded={pinnedOpen ? undefined : expanded}
+    draggable={reorderable}
     ondragstart={handleDragStart}
     onclick={handleRowClick}
     onkeydown={handleRowKeydown}
     class={
-      'group flex items-center gap-1.5 px-2 py-1 compact:py-2 compact:select-none rounded-[var(--radius-field)] text-fg hover:bg-surface-2/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ' +
-      (manualMode ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')
+      'group flex items-center gap-1.5 px-2 py-1 compact:py-2 compact:select-none rounded-[var(--radius-field)] text-fg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ' +
+      (reorderable ? 'hover:bg-surface-2/40 cursor-grab active:cursor-grabbing' : pinnedOpen ? '' : 'hover:bg-surface-2/40 cursor-pointer')
     }
   >
     <!--
@@ -428,39 +398,41 @@
       is always visible (and rotated). This avoids layout shift across
       the swap.
     -->
-    <div class="relative flex h-4 w-4 items-center justify-center shrink-0">
-      <button
-        type="button"
-        onclick={handleToggle}
-        aria-label={expanded ? 'Collapse Project' : 'Expand Project'}
-        aria-expanded={expanded}
-        data-testid="project-item-chevron"
-        class={
-          'absolute inset-0 flex items-center justify-center rounded text-fg-subtle hover:text-fg cursor-pointer transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40 ' +
-          (rollup && !expanded ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : 'opacity-100')
-        }
-      >
-        <Icon
-          icon={ChevronRight}
-          size={11}
-          strokeWidth={2.5}
-          class={'opacity-80 transition-transform ' + (expanded ? 'rotate-90' : '')}
-        />
-      </button>
-      {#if rollup && !expanded}
-        <span
-          class="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity opacity-100 group-hover:opacity-0"
-          aria-hidden="true"
-          data-testid="project-item-status-dot"
-          data-status={rollup.liveStatus}
+    {#if !pinnedOpen}
+      <div class="relative flex h-4 w-4 items-center justify-center shrink-0">
+        <button
+          type="button"
+          onclick={handleToggle}
+          aria-label={expanded ? 'Collapse Project' : 'Expand Project'}
+          aria-expanded={expanded}
+          data-testid="project-item-chevron"
+          class={
+            'absolute inset-0 flex items-center justify-center rounded text-fg-subtle hover:text-fg cursor-pointer transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40 ' +
+            (rollup && !expanded ? 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100' : 'opacity-100')
+          }
         >
+          <Icon
+            icon={ChevronRight}
+            size={11}
+            strokeWidth={2.5}
+            class={'opacity-80 transition-transform ' + (expanded ? 'rotate-90' : '')}
+          />
+        </button>
+        {#if rollup && !expanded}
           <span
-            class="w-2 h-2 rounded-full {rollup.pill.dotClass} {rollup.pill.pulse ? 'animate-pulse' : ''}"
-          ></span>
-        </span>
-      {/if}
-    </div>
-    <ProjectIcon {icon} size={icon ? 15 : 13} />
+            class="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity opacity-100 group-hover:opacity-0"
+            aria-hidden="true"
+            data-testid="project-item-status-dot"
+            data-status={rollup.liveStatus}
+          >
+            <span
+              class="w-2 h-2 rounded-full {rollup.pill.dotClass} {rollup.pill.pulse ? 'animate-pulse' : ''}"
+            ></span>
+          </span>
+        {/if}
+      </div>
+    {/if}
+    <ProjectIcon {icon} name={entry.name} size={16} />
     {#if renameRun}
       {@const run = renameRun}
       <!-- svelte-ignore a11y_autofocus -->

@@ -1,0 +1,450 @@
+// The collapsed rail and the peeks its tiles open, in real Chromium: what
+// the tiles say, where a peek sits, and what does and does not close it.
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { page, userEvent } from 'vitest/browser';
+import { tick } from 'svelte';
+import '../../../app.css';
+import Sidebar from './Sidebar.svelte';
+import { PEEK_LEAVE_GRACE_MS } from '../../pageTiming';
+import type { Project, ProjectWithCounts, Thread } from '../../types/models';
+import { listCatalogTreesForTest, loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
+import { removeProjectLocal } from '../../stores/projects.svelte';
+import { entryRecordForTest, setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
+import {
+  closeSidebarPeek,
+  getSidebarPeek,
+  openSidebarPeek,
+  setSidebarWidth,
+  sidebarPresentation,
+  toggleSidebarCollapsed,
+} from '../../stores/sidebarLayout.svelte';
+import { setAppShellWidth } from '../../stores/layoutMetrics.svelte';
+import { projectIcon } from '../../stores/projectIcons.svelte';
+import { setProjectSortMode } from '../../stores/sidebar.svelte';
+import { projectTurnStarted } from '../../stores/threadStatuses.svelte';
+import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { airspaceIntersects, airspaceSurfaces, onAirspaceChange } from '../../utils/paneAirspace.svelte';
+import { portalToBodyAnchored } from '../../utils/popoverOwnership';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
+import type { ThreadPane } from '../../stores/thread.svelte';
+import { createThreadPane } from '../../../test/helpers/paneFactory';
+import { makeSettings } from '../../../test/helpers/settings';
+
+function project(id: string, sortPosition: number): ProjectWithCounts {
+  const row = { id, path: `/tmp/${id}`, name: id, sortPosition, createdAt: 0, updatedAt: 0, archived: false } as Project;
+  return { project: row, threadCount: 1, lastActive: 0 };
+}
+
+function thread(id: string, projectId: string): Thread {
+  return {
+    id, projectId, title: `Thread ${id}`, provider: 'claude', workspacePath: '/tmp/ws', projectPath: '/tmp/ws',
+    mode: 'chat', model: 'claude-sonnet-4-6', createdAt: 0, updatedAt: 0, archived: false,
+  };
+}
+
+let shell: HTMLDivElement;
+let paneArea: HTMLDivElement;
+
+beforeEach(async () => {
+  await page.viewport(1400, 800);
+  setBindingMock('ListRecentTurns', async () => []);
+  shell = document.createElement('div');
+  shell.style.cssText = 'position:fixed;inset:0;display:flex';
+  paneArea = document.createElement('div');
+  paneArea.style.cssText = 'flex:1;height:100%';
+  document.body.append(shell);
+  onTestFinished(() => shell.remove());
+  setSidebarWidth(300);
+  setProjectSortMode('manual');
+  toggleSidebarCollapsed();
+});
+
+async function mount(names: string[], pane: ThreadPane | null = null): Promise<HTMLElement> {
+  setBindingMock('ListProjects', async () => names.map(project));
+  setBindingMock('ListThreads', async () => names.map((name) => thread(`t-${name}`, name)));
+  await loadSidebarCatalogs();
+  listCatalogTreesForTest();
+  render(Sidebar, { target: shell, props: { pane, onOpenSettings: () => {} } });
+  shell.append(paneArea);
+  await tick();
+  return shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
+}
+
+const tile = (name: string): HTMLElement => shell.querySelector<HTMLElement>(`[data-testid="sidebar-rail-project"][data-project-id="${name}"]`)!;
+const peekEl = (): HTMLElement | null => shell.querySelector<HTMLElement>('[data-testid="sidebar-peek"]');
+
+/** A real press: the pointer events a click brings with it. */
+async function press(el: HTMLElement): Promise<void> {
+  await page.elementLocator(el).click();
+  await tick();
+}
+
+async function openPeek(name: string): Promise<HTMLElement> {
+  await press(tile(name));
+  const panel = peekEl();
+  expect(panel).not.toBeNull();
+  // Its entrance is over: what is measured is where it rests.
+  await waitFor(() => expect(getComputedStyle(panel!).opacity).toBe('1'));
+  return panel!;
+}
+
+describe('rail tiles', () => {
+  it('stands for each listed project, in order, whatever the hidden search holds', async () => {
+    setThreadFilterQuery('nothing matches this');
+    const rail = await mount(['agent-overflow', 'acme-app-web', 'dotfiles']);
+    const tiles = [...rail.querySelectorAll<HTMLElement>('[data-testid="sidebar-rail-project"]')];
+    expect(tiles.map((el) => el.title)).toEqual(['agent-overflow', 'acme-app-web', 'dotfiles']);
+    expect(tiles.map((el) => el.textContent?.trim())).toEqual(['AO', 'AW', 'DO']);
+    expect(rail.getBoundingClientRect().width).toBe(48);
+    for (const el of tiles) {
+      const box = el.getBoundingClientRect();
+      expect([box.width, box.height]).toEqual([32, 32]);
+    }
+    // The search that is in force everywhere else is named where it opens.
+    expect(rail.querySelector('[data-testid="sidebar-rail-search"]')!.getAttribute('title')).toContain('nothing matches this');
+  });
+
+  it('says what its threads are doing and which one is open', async () => {
+    const pane = createThreadPane();
+    setBindingMock('SwitchThread', async () => thread('t-two', 'two'));
+    await mount(['one', 'two'], pane);
+    expect(tile('one').getAttribute('aria-current')).toBeNull();
+    projectTurnStarted('t-one', 'turn', 0, 0);
+    await pane.switchThread(thread('t-two', 'two'));
+    await tick();
+    expect(tile('one').title).toMatch(/^one · ./);
+    expect(tile('one').querySelector('[data-testid="sidebar-rail-status-dot"]')!.getAttribute('data-status')).toBe('running');
+    expect(tile('two').getAttribute('aria-current')).toBe('true');
+  });
+
+  it('resting on them opens nothing', async () => {
+    const rail = await mount(['one']);
+    await page.elementLocator(tile('one')).hover();
+    await page.elementLocator(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-projects"]')!).hover();
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    expect(sidebarPresentation()).toBe('rail');
+  });
+
+  it('scrolls when they do not fit, fades the edge with more past it, and brings the open project into view', async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `project-${i}`);
+    const pane = createThreadPane();
+    const last = thread('t-project-39', 'project-39');
+    setBindingMock('SwitchThread', async () => last);
+    const rail = await mount(names, pane);
+    const fades = () => ['start', 'end'].filter((edge) => rail.querySelector(`[data-testid="sidebar-rail-fade-${edge}"]`));
+    await waitFor(() => expect(fades()).toEqual(['end']));
+    const scroller = rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-projects"]')!;
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    // The rest of the rail keeps its place.
+    expect(rail.querySelector('[data-testid="sidebar-rail-settings"]')!.getBoundingClientRect().bottom).toBeLessThanOrEqual(800);
+    await pane.switchThread(last);
+    await waitFor(() => {
+      const box = tile('project-39').getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(view.top);
+      expect(box.bottom).toBeLessThanOrEqual(view.bottom);
+    });
+    await waitFor(() => expect(fades()).toEqual(['start']));
+  });
+});
+
+describe('a peek at one project', () => {
+  it('opens beside the rail with the project open and nothing else, over panes that do not move', async () => {
+    setEntryExpanded('two', false);
+    const rail = await mount(['one', 'two']);
+    const before = paneArea.getBoundingClientRect();
+    const panel = await openPeek('two');
+    expect(tile('two').getAttribute('aria-expanded')).toBe('true');
+    const box = panel.getBoundingClientRect();
+    expect(box.left).toBe(rail.getBoundingClientRect().right);
+    expect(box.width).toBe(300);
+    expect(box.height).toBeLessThan(400);
+    expect(Math.round(box.top)).toBe(Math.round(tile('two').getBoundingClientRect().top));
+    expect(paneArea.getBoundingClientRect()).toEqual(before);
+    expect([...panel.querySelectorAll('[data-testid="project-item"]')].map((el) => el.getAttribute('data-project-id'))).toEqual(['two']);
+    expect(panel.querySelector('[data-sidebar-thread-id="t-two"]')).not.toBeNull();
+    for (const absent of ['sidebar-search-button', 'sidebar-thread-search', 'sidebar-tools-row', 'sidebar-settings-button', 'project-item-chevron', 'sidebar-sort-icon']) {
+      expect(panel.querySelector(`[data-testid="${absent}"]`), absent).toBeNull();
+    }
+    // Open here is not unfolded there, and its header folds nothing.
+    await press(panel.querySelector<HTMLElement>('[data-testid="project-item-label"]')!);
+    expect(panel.querySelector('[data-sidebar-thread-id="t-two"]')).not.toBeNull();
+    expect(entryRecordForTest('two').expanded).toBe(false);
+  });
+
+  it('occludes a native view where it rests, wherever its tile put it', async () => {
+    await mount(Array.from({ length: 16 }, (_, i) => `p${i}`));
+    const strip = (top: number) => ({ left: 100, right: 200, top, bottom: top + 20 });
+    await openPeek('p0');
+    expect(airspaceSurfaces()).toHaveLength(0);
+    expect(airspaceIntersects(strip(100))).toBe(true);
+    // Moved to a tile lower down, the same size: views are told, and judged
+    // where it is now.
+    let coveredWhenTold: boolean | null = null;
+    onTestFinished(onAirspaceChange(() => { coveredWhenTold = airspaceIntersects(strip(60)); }));
+    const panel = await openPeek('p15');
+    expect(coveredWhenTold).toBe(false);
+    const box = panel.getBoundingClientRect();
+    expect(Math.round(box.bottom)).toBe(Math.round(tile('p15').getBoundingClientRect().bottom));
+    expect(airspaceIntersects(strip(box.top + 5))).toBe(true);
+    expect(airspaceIntersects(strip(60))).toBe(false);
+    closeSidebarPeek();
+    await tick();
+    expect(airspaceIntersects(strip(box.top + 5))).toBe(false);
+  });
+
+  it('its tile closes it, another tile moves it, and leaving it does nothing', async () => {
+    await mount(['one', 'two']);
+    const panel = await openPeek('one');
+    await openPeek('two');
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
+    expect(peekEl()).toBe(panel);
+    // Past the grace the full peek would close after.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    panel.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    panel.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 4);
+    await tick();
+    expect(peekEl()).toBe(panel);
+    vi.useRealTimers();
+    await press(tile('two'));
+    expect(peekEl()).toBeNull();
+  });
+
+  it('a press outside closes it, but not one a menu or dialog it opened takes', async () => {
+    await mount(['one']);
+    const panel = await openPeek('one');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('data-modal-host', '');
+    dialog.style.cssText = 'position:fixed;right:0;top:0;width:100px;height:100px;z-index:90';
+    panel.querySelector('[data-testid="sidebar-sections"]')!.append(dialog);
+    portalToBodyAnchored(dialog);
+    await press(dialog);
+    window.dispatchEvent(new Event('blur'));
+    await tick();
+    expect(peekEl()).toBe(panel);
+    dialog.remove();
+    await press(paneArea);
+    expect(peekEl()).toBeNull();
+  });
+
+  it('Escape closes it from the moment it opens and goes back to its tile', async () => {
+    await mount(['one']);
+    const panel = await openPeek('one');
+    expect(document.activeElement).toBe(panel);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    panel.dispatchEvent(escape);
+    await tick();
+    expect(escape.defaultPrevented).toBe(true);
+    expect(peekEl()).toBeNull();
+    expect(document.activeElement).toBe(tile('one'));
+  });
+
+  it('closes when the window loses focus, and when its project goes', async () => {
+    await mount(['one', 'two']);
+    await openPeek('one');
+    window.dispatchEvent(new Event('blur'));
+    await tick();
+    expect(peekEl()).toBeNull();
+    await openPeek('one');
+    removeProjectLocal('one');
+    await tick();
+    expect(peekEl()).toBeNull();
+    expect(tile('one')).toBeNull();
+    expect(tile('two')).not.toBeNull();
+  });
+});
+
+it('the Assistants tile opens the assistants alone, whatever the section\'s fold', async () => {
+  applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
+  const rail = await mount(['one']);
+  await press(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-assistants"]')!);
+  const panel = peekEl()!;
+  expect(getSidebarPeek()).toEqual({ kind: 'assistants' });
+  expect(panel.querySelector('[data-testid="sidebar-assistants-section"]')).not.toBeNull();
+  expect(panel.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
+  expect(panel.querySelector('[data-testid^="sidebar-section-toggle"]')).toBeNull();
+  // Turned off, there is nothing to peek at.
+  applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
+  await tick();
+  await tick();
+  expect(peekEl()).toBeNull();
+  expect(rail.querySelector('[data-testid="sidebar-rail-assistants"]')).toBeNull();
+});
+
+it('a tile\'s menu has no Rename, and the icon dialog it opens outlives the rail', async () => {
+  await mount(['one']);
+  await fireEvent.contextMenu(tile('one'));
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  await waitFor(() => expect(items().length).toBeGreaterThan(0));
+  const labels = items().map((el) => el.textContent!.trim());
+  expect(labels).toContain('New Thread');
+  expect(labels).toContain('Archive Project');
+  expect(labels).not.toContain('Rename Project');
+  await press(items().find((el) => el.textContent!.trim() === 'Project Icon…')!);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  toggleSidebarCollapsed();
+  await tick();
+  expect(shell.querySelector('[data-testid="sidebar-rail"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+it('a tile\'s menu open as the rail goes is not open when it comes back', async () => {
+  await mount(['one']);
+  await fireEvent.contextMenu(tile('one'));
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  toggleSidebarCollapsed();
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+  toggleSidebarCollapsed();
+  await tick();
+  expect(tile('one')).not.toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+describe('a dialog opened in a project\'s peek', () => {
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const button = (name: string) => [...dialog()!.querySelectorAll<HTMLElement>('button')]
+    .find((el) => (el.getAttribute('aria-label') ?? el.textContent!.trim()) === name)!;
+
+  async function openIconDialog(name: string): Promise<void> {
+    const panel = await openPeek(name);
+    await fireEvent.contextMenu(panel.querySelector('[data-testid="project-item-label"]')!);
+    const item = await waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent!.trim() === 'Project Icon…');
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await press(item);
+    expect(dialog()).not.toBeNull();
+  }
+
+  it.each([
+    ['the window widening', () => setAppShellWidth(1600)],
+    ['the sidebar toggled', () => toggleSidebarCollapsed()],
+    ['the search command', () => openSidebarPeek()],
+  ])('keeps its draft through %s, a folded project included', async (_name, change) => {
+    toggleSidebarCollapsed();
+    setAppShellWidth(700);
+    setEntryExpanded('two', false);
+    await mount(['one', 'two']);
+    await openIconDialog('two');
+    await press(button('Rocket'));
+    const opened = dialog();
+    change();
+    await tick();
+    await tick();
+    expect(dialog()).toBe(opened);
+    expect(button('Rocket').getAttribute('aria-pressed')).toBe('true');
+    await press(button('Save'));
+    expect(projectIcon('two')).toMatchObject({ kind: 'symbol', symbol: 'Rocket' });
+    await waitFor(() => expect(dialog()).toBeNull());
+    // Then the sidebar is what the change made it.
+    await waitFor(() => expect(shell.querySelector('[data-testid="sidebar-search-button"]')).not.toBeNull());
+    expect(entryRecordForTest('two').expanded).toBe(false);
+  });
+});
+
+describe('keys in a project\'s peek', () => {
+  async function chooseFromMenu(on: Element, label: string): Promise<void> {
+    await fireEvent.contextMenu(on);
+    const item = await waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent!.trim() === label);
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await press(item);
+  }
+
+  it.each([
+    ['a thread', '[data-sidebar-thread-id="t-one"]', 'Rename Thread', 'Rename Thread'],
+    ['a group', '[data-testid="thread-group-row"]', 'Rename Group', 'Rename Group'],
+    ['the project', '[data-testid="project-item-label"]', 'Rename Project', 'Rename Project'],
+  ])('Escape twice leaves the rename of %s, then the peek, for its tile', async (_name, row, item, field) => {
+    setBindingMock('ListThreadGroups', async () => [{ id: 'g', projectId: 'one', name: 'Group', createdAt: 0, updatedAt: 0 }]);
+    await mount(['one']);
+    const panel = await openPeek('one');
+    // Escapes the sidebar leaves alone, which are the thread's Interrupt.
+    const loose = vi.fn();
+    const onWindow = (event: KeyboardEvent) => { if (!event.defaultPrevented) loose(event.key); };
+    window.addEventListener('keydown', onWindow);
+    onTestFinished(() => window.removeEventListener('keydown', onWindow));
+    await chooseFromMenu(await waitFor(() => {
+      const el = panel.querySelector(row);
+      expect(el).not.toBeNull();
+      return el!;
+    }), item);
+    const input = await waitFor(() => {
+      const el = panel.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`);
+      expect(document.activeElement).toBe(el);
+      return el!;
+    });
+    await userEvent.keyboard('{Escape}');
+    expect(input.isConnected).toBe(false);
+    expect(peekEl()).toBe(panel);
+    expect(panel.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    expect(peekEl()).toBeNull();
+    expect(document.activeElement).toBe(tile('one'));
+    expect(loose).not.toHaveBeenCalled();
+  });
+
+  it('the header\'s buttons and its rename field take Enter and Space', async () => {
+    const created = setBindingMock('CreateThreadGroup', vi.fn(async () => { throw new Error('not here'); }));
+    const renamed = setBindingMock('RenameProject', vi.fn(async (_id: string, name: string) => ({ ...project('one', 0).project, name })));
+    await mount(['one']);
+    const panel = await openPeek('one');
+    const newGroup = panel.querySelector<HTMLElement>('[data-testid="project-item-new-group"]')!;
+    newGroup.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+    newGroup.focus();
+    await userEvent.keyboard(' ');
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(2));
+    await chooseFromMenu(panel.querySelector('[data-testid="project-item-label"]')!, 'Rename Project');
+    await waitFor(() => expect(document.activeElement).toBe(panel.querySelector('input[aria-label="Rename Project"]')));
+    await userEvent.keyboard('Two words{Enter}');
+    await waitFor(() => expect(renamed).toHaveBeenCalledWith('one', 'Two words'));
+  });
+});
+
+it('a peek keeps half the height of a window made short under it', async () => {
+  await mount(Array.from({ length: 16 }, (_, i) => `p${i}`));
+  for (const name of ['p7', 'p15']) {
+    await page.viewport(1400, 800);
+    const panel = await openPeek(name);
+    const tall = panel.getBoundingClientRect().height;
+    await page.viewport(1400, 260);
+    const box = panel.getBoundingClientRect();
+    expect(box.height, name).toBeGreaterThanOrEqual(Math.min(tall, 260 / 2 - 8) - 1);
+    expect(box.top, name).toBeGreaterThanOrEqual(0);
+    expect(box.bottom, name).toBeLessThanOrEqual(260);
+  }
+});
+
+describe('moving between the sidebar and the rail', () => {
+  it('settles the panes in one step and slides only what comes in', async () => {
+    await mount(['one']);
+    expect(paneArea.getBoundingClientRect().left).toBe(48);
+    toggleSidebarCollapsed();
+    await tick();
+    // Mid-entrance, the panes are already where they end up.
+    const docked = shell.querySelector<HTMLElement>('[data-testid="sidebar"]')!;
+    expect(paneArea.getBoundingClientRect().left).toBe(300);
+    expect(Number(getComputedStyle(docked).opacity)).toBeLessThan(1);
+    await waitFor(() => expect(getComputedStyle(docked).transform).toBe('none'));
+    expect(getComputedStyle(docked).opacity).toBe('1');
+  });
+
+  it('does not animate in low power mode', async () => {
+    applySettingsSnapshot(makeSettings({ lowPowerMode: true }));
+    await mount(['one']);
+    toggleSidebarCollapsed();
+    await tick();
+    const docked = shell.querySelector<HTMLElement>('[data-testid="sidebar"]')!;
+    expect(getComputedStyle(docked).opacity).toBe('1');
+    expect(getComputedStyle(docked).transform).toBe('none');
+  });
+});

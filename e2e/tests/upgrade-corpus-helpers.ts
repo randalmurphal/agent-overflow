@@ -9,6 +9,7 @@ import {
   countIgnoredTables, migrationExceptions, rowSweepRules, sweepRules, type MigrationException, type SweepContext, type SweepRule,
 } from './upgrade-corpus-config.js';
 import { dbQuery, tableNames } from './upgrade-corpus-tools.js';
+import { openSidebarSearch } from './sidebar-search-helpers.js';
 
 export const CONFIG_FILE = 'e2e/tests/upgrade-corpus-config.ts';
 
@@ -418,7 +419,8 @@ export async function awaitDeferredSettled(candidate: HarnessApp, timeoutMs: num
  * are whatever the user named them, so the caller passes the whole title.
  */
 export async function openThreadByTitle(page: Page, title: string, token: string, timeoutMs: number): Promise<number> {
-  await page.getByTestId('sidebar-thread-search').fill(token);
+  const search = await openSidebarSearch(page);
+  await search.fill(token);
   const row = page.getByTestId('thread-row').filter({ hasText: token }).first();
   await expect(row).toBeVisible({ timeout: timeoutMs });
   const started = Date.now();
@@ -426,6 +428,6 @@ export async function openThreadByTitle(page: Page, title: string, token: string
   await expect(page.getByTestId('message-timeline-node').first()).toBeVisible({ timeout: timeoutMs });
   const ms = Date.now() - started;
   await expect(page.getByTestId('chat-header')).toContainText(title.slice(0, 40), { timeout: timeoutMs });
-  await page.getByTestId('sidebar-thread-search').fill('');
+  await search.fill('');
   return ms;
 }
