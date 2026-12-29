@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/startuppage"
+	"agent-overflow/internal/theme"
 	"agent-overflow/internal/uiwindow"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -19,16 +20,26 @@ import (
 // the boot shows instead of starting. The app's own page comes from the
 // transport.
 type desktopPages struct {
-	status  startuppage.Status
-	loading []byte
+	status     startuppage.Status
+	loading    []byte
+	background string
 
 	mu      sync.Mutex
 	failure []byte
 	window  *application.WebviewWindow
 }
 
-func newDesktopPages(status string) *desktopPages {
-	return &desktopPages{loading: startuppage.Loading(status)}
+func newDesktopPages(status, background string) *desktopPages {
+	return &desktopPages{loading: startuppage.Loading(status, background), background: background}
+}
+
+// Reuse the exact ground we rendered into the startup pages. Shells
+// without startup pages read it when constructing their window.
+func (p *desktopPages) backgroundColour() application.RGBA {
+	if p == nil {
+		return uiwindow.BackgroundColour(theme.WindowBackground(bootSettingsDir()))
+	}
+	return uiwindow.BackgroundColour(p.background)
 }
 
 func (p *desktopPages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +53,7 @@ func (p *desktopPages) failurePage() []byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.failure == nil {
-		return startuppage.Failure{Title: "Agent Overflow could not start.", Detail: "Start Agent Overflow again."}.HTML()
+		return startuppage.Failure{Title: "Agent Overflow could not start.", Detail: "Start Agent Overflow again."}.HTML(p.background)
 	}
 	return p.failure
 }
@@ -78,7 +89,7 @@ func (p *desktopPages) showing() bool {
 
 // showFailure puts page in the window, in front of the user.
 func (p *desktopPages) showFailure(page startuppage.Failure) {
-	html := page.HTML()
+	html := page.HTML(p.background)
 	p.mu.Lock()
 	p.failure = html
 	w := p.window

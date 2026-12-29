@@ -10,6 +10,9 @@ package app
 
 import (
 	"context"
+	"errors"
+
+	"agent-overflow/internal/uiwindow"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -29,18 +32,14 @@ import (
 func (a *App) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
 	_ = options // Wails-imposed; unused in the body.
 	wailsApp := application.Get()
-	// Live native-window background (SetWindowBackgroundColor). Applied
-	// to every window this process owns rather than just the main one:
-	// they all render the same SPA under the same theme, and a second
-	// window keeping the construction-time color would flash the wrong
-	// ground on every resize. SetBackgroundColour marshals to the UI
-	// thread itself (InvokeSync), so the RPC goroutine may call it
-	// directly.
-	a.setWindowBackground = func(red, green, blue uint8) {
+	// Every desktop window renders the same theme.
+	a.setWindowBackground = func(red, green, blue uint8) error {
 		colour := application.NewRGBA(red, green, blue, 255)
+		var err error
 		for _, window := range wailsApp.Window.GetAll() {
-			window.SetBackgroundColour(colour)
+			err = errors.Join(err, uiwindow.SetBackgroundColour(window, colour))
 		}
+		return err
 	}
 	a.startAsync(ctx)
 	return nil

@@ -6831,20 +6831,8 @@ export function SetWebviewGPUVsyncDisabled(disabled: boolean): $CancellablePromi
 }
 
 /**
- * SetWindowBackgroundColor paints the native window chrome — the color
- * visible while a resize outruns the webview's paint — to match the
- * resolved theme.
- * 
- * It is deliberately separate from SetAppearance: the persisted
- * windowBackground is a CACHE for the NEXT launch's window construction
- * (main_desktop.go reads it before the webview exists), while this call
- * is the live application. The frontend does both on a theme change, and
- * either can be useful without the other.
- * 
- * A build with no native window (the headless WSL backend, whose window
- * lives in the Windows launcher process) has nothing to paint and
- * succeeds silently — the request is satisfied as far as this process
- * can satisfy it. An invalid color is a real error and is reported.
+ * SetWindowBackgroundColor paints the current window. SetAppearance
+ * separately saves the resolved ground for the next launch.
  */
 export function SetWindowBackgroundColor(hex: string): $CancellablePromise<void> {
     return $Call.ByID(3648660014, hex);

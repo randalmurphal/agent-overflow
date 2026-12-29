@@ -52,6 +52,11 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 	cfg := Config{Profiles: profiles, ConfigDir: t.TempDir(), ClientID: "fixture-client", ComputerID: "11111111-1111-4111-8111-111111111111",
 		Assets: fstest.MapFS{"index.html": {Data: []byte("frontend fixture")}}, Version: "test",
 		SSHConfigHome: sshHome, SSHConfigIsolated: true, LoopbackOnly: true}
+	var painted atomic.Uint32
+	cfg.SetWindowBackground = func(r, g, b uint8) error {
+		painted.Store(uint32(r)<<16 | uint32(g)<<8 | uint32(b))
+		return nil
+	}
 	configured := 0
 	cfg.ConfigureUpdater = func(service *appupdate.Service) {
 		if service == nil {
@@ -134,6 +139,9 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 				return frame
 			}
 		}
+	}
+	if result := call("SetWindowBackgroundColor", "#fdf6e3"); result.Error != nil || painted.Load() != 0xfdf6e3 {
+		t.Fatalf("local window paint: %+v, color=%x", result, painted.Load())
 	}
 	if result := call("ListBackends"); result.Error != nil || !strings.Contains(string(result.Result), cfg.ComputerID) {
 		t.Fatalf("computer list: %+v", result)

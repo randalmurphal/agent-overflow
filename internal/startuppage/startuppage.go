@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/theme"
 )
 
 // The routes Serve answers.
@@ -24,22 +25,40 @@ const (
 	FailurePath = "/startup-error"
 )
 
-// Loading is the loading page. status is the line it shows until a report
-// names a phase; Script then fills the page from ReportPath without a reload.
-func Loading(status string) []byte {
+// pageCSS derives the palette from the cached ground. Only numeric color
+// channels and fixed CSS enter the page, even if the cache is corrupt.
+func pageCSS(background string) string {
+	r, g, b := theme.WindowBackgroundRGB(background)
+	text, accent, problem, code := "#000", "#17489b", "#971b36", "#e5edff"
+	dark, luminance := theme.BackgroundContrast(r, g, b)
+	if dark {
+		text, accent, problem, code = "#fff", "#93baff", "#ff9baa", "#1a1b26"
+	}
+	// Between these luminances the palette accents can fall below 4.5:1.
+	// Use the same high-contrast foreground as the caption on midtones.
+	if luminance > 0.066 && luminance < 0.52 {
+		accent, problem = text, text
+	}
+	return fmt.Sprintf(`html, body { background: #%02x%02x%02x; color: %s; }
+    :root { --accent: %s; --error: %s; --code: %s; }`, r, g, b, text, accent, problem, code)
+}
+
+// Loading shows status until Script receives a phase from ReportPath.
+func Loading(status, background string) []byte {
 	return []byte(fmt.Sprintf(`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <title>Agent Overflow</title>
   <style>
-    html, body { margin: 0; padding: 0; height: 100%%; background: #16161e; color: #fff; }
+    html, body { margin: 0; padding: 0; height: 100%%; }
     body { display: flex; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     .card { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 560px; padding: 0 24px; text-align: center; }
-    .spinner { width: 32px; height: 32px; border: 3px solid #7aa2f7; border-top-color: transparent; border-radius: 50%%; animation: spin 800ms linear infinite; margin-bottom: 4px; }
-    .title { font-size: 16px; color: #c0caf5; }
-    .label { font-size: 14px; color: #8b8ba0; overflow-wrap: anywhere; }
-    .meta { font-size: 12px; color: #565f89; min-height: 16px; font-variant-numeric: tabular-nums; }
+    .spinner { width: 32px; height: 32px; border: 3px solid var(--accent); border-top-color: transparent; border-radius: 50%%; animation: spin 800ms linear infinite; margin-bottom: 4px; }
+    .title { font-size: 16px; }
+    .label { font-size: 14px; overflow-wrap: anywhere; }
+    .meta { font-size: 12px; min-height: 16px; font-variant-numeric: tabular-nums; }
+    %s
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
@@ -48,7 +67,7 @@ func Loading(status string) []byte {
 <div class="label" id="ao-loading-status">%s</div>
 <div class="meta" id="ao-loading-meta"></div></main>
 <script src="%s"></script></body>
-</html>`, template.HTMLEscapeString(status), ScriptPath))
+</html>`, pageCSS(background), template.HTMLEscapeString(status), ScriptPath))
 }
 
 // Script polls ReportPath and writes the report into the page's
@@ -173,7 +192,7 @@ type Failure struct {
 }
 
 // HTML renders the page.
-func (f Failure) HTML() []byte {
+func (f Failure) HTML(background string) []byte {
 	action := ""
 	if f.Action != "" {
 		action = "<p>" + template.HTMLEscapeString(f.Action) + "</p>"
@@ -185,15 +204,16 @@ func (f Failure) HTML() []byte {
 	return []byte(fmt.Sprintf(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><title>Agent Overflow — startup failed</title>
 <style>
-html,body{margin:0;min-height:100%%;background:#16161e;color:#c0caf5}
+%s
+html,body{margin:0;min-height:100%%}
 body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:32px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.card{max-width:640px;font-size:14px;line-height:1.6}h1{font-size:18px;line-height:1.4;color:#f7768e}
-code{background:#1a1b26;color:#7dcfff;padding:1px 6px;border-radius:4px;overflow-wrap:anywhere}
-button{font:inherit;color:#16161e;background:#7aa2f7;border:0;border-radius:6px;padding:6px 14px;cursor:pointer}
-button:disabled{opacity:.6;cursor:default}#ao-retry-error{color:#f7768e}
+.card{max-width:640px;font-size:14px;line-height:1.6}h1{font-size:18px;line-height:1.4;color:var(--error)}
+code{background:var(--code);color:var(--accent);padding:1px 6px;border-radius:4px;overflow-wrap:anywhere}
+button{font:inherit;color:var(--code);background:var(--accent);border:0;border-radius:6px;padding:6px 14px;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}#ao-retry-error{color:var(--error)}
 </style></head><body><main class="card"><h1>%s</h1><p>%s</p>%s%s
 <p>Startup details: <code>%s</code></p></main></body></html>`,
-		template.HTMLEscapeString(f.Title), template.HTMLEscapeString(f.Detail), action, retry,
+		pageCSS(background), template.HTMLEscapeString(f.Title), template.HTMLEscapeString(f.Detail), action, retry,
 		template.HTMLEscapeString(f.Log)))
 }
 

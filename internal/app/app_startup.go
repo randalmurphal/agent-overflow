@@ -168,6 +168,7 @@ func (a *App) Start(ctx context.Context) (startErr error) {
 	// a restart — the exact moment the persisted switch exists to survive.
 	// Gating it would let the machine sleep in the middle of an update.
 	a.applyKeepAwake(a.currentSettings())
+	a.seedWindowBackground()
 
 	// Everything that can act on its own waits for the activation gate. On
 	// every boot but a supervisor trial the gate is already open and both

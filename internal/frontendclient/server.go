@@ -26,7 +26,7 @@ type Config struct {
 	Assets                                                    fs.FS
 	Port                                                      int
 	EphemeralPortFallback                                     bool
-	SetWindowBackground                                       func(uint8, uint8, uint8)
+	SetWindowBackground                                       func(uint8, uint8, uint8) error
 	ConfigureUpdater                                          func(*appupdate.Service)
 	// ActivationProbe is the pending-pairing confirmation poll. Zero keeps
 	// the product interval; only the end-to-end fixture shortens it.

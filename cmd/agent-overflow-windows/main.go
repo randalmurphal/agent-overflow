@@ -311,7 +311,7 @@ func main() {
 	// The new launcher of an in-app update shows the loading page with the
 	// update's progress and needs no distro list or picker.
 	if applier {
-		app := buildApp(nil, "/loading", "", false, true, cfg != nil && cfg.DisableGPUVsync)
+		app := buildApp(nil, "/loading", flags.Distro, false, true, cfg != nil && cfg.DisableGPUVsync)
 		app.updateApplyID, app.updateApplyDistro = flags.UpdateApply, flags.Distro
 		app.updateApplyTransient = !flags.RememberDistro
 		app.run()
@@ -631,7 +631,9 @@ type launcherApp struct {
 	// backend cannot answer a fresh one. atomic.Pointer because the writer
 	// is launchAndShow (goroutine) and the reader is the Wails event loop.
 	backendURL     atomic.Pointer[string]
-	startupFailure atomic.Pointer[[]byte]
+	startupFailure atomic.Pointer[startuppage.Failure]
+	startupDistro  string
+	startupCache   wsllauncher.BackgroundCache
 	// loading is what /loading.json reports while the backend starts.
 	loading startuppage.Status
 }
@@ -810,7 +812,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 		l, bs, err = a.launchAndProbe(ctx, distro, binPath)
 	}
 	if err != nil {
-		page := startupFailureHTML(err)
+		page := startupFailurePage(err)
 		a.startupFailure.Store(&page)
 		if errors.Is(err, wsllauncher.ErrBackendUnreachable) {
 			w.SetURL("/connectivity-error")
@@ -831,7 +833,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 		}
 	}
 
-	if err := a.startNotificationBridge(bs); err != nil {
+	if err := a.startNotificationBridge(bs, distro); err != nil {
 		log.Printf("notifications: start launcher bridge: %v", err)
 	}
 
@@ -1452,6 +1454,12 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		singleInstance = nil
 		services = []application.Service{application.NewService(a)}
 	}
+	a.startupDistro = chosen
+	a.startupCache = backgroundCache(chosen)
+	hex, err := a.startupCache.Load()
+	if err != nil {
+		log.Printf("launcher: read window background: %v", err)
+	}
 	app := application.New(application.Options{
 		Name:           title,
 		SingleInstance: singleInstance,
@@ -1464,11 +1472,11 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		})),
 		Services: services,
 		Assets: application.AssetOptions{
-			Handler: pickerAssetHandler(distros, func() []byte {
+			Handler: pickerAssetHandler(distros, hex, func() startuppage.Failure {
 				if page := a.startupFailure.Load(); page != nil {
 					return *page
 				}
-				return startupFailureHTML(nil)
+				return startupFailurePage(nil)
 			}, func() startuppage.Report { return a.loading.Report(time.Now()) }),
 		},
 		Windows: webviewBrowserOptions(mode, profileDir, diagnosticsDir, !applier, disableGPUVsync),
@@ -1561,7 +1569,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 		Height:           height,
 		MinWidth:         800,
 		MinHeight:        600,
-		BackgroundColour: application.NewRGBA(22, 22, 30, 255),
+		BackgroundColour: uiwindow.BackgroundColour(hex),
 		// Picker / loading first; once Launch returns we SetURL to
 		// the WSL backend's localhost port. We can't use the WSL URL
 		// up front because we don't know the port until after Launch.
@@ -1623,7 +1631,16 @@ func (a *launcherApp) afterWindow(chosen string, transient bool) {
 	}
 }
 
-func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap) error {
+func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap, distro string) error {
+	// The picker can select a different distro from the original launch.
+	// The ordered background handler owns this copy for all reconnects.
+	cache := a.startupCache
+	if !strings.EqualFold(distro, a.startupDistro) {
+		cache = backgroundCache(distro)
+		if _, err := cache.Load(); err != nil {
+			log.Printf("launcher: read window background: %v", err)
+		}
+	}
 	client, err := wsllauncher.NewNotificationClient(wsllauncher.NotificationClientConfig{
 		WSURL:   fmt.Sprintf("ws://127.0.0.1:%d/ws", bs.Port),
 		Token:   bs.Token,
@@ -1647,6 +1664,14 @@ func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap) error {
 		// backend cannot make, so keep awake is asserted here
 		// (keepawake.go).
 		HandleKeepAwake: applyKeepAwakeDirective,
+		HandleWindowBackground: func(hex string) {
+			if err := uiwindow.SetBackgroundColour(a.win(), uiwindow.BackgroundColour(hex)); err != nil {
+				log.Printf("launcher: apply window background: %v", err)
+			}
+			if err := cache.Save(hex); err != nil {
+				log.Printf("launcher: save window background: %v", err)
+			}
+		},
 		// The backend decides what the embedded browser pane shows and
 		// where it sits; the controllers that draw it must be child windows
 		// of THIS process's HWND, driven from its UI thread (browserhost.go).
@@ -1853,6 +1878,7 @@ func browserArgs(mode string, devTools, disableGPUVsync bool) []string {
 // overrides can promote content-sized layers and increase raster memory.
 func webviewBrowserOptions(mode, userDataDir, diagnosticsDir string, devTools, disableGPUVsync bool) application.WindowsOptions {
 	return application.WindowsOptions{
+		WndProcInterceptor:    uiwindow.AppearanceMessage,
 		AdditionalBrowserArgs: browserArgs(mode, devTools, disableGPUVsync),
 		DisabledFeatures:      browserDisabledFeatures(),
 		// Stable per-mode WebView2 profile. Without this the profile path

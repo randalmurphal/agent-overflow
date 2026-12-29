@@ -357,7 +357,7 @@ func (s *service) SetAppearance(value theme.Appearance) error {
 func (s *service) SetWindowBackgroundColor(hex string) error {
 	r, g, b, err := theme.ParseHexColor(hex)
 	if err == nil && s.cfg.SetWindowBackground != nil {
-		s.cfg.SetWindowBackground(r, g, b)
+		return s.cfg.SetWindowBackground(r, g, b)
 	}
 	return err
 }

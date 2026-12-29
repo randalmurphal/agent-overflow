@@ -157,6 +157,7 @@ const filesStamp = store.state(() => digestFiles([]));
 
 const loadGeneration = store.value<object>(() => ({}));
 const writeGeneration = store.value<object>(() => ({}));
+const windowPaint = store.value<{ hex: string; done: Promise<void> } | null>(() => null);
 
 export function getAppearance(): AppearanceSelection {
   return selection.current;
@@ -541,26 +542,44 @@ function toWire(value: AppearanceSelection): ThemeAppearance {
 export async function syncWindowBackground(hex: string): Promise<void> {
   if (!HEX_PATTERN.test(hex)) return;
   if (untrack(writesBlocked)) return;
+  // A return to the cached color must still supersede an in-flight paint.
+  // Serialize the RPCs so a slow paint can never land after a newer one.
+  const active = windowPaint.current;
+  if (active) {
+    active.hex = hex;
+    return active.done;
+  }
   // Read untracked: App.svelte calls this inside its applied-theme $effect,
   // so subscribing that effect to `selection` would re-fire on any failed
   // SetAppearance rollback and spin in a microtask loop.
   if (hex === untrack(() => selection.current.windowBackground)) return;
-  // Aborted by the reset between tests (nothing resets this store in the
-  // app): the paint's answer then caches nothing.
-  const { signal } = store.lifetime;
+  const paint = { hex, done: Promise.resolve() };
+  windowPaint.current = paint;
+  paint.done = paintWindow(paint, store.lifetime.signal);
+  return paint.done;
+}
+
+async function paintWindow(paint: { hex: string }, signal: AbortSignal): Promise<void> {
   try {
-    await SetWindowBackgroundColor(hex);
-  } catch (err) {
-    if (isProtocolMismatchError(err)) return;
-    if (!isScopeRefusal(err)) {
-      console.warn('Failed to paint the native window background:', err);
+    for (;;) {
+      const hex = paint.hex;
+      try {
+        await SetWindowBackgroundColor(hex);
+      } catch (err) {
+        if (isProtocolMismatchError(err)) return;
+        if (!isScopeRefusal(err)) {
+          console.warn('Failed to paint the native window background:', err);
+        }
+        // The cache is still useful after a failed paint. A refused write
+        // below latches the refusal for subsequent calls.
+      }
+      if (signal.aborted) return;
+      if (hex === paint.hex) await setAppearance({ windowBackground: hex });
+      if (signal.aborted || hex === paint.hex || writesBlocked()) return;
     }
-    // A refused paint does not stop the cache from being useful next launch,
-    // but a refused paint in a remote session means the write below is
-    // refused too: setAppearance latches on that answer.
+  } finally {
+    if (!signal.aborted) windowPaint.current = null;
   }
-  if (signal.aborted) return;
-  await setAppearance({ windowBackground: hex });
 }
 
 // ---------------------------------------------------------------------------

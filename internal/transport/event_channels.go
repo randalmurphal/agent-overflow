@@ -516,6 +516,13 @@ var channelPolicies = []ChannelPolicy{
 			"no client can make another's speakers fire.",
 	},
 	{
+		Channel:   eventchan.WindowBackground,
+		Audience:  AudienceLoopbackOnly,
+		Retention: RetentionLatestOnly,
+		Scope:     ScopeHost,
+		Why:       "Only the local Windows launcher paints the host window. It needs the current color on every connection, including after startup.",
+	},
+	{
 		Channel:   eventchan.PowerKeepAwake,
 		Audience:  AudienceLoopbackOnly,
 		Retention: RetentionLatestOnly,

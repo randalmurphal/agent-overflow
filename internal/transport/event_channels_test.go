@@ -85,6 +85,7 @@ var (
 		"updater:restart",    // the restart-to-update wait; RestartToUpdate is host-scoped
 		"updater:verifying",  // 2026-08-25 pass
 		"webview:trim",       // 2026-08-25: launcher GC directive, same posture as updater:install
+		"window:background",
 	}
 	frozenEphemeralChannels = []string{
 		"browser:preview",         // GetBrowserPreview restores the offer without replaying a show
@@ -117,9 +118,9 @@ var (
 		// default ring would hold minutes of superseded lists and replay
 		// all of them to be overwritten by the last.
 		"devserver:list",
-		// A LEVEL, not an edge: a reconnecting launcher replays with a
-		// zero cursor and must converge on the current keep-awake state.
+		// The launcher requests the latest power and color levels on every connection.
 		"power:keepawake",
+		"window:background",
 		// At most ONE frame per process lifetime, published when the
 		// activation gate opens, so "newest supersedes" holds trivially. The
 		// ring is what lets a client reconnecting a second after the restart

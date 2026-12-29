@@ -30,8 +30,8 @@ func servePage(t *testing.T, pages *desktopPages, path string) (int, string) {
 // TestDesktopPagesServeTheStartupPages: the window's assets are the loading
 // page and the failure it was told to show, and nothing else.
 func TestDesktopPagesServeTheStartupPages(t *testing.T) {
-	pages := newDesktopPages("Preparing the update")
-	if code, body := servePage(t, pages, startuppage.LoadingPath); code != http.StatusOK || !strings.Contains(body, "Preparing the update") {
+	pages := newDesktopPages("Preparing the update", "#fdf6e3")
+	if code, body := servePage(t, pages, startuppage.LoadingPath); code != http.StatusOK || !strings.Contains(body, "Preparing the update") || !strings.Contains(body, "#fdf6e3") {
 		t.Fatalf("loading page = %d %q", code, body)
 	}
 	if code, _ := servePage(t, pages, "/index.html"); code != http.StatusNotFound {
@@ -46,7 +46,7 @@ func TestDesktopPagesServeTheStartupPages(t *testing.T) {
 		t.Fatal("the failure is not showing")
 	}
 	if code, body := servePage(t, pages, startuppage.FailurePath); code != http.StatusOK ||
-		!strings.Contains(body, "The update could not start.") || !strings.Contains(body, "/data/update.log") {
+		!strings.Contains(body, "The update could not start.") || !strings.Contains(body, "/data/update.log") || !strings.Contains(body, "#fdf6e3") {
 		t.Fatalf("failure page = %d %q", code, body)
 	}
 
@@ -67,7 +67,7 @@ func TestDesktopPagesServeTheStartupPages(t *testing.T) {
 // TestDesktopApplyWindowHidesOnlyWhileItRuns: closing the helper's window
 // hides it while the loading page shows, and closes it on a failure.
 func TestDesktopApplyWindowHidesOnlyWhileItRuns(t *testing.T) {
-	window := &desktopApplyWindow{pages: newDesktopPages("")}
+	window := &desktopApplyWindow{pages: newDesktopPages("", "")}
 	window.loading()
 	if !window.running.Load() || window.pages.showing() {
 		t.Fatal("loading did not mark the window running")
@@ -95,12 +95,12 @@ func (m *recordedMenus) Set(menu *application.Menu) { m.set = append(m.set, menu
 // menu, which FindByRole searches the same way.
 func TestDesktopApplyWindowDisablesQuitWhileItRuns(t *testing.T) {
 	var elsewhere recordedMenus
-	(&desktopApplyWindow{pages: newDesktopPages("")}).installMenu(&elsewhere, "linux")
+	(&desktopApplyWindow{pages: newDesktopPages("", "")}).installMenu(&elsewhere, "linux")
 	if len(elsewhere.set) != 0 {
 		t.Fatal("the helper set an application menu off macOS")
 	}
 
-	window := &desktopApplyWindow{pages: newDesktopPages("")}
+	window := &desktopApplyWindow{pages: newDesktopPages("", "")}
 	quits := 0
 	window.quitApp = func() { quits++ }
 	// As runDesktopApplyWindow does before the application exists.
@@ -160,14 +160,14 @@ func TestDesktopApplyWindowBindsOnlyRetry(t *testing.T) {
 // TestWebviewShellOpensOnAFailureShownBeforeTheWindow: a boot that refused
 // before the window existed opens it on the failure, without the app's page.
 func TestWebviewShellOpensOnAFailureShownBeforeTheWindow(t *testing.T) {
-	pages := newDesktopPages("")
+	pages := newDesktopPages("", "#fdf6e3")
 	shell := webviewShell{title: "Agent Overflow", pages: pages, pageURL: func() string { return "" }}
 	if _, err := shell.windowOptions(); err == nil {
 		t.Fatal("an empty page URL was accepted")
 	}
 	pages.showFailure(startuppage.Failure{Title: "Agent Overflow could not read its update record."})
 	opts, err := shell.windowOptions()
-	if err != nil || opts.URL != startuppage.FailurePath || opts.Title != "Agent Overflow" {
+	if err != nil || opts.URL != startuppage.FailurePath || opts.Title != "Agent Overflow" || opts.BackgroundColour != application.NewRGBA(253, 246, 227, 255) {
 		t.Fatalf("windowOptions = %+v, %v", opts.URL, err)
 	}
 }

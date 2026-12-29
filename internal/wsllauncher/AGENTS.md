@@ -54,11 +54,15 @@ stale after an explicitly refused dial. Never put session credentials in URLs.
 
 ## Launcher connection
 
-Only replayable notification traffic carries a replay cursor. Update, browser,
-power, and native-network directives are ephemeral. Validate each directive and
-dispatch blocking handlers away from the socket read loop. Browser-host
-directives keep arrival order per page, and a create runs only after any
-close-profile of its profile that arrived before it (`directiveLanes`).
+Notification history uses a moving replay cursor. Power (`power:keepawake`)
+and window background (`window:background`) are latest-only levels. Request
+both from cursor zero on every connection, including reconnects. Update,
+browser, webview trim and native-network directives are ephemeral.
+
+Validate each directive and dispatch blocking handlers away from the socket
+read loop. Browser-host directives keep arrival order per page. A create
+runs only after any close-profile of its profile that arrived before it
+(`directiveLanes`).
 
 Result-bearing RPCs have bounded pending-call and disconnect handling.
 Distinguish explicit refusal from undelivered calls. ClassifyInstallAck stops

@@ -95,12 +95,8 @@ type App struct {
 	// Keeping it on the service makes the integration package importable while
 	// the root main package remains the ldflags target.
 	version string
-	// setWindowBackground paints the native window chrome (the color
-	// visible while a resize outruns the webview). Wired by
-	// ServiceStartup in desktop mode (app_desktop.go); left nil in the
-	// headless WSL backend, whose window lives in the Windows launcher
-	// process, so SetWindowBackgroundColor there is a validated no-op.
-	setWindowBackground func(red, green, blue uint8)
+	// Desktop paints in process. The WSL launcher receives window:background.
+	setWindowBackground func(red, green, blue uint8) error
 	// osNotifications is the single platform-routing seam behind notifyOS.
 	// Desktop boot installs the in-process Wails service adapter; the WSL
 	// headless and harness boots install the transport bridge. Tests may

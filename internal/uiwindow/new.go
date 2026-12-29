@@ -8,6 +8,7 @@ import "github.com/wailsapp/wails/v3/pkg/application"
 func New(app *application.App, options application.WebviewWindowOptions) *application.WebviewWindow {
 	window := app.Window.NewWithOptions(shellOptions(options))
 	boundUndo(window)
+	trackAppearance(window, options.BackgroundColour)
 	return window
 }
 
@@ -21,5 +22,6 @@ func shellOptions(options application.WebviewWindowOptions) application.WebviewW
 	// attaching a persistent WebView2 DevTools Protocol session for the
 	// window's lifetime.
 	options.Windows.DisableRequestCancellation = true
+	configureAppearance(&options)
 	return options
 }

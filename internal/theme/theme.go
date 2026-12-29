@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -475,6 +476,31 @@ func ParseHexColor(value string) (red, green, blue uint8, err error) {
 		return 0, 0, 0, fmt.Errorf("theme: parse %q: %w", value, err)
 	}
 	return uint8(parsed >> 16), uint8(parsed >> 8), uint8(parsed), nil
+}
+
+// WindowBackgroundRGB resolves a cached color for the native window and
+// its startup pages. Both use the same fallback on a cold or corrupt cache.
+func WindowBackgroundRGB(hex string) (red, green, blue uint8) {
+	r, g, b, err := ParseHexColor(hex)
+	if err != nil {
+		return 22, 22, 30
+	}
+	return r, g, b
+}
+
+// BackgroundContrast reports whether white has higher contrast than black
+// on this sRGB ground and its relative luminance. Custom themes can use a
+// light ground even in their dark variant.
+func BackgroundContrast(red, green, blue uint8) (dark bool, luminance float64) {
+	linear := func(channel uint8) float64 {
+		v := float64(channel) / 255
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	luminance = 0.2126*linear(red) + 0.7152*linear(green) + 0.0722*linear(blue)
+	return 1.05/(luminance+0.05) > (luminance+0.05)/0.05, luminance
 }
 
 // WindowBackground reads just the cached native-window color out of

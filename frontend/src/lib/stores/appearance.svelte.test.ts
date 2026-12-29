@@ -525,6 +525,20 @@ describe('syncWindowBackground', () => {
     expect(getBindingMock('SetWindowBackgroundColor')!.mock.calls).toHaveLength(paints);
   });
 
+  it('repaints a return to the cached ground while a different paint is pending', async () => {
+    await loadAppearance();
+    await syncWindowBackground('#16161e');
+    const first = deferred<void>();
+    const paints = setBindingMock('SetWindowBackgroundColor', async () => undefined);
+    paints.mockImplementationOnce(() => first.promise);
+    const light = syncWindowBackground('#ffffff');
+    const back = syncWindowBackground('#16161e');
+    first.resolve();
+    await Promise.all([light, back]);
+    expect(paints.mock.calls).toEqual([['#ffffff'], ['#16161e']]);
+    expect(getAppearance().windowBackground).toBe('#16161e');
+  });
+
   it('ignores anything that is not #rrggbb', async () => {
     await loadAppearance();
     await syncWindowBackground('oklch(0.18 0.01 285)');

@@ -130,13 +130,13 @@ func injectionExcerpt(body string) string {
 }
 
 func TestPickerErrorRoutesServeTheCurrentFailure(t *testing.T) {
-	page := startupFailureHTML(errLaunchFailed)
-	handler := pickerAssetHandler(nil, func() []byte { return page }, func() startuppage.Report { return startuppage.Report{} })
+	page := startupFailurePage(errLaunchFailed)
+	handler := pickerAssetHandler(nil, "#fdf6e3", func() startuppage.Failure { return page }, func() startuppage.Report { return startuppage.Report{} })
 	for _, path := range []string{"/startup-error", "/connectivity-error"} {
-		page = startupFailureHTML(wsllauncher.BootstrapHTTPError{StatusCode: 404})
+		page = startupFailurePage(wsllauncher.BootstrapHTTPError{StatusCode: 404})
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
-		if !strings.Contains(response.Body.String(), "HTTP 404") || strings.Contains(response.Body.String(), "localhostForwarding") {
+		if !strings.Contains(response.Body.String(), "HTTP 404") || strings.Contains(response.Body.String(), "localhostForwarding") || !strings.Contains(response.Body.String(), "#fdf6e3") {
 			t.Fatalf("%s served unrelated guidance: %s", path, response.Body.String())
 		}
 		if response.Header().Get("Cache-Control") != "no-store" {
@@ -150,7 +150,7 @@ func TestPickerErrorRoutesServeTheCurrentFailure(t *testing.T) {
 // cacheable.
 func TestLoadingRoutesServeTheLiveReport(t *testing.T) {
 	report := startuppage.Report{Title: "Starting Agent Overflow", Status: "Applying migration 1 of 2 a", Phase: "store.migrate", Step: 1, Steps: 2, ElapsedMs: 42}
-	handler := pickerAssetHandler(nil, func() []byte { return nil }, func() startuppage.Report { return report })
+	handler := pickerAssetHandler(nil, "#fdf6e3", func() startuppage.Failure { return startuppage.Failure{} }, func() startuppage.Report { return report })
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
@@ -161,7 +161,7 @@ func TestLoadingRoutesServeTheLiveReport(t *testing.T) {
 	}
 
 	page := get("/loading").Body.String()
-	for _, want := range []string{`<script src="/loading.js">`, `id="ao-loading-title"`, `id="ao-loading-status"`, `id="ao-loading-meta"`} {
+	for _, want := range []string{"background: #fdf6e3; color: #000", `<script src="/loading.js">`, `id="ao-loading-title"`, `id="ao-loading-status"`, `id="ao-loading-meta"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("/loading lacks %s", want)
 		}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/theme"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workingsprite"
 )
 
@@ -84,6 +86,42 @@ func TestSetAppearanceRejectsInvalidSelection(t *testing.T) {
 	}
 }
 
+func TestWindowBackgroundReplaysBootAndLiveColor(t *testing.T) {
+	t.Parallel()
+	app, _ := newThemeTestApp(t)
+	bus := transport.NewEventBus(8)
+	defer bus.Close()
+	app.SetEventBus(bus)
+	cursor := map[string]uint64{string(eventchan.WindowBackground): 0}
+	app.seedWindowBackground()
+	if got := bus.Replay(cursor); len(got) != 0 {
+		t.Fatalf("fresh boot published a color: %v", got)
+	}
+	if err := app.SetAppearance(theme.Appearance{WindowBackground: "#fdf6e3"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(seq uint64, want string) {
+		t.Helper()
+		got := bus.Replay(cursor)
+		if len(got) != 1 || got[0].Gap || got[0].Seq != seq {
+			t.Fatalf("replay = %+v, want only %s at %d", got, want, seq)
+		}
+		var frame struct{ Data string }
+		if err := json.Unmarshal(got[0].WireBytes, &frame); err != nil || frame.Data != want {
+			t.Fatalf("replay = %s, want %s (%v)", got[0].WireBytes, want, err)
+		}
+	}
+	app.seedWindowBackground()
+	check(1, "#fdf6e3")
+	if err := app.SetWindowBackgroundColor(" #16161E "); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.SetWindowBackgroundColor("red"); err == nil {
+		t.Fatal("invalid color accepted")
+	}
+	check(2, "#16161E")
+}
+
 func TestSetWindowBackgroundColorValidatesThenApplies(t *testing.T) {
 	t.Parallel()
 	app, _ := newThemeTestApp(t)
@@ -96,9 +134,10 @@ func TestSetWindowBackgroundColorValidatesThenApplies(t *testing.T) {
 
 	var applied [3]uint8
 	calls := 0
-	app.setWindowBackground = func(red, green, blue uint8) {
+	app.setWindowBackground = func(red, green, blue uint8) error {
 		applied = [3]uint8{red, green, blue}
 		calls++
+		return nil
 	}
 	if err := app.SetWindowBackgroundColor("#1A1B26"); err != nil {
 		t.Fatalf("SetWindowBackgroundColor: %v", err)

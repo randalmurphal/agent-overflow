@@ -23,7 +23,7 @@ const stalledPhaseLimit = 160
 // Only fixed copy, an HTTP status and the stalled startup phase enter the
 // page. Wrapped errors can carry credentials, paths, or arbitrary server
 // content and belong in launcher.log.
-func startupFailureHTML(err error) []byte {
+func startupFailurePage(err error) startuppage.Failure {
 	title := "Agent Overflow could not start."
 	detail := "The local backend could not be opened."
 	action := "Close and reopen Agent Overflow. If this continues, check the launcher log below."
@@ -59,23 +59,21 @@ func startupFailureHTML(err error) []byte {
 		detail = "No HTTP response arrived from the backend's local port."
 		action = "Close and reopen Agent Overflow. If this continues, check that localhostForwarding is enabled in %USERPROFILE%\\.wslconfig and that local connections are not blocked."
 	}
-	return failurePageHTML(title, detail, action)
+	return failurePage(title, detail, action)
 }
 
 // launcherLogDisplay is where a failure page says the details are.
 const launcherLogDisplay = `%APPDATA%\agent-overflow\launcher.log`
 
-// failurePageHTML renders a failure page from fixed copy. action may be
-// empty.
-func failurePageHTML(title, detail, action string) []byte {
-	return startuppage.Failure{Title: title, Detail: detail, Action: action, Log: launcherLogDisplay}.HTML()
+func failurePage(title, detail, action string) startuppage.Failure {
+	return startuppage.Failure{Title: title, Detail: detail, Action: action, Log: launcherLogDisplay}
 }
 
-// migrationRetryPageHTML is the failure page of a database upgrade the
+// migrationRetryPage is the failure page of a database upgrade the
 // failure memory stopped. Its Retry button calls the launcher's bound
 // RetryMigration.
-func migrationRetryPageHTML(title, detail string) []byte {
-	return startuppage.Failure{Title: title, Detail: detail, Log: launcherLogDisplay, Retry: boundMethodFQN("RetryMigration")}.HTML()
+func migrationRetryPage(title, detail string) startuppage.Failure {
+	return startuppage.Failure{Title: title, Detail: detail, Log: launcherLogDisplay, Retry: boundMethodFQN("RetryMigration")}
 }
 
 // stalledStartupCopy names the phase a starting backend stopped advancing

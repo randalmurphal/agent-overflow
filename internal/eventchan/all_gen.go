@@ -116,6 +116,7 @@ func All() []Channel {
 		UsageThreadCost,
 		UserMessageReverted,
 		WebviewTrim,
+		WindowBackground,
 		WorkflowDefinitionsChanged,
 		WorkflowEngineState,
 		WorkflowError,
