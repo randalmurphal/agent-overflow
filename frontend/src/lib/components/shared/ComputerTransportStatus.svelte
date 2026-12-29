@@ -88,6 +88,7 @@
   import { getProtocolMismatchBannerFor } from '../../stores/protocolMismatchBanner';
   import { isBackendResyncing, onBackendRecovery } from '../../stores/transportRecovery';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { airspaceSurface } from '../../utils/paneAirspace.svelte';
   import { installTapHold } from '../../utils/tapHold';
   import { createLifetime } from '../../utils/lifetime';
   import { transportBannerReason } from './transportBannerReason';
@@ -452,7 +453,8 @@
   <div
     bind:this={bannerRow}
     transition:bannerFade
-    class="absolute inset-x-0 top-0 z-30 bg-surface-1 compact:static compact:shrink-0"
+    use:airspaceSurface={{ overlay: false }}
+    class="absolute inset-x-0 top-(--ao-mac-titlebar-h) z-30 bg-surface-1 compact:static compact:shrink-0"
   >
   <div
     role="alert"

@@ -603,7 +603,7 @@
   {@attach followPaneReveals}
   {@attach blockStripWheelWhileShown}
   class={[
-    'relative flex-1 flex min-w-0 min-h-0',
+    'pane-host relative flex-1 flex min-w-0 min-h-0',
     stripScrollableX
       ? 'overflow-x-auto overflow-y-hidden compact:overflow-x-hidden'
       : 'overflow-clip',
@@ -617,7 +617,7 @@
   {#if layoutItems.length === 0}
     <section
       class={[
-        'flex h-full min-w-full flex-1 items-center justify-center px-8',
+        'pane-placeholder flex h-full min-w-full flex-1 items-center justify-center px-8',
         drag.dropTarget ? 'bg-accent/10 ring-2 ring-accent/70 ring-inset' : 'bg-transparent',
       ].join(' ')}
       data-testid="pane-host-empty"
@@ -645,7 +645,7 @@
       {#if !companion && !isSurfaceKind(item.kind) && !pane}
         <section
           style={sectionStyle(item)}
-          class="isolate flex min-h-0 min-w-0 shrink-0 items-center justify-center bg-surface-0 text-sm text-error"
+          class="pane-placeholder isolate flex min-h-0 min-w-0 shrink-0 items-center justify-center bg-surface-0 text-sm text-error"
           data-pane-id={item.paneId}
           data-pane-kind={item.kind}
           data-pane-missing="true"
@@ -705,7 +705,7 @@
                 {#if hostedPane?.threadId}
                   <ChatView pane={hostedPane} />
                 {:else}
-                  <div class="flex justify-end gap-1 border-b border-border-subtle p-2">
+                  <div class="pane-titlebar flex justify-end gap-1 border-b border-border-subtle p-2">
                     <PanePromoteButton paneId={item.paneId} />
                     <PaneCloseButton paneId={item.paneId} />
                   </div>
@@ -723,11 +723,11 @@
                   <CachedTakeControl paneId={item.paneId} />
                 {:else}
                   {#await takeControlPaneLoader.load()}
-                    <div class="flex h-full items-center justify-center text-xs text-fg-muted">Loading terminal...</div>
+                    <div class="pane-placeholder flex h-full items-center justify-center text-xs text-fg-muted">Loading terminal...</div>
                   {:then TakeControlPane}
                     <TakeControlPane paneId={item.paneId} />
                   {:catch err}
-                    <div class="flex h-full items-center justify-center text-xs text-error" data-testid="take-control-load-error">
+                    <div class="pane-placeholder flex h-full items-center justify-center text-xs text-error" data-testid="take-control-load-error">
                       Failed to load terminal: {errString(err)}
                     </div>
                   {/await}

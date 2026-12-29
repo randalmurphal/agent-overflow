@@ -291,7 +291,7 @@ describe('<TransportStatusBanner>', () => {
     // the multihost browser flow proves hit testing in both layouts.
     const wrapper = banner.parentElement!;
     expect(wrapper.className).toContain('absolute');
-    expect(wrapper.className).toContain('top-0');
+    expect(wrapper.className).toContain('top-(--ao-mac-titlebar-h)');
     expect(wrapper.className).toContain('inset-x-0');
     expect(wrapper.className).toContain('bg-surface-1');
     expect(banner.className).not.toContain('min-h-7');

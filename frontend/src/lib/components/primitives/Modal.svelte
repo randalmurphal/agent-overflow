@@ -172,6 +172,7 @@
       align === 'top' ? 'items-start pt-[10vh]' : 'items-center',
     ].join(' ')}
     data-modal-backdrop
+    data-no-window-drag
     data-modal-align={align}
     use:airspaceSurface
     onclick={handleBackdropClick}

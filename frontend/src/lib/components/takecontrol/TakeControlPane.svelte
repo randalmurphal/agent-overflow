@@ -64,7 +64,7 @@
 
 <div class="flex h-full min-h-0 flex-col bg-terminal-bg" data-testid={`take-control-${paneId}`}>
   <header
-    class="flex items-center gap-2 px-3 py-1.5 border-b border-border-subtle/70 text-xs text-fg-muted shrink-0"
+    class="pane-titlebar flex items-center gap-2 px-3 py-1.5 border-b border-border-subtle/70 text-xs text-fg-muted shrink-0"
   >
     <ProviderIcon provider="claude-tui" size={13} />
     <span class="font-medium text-fg">Claude TUI</span>

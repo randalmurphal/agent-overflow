@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The collapsed desktop sidebar: a 3rem column of icons. The toggle on
+  // The collapsed desktop sidebar is a column of icons. The toggle on
   // top, then one tile per listed project (and one for the assistants) in a
   // scroll area, the tools, and Search and Settings at the bottom.
   //
@@ -12,6 +12,7 @@
   import Search from '@lucide/svelte/icons/search';
   import Settings from '@lucide/svelte/icons/settings';
   import UsersRound from '@lucide/svelte/icons/users-round';
+  import { hasMacIntegratedChrome } from '../../native/macWindowChrome.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { anyAssistantsOn } from '../../stores/assistants.svelte';
   import { chordHintSuffix } from '../../stores/keybindings.svelte';
@@ -90,15 +91,23 @@
 </script>
 
 {#if shown}
+  {#if hasMacIntegratedChrome()}
+    <!-- Outside the scrolling rail and pane stacking contexts. -->
+    <div class="mac-corner absolute left-0 top-0 z-[32] flex items-center justify-center bg-surface-1" inert={covered} data-testid="mac-sidebar-corner">
+      <SidebarToggleButton />
+    </div>
+  {/if}
   <aside
-    class="list-scroll-surface flex h-full w-12 shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border-subtle bg-surface-1 pt-3"
+    class="sidebar-rail list-scroll-surface flex h-full w-12 shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border-subtle bg-surface-1 pt-3"
     aria-label="Sidebar rail"
     data-testid="sidebar-rail"
     inert={covered}
     {@attach enter}
     {@attach () => closeMenu}
   >
-    <div class="flex shrink-0"><SidebarToggleButton /></div>
+    {#if !hasMacIntegratedChrome()}
+      <div class="flex shrink-0"><SidebarToggleButton /></div>
+    {/if}
     <!-- Never less than a few tiles: a window too short for that and the rest
          scrolls the whole rail. -->
     <div class="relative mt-2 flex min-h-24 w-full flex-1 flex-col">

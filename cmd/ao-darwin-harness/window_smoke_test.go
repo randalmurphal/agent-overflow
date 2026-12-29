@@ -215,6 +215,11 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		t.Fatalf("reveal on the background window: err = %v, output %s; want the --foreground refusal", err, out)
 	}
 
+	poll(t, exited, "the integrated sidebar on the native traffic-light axis", func() bool {
+		row, ok := queryElement(bin, dataRoot, ".mac-window .sidebar-toolbar", false, 1)
+		return ok && row.First != nil && row.First.Rect.Y == 0 && row.First.Rect.H == 52
+	})
+
 	verifyFractionalZoomScrollIconPixels(t, exited, bin, dataRoot)
 
 	backend := serialNumber(t, info.Info.PID)

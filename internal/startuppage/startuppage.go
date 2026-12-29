@@ -6,6 +6,7 @@
 package startuppage
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -40,6 +41,8 @@ func pageCSS(background string) string {
 		accent, problem = text, text
 	}
 	return fmt.Sprintf(`html, body { background: #%02x%02x%02x; color: %s; }
+    body.ao-mac { box-sizing: border-box; padding-top: 52px; min-height: 100vh; height: auto; }
+    body.ao-mac::before { content: ""; position: fixed; inset: 0 0 auto; height: 52px; background: inherit; -webkit-user-select: none; }
     :root { --accent: %s; --error: %s; --code: %s; }`, r, g, b, text, accent, problem, code)
 }
 
@@ -62,7 +65,7 @@ func Loading(status, background string) []byte {
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
-<body><main class="card"><div class="spinner"></div>
+<body data-ao-startup><main class="card"><div class="spinner"></div>
 <div class="title" id="ao-loading-title">Starting Agent Overflow</div>
 <div class="label" id="ao-loading-status">%s</div>
 <div class="meta" id="ao-loading-meta"></div></main>
@@ -211,7 +214,7 @@ body{display:flex;align-items:center;justify-content:center;min-height:100vh;pad
 code{background:var(--code);color:var(--accent);padding:1px 6px;border-radius:4px;overflow-wrap:anywhere}
 button{font:inherit;color:var(--code);background:var(--accent);border:0;border-radius:6px;padding:6px 14px;cursor:pointer}
 button:disabled{opacity:.6;cursor:default}#ao-retry-error{color:var(--error)}
-</style></head><body><main class="card"><h1>%s</h1><p>%s</p>%s%s
+</style></head><body data-ao-startup><main class="card"><h1>%s</h1><p>%s</p>%s%s
 <p>Startup details: <code>%s</code></p></main></body></html>`,
 		pageCSS(background), template.HTMLEscapeString(f.Title), template.HTMLEscapeString(f.Detail), action, retry,
 		template.HTMLEscapeString(f.Log)))
@@ -250,3 +253,9 @@ func retryControl(method string) string {
   });
 })();</script>`
 }
+
+// MacChromeScript runs in the Mac shell after navigation. The fixed strip
+// belongs to the body, so no card or retry control can initiate a drag.
+//
+//go:embed macChrome.js
+var MacChromeScript string

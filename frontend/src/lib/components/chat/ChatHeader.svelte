@@ -76,7 +76,7 @@
   <div
     data-testid="chat-header"
     data-transport-tap-hold
-    class="@container/chat-header relative z-10 flex items-center gap-2 border-b border-border-subtle bg-transparent px-2 py-2 shrink-0 min-w-0 flex-wrap compact:gap-y-0 compact:pb-1 compact:pt-[max(0.25rem,env(safe-area-inset-top))]"
+    class="pane-titlebar @container/chat-header relative z-10 flex items-center gap-2 border-b border-border-subtle bg-transparent px-2 py-2 shrink-0 min-w-0 flex-wrap compact:gap-y-0 compact:pb-1 compact:pt-[max(0.25rem,env(safe-area-inset-top))]"
   >
     <PaneHeaderLine paneId={pane.paneId} thread={pane.thread} />
     {#if compact}

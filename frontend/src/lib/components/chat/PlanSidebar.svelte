@@ -263,7 +263,7 @@
   data-testid="plan-sidebar"
   class="flex min-h-0 flex-1 flex-col"
 >
-    <div class="flex items-center justify-between gap-2 px-8 pt-3 pb-2">
+    <div class="pane-titlebar flex items-center justify-between gap-2 px-8 pt-3 pb-2">
       <div class="flex min-w-0 items-center gap-1.5">
         <h3 class="truncate text-sm font-medium text-text-primary">{title}</h3>
         {#if isAccepted}

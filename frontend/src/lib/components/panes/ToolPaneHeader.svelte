@@ -61,7 +61,7 @@
 
 <div
   data-testid="tool-pane-header"
-  class="relative z-10 flex min-w-0 shrink-0 items-center gap-1.5 border-b border-border-subtle bg-transparent px-3 py-2 compact:pt-[max(0.5rem,env(safe-area-inset-top))]"
+  class="pane-titlebar relative z-10 flex min-w-0 shrink-0 items-center gap-1.5 border-b border-border-subtle bg-transparent px-3 py-2 compact:pt-[max(0.5rem,env(safe-area-inset-top))]"
 >
   <PaneHeaderLine {paneId} />
   {#if onBack}

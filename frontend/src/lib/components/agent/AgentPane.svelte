@@ -153,7 +153,7 @@
          py-0.5 matches the chat title button's box so both headers measure
          the same height. -->
     <header
-      class="relative z-10 flex shrink-0 items-center gap-2 border-b border-border-subtle px-5 py-2 min-w-0"
+      class="pane-titlebar relative z-10 flex shrink-0 items-center gap-2 border-b border-border-subtle px-5 py-2 min-w-0"
       data-testid="agent-pane-header"
     >
       {#if companionPaneId}
@@ -251,7 +251,7 @@
       />
     {/if}
   {:else}
-    <div class="flex h-full min-h-0 items-center justify-center px-4 text-sm text-fg-subtle">
+    <div class="pane-placeholder flex h-full min-h-0 items-center justify-center px-4 text-sm text-fg-subtle">
       No agent scoped.
     </div>
   {/if}

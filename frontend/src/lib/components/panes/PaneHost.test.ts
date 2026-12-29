@@ -740,6 +740,35 @@ describe('PaneHost', () => {
     expect(geometry.scrollLeft()).toBe(200);
   });
 
+  it('keeps an oversized pane at the padded start through layout changes and repeated reveals', async () => {
+    const ids = ['first', 'wide', 'last'];
+    for (const paneId of ids) registerPaneForTest(paneId, createThreadPane({ paneId }));
+    setPaneLayoutItemsForTest(ids.map(paneId => ({ id: paneId, paneId, kind: 'thread', widthPx: 600 })));
+    focusPane('first');
+    const pump = installFramePump();
+    const rendered = render(PaneHost);
+    const host = rendered.getByTestId('pane-host');
+    host.style.scrollPaddingInlineStart = '72px';
+    const left = stubStripGeometry(host, 640, 1800);
+    const wide = host.querySelector<HTMLElement>('[data-pane-id="wide"]')!;
+    stubPaneOffsets(wide, 600, 600);
+    pump.frame();
+    revealPane('wide');
+    pump.frame();
+    pump.frame();
+    stubPaneOffsets(wide, 650, 600);
+    addPaneLayoutItem({ id: 'after', paneId: 'after', kind: 'thread', widthPx: 400 });
+    await tick();
+    pump.pumpUntilIdle();
+    expect(left()).toBe(650 - 72);
+    revealPane('wide');
+    pump.pumpUntilIdle();
+    expect(left()).toBe(650 - 72);
+    revealPane('first');
+    pump.pumpUntilIdle();
+    expect(left()).toBe(0);
+  });
+
   it('preserves active reveal alignment for a pane wider than the viewport', async () => {
     registerPaneForTest('left', createThreadPane({ paneId: 'left' }));
     registerPaneForTest('wide', createThreadPane({ paneId: 'wide' }));

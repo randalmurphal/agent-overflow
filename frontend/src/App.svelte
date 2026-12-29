@@ -84,6 +84,8 @@
   import { installWorkingSpriteReadiness } from './lib/stores/workingSprites.svelte';
   import { installMcpEventListeners } from './lib/stores/mcpServers.svelte';
   import { installGitStatusEventListener } from './lib/stores/gitStatusStore.svelte';
+  import { installMacWindowChrome } from './lib/native/macWindowChrome.svelte';
+  import { installMacWindowDrag } from './lib/native/macWindowDrag';
   import { installShellChords } from './lib/native/shellChords.svelte';
   import { startIdleMemoryTrim } from './lib/stores/idleMemoryTrim';
   import { snapAllTimelinesToReceived } from './lib/stores/eventsItemStream';
@@ -496,6 +498,8 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   // (stores/sidebarEntryContinuity.svelte.ts).
   const stopSidebarEntryContinuity = startSidebarEntryContinuity();
 
+  $effect(installMacWindowDrag);
+
   onMount(() => {
     let disposed = false;
     // Owns the window and document listeners and the layout-restore wait.
@@ -509,6 +513,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     void loadAppearance();
     const cleanupAppearance = installAppearanceEvents();
     const cleanupLayoutMode = installLayoutMode();
+    life.add(installMacWindowChrome());
     installPatchTextLayout(isCompactLayout);
     // Launch and hourly update checks + updater:* event bridge. No-op on builds
     // without an updater; never downloads or installs without an explicit click.

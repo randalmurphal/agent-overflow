@@ -24,6 +24,75 @@
    under the phone shell, keyed on the class the store stamps on <html>. */
 @custom-variant compact (&:where(.layout-compact, .layout-compact *));
 
+/* AppKit window points track CSS pixels, independent of Interface scale. */
+:root {
+  --ao-mac-titlebar-h: 0px;
+  --ao-mac-tl-inset: 0px;
+}
+.mac-window {
+  --ao-mac-titlebar-h: 52px;
+}
+.mac-window:not(.mac-fullscreen) {
+  --ao-mac-tl-inset: 86px;
+}
+.mac-window :is(.sidebar-toolbar, .mac-corner, .pane-titlebar) {
+  min-height: var(--ao-mac-titlebar-h);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.mac-window .pane-titlebar {
+  align-items: center;
+  align-content: center;
+  padding-block: 6px;
+}
+.mac-window .pane-titlebar :is(input, textarea, [contenteditable="true"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.mac-window .pane-placeholder,
+.mac-window section[data-pane-id] > .render-failure {
+  padding-top: var(--ao-mac-titlebar-h);
+}
+.mac-window .sidebar-toolbar {
+  padding: 0 12px 0 max(12px, var(--ao-mac-tl-inset));
+  flex-direction: row-reverse;
+}
+.mac-window .sidebar-rail {
+  margin-top: var(--ao-mac-titlebar-h);
+  height: calc(100% - var(--ao-mac-titlebar-h));
+  width: 48px;
+  padding-top: 0;
+}
+.mac-window .sidebar-rail :is(button, [role="button"], [data-sidebar-peek-tile] > :is(svg, span, img)) {
+  max-width: 38px;
+  max-height: 38px;
+}
+.mac-window .sidebar-scoped-peek {
+  left: 48px;
+  max-width: calc(100% - 56px);
+}
+.mac-corner {
+  width: 48px;
+}
+.mac-window:not(.mac-fullscreen) .mac-corner {
+  width: 120px;
+  padding-left: var(--ao-mac-tl-inset);
+}
+.mac-window :is(.mac-corner, .sidebar-toolbar) button {
+  width: 28px;
+  height: 28px;
+}
+/* Only the leading slot and a pane laid over the strip start at the
+   corner. Other headers scroll beneath its opaque ground. */
+.mac-window:not(.mac-fullscreen) .sidebar-rail ~ .compact-screen-thread > .pane-host {
+  --corner-overhang: 72px;
+  scroll-padding-inline-start: var(--corner-overhang);
+}
+.mac-window:not(.mac-fullscreen) .sidebar-rail ~ .compact-screen-thread
+  :is(section[data-pane-id]:first-of-type, [data-pane-promoted="true"]) .pane-titlebar {
+  padding-inline-start: calc(var(--corner-overhang) + 8px);
+}
+
 /* Row offset for reorders in utils/sidebarAnimate.svelte.ts. */
 @property --sidebar-slide {
   syntax: "<length>";

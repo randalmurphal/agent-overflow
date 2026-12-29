@@ -41,7 +41,7 @@
   {@render children()}
   {#snippet failed(error, reset)}
     <div
-      class="flex flex-col gap-2 border-b border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
+      class="render-failure flex flex-col gap-2 border-b border-error/30 bg-error/10 px-3 py-2 text-xs text-error"
       role="alert"
       data-testid={testId}
     >

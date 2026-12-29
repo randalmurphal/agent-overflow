@@ -54,6 +54,7 @@
   <div
     class="fixed inset-0 z-40 bg-overlay backdrop-blur-sm [contain:strict] [transform:translateZ(0)]"
     data-testid={scrimTestId}
+    data-no-window-drag
     use:airspaceSurface
     onclick={handleScrimClick}
     transition:fade={{ duration: 120 }}

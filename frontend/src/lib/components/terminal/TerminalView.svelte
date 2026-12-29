@@ -54,7 +54,7 @@
        close-pane X grouped right beside it (not far-right), and the focus
        line over the bottom border. A terminal has no attention states. -->
   <header
-    class="relative flex items-center gap-2 h-8 shrink-0 px-2 bg-surface-1 border-b border-border text-xs min-w-0"
+    class="pane-titlebar relative flex items-center gap-2 h-8 shrink-0 px-2 bg-surface-1 border-b border-border text-xs min-w-0"
   >
     <PaneHeaderLine paneId={pane.paneId} />
     <Icon

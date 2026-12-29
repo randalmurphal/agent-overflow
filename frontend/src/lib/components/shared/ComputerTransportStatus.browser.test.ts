@@ -2,10 +2,12 @@
 // with Connection details and Retry beside it, the sentence keeps the row's
 // width instead of being squeezed into a narrow column beside the buttons.
 
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import '../../../app.css';
+import { installMacWindowChrome } from '../../native/macWindowChrome.svelte';
+import { airspaceIntersects, airspaceSurfaces } from '../../utils/paneAirspace.svelte';
 import ComputerTransportStatus from './ComputerTransportStatus.svelte';
 import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import {
@@ -125,4 +127,24 @@ it('updates the rendered self-outdated banner reactively as bundleNotice downloa
 
   noteBundleReady('v0.2.0');
   await waitFor(() => expect(banner.textContent).toContain('Close and reopen the app to load v0.2.0'));
+});
+
+it('keeps the desktop strip below Mac chrome and occludes only its painted area', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await page.viewport(1280, 800);
+  stageBackend({ name: 'Laptop' });
+  __setBackendStatusForTest('laptop', { status: 'reconnecting', nextAttemptAt: Date.now() + 4_000 });
+  const view = render(ComputerTransportStatus, { props: { backend: 'laptop' } });
+  await vi.advanceTimersByTimeAsync(UNREACHABLE_SETTLE_MS);
+  const banner = view.getByTestId('transport-status-banner');
+  expect(banner.getBoundingClientRect().top).toBe(0);
+  vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
+  onTestFinished(installMacWindowChrome());
+  expect(banner.getBoundingClientRect().top).toBe(52);
+  expect(airspaceIntersects({ left: 100, right: 200, top: 0, bottom: 52 })).toBe(false);
+  const covered = { left: 100, right: 200, top: 52, bottom: 60 };
+  expect(airspaceIntersects(covered)).toBe(true);
+  expect(airspaceSurfaces()).toHaveLength(0);
+  view.unmount();
+  expect(airspaceIntersects(covered)).toBe(false);
 });
