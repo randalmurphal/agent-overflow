@@ -28,6 +28,7 @@ import {
   toolUseLine,
   waitForGate,
   waitForMessageFlush,
+  waitForMessageHeld,
 } from './agent-visibility-helpers.js';
 
 // ~1.6KB of prose. MAX_ADAPTIVE_CHARS_PER_SEC is 320, so the reveal gate
@@ -447,7 +448,7 @@ test('a message queued after an edit-and-resend shows in the preview', async ({
   await waitForGate(harness, 'tool-1');
   await input.fill('Queued during step 1.');
   await input.press('Enter');
-  await waitForMessageFlush(harness, threadId, 'Queued during step 1.');
+  await waitForMessageHeld(harness, threadId, 'Queued during step 1.');
   await expect(previewRows.filter({ hasText: 'Queued during step 1.' })).toBeVisible();
   await advance(harness, firstMock, 'tool-1');
   await harness.waitForEvent('provider:turn_completed', (ev: any) => ev.threadId === threadId);
@@ -476,7 +477,7 @@ test('a message queued after an edit-and-resend shows in the preview', async ({
   await startZoneSampler(page, QUEUED_AFTER_RESEND);
   await input.fill(QUEUED_AFTER_RESEND);
   await input.press('Enter');
-  await waitForMessageFlush(harness, threadId, QUEUED_AFTER_RESEND);
+  await waitForMessageHeld(harness, threadId, QUEUED_AFTER_RESEND);
   const live = await harness.rpc<{ flushedItems: Array<{ message: string }> }>('GetThreadLiveState', threadId);
   expect(live.flushedItems.map((item) => item.message)).toEqual([QUEUED_AFTER_RESEND]);
   await expect(previewRows.filter({ hasText: QUEUED_AFTER_RESEND })).toBeVisible();

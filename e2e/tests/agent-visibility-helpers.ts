@@ -18,7 +18,7 @@
 //     session id, and a hard-coded one from a capture would make the app's
 //     own session bookkeeping disagree with the process it is talking to.
 
-import type { Locator } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
 import type { SeedResult } from './fixtures.js';
 
@@ -525,14 +525,59 @@ export function advance(harness: HarnessApp, mockId: string, name: string): Prom
 }
 
 // The opening prompt can flush on this thread before the queued follow-up.
-export async function waitForMessageFlush(harness: HarnessApp, threadId: string, message: string) {
+export async function waitForMessageFlush(harness: HarnessApp, threadId: string, message: string, timeout?: number) {
   type FlushedItem = { message: string; userItemId: string };
   const matches = (item: FlushedItem) => item.message === message;
   const { items } = await harness.waitForEvent<{ threadId: string; items: FlushedItem[] }>(
     'provider:queue_flushed',
     (ev) => ev.threadId === threadId && ev.items.some(matches),
+    timeout,
   );
   return items.find(matches)!;
+}
+
+/**
+ * Waits until the backend has flushed `message` AND the mock provider has
+ * acknowledged holding it (`command_lifecycle: queued` for that exact row).
+ * Releasing a gate into `drainQueuedInput` earlier can race the mock's stdin
+ * reader and miss the message.
+ */
+export async function waitForMessageHeld(harness: HarnessApp, threadId: string, message: string, timeout = 30_000) {
+  const flushed = await waitForMessageFlush(harness, threadId, message, timeout);
+  await harness.waitForEvent<{ threadId?: string; state?: string; userItemId?: string }>(
+    'provider:command_lifecycle',
+    (ev) => ev.threadId === threadId && ev.state === 'queued' && ev.userItemId === flushed.userItemId,
+    timeout,
+  );
+  return flushed;
+}
+
+/**
+ * Waits until `count` messages are flushed on `threadId` (with none still
+ * queued locally) AND every flushed row has the mock provider's `queued` ack.
+ */
+export async function waitForFlushedHeld(
+  harness: HarnessApp,
+  threadId: string,
+  count: number,
+  opts: { message?: string; timeout?: number } = {},
+): Promise<void> {
+  await expect
+    .poll(async () => {
+      const live = await harness.rpc<{ queueItems?: unknown[]; flushedItems?: Array<{ userItemId: string }> }>(
+        'GetThreadLiveState',
+        threadId,
+      );
+      if ((live.queueItems?.length ?? 0) > 0 || (live.flushedItems?.length ?? 0) !== count) return false;
+      return (live.flushedItems ?? []).every(
+        (item) =>
+          harness.countEvents<{ threadId?: string; state?: string; userItemId?: string }>(
+            'provider:command_lifecycle',
+            (ev) => ev.threadId === threadId && ev.state === 'queued' && ev.userItemId === item.userItemId,
+          ) > 0,
+      );
+    }, { message: opts.message ?? 'the mock never held every flushed message', timeout: opts.timeout ?? 30_000 })
+    .toBe(true);
 }
 
 export function waitForGate(harness: HarnessApp, name: string): Promise<unknown> {

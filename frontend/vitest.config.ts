@@ -8,6 +8,7 @@ import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { threadPaneTracker } from './src/test/config/threadPaneTracker.ts';
 import { prebundleSvelteTimer, testResetsPlugin } from './src/test/config/testResetsPlugin.ts';
+import { otherOriginFixturesPlugin } from './src/test/config/otherOriginFixturesPlugin.ts';
 import { rawImportsPlugin } from './src/test/config/rawImportsPlugin.ts';
 import { importTrackerPlugin } from './src/test/config/importTrackerPlugin.ts';
 import { expectFrozenIsolatedFiles, usesModuleGraphApi } from './src/test/config/moduleGraphApi.ts';
@@ -160,7 +161,7 @@ export function browserProject(name: string, include: string[], exclude: string[
     // mount throws. tailwindcss stays so app.css compiles against the real
     // cascade. Order: svelte first so .svelte transforms run before tailwind
     // post-processes the emitted CSS.
-    plugins: [svelte(svelteOptions), tailwindcss(), testResetsPlugin(import.meta.dirname), rawImportsPlugin()],
+    plugins: [svelte(svelteOptions), tailwindcss(), testResetsPlugin(import.meta.dirname), rawImportsPlugin(), otherOriginFixturesPlugin()],
     server: repoServer,
     resolve: happyDomResolve(),
     define: pageVersionDefine,
@@ -202,10 +203,9 @@ export function browserProject(name: string, include: string[], exclude: string[
       // Chromium needs none of setup.ts's happy-dom polyfills: only the
       // file and test resets (see the file).
       setupFiles: ['./src/test/setup.browser.ts'],
-      // The page's server binds the IPv4 loopback, not `localhost`:
-      // where that name is ::1 alone the server does not answer on
-      // 127.0.0.1, and tests load an image from the page's other
-      // loopback name (Chromium reaches `localhost` on either address).
+      // The page's server binds the IPv4 loopback so tests never race IPv6
+      // listeners on `localhost`; cross-origin image tests use the dedicated
+      // ephemeral IPv4 fixture server (`otherOriginFixturesPlugin`).
       api: { host: '127.0.0.1' },
       browser: {
         enabled: true,

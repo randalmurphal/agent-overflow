@@ -25,6 +25,7 @@ import {
   textLines,
   toolResultLine,
   toolUseLine,
+  waitForFlushedHeld,
   waitForGate,
 } from './agent-visibility-helpers.js';
 
@@ -43,28 +44,6 @@ function heldTurnScenario(name: string): unknown {
     ]) as object),
     claude: { holdQueuedInput: true },
   };
-}
-
-// The mock holds every message the backend has sent the thread: each
-// flushed row has the provider's `queued` ack. Released earlier, the gate's
-// drain would miss a message still on its way to the provider.
-async function mockHoldsEveryFlushedMessage(harness: HarnessApp, threadId: string, count: number): Promise<void> {
-  await expect
-    .poll(async () => {
-      const live = await harness.rpc<{ queueItems: unknown[]; flushedItems: Array<{ userItemId: string }> }>(
-        'GetThreadLiveState',
-        threadId,
-      );
-      if (live.queueItems.length > 0 || live.flushedItems.length !== count) return false;
-      return live.flushedItems.every(
-        (item) =>
-          harness.countEvents(
-            'provider:command_lifecycle',
-            (ev: any) => ev.threadId === threadId && ev.state === 'queued' && ev.userItemId === item.userItemId,
-          ) > 0,
-      );
-    })
-    .toBe(true);
 }
 
 const message = (n: number) =>
@@ -110,7 +89,7 @@ async function deliverTwoQueuedMessages(harness: HarnessApp, workerId: string): 
   await waitForGate(harness, 'hold');
   await harness.rpc('RegisterQueueItem', workerId, 'Queued for the worker 1', {});
   await harness.rpc('RegisterQueueItem', workerId, 'Queued for the worker 2', {});
-  await mockHoldsEveryFlushedMessage(harness, workerId, 2);
+  await waitForFlushedHeld(harness, workerId, 2);
   await advance(harness, mockId, 'hold');
   await harness.waitForEvent('provider:turn_completed', (ev: any) => ev.threadId === workerId);
   await expect
@@ -152,7 +131,7 @@ test('a pile of pending messages shows the newest four and leaves the timeline i
   await expect(rows.first()).toContainText('Agent answer 9:');
   await expect(rows.last()).toContainText('Agent answer 12:');
   // The backend flushed all twelve and the mock holds each.
-  await mockHoldsEveryFlushedMessage(harness, threadId, 12);
+  await waitForFlushedHeld(harness, threadId, 12);
 
   // The overlay grew by the count line only, and the turn's last row is
   // still on screen above it.
@@ -205,7 +184,7 @@ test('a thread whose queued messages were delivered while it had no pane shows n
   await waitForGate(harness, 'hold');
   await harness.rpc('RegisterQueueItem', workerId, 'Queued for the worker 1', {});
   await harness.rpc('RegisterQueueItem', workerId, 'Queued for the worker 2', {});
-  await mockHoldsEveryFlushedMessage(harness, workerId, 2);
+  await waitForFlushedHeld(harness, workerId, 2);
   // The page shows the worker running off its pending sends and its turn.
   const workerRow = page.getByTestId('thread-row').filter({ hasText: 'Queue worker' }).first();
   const running = workerRow.locator('[data-testid="thread-row-status-dot"][data-status="running"]');

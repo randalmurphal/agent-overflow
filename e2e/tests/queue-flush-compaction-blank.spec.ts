@@ -515,7 +515,15 @@ test.describe('mid-loop consumption', () => {
         await input.fill(MID_LOOP_QUEUED);
         await input.press('Enter');
       }
-      await expect.poll(async () => (await consumedRows()).length, { timeout: 60_000 }).toBe(1);
+      await expect.poll(async () => {
+        const rows = await consumedRows();
+        if (rows.length !== 1) return false;
+        const heldRowId = rows[0].id;
+        return harness.countEvents<{ threadId?: string; state?: string; userItemId?: string }>(
+          'provider:command_lifecycle',
+          (ev) => ev.threadId === caller && ev.state === 'queued' && ev.userItemId === heldRowId,
+        ) > 0;
+      }, { timeout: 60_000 }).toBe(true);
       await advance(harness, callerMock, 'queued');
       await awaitGate(harness, 'reserved', callerPath);
       await advance(harness, callerMock, 'reserved');

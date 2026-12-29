@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
+import { waitForFlushedHeld } from './agent-visibility-helpers.js';
 import type { SeedResult } from './fixtures.js';
 import { publishBranch, seedForge, type ForgeRepo } from './forge-helpers.js';
 import { pairOwnDevice } from './headless-pairing-helpers.js';
@@ -193,10 +194,10 @@ export async function writeThreadRequests(harness: HarnessApp, version: string, 
   const parked = await harness.waitForEvent<{ mockId: string; cwd: string; report: { kind: string; detail?: string } }>(
     'harness:mock', (ev) => ev.report.kind === 'waiting_signal' && ev.report.detail === targetBusy && ev.cwd === cwd, TURN_TIMEOUT_MS);
   await turn('Ask it twice without waiting.', ['thread_send', 'thread_send']);
-  await expect.poll(async () => {
-    const live = await harness.rpc<{ flushedItems?: unknown[] }>('GetThreadLiveState', target);
-    return live.flushedItems?.length ?? 0;
-  }, { message: 'top-up: the two sends never reached the busy target', timeout: TURN_TIMEOUT_MS }).toBe(2);
+  await waitForFlushedHeld(harness, target, 2, {
+    message: 'top-up: the two sends never reached the busy target',
+    timeout: TURN_TIMEOUT_MS,
+  });
   const woken = turnEnded(caller);
   await harness.rpc('HarnessMockCommand', parked.mockId, { type: 'advance', name: targetBusy });
   await woken;

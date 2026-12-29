@@ -1,5 +1,6 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { otherOrigin } from '../../../../test/helpers/otherOrigin';
 import '../../../../app.css';
 import { mockPlainCodeHighlighting } from '../../../../test/helpers/highlighting';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
@@ -227,13 +228,12 @@ describe('a relative link the URL parser reads as naming another host', () => {
 
 describe('an authored image on the page\'s own origin', () => {
   const FIXTURE = '/src/test/fixtures/images/badge-80x20.svg';
-  // The test server answers on both loopback names; the other one is
-  // another origin, which an image may load from.
-  const otherOrigin = (): string => {
-    const url = new URL(location.origin);
-    url.hostname = url.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
-    return url.origin;
-  };
+  // A second IPv4 loopback port is another origin an image may load from,
+  // without relying on `localhost` resolving to IPv4.
+  let crossOrigin = '';
+  beforeAll(async () => {
+    crossOrigin = await otherOrigin();
+  });
   let probe = 0;
   const requested = (url: string) => performance.getEntriesByType('resource').some((entry) => entry.name === url);
 
@@ -260,10 +260,10 @@ describe('an authored image on the page\'s own origin', () => {
   });
 
   it('loads from another origin, as the control', async () => {
-    const other = `${otherOrigin()}${FIXTURE}?other-${++probe}`;
+    const other = `${crossOrigin}${FIXTURE}?other-${++probe}`;
     const root = await mounted(`<div><img alt="badge" src="${other}"></div>`, GITLAB);
     await waitFor(() => expect(root.querySelector('img')?.getAttribute('src')).toBe(other));
-    // The bytes arrive: the test server answers on its other loopback name.
+    // The bytes arrive from the cross-origin fixture server.
     await root.querySelector('img')!.decode();
   });
 
@@ -273,7 +273,7 @@ describe('an authored image on the page\'s own origin', () => {
   ])('is not requested as %s source on GitHub: the fallback paints', async (_name, write) => {
     for (const streaming of [false, true]) {
       const own = `${location.origin}${FIXTURE}?own-${++probe}`;
-      const other = `${otherOrigin()}${FIXTURE}?other-${++probe}`;
+      const other = `${crossOrigin}${FIXTURE}?other-${++probe}`;
       const root = await mounted(write(own, other), GITHUB, streaming);
       await waitFor(() => expect(root.querySelector('img')?.getAttribute('src')).toBe(other));
       for (const img of root.querySelectorAll('img')) expect(img.currentSrc.startsWith(location.origin)).toBe(false);
@@ -292,7 +292,7 @@ describe('an authored image on the page\'s own origin', () => {
     setBindingMock('SetAppearance', async () => {});
     void setAppearance({ mode });
     for (const streaming of [false, true]) {
-      const other = `${otherOrigin()}${FIXTURE}?other-${++probe}`;
+      const other = `${crossOrigin}${FIXTURE}?other-${++probe}`;
       const root = await mounted(write('ftp://example.invalid/a.png', other), GITHUB, streaming);
       await waitFor(() => expect(root.querySelector('img')?.getAttribute('src')).toBe(other));
       expect(root.textContent).not.toContain('unavailable');
