@@ -2,7 +2,6 @@ package wsllauncher
 
 import (
 	"agent-overflow/internal/dispatchrefusal"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,9 +103,9 @@ type NotificationClientConfig struct {
 }
 
 // NotificationClient is the launcher's narrow transport client. It consumes
-// notification:send (replayed after reconnect) plus, when the launcher asks
-// for it, the ephemeral updater:install directive channel, and uses the same
-// connection for the RPCs both of those produce.
+// notification:present (replayed after reconnect through notify.StreamCursor)
+// plus, when the launcher asks for it, the ephemeral updater:install directive
+// channel, and uses the same connection for the RPCs both of those produce.
 type NotificationClient struct {
 	wsURL string
 	token string
@@ -152,8 +151,7 @@ type NotificationClient struct {
 	connReady chan struct{}
 
 	writeMu sync.Mutex
-	seqMu   sync.Mutex
-	lastSeq uint64
+	cursor  *notify.StreamCursor
 
 	pendingMu sync.Mutex
 	pending   map[string]pendingRPC
@@ -227,6 +225,7 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 		osIdleActive:      config.OSIdleActive,
 		idlePollEvery:     config.IdlePollInterval,
 		rpcTimeout:        notificationBridgeRPCTimeout,
+		cursor:            notify.NewStreamCursor(false),
 		pending:           make(map[string]pendingRPC),
 		connReady:         make(chan struct{}),
 	}
@@ -329,7 +328,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("subscribe to notification channel: %w", err)
 	}
 
-	// notification:send is the only channel that carries a MOVING replay
+	// notification:present is the only channel that carries a MOVING replay
 	// cursor: its frames are history, and the launcher must not miss or
 	// repeat one. updater:install and webview:trim are ephemeral on the
 	// server (never retained) and only actionable in the moment they were
@@ -343,9 +342,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 	// a tracked cursor: a backend restart re-seeds every channel's seq
 	// from 1, and a remembered cursor above the new head would come back
 	// as a gap marker instead of the state.
-	c.seqMu.Lock()
-	lastSeq := c.lastSeq
-	c.seqMu.Unlock()
+	lastSeq := c.cursor.BeginConnection("", 0)
 	cursors := make(map[string]uint64, 1+len(c.levelChannels))
 	cursors[notify.PresentChannel] = lastSeq
 	for _, channel := range c.levelChannels {
@@ -369,7 +366,7 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 		idleWG.Go(func() { c.reportOSIdleLoop(idleCtx, conn) })
 	}
 	replayPending := true
-	pendingReplay := make([]notificationEvent, 0, 4)
+	pendingLevels := make([]notificationEvent, 0, 4)
 
 	for {
 		_, payload, err := conn.Read(ctx)
@@ -382,29 +379,30 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 			continue
 		}
 		switch frame.Type {
+		case "hello":
+			if err := c.cursor.ObserveLaunchID(frame.LaunchID); err != nil {
+				return true, err
+			}
 		case "rpc":
 			c.resolveRPC(frame)
 		case "replay":
-			if err := c.handleReplayEvents(pendingReplay); err != nil {
+			sends, err := c.cursor.EndReplay()
+			if err != nil {
 				return true, err
 			}
-			pendingReplay = pendingReplay[:0]
+			for _, send := range sends {
+				c.presentNotification(send)
+			}
+			c.dispatchLevelReplay(pendingLevels)
+			pendingLevels = pendingLevels[:0]
 			replayPending = false
 		case "event":
-			if replayPending && c.replayed(frame.Channel) {
-				pendingReplay = append(pendingReplay, frame.notificationEvent)
-				continue
-			}
-			if err := c.handleEvent(frame.notificationEvent); err != nil {
+			if err := c.routeEvent(frame.notificationEvent, replayPending, &pendingLevels); err != nil {
 				return true, err
 			}
 		case "batch":
 			for _, event := range frame.Events {
-				if replayPending && c.replayed(event.Channel) {
-					pendingReplay = append(pendingReplay, event)
-					continue
-				}
-				if err := c.handleEvent(event); err != nil {
+				if err := c.routeEvent(event, replayPending, &pendingLevels); err != nil {
 					return true, err
 				}
 			}
@@ -412,84 +410,87 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 	}
 }
 
-// A live frame can arrive ahead of an older replay. Order both before
-// dispatch, even for a level whose cursor starts at zero on every dial.
-func (c *NotificationClient) replayed(channel string) bool {
-	return channel == notify.PresentChannel || slices.Contains(c.levelChannels, channel)
+// handleEvent routes a live (non-replay) event through the shared cursor or
+// directive dispatcher.
+func (c *NotificationClient) handleEvent(event notificationEvent) error {
+	return c.routeEvent(event, false, nil)
 }
 
+// handleReplayEvents feeds a batch of replay/interleaved-live frames through
+// the shared StreamCursor (for notification:present) and level dispatcher.
 func (c *NotificationClient) handleReplayEvents(events []notificationEvent) error {
-	// Sort by sequence ascending, placing control Gap markers BEFORE any live
-	// data frame at the same sequence so an evicted-head Gap advances lastSeq
-	// before a concurrent live frame at that same sequence is evaluated.
-	sort.SliceStable(events, func(i, j int) bool {
-		if events[i].Seq != events[j].Seq {
-			return events[i].Seq < events[j].Seq
-		}
-		return events[i].Gap && !events[j].Gap
-	})
-	var gapHeadSeq uint64
-	hasGapHead := false
-	presentedAtGapHead := false
-	for _, event := range events {
-		if event.Channel == notify.PresentChannel && event.Gap {
-			if event.Seq > 0 && event.Seq < c.currentSeq() {
-				// Cursor was above the restarted backend's head (1..N still in
-				// the ring): reset checkpoint to 0 and reconnect to replay 1..N.
-				c.resetSeq(0)
-				return fmt.Errorf("notification replay cursor above restarted head %d", event.Seq)
-			}
-			trimmed := bytes.TrimSpace(event.Data)
-			isControlOnly := len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
-			if isControlOnly {
-				gapHeadSeq = event.Seq
-				hasGapHead = true
-				presentedAtGapHead = false
-			}
-		}
-		// If a standalone replay gap at seq N is immediately followed by a real
-		// live frame carrying data at that same seq N, allow that single data
-		// frame through instead of deduping it against the control marker.
-		allowGapHeadData := event.Channel == notify.PresentChannel && !event.Gap &&
-			hasGapHead && event.Seq == gapHeadSeq && !presentedAtGapHead
-		if allowGapHeadData {
-			presentedAtGapHead = true
-		}
-		if err := c.handleEventWithOptions(event, true, allowGapHeadData); err != nil {
+	c.cursor.BeginConnection("", c.cursor.LastSeq())
+	var pendingLevels []notificationEvent
+	for _, ev := range events {
+		if err := c.routeEvent(ev, true, &pendingLevels); err != nil {
 			return err
 		}
 	}
+	sends, err := c.cursor.EndReplay()
+	if err != nil {
+		return err
+	}
+	for _, send := range sends {
+		c.presentNotification(send)
+	}
+	c.dispatchLevelReplay(pendingLevels)
 	return nil
 }
 
-func (c *NotificationClient) currentSeq() uint64 {
-	c.seqMu.Lock()
-	defer c.seqMu.Unlock()
-	return c.lastSeq
+func (c *NotificationClient) routeEvent(event notificationEvent, replayPending bool, pendingLevels *[]notificationEvent) error {
+	if event.Channel == notify.PresentChannel {
+		sends, err := c.cursor.Push(notify.StreamEvent{
+			Seq:  event.Seq,
+			Data: event.Data,
+			Gap:  event.Gap,
+		})
+		if err != nil {
+			return err
+		}
+		for _, send := range sends {
+			c.presentNotification(send)
+		}
+		return nil
+	}
+	if replayPending && slices.Contains(c.levelChannels, event.Channel) {
+		if len(*pendingLevels) < 64 {
+			*pendingLevels = append(*pendingLevels, event)
+		}
+		return nil
+	}
+	c.handleDirectiveEvent(event)
+	return nil
 }
 
-func (c *NotificationClient) resetSeq(seq uint64) {
-	c.seqMu.Lock()
-	c.lastSeq = seq
-	c.seqMu.Unlock()
+// A live level frame can arrive ahead of an older replay. Sort by sequence
+// ascending before dispatch.
+func (c *NotificationClient) dispatchLevelReplay(events []notificationEvent) {
+	sort.SliceStable(events, func(i, j int) bool {
+		return events[i].Seq < events[j].Seq
+	})
+	for _, event := range events {
+		c.handleDirectiveEvent(event)
+	}
 }
 
-func (c *NotificationClient) handleEvent(event notificationEvent) error {
-	return c.handleEventWithOptions(event, false, false)
+func (c *NotificationClient) presentNotification(notification notify.Send) {
+	if err := c.present(notification); err != nil {
+		c.logf("notifications: present bridged notification %s: %v", notification.ID, err)
+	}
 }
 
-func (c *NotificationClient) handleEventWithOptions(event notificationEvent, inReplay, allowGapHeadData bool) error {
+func (c *NotificationClient) handleDirectiveEvent(event notificationEvent) {
 	if event.Channel == selfupdate.ChannelInstall {
 		c.handleInstallDirective(event.Data)
-		return nil
+		return
 	}
 	if event.Channel == string(eventchan.WebviewTrim) {
 		c.handleWebviewTrimDirective(event.Data)
-		return nil
+		return
 	}
 	if event.Channel == string(eventchan.BrowserHost) {
 		c.handleBrowserHostDirective(event.Data)
-		return nil
+		return
 	}
 	if event.Channel == string(eventchan.WindowBackground) {
 		var hex string
@@ -500,7 +501,7 @@ func (c *NotificationClient) handleEventWithOptions(event notificationEvent, inR
 		} else {
 			c.background.submit(&c.handlers, hex)
 		}
-		return nil
+		return
 	}
 	if event.Channel == string(eventchan.PowerKeepAwake) {
 		if event.Gap {
@@ -508,67 +509,11 @@ func (c *NotificationClient) handleEventWithOptions(event notificationEvent, inR
 			// a gap marker carries `null` data and no mode — acting on it
 			// would mean guessing at the machine's power state.
 			c.logf("keep awake: ignore replay gap marker at sequence %d", event.Seq)
-			return nil
+			return
 		}
 		c.handleKeepAwakeDirective(event.Data)
-		return nil
+		return
 	}
-	if event.Channel != notify.PresentChannel {
-		return nil
-	}
-	c.seqMu.Lock()
-	if event.Gap {
-		if !inReplay {
-			// A live gap means the server dropped frames on our subscriber buffer:
-			// reconnect so replay recovers whatever is still in the ring.
-			c.seqMu.Unlock()
-			return fmt.Errorf("notification live subscriber gap at sequence %d", event.Seq)
-		}
-		if event.Seq > 0 && event.Seq < c.lastSeq {
-			c.lastSeq = 0
-			c.seqMu.Unlock()
-			return fmt.Errorf("notification replay cursor above restarted head %d", event.Seq)
-		}
-		c.lastSeq = event.Seq
-		c.seqMu.Unlock()
-		c.logf("notifications: launcher bridge replay gap at sequence %d", event.Seq)
-		trimmed := bytes.TrimSpace(event.Data)
-		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-			return nil
-		}
-	} else {
-		if !allowGapHeadData && event.Seq <= c.lastSeq {
-			c.seqMu.Unlock()
-			return nil
-		}
-		if !allowGapHeadData && c.lastSeq != 0 && event.Seq > c.lastSeq+1 {
-			lastSeq := c.lastSeq
-			c.seqMu.Unlock()
-			return fmt.Errorf("notification sequence gap: received %d after %d", event.Seq, lastSeq)
-		}
-		c.lastSeq = event.Seq
-		c.seqMu.Unlock()
-	}
-
-	var notification notify.Send
-	if err := json.Unmarshal(event.Data, &notification); err != nil {
-		c.logf("notifications: ignore malformed notification payload: %v", err)
-		return nil
-	}
-	// One admission check, shared with the backend that published this
-	// (notify.ValidateSend), rather than three restatements of it here. The
-	// re-check is not redundant: this crossed a process boundary, and the
-	// launcher is the side that would present whatever it decoded. It is
-	// also what admits a retraction, whose contract is deliberately the
-	// opposite of a presentation's — an id and a kind, and no content.
-	if err := notify.ValidateSend(notification); err != nil {
-		c.logf("notifications: ignore invalid notification: %v", err)
-		return nil
-	}
-	if err := c.present(notification); err != nil {
-		c.logf("notifications: present bridged notification %s: %v", notification.ID, err)
-	}
-	return nil
 }
 
 // handleInstallDirective decodes and validates one updater:install frame and
@@ -765,7 +710,7 @@ func (c *NotificationClient) reportOSIdleLoop(ctx context.Context, conn *websock
 		interval = 10 * time.Second
 	}
 	last := c.osIdleActive()
-	if err := c.writeJSON(ctx, conn, notificationClientFrame{Type: "presence", Active: last}); err != nil {
+	if err := c.writeJSON(ctx, conn, notificationClientFrame{Type: "presence", Active: last, NativeActive: true}); err != nil {
 		return
 	}
 	ticker := time.NewTicker(interval)
@@ -780,7 +725,7 @@ func (c *NotificationClient) reportOSIdleLoop(ctx context.Context, conn *websock
 				continue
 			}
 			last = cur
-			if err := c.writeJSON(ctx, conn, notificationClientFrame{Type: "presence", Active: cur}); err != nil {
+			if err := c.writeJSON(ctx, conn, notificationClientFrame{Type: "presence", Active: cur, NativeActive: true}); err != nil {
 				return
 			}
 		}
@@ -795,6 +740,7 @@ type notificationClientFrame struct {
 	LastSeqByChannel map[string]uint64 `json:"lastSeqByChannel,omitempty"`
 	Channels         []string          `json:"channels,omitempty"`
 	Active           bool              `json:"active,omitempty"`
+	NativeActive     bool              `json:"nativeActive,omitempty"`
 }
 
 type notificationFrameError struct {
@@ -813,8 +759,9 @@ type notificationEvent struct {
 type notificationServerFrame struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	notificationEvent
-	Type   string                  `json:"type"`
-	ID     string                  `json:"id,omitempty"`
-	Error  *notificationFrameError `json:"error,omitempty"`
-	Events []notificationEvent     `json:"events,omitempty"`
+	Type     string                  `json:"type"`
+	ID       string                  `json:"id,omitempty"`
+	LaunchID string                  `json:"launchId,omitempty"`
+	Error    *notificationFrameError `json:"error,omitempty"`
+	Events   []notificationEvent     `json:"events,omitempty"`
 }

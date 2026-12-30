@@ -515,6 +515,7 @@ export interface NotificationSendEvent {
   hiddenThread?: boolean;
   silent?: boolean;
   fallbackSound?: boolean;
+  rev?: number;
 }
 
 export interface NotificationSoundEvent {

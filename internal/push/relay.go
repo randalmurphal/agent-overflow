@@ -36,6 +36,13 @@ func ResolveRelayURL() string {
 	return strings.TrimRight(strings.TrimSpace(DefaultRelayURL), "/")
 }
 
+// IsCustomRelayURL reports whether raw overrides the default hosted relay URL.
+func IsCustomRelayURL(raw string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	def := strings.TrimRight(strings.TrimSpace(DefaultRelayURL), "/")
+	return trimmed != "" && trimmed != def
+}
+
 // RelaySender posts opaque encrypted envelopes to the AO push relay.
 type RelaySender struct {
 	baseURL string

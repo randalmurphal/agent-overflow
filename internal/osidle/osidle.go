@@ -15,6 +15,14 @@ import (
 // pointer event for a personal desktop to count as actively attended.
 const ActiveThreshold = 2 * time.Minute
 
+// Supported reports whether this build/platform has an OS-level idle and
+// screen-lock source (macOS with cgo, or Windows). Platforms where Supported
+// is false (such as Linux) must not install ActiveNow as an authoritative OS
+// probe so they fall back to in-page activity reporting.
+func Supported() bool {
+	return platformSupported()
+}
+
 // IdleDuration returns the elapsed duration since the last OS-level human
 // input event, or (0, false) when the platform does not expose one.
 func IdleDuration() (time.Duration, bool) {

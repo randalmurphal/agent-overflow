@@ -160,8 +160,21 @@ public class PushPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void capabilities(PluginCall call) {
+        JSObject answer = new JSObject();
+        answer.put("relayPush", true);
+        answer.put("notificationSettings", true);
+        answer.put("revisionRetract", true);
+        call.resolve(answer);
+    }
+
+    @PluginMethod
     public void provisionGrant(PluginCall call) {
         String backendId = call.getString("backendId", "");
+        if (backendId == null || backendId.isEmpty()) {
+            call.reject("provisionGrant requires a non-empty backendId");
+            return;
+        }
         Context appCtx = getContext().getApplicationContext();
         PushMessagingService.RELAY_IO.execute(() -> {
             try {
@@ -177,6 +190,17 @@ public class PushPlugin extends Plugin {
                 call.reject(e.getMessage());
             }
         });
+    }
+
+    @PluginMethod
+    public void confirmGrantRegistered(PluginCall call) {
+        String backendId = call.getString("backendId", "");
+        String grantId = call.getString("grantId", "");
+        Context appCtx = getContext().getApplicationContext();
+        PushRelayClient relay = PushRelayClient.getInstance(appCtx);
+        relay.confirmGrantRegistered(backendId, grantId);
+        PushMessagingService.RELAY_IO.execute(relay::flushPendingRevokes);
+        call.resolve();
     }
 
     /**
@@ -205,11 +229,13 @@ public class PushPlugin extends Plugin {
             call.reject("a retraction needs an id");
             return;
         }
+        Long revObj = call.getLong("rev");
+        long rev = revObj != null && revObj > 0 ? revObj : 0L;
         Context appCtx = getContext().getApplicationContext();
         TrayNotifier notifier = new TrayNotifier(
                 new AndroidTray(appCtx),
                 TrayStateStore.getInstance(appCtx));
-        notifier.apply(TrayNotifier.Action.retraction(id, 0L, 0L), false, System.currentTimeMillis());
+        notifier.apply(TrayNotifier.Action.retraction(id, rev, 0L), false, System.currentTimeMillis());
         call.resolve();
     }
 

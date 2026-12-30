@@ -68,7 +68,7 @@ public class PushMessagingService extends FirebaseMessagingService {
         }
         TrayNotifier.Action action = TrayNotifier.readEnvelope(decrypted.json, decrypted.ownerBackendId);
         TrayNotifier notifier = new TrayNotifier(new AndroidTray(appCtx), TrayStateStore.getInstance(appCtx));
-        notifier.apply(action, PushPlugin.appIsForeground(), System.currentTimeMillis());
+        notifier.apply(action, PushPlugin.appIsForeground(), System.currentTimeMillis(), () -> relay.hasGrant(grantId));
     }
 
     @Override

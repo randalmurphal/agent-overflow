@@ -194,6 +194,14 @@ func (a *App) publishNotification(send notify.Send) error {
 	if !send.Retract && send.Target.BackendID == "" {
 		send.Target.BackendID = a.notificationBackendID()
 	}
+	// Allocate one monotonic revision before socket broadcast and push
+	// dispatch diverge so mobile clients order live-socket retractions and
+	// asynchronous FCM pushes on the same timeline.
+	if a.store != nil && send.Rev == 0 {
+		if rev, err := a.store.NextPushRevision(); err == nil {
+			send.Rev = rev
+		}
+	}
 	a.emit(notificationSendChannel.With(send))
 	a.pushFanout(send)
 	hostErr := a.notifyOS(send)

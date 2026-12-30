@@ -35,12 +35,13 @@ import (
 // back in a cycle.
 
 const (
-	peerNotifyMinBackoff   = 1 * time.Second
-	peerNotifyMaxBackoff   = 30 * time.Second
-	peerNotifyOfflineWait  = 5 * time.Minute
-	peerNotifyIdlePoll     = 10 * time.Second
-	peerNotifyWriteTimeout = 10 * time.Second
-	maxPendingPeerNotifies = 64
+	peerNotifyMinBackoff    = 1 * time.Second
+	peerNotifyMaxBackoff    = 30 * time.Second
+	peerNotifyOfflineWait   = 5 * time.Minute
+	peerNotifyIdlePoll      = 10 * time.Second
+	peerNotifyWriteTimeout  = 10 * time.Second
+	peerNotifyReplayTimeout = 15 * time.Second
+	maxPendingPeerNotifies  = 64
 )
 
 type peerNotificationFeed struct {
@@ -86,8 +87,9 @@ type peerNotifyServerFrame struct {
 }
 
 // SetPeerNotificationsEnabled marks this process as owning a real desktop
-// notification surface (native desktop window or WSL launcher bridge), as
-// opposed to headless `serve` or test harnesses.
+// notification surface (native desktop window in boot/desktop.go or the WSL
+// launcher's headless backend in boot/boot.go), as opposed to standalone
+// headless `serve` (boot/serve.go) or test harnesses.
 func SetPeerNotificationsEnabled(a *App, enabled bool) {
 	a.peerNotify.mu.Lock()
 	a.peerNotify.eligible = enabled
@@ -357,12 +359,26 @@ func (a *App) runPeerNotificationConn(
 
 	dispatchSends := func(sends []notify.Send) {
 		for _, send := range sends {
-			a.presentPeerNotification(connCtx, peerConn.BackendID, peerConn.BackendName, send)
+			// Bind accepted frames to the pairing/worker context (ctx), not the
+			// single socket (connCtx), so an ordinary disconnect right after the
+			// cursor advances does not drop already-accepted notifications while
+			// unpair or shutdown still cancels queued presentations immediately.
+			a.presentPeerNotification(ctx, peerConn.BackendID, peerConn.BackendName, send)
 		}
 	}
 
+	replayDone := false
+	replayDeadline := time.Now().Add(peerNotifyReplayTimeout)
 	for {
-		_, raw, err := peerConn.Conn.Read(connCtx)
+		readCtx := connCtx
+		var readCancel context.CancelFunc
+		if !replayDone {
+			readCtx, readCancel = context.WithDeadline(connCtx, replayDeadline)
+		}
+		_, raw, err := peerConn.Conn.Read(readCtx)
+		if readCancel != nil {
+			readCancel()
+		}
 		if err != nil {
 			return true, err
 		}
@@ -372,6 +388,7 @@ func (a *App) runPeerNotificationConn(
 		}
 		switch frame.Type {
 		case "replay":
+			replayDone = true
 			sends, err := cursor.EndReplay()
 			if err != nil {
 				return true, err

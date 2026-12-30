@@ -565,13 +565,74 @@ func (f *FirestoreStore) GetGrant(ctx context.Context, id string) (Grant, error)
 	}, nil
 }
 
+func (f *FirestoreStore) docName(col, id string) string {
+	return fmt.Sprintf("projects/%s/databases/%s/documents/%s/%s",
+		f.projectID, f.database, col, id)
+}
+
 func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerInstall int) error {
+	// Enforce the per-installation active-grant cap atomically using a
+	// Firestore read-write transaction that reads and touches the parent
+	// installation document alongside the single-field grants query and new
+	// grant write. Concurrent creators for the same installation serialize on
+	// that installation row and retry cleanly on ABORTED contention.
+	const maxAttempts = 4
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		err := f.createGrantTx(ctx, grant, maxPerInstall)
+		if errors.Is(err, errConflict) && attempt < maxAttempts-1 {
+			continue
+		}
+		return err
+	}
+	return errConflict
+}
+
+func (f *FirestoreStore) createGrantTx(ctx context.Context, grant Grant, maxPerInstall int) error {
+	docsBase := fmt.Sprintf("%s/projects/%s/databases/%s/documents",
+		f.baseURL, url.PathEscape(f.projectID), url.PathEscape(f.database))
+
+	status, raw, err := f.do(ctx, http.MethodPost, docsBase+":beginTransaction", map[string]any{
+		"options": map[string]any{"readWrite": map[string]any{}},
+	})
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("firestore begin grant tx: status %d", status)
+	}
+	var beginResp struct {
+		Transaction string `json:"transaction"`
+	}
+	if err := json.Unmarshal(raw, &beginResp); err != nil || beginResp.Transaction == "" {
+		return fmt.Errorf("firestore begin grant tx: missing transaction token")
+	}
+	tx := beginResp.Transaction
+	rollback := func() {
+		_, _, _ = f.do(ctx, http.MethodPost, docsBase+":rollback", map[string]any{"transaction": tx})
+	}
+
+	// Read the installation inside the transaction so concurrent grant
+	// creations contend on the same parent document.
+	instURL := f.docURL("installations", grant.InstallationID) + "?transaction=" + url.QueryEscape(tx)
+	instStatus, _, err := f.do(ctx, http.MethodGet, instURL, nil)
+	if err != nil {
+		rollback()
+		return err
+	}
+	if instStatus == http.StatusNotFound {
+		rollback()
+		return errNotFound
+	}
+	if instStatus != http.StatusOK {
+		rollback()
+		return fmt.Errorf("firestore get installation in tx: status %d", instStatus)
+	}
+
 	// Query only by installationId (single-field auto-index, so no manual
 	// Firestore composite index is required) and filter expired rows in Go so
 	// delayed Firestore TTL deletion never crowds out the active cap.
-	queryURL := fmt.Sprintf("%s/projects/%s/databases/%s/documents:runQuery",
-		f.baseURL, url.PathEscape(f.projectID), url.PathEscape(f.database))
 	queryBody := map[string]any{
+		"transaction": tx,
 		"structuredQuery": map[string]any{
 			"from": []map[string]any{{"collectionId": "grants"}},
 			"where": map[string]any{
@@ -586,17 +647,20 @@ func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerIns
 			},
 		},
 	}
-	status, raw, err := f.do(ctx, http.MethodPost, queryURL, queryBody)
+	status, raw, err = f.do(ctx, http.MethodPost, docsBase+":runQuery", queryBody)
 	if err != nil {
+		rollback()
 		return err
 	}
 	if status != http.StatusOK {
+		rollback()
 		return fmt.Errorf("firestore count grants: status %d", status)
 	}
 	var rows []struct {
 		Document *fsDoc `json:"document"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil {
+		rollback()
 		return err
 	}
 	active := 0
@@ -606,16 +670,38 @@ func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerIns
 		}
 	}
 	if active >= maxPerInstall {
+		rollback()
 		return errTooManyGrants
 	}
-	doc := fsDoc{Fields: map[string]fsVal{
-		"installationId": fsStr(grant.InstallationID),
-		"sendSecretHash": fsStr(grant.SendSecretHash),
-		"createdAt":      fsTime(grant.CreatedAt),
-		"expiresAt":      fsTime(grant.ExpiresAt),
-	}}
-	u := f.docURL("grants", grant.ID) + "?currentDocument.exists=false"
-	status, body, err := f.do(ctx, http.MethodPatch, u, doc)
+
+	commitBody := map[string]any{
+		"transaction": tx,
+		"writes": []map[string]any{
+			{
+				"update": map[string]any{
+					"name": f.docName("grants", grant.ID),
+					"fields": map[string]fsVal{
+						"installationId": fsStr(grant.InstallationID),
+						"sendSecretHash": fsStr(grant.SendSecretHash),
+						"createdAt":      fsTime(grant.CreatedAt),
+						"expiresAt":      fsTime(grant.ExpiresAt),
+					},
+				},
+				"currentDocument": map[string]any{"exists": false},
+			},
+			{
+				"update": map[string]any{
+					"name": f.docName("installations", grant.InstallationID),
+					"fields": map[string]fsVal{
+						"updatedAt": fsTime(grant.CreatedAt),
+					},
+				},
+				"updateMask":      map[string]any{"fieldPaths": []string{"updatedAt"}},
+				"currentDocument": map[string]any{"exists": true},
+			},
+		},
+	}
+	status, body, err := f.do(ctx, http.MethodPost, docsBase+":commit", commitBody)
 	if err != nil {
 		return err
 	}
@@ -623,7 +709,7 @@ func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerIns
 		return errConflict
 	}
 	if status < 200 || status >= 300 {
-		return fmt.Errorf("firestore create grant: status %d", status)
+		return fmt.Errorf("firestore commit grant: status %d", status)
 	}
 	return nil
 }

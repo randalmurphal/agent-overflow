@@ -24,6 +24,8 @@ type lastInputInfo struct {
 
 const desktopReadObjects = 0x0001
 
+func platformSupported() bool { return true }
+
 func platformIdleDuration() (time.Duration, bool) {
 	if err := procGetLastInputInfo.Find(); err != nil {
 		return 0, false

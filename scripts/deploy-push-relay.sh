@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Deploy cmd/ao-push-relay to Google Cloud Run and verify /v1/health.
+# Deploy cmd/ao-push-relay to Google Cloud Run and verify /v1/health before
+# switching production traffic.
 #
 # Shared by .github/workflows/push-relay-deploy.yml (keyless GitHub OIDC WIF
 # on pushes to main + monthly security rebuilds) and local operator runs.
 #
 # Usage:
-#   scripts/deploy-push-relay.sh              # always build and deploy
-#   scripts/deploy-push-relay.sh --if-changed # deploy only if source hash differs from live service
+#   scripts/deploy-push-relay.sh              # always build, verify, and promote
+#   scripts/deploy-push-relay.sh --if-changed # deploy only if source hash differs from serving revision
 #   scripts/deploy-push-relay.sh --hash-only  # print the 16-char source hash and exit
 set -euo pipefail
 
@@ -49,16 +50,40 @@ if [[ "$mode" == "hash-only" ]]; then
   exit 0
 fi
 
+# Reject dirty working-tree changes in relay inputs so the stamped hash always
+# matches the exact bytes uploaded to Cloud Build.
+DIRTY="$(git status --porcelain -- \
+  cmd/ao-push-relay \
+  go.mod \
+  go.sum \
+  third_party/modernc-memory/go.mod \
+  scripts/deploy-push-relay.sh || true)"
+if [[ -n "$DIRTY" ]]; then
+  echo "ERROR: refusing to deploy with uncommitted changes in relay inputs:" >&2
+  echo "$DIRTY" >&2
+  exit 1
+fi
+
 if [[ "$mode" == "if-changed" ]]; then
-  LIVE_HASH="$(gcloud run services describe "$SERVICE" \
+  # Read AO_SOURCE_HASH from the revision currently serving 100% traffic (not
+  # a mutable service label), so a failed candidate rollout or manual traffic
+  # rollback never tricks --if-changed into skipping a needed deploy.
+  SERVING_REV=`gcloud run services describe "$SERVICE" \
     --project="$PROJECT_ID" \
     --region="$REGION" \
-    --format='value(metadata.labels.ao-source-hash)' 2>/dev/null || true)"
+    --format='value(status.traffic[?percent=100].revisionName)' 2>/dev/null || true`
+  LIVE_HASH=""
+  if [[ -n "$SERVING_REV" ]]; then
+    LIVE_HASH=`gcloud run revisions describe "$SERVING_REV" \
+      --project="$PROJECT_ID" \
+      --region="$REGION" \
+      --format='value(spec.containers[0].env[?name=AO_SOURCE_HASH].value)' 2>/dev/null || true`
+  fi
   if [[ -n "$LIVE_HASH" && "$LIVE_HASH" == "$HASH" ]]; then
-    echo "ao-push-relay is already up to date (ao-source-hash=${HASH}); skipping deploy."
+    echo "ao-push-relay serving revision ${SERVING_REV} is already up to date (AO_SOURCE_HASH=${HASH}); skipping deploy."
     exit 0
   fi
-  echo "ao-push-relay inputs changed (${LIVE_HASH:-none} -> ${HASH}); deploying."
+  echo "ao-push-relay inputs changed (${LIVE_HASH:-none} -> ${HASH}); deploying candidate."
 fi
 
 TMPBUILD="$(mktemp -d)"
@@ -71,14 +96,17 @@ mkdir -p "$TMPBUILD/third_party/modernc-memory" "$TMPBUILD/cmd"
 cp third_party/modernc-memory/go.mod "$TMPBUILD/third_party/modernc-memory/go.mod"
 cp -R cmd/ao-push-relay "$TMPBUILD/cmd/"
 
+# Deploy candidate revision with --no-traffic and a verify tag so production
+# traffic only moves once the new revision answers /v1/health cleanly.
 gcloud run deploy "$SERVICE" \
   --project="$PROJECT_ID" \
   --source="$TMPBUILD" \
   --region="$REGION" \
   --service-account="$RUNTIME_SA" \
   --allow-unauthenticated \
-  --set-env-vars="GCP_PROJECT_ID=${PROJECT_ID}" \
-  --update-labels="ao-source-hash=${HASH}" \
+  --no-traffic \
+  --tag="verify" \
+  --set-env-vars="GCP_PROJECT_ID=${PROJECT_ID},AO_SOURCE_HASH=${HASH}" \
   --min-instances=0 \
   --max-instances=2 \
   --memory=256Mi \
@@ -88,15 +116,31 @@ gcloud run deploy "$SERVICE" \
 
 rm -rf "$TMPBUILD"
 
-URL=`gcloud run services describe "$SERVICE" \
+CANDIDATE_URL=`gcloud run services describe "$SERVICE" \
   --project="$PROJECT_ID" \
   --region="$REGION" \
-  --format='value(status.url)'`
+  --format='value(status.traffic[?tag=verify].url)'`
+CANDIDATE_REV=`gcloud run services describe "$SERVICE" \
+  --project="$PROJECT_ID" \
+  --region="$REGION" \
+  --format='value(status.traffic[?tag=verify].revisionName)'`
 
-echo "==> Verifying ${URL}/v1/health"
-HEALTH=`curl -fsS --retry 5 --retry-delay 2 "${URL}/v1/health"`
-echo "$HEALTH"
-if [[ "$HEALTH" != *'"status":"ok"'* ]]; then
-  echo "ERROR: unexpected health response: ${HEALTH}" >&2
+if [[ -z "$CANDIDATE_URL" || -z "$CANDIDATE_REV" ]]; then
+  echo "ERROR: could not resolve verify-tagged candidate revision URL" >&2
   exit 1
 fi
+
+echo "==> Verifying candidate ${CANDIDATE_REV} at ${CANDIDATE_URL}/v1/health"
+HEALTH=`curl -fsS --retry 5 --retry-delay 2 "${CANDIDATE_URL}/v1/health"`
+echo "$HEALTH"
+if [[ "$HEALTH" != *'"status":"ok"'* ]]; then
+  echo "ERROR: candidate failed health check: ${HEALTH}" >&2
+  exit 1
+fi
+
+echo "==> Promoting verified revision ${CANDIDATE_REV} to 100% traffic"
+gcloud run services update-traffic "$SERVICE" \
+  --project="$PROJECT_ID" \
+  --region="$REGION" \
+  --to-revisions="${CANDIDATE_REV}=100" \
+  --quiet

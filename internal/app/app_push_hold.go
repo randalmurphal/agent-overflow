@@ -76,12 +76,20 @@ func (a *App) pushClock() pushClock {
 }
 
 // SetOSIdleProbe installs the platform OS-idle probe (called by desktop boot
-// with osidle.ActiveNow; left nil in headless/harness/unit-test boots unless
+// with osidle.ActiveNow when osidle.Supported() is true; left nil on platforms
+// without an OS idle source or in headless/harness/unit-test boots unless
 // explicitly injected).
 func SetOSIdleProbe(a *App, probe func() bool) {
 	a.push.mu.Lock()
 	a.push.osIdleActive = probe
 	a.push.mu.Unlock()
+}
+
+// HasOSIdleProbe reports whether an authoritative OS-idle probe is installed.
+func HasOSIdleProbe(a *App) bool {
+	a.push.mu.Lock()
+	defer a.push.mu.Unlock()
+	return a.push.osIdleActive != nil
 }
 
 // localDesktopActive reports whether THIS desktop machine itself is actively
@@ -163,7 +171,7 @@ func (a *App) holdPush(backendID, backendName string, send notify.Send) {
 				oldest.escalate.Stop()
 			}
 			delete(a.push.held, oldestID)
-			a.dispatchPushNow(a.lifeCtx(), oldest.backendID, oldest.backendName, oldest.send, false)
+			a.dispatchPushNow(a.pushDeliveryCtx(), oldest.backendID, oldest.backendName, oldest.send, false)
 		}
 	}
 
@@ -218,7 +226,7 @@ func (a *App) escalateHeldPush(sendID string, gen uint64) {
 	if len(a.push.held) == 0 {
 		a.stopHeldIdlePoll()
 	}
-	a.dispatchPushNow(a.lifeCtx(), entry.backendID, entry.backendName, entry.send, false)
+	a.dispatchPushNow(a.pushDeliveryCtx(), entry.backendID, entry.backendName, entry.send, false)
 }
 
 func (a *App) checkHeldPushActivity() {
@@ -230,7 +238,7 @@ func (a *App) checkHeldPushActivity() {
 		a.armHeldIdlePoll()
 		return
 	}
-	a.flushAllHeldPushes(a.lifeCtx())
+	a.flushAllHeldPushes(a.pushDeliveryCtx())
 }
 
 func (a *App) flushAllHeldPushes(ctx context.Context) {

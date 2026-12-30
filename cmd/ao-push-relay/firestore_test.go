@@ -125,10 +125,21 @@ func TestClientIPUsesRightmostXForwardedForAndPerIPRunsBeforeGlobal(t *testing.T
 
 func TestFirestoreCreateGrantUsesSingleFieldIndexAndIgnoresExpiredRows(t *testing.T) {
 	now := time.Date(2026, 12, 30, 7, 0, 0, 0, time.UTC)
-	var queryBody string
-	var created bool
+	var (
+		queryBody    string
+		commitBody   string
+		beganTx      bool
+		readInstInTx bool
+		committed    bool
+	)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case strings.HasSuffix(r.URL.Path, ":beginTransaction"):
+			beganTx = true
+			_ = json.NewEncoder(w).Encode(map[string]string{"transaction": "tx-1"})
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/installations/"):
+			readInstInTx = r.URL.Query().Get("transaction") == "tx-1"
+			_ = json.NewEncoder(w).Encode(fsDoc{Fields: map[string]fsVal{"platform": fsStr("android")}})
 		case strings.HasSuffix(r.URL.Path, ":runQuery"):
 			var raw json.RawMessage
 			_ = json.NewDecoder(r.Body).Decode(&raw)
@@ -138,10 +149,12 @@ func TestFirestoreCreateGrantUsesSingleFieldIndexAndIgnoresExpiredRows(t *testin
 				{"document": fsDoc{Fields: map[string]fsVal{"expiresAt": fsTime(now.Add(-time.Hour))}}},
 				{"document": fsDoc{Fields: map[string]fsVal{"expiresAt": fsTime(now.Add(time.Hour))}}},
 			})
-		case r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/grants"):
-			created = true
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
+		case strings.HasSuffix(r.URL.Path, ":commit"):
+			var raw json.RawMessage
+			_ = json.NewDecoder(r.Body).Decode(&raw)
+			commitBody = string(raw)
+			committed = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"writeResults": []any{}})
 		}
 	}))
 	defer ts.Close()
@@ -163,10 +176,82 @@ func TestFirestoreCreateGrantUsesSingleFieldIndexAndIgnoresExpiredRows(t *testin
 	if err != nil {
 		t.Fatalf("CreateGrant: %v", err)
 	}
-	if !created {
-		t.Fatal("CreateGrant did not write grant document")
+	if !beganTx || !readInstInTx || !committed {
+		t.Fatalf("expected transactional create: beganTx=%v readInstInTx=%v committed=%v", beganTx, readInstInTx, committed)
 	}
 	if strings.Contains(queryBody, "compositeFilter") {
 		t.Fatalf("CreateGrant query must use a single-field filter (no composite index): %s", queryBody)
+	}
+	if !strings.Contains(commitBody, "/grants/g-new") || !strings.Contains(commitBody, "/installations/inst-1") {
+		t.Fatalf("CreateGrant commit must write grant and touch installation atomically: %s", commitBody)
+	}
+}
+
+func TestFirestoreCreateGrantAtomicCapRetriesContention(t *testing.T) {
+	now := time.Date(2026, 12, 30, 7, 0, 0, 0, time.UTC)
+	// Simulate two concurrent creators at cap-1 (active=1, cap=2):
+	// tx-1 reads 1 and commits; tx-2 also reads 1 before tx-1 commits, gets
+	// ABORTED (409) on commit, retries in tx-3 where it reads 2 and receives
+	// errTooManyGrants (rolling back tx-3).
+	var (
+		txSeq      int
+		active     = 1
+		rolledBack int
+	)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, ":beginTransaction"):
+			txSeq++
+			_ = json.NewEncoder(w).Encode(map[string]string{"transaction": "tx-" + string(rune('0'+txSeq))})
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/installations/"):
+			_ = json.NewEncoder(w).Encode(fsDoc{Fields: map[string]fsVal{"platform": fsStr("android")}})
+		case strings.HasSuffix(r.URL.Path, ":runQuery"):
+			rows := make([]map[string]any, 0, active)
+			for range active {
+				rows = append(rows, map[string]any{
+					"document": fsDoc{Fields: map[string]fsVal{"expiresAt": fsTime(now.Add(time.Hour))}},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(rows)
+		case strings.HasSuffix(r.URL.Path, ":commit"):
+			var body struct {
+				Transaction string `json:"transaction"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Transaction == "tx-1" {
+				// First attempt simulates concurrent winner committing first:
+				// bump active to 2 and abort this commit so CreateGrant retries.
+				active = 2
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":409,"status":"ABORTED","message":"contention"}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"writeResults": []any{}})
+		case strings.HasSuffix(r.URL.Path, ":rollback"):
+			rolledBack++
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer ts.Close()
+
+	fs := &FirestoreStore{
+		projectID: "test-proj",
+		database:  "(default)",
+		baseURL:   ts.URL,
+		tokens:    oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok", Expiry: time.Now().Add(time.Hour)}),
+		client:    ts.Client(),
+	}
+	err := fs.CreateGrant(context.Background(), Grant{
+		ID:             "g-second",
+		InstallationID: "inst-1",
+		SendSecretHash: "hash",
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(24 * time.Hour),
+	}, 2)
+	if !errors.Is(err, errTooManyGrants) {
+		t.Fatalf("CreateGrant after contention = %v, want errTooManyGrants", err)
+	}
+	if txSeq != 2 || rolledBack != 1 {
+		t.Fatalf("txSeq=%d rolledBack=%d, want 2 attempts and 1 rollback", txSeq, rolledBack)
 	}
 }

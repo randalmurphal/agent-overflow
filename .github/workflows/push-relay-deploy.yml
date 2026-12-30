@@ -45,14 +45,30 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
           persist-credentials: false
 
+      - name: Guard against stale workflow_run reruns
+        id: guard
+        if: github.event_name == 'workflow_run'
+        run: |
+          MAIN_HEAD="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          RUN_SHA="${{ github.event.workflow_run.head_sha }}"
+          if [ -n "$MAIN_HEAD" ] && [ "$RUN_SHA" != "$MAIN_HEAD" ]; then
+            echo "Skipping stale main CI run (${RUN_SHA} != current main ${MAIN_HEAD})."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        if: steps.guard.outputs.skip != 'true'
         with:
           workload_identity_provider: projects/133095181688/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: ao-push-relay-deployer@agent-overflow-f6b7e.iam.gserviceaccount.com
 
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        if: steps.guard.outputs.skip != 'true'
 
       - name: Deploy push relay to Cloud Run
+        if: steps.guard.outputs.skip != 'true'
         run: |
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             scripts/deploy-push-relay.sh --if-changed

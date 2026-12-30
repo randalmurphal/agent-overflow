@@ -421,8 +421,11 @@ func applyRows(target *Settings, rows map[string]string, want Tier) {
 	applyLegacyNotifyRows(target, rows, want)
 }
 
-// applyLegacyNotifyRows preserves pre-collapse mutes from all 7 retired
-// per-kind device keys until the screen saves a value under the 3 category keys.
+// applyLegacyNotifyRows preserves pre-collapse mutes from the 7 retired
+// per-kind device keys until the screen saves a value under the 3 category
+// keys. A multi-kind category is muted only when EVERY legacy kind in that
+// category was off, so muting e.g. app-update notices never silently drops
+// error alerts and muting workflow attention never silently drops approvals.
 //
 //ao:compat-expire v0.1.3
 func applyLegacyNotifyRows(target *Settings, rows map[string]string, want Tier) {
@@ -433,15 +436,15 @@ func applyLegacyNotifyRows(target *Settings, rows map[string]string, want Tier) 
 		target.NotifyFinished = false
 	}
 	if _, hasNew := rows["notifyNeedsYou"]; !hasNew &&
-		(rows["notifyApprovalNeeded"] == "false" ||
-			rows["notifyThreadAttention"] == "false" ||
-			rows["notifyWorkflowAttention"] == "false") {
+		rows["notifyApprovalNeeded"] == "false" &&
+		rows["notifyThreadAttention"] == "false" &&
+		rows["notifyWorkflowAttention"] == "false" {
 		target.NotifyNeedsYou = false
 	}
 	if _, hasNew := rows["notifyProblems"]; !hasNew &&
-		(rows["notifyError"] == "false" ||
-			rows["notifyProviderSignedOut"] == "false" ||
-			rows["notifyAppUpdate"] == "false") {
+		rows["notifyError"] == "false" &&
+		rows["notifyProviderSignedOut"] == "false" &&
+		rows["notifyAppUpdate"] == "false" {
 		target.NotifyProblems = false
 	}
 }

@@ -114,6 +114,10 @@ type Send struct {
 	// A host launcher whose webview is suspended un-silences the OS banner so
 	// the notification does not go mute. Never set on a retraction.
 	FallbackSound bool `json:"fallbackSound,omitempty"`
+	// Rev is a per-backend monotonic revision allocated once before socket
+	// broadcast and push dispatch diverge, so mobile clients can order live
+	// socket retractions and asynchronous E2EE push deliveries on one timeline.
+	Rev int64 `json:"rev,omitempty"`
 }
 
 // NewID allocates a throwaway identifier for a notification that names no

@@ -142,8 +142,9 @@ type connProfile struct {
 	// reverse proxy on loopback.
 	hostPresent bool
 	// personalDesktop is true for the local host page/launcher channel and for
-	// paired personal desktop or browser sessions owned by the host's owner.
-	// Phones, CLIs, peer backends, and non-owner sessions are always false so
+	// paired personal desktop or browser sessions owned by the host's owner
+	// (including own-device desktop peer notification feeds). Phones, CLIs,
+	// shared/guest invitations, and non-owner sessions are always false so
 	// they can never hold or suppress the owner's phone pushes.
 	personalDesktop bool
 	// remoteAddr is the peer's kernel-reported address, carried for the
@@ -858,7 +859,8 @@ func (h *connHandler) handlePresence(ctx context.Context, frame ClientFrame) {
 			return
 		}
 	}
-	h.sub.SetPresenceState(frame.Focused, frame.Active, frame.Threads)
+	nativeActive := h.profile.isLoopback && frame.NativeActive
+	h.sub.SetPresenceStateWithSource(frame.Focused, frame.Active, nativeActive, frame.Threads)
 }
 
 // dispatchRPC enforces the per-conn concurrency cap and spawns a

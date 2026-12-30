@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.Base64;
 import java.util.concurrent.CountDownLatch;
@@ -114,16 +115,19 @@ public class PushRelayClientTest {
             String forged = "{\"v\":1,\"id\":\"thread:1\",\"backend\":\"backend-OTHER\",\"kind\":\"turn-complete\",\"rev\":1,\"exp\":9999999999999,\"title\":\"Spoof\"}";
             assertNull(TrayNotifier.readEnvelope(forged, dec.ownerBackendId));
 
-            // 5. Approaching grant expiry triggers automatic renewal + old grant revoke.
+            // 5. Approaching grant expiry triggers automatic renewal; old grant-a stays usable
+            // until confirmGrantRegistered retires it after host acknowledgment.
             long nearExpiry = grantExp - PushRelayClient.GRANT_RENEW_MARGIN_MS + 1000;
             server.enqueue(new MockResponse.Builder()
                     .code(201)
                     .body("{\"grantId\":\"grant-a2\",\"sendSecret\":\"send-a2\",\"expiresAt\":" + (nearExpiry + 90L * 24 * 3600 * 1000) + "}")
                     .build());
-            server.enqueue(new MockResponse.Builder().code(204).build()); // revoke old grant-a
+            server.enqueue(new MockResponse.Builder().code(204).build()); // revoke old grant-a after confirm
             PushRelayClient.GrantProvision renewed = client.provisionGrant("backend-a", nearExpiry);
             assertEquals("grant-a2", renewed.grantId);
             assertEquals("/v1/grants", server.takeRequest().getTarget());
+            client.confirmGrantRegistered("backend-a", "grant-a2");
+            client.flushPendingRevokes();
             assertEquals("/v1/grants/grant-a", server.takeRequest().getTarget());
 
             // 6. Revoke while relay returns 503 -> local key wiped immediately, revoke queued for retry.
@@ -203,6 +207,189 @@ public class PushRelayClientTest {
             assertTrue(confirmCalled.await(5, TimeUnit.SECONDS));
             assertTrue(confirmedByEarlyPush.get());
             assertTrue(holder[0].isConfirmedFresh("fid-fast", NOW));
+        } finally {
+            server.close();
+        }
+    }
+
+    /**
+     * Proves repeat challenge starts within PENDING_CHALLENGE_TTL_MS coalesce
+     * instead of overwriting pendingRequestId or burning the relay 3/min limit.
+     */
+    @Test
+    public void repeatChallengesWithinWindowCoalesceAndPreservePendingRequestId() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse.Builder()
+                .code(202)
+                .body("{\"installationId\":\"inst-coal\",\"mgmtSecret\":\"mgmt-coal\",\"expiresAt\":999999}")
+                .build());
+        server.enqueue(new MockResponse.Builder()
+                .code(200)
+                .body("{\"installationId\":\"inst-coal\",\"addressGen\":1,\"expiresAt\":" + (NOW + 180L * 24 * 3600 * 1000) + "}")
+                .build());
+        server.start();
+        try {
+            PushRelayClient client = new PushRelayClient(
+                    server.url("/").toString(),
+                    new OkHttpClient(),
+                    new TrayStateStore.MemoryKV(),
+                    new ToggleKeyWrapper());
+
+            assertFalse(client.startChallengeIfNeeded("android", "fid-coal", NOW, false));
+            RecordedRequest first = server.takeRequest();
+            String firstReqId = new JSONObject(first.getBody().utf8()).getString("requestId");
+
+            // Three more startup callers within 10s must coalesce (0 extra HTTP calls).
+            assertFalse(client.startChallengeIfNeeded("android", "fid-coal", NOW + 1_000, false));
+            assertFalse(client.startChallengeIfNeeded("android", "fid-coal", NOW + 2_000, false));
+            assertFalse(client.startChallengeIfNeeded("android", "fid-coal", NOW + 5_000, false));
+            assertEquals(1, server.getRequestCount());
+
+            // Original verification push still matches pendingRequestId and confirms!
+            assertTrue(client.handleVerificationPush(firstReqId, "nonce-coal", NOW + 6_000));
+            assertTrue(client.isConfirmedFresh("fid-coal", NOW + 6_000));
+        } finally {
+            server.close();
+        }
+    }
+
+    /**
+     * Proves detach during an in-flight POST /v1/grants fences the commit and
+     * queues immediate DELETE for the newly minted grant.
+     */
+    @Test
+    public void detachDuringInFlightProvisionGrantFencesCommitAndRevokes() throws Exception {
+        MockWebServer server = new MockWebServer();
+        final PushRelayClient[] holder = new PushRelayClient[1];
+        final AtomicBoolean revokedMinted = new AtomicBoolean(false);
+        final String[] capturedReqId = new String[1];
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if ("/v1/installations/challenge".equals(request.getTarget())) {
+                    try {
+                        capturedReqId[0] = new JSONObject(request.getBody().utf8()).getString("requestId");
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                    return new MockResponse.Builder()
+                            .code(202)
+                            .body("{\"installationId\":\"inst-det\",\"mgmtSecret\":\"mgmt-det\",\"expiresAt\":999999}")
+                            .build();
+                }
+                if ("/v1/installations/confirm".equals(request.getTarget())) {
+                    return new MockResponse.Builder()
+                            .code(200)
+                            .body("{\"installationId\":\"inst-det\",\"addressGen\":1,\"expiresAt\":" + (NOW + 180L * 24 * 3600 * 1000) + "}")
+                            .build();
+                }
+                if ("POST".equals(request.getMethod()) && "/v1/grants".equals(request.getTarget())) {
+                    // Simulate user detaching backend-x while POST /v1/grants is in flight!
+                    holder[0].revokeLocalKeyAndQueue("backend-x");
+                    return new MockResponse.Builder()
+                            .code(201)
+                            .body("{\"grantId\":\"g-raced\",\"sendSecret\":\"sec-raced\",\"expiresAt\":" + (NOW + 90L * 24 * 3600 * 1000) + "}")
+                            .build();
+                }
+                if ("DELETE".equals(request.getMethod()) && "/v1/grants/g-raced".equals(request.getTarget())) {
+                    revokedMinted.set(true);
+                    return new MockResponse.Builder().code(204).build();
+                }
+                return new MockResponse.Builder().code(404).build();
+            }
+        });
+        server.start();
+        try {
+            holder[0] = new PushRelayClient(
+                    server.url("/").toString(),
+                    new OkHttpClient(),
+                    new TrayStateStore.MemoryKV(),
+                    new ToggleKeyWrapper());
+
+            assertFalse(holder[0].startChallengeIfNeeded("android", "fid-det", NOW, false));
+            assertTrue(holder[0].handleVerificationPush(capturedReqId[0], "nonce-det", NOW));
+
+            boolean threw = false;
+            try {
+                holder[0].provisionGrant("backend-x", NOW);
+            } catch (IOException expected) {
+                threw = true;
+            }
+            assertTrue("expected detach during provisionGrant to fail", threw);
+            assertFalse("fenced grant must not be authorized locally", holder[0].hasGrant("g-raced"));
+            assertTrue("fenced grant must be revoked at relay", revokedMinted.get());
+        } finally {
+            server.close();
+        }
+    }
+
+    /**
+     * Proves grant renewal within GRANT_RENEW_MARGIN_MS keeps the old grant
+     * usable until confirmGrantRegistered retires it, and falls back to the
+     * still-unexpired old grant when the relay returns an error.
+     */
+    @Test
+    public void renewalKeepsOldGrantUsableUntilConfirmedAndFallsBackOnRelayError() throws Exception {
+        MockWebServer server = new MockWebServer();
+        long initialExpiry = NOW + 10L * 24 * 3600 * 1000; // 10 days (inside 14-day renew margin, still valid!)
+        server.enqueue(new MockResponse.Builder()
+                .code(202)
+                .body("{\"installationId\":\"inst-ren\",\"mgmtSecret\":\"mgmt-ren\",\"expiresAt\":999999}")
+                .build());
+        server.enqueue(new MockResponse.Builder()
+                .code(200)
+                .body("{\"installationId\":\"inst-ren\",\"addressGen\":1,\"expiresAt\":" + (NOW + 180L * 24 * 3600 * 1000) + "}")
+                .build());
+        // Initial grant g-old expires at initialExpiry.
+        server.enqueue(new MockResponse.Builder()
+                .code(201)
+                .body("{\"grantId\":\"g-old\",\"sendSecret\":\"sec-old\",\"expiresAt\":" + initialExpiry + "}")
+                .build());
+        // First renewal attempt fails with HTTP 503: must keep returning g-old!
+        server.enqueue(new MockResponse.Builder().code(503).build());
+        // Second renewal attempt succeeds with g-new.
+        server.enqueue(new MockResponse.Builder()
+                .code(201)
+                .body("{\"grantId\":\"g-new\",\"sendSecret\":\"sec-new\",\"expiresAt\":" + (NOW + 90L * 24 * 3600 * 1000) + "}")
+                .build());
+        // DELETE /v1/grants/g-old fires ONLY AFTER confirmGrantRegistered.
+        server.enqueue(new MockResponse.Builder().code(204).build());
+        server.start();
+        try {
+            PushRelayClient client = new PushRelayClient(
+                    server.url("/").toString(),
+                    new OkHttpClient(),
+                    new TrayStateStore.MemoryKV(),
+                    new ToggleKeyWrapper());
+
+            assertFalse(client.startChallengeIfNeeded("android", "fid-ren", NOW, false));
+            String reqId = new JSONObject(server.takeRequest().getBody().utf8()).getString("requestId");
+            assertTrue(client.handleVerificationPush(reqId, "nonce-ren", NOW));
+            server.takeRequest(); // confirm
+
+            PushRelayClient.GrantProvision first = client.provisionGrant("be-ren", NOW);
+            assertEquals("g-old", first.grantId);
+            server.takeRequest(); // POST /v1/grants
+
+            // Relay 503 during renewal window: falls back to still-valid g-old.
+            PushRelayClient.GrantProvision fallback = client.provisionGrant("be-ren", NOW + 1000);
+            assertEquals("g-old", fallback.grantId);
+            server.takeRequest(); // failed POST /v1/grants
+
+            // Relay succeeds with g-new, yet g-old stays authorized until confirmGrantRegistered.
+            PushRelayClient.GrantProvision renewed = client.provisionGrant("be-ren", NOW + 2000);
+            assertEquals("g-new", renewed.grantId);
+            server.takeRequest(); // POST /v1/grants (g-new)
+            assertTrue("old grant must stay usable before host confirms g-new", client.hasGrant("g-old"));
+            assertTrue(client.hasGrant("g-new"));
+
+            // Once host acknowledges g-new, confirmGrantRegistered retires g-old.
+            client.confirmGrantRegistered("be-ren", "g-new");
+            client.flushPendingRevokes();
+            assertFalse("old grant must be retired after host confirmation", client.hasGrant("g-old"));
+            RecordedRequest del = server.takeRequest();
+            assertEquals("DELETE", del.getMethod());
+            assertEquals("/v1/grants/g-old", del.getTarget());
         } finally {
             server.close();
         }

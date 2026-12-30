@@ -617,7 +617,7 @@ describe('<NotificationsSection> on a remote screen', () => {
     expect(preview).not.toHaveBeenCalled();
     expect(constructed).toHaveLength(1);
     expect(constructed[0].title).toBe('Agent Overflow');
-    expect(constructed[0].options.body).toBe('This is the turn-complete sound.');
+    expect(constructed[0].options.body).toBe('This is the finished sound.');
     // `silent: false` is the whole point: the platform sound is what is
     // being auditioned, and it only ever arrives attached to a banner.
     expect(constructed[0].options.silent).toBe(false);

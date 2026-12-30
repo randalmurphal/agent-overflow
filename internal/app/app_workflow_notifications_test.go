@@ -97,13 +97,76 @@ func TestWorkflowStateEmitterPersistsTemplateAndSendsTypedNotifications(t *testi
 	}
 	records := sender.snapshot()
 	if len(records) != 1 || records[0].Target.Kind != "workflow-item" ||
-		records[0].Target.WorkItemID != item.ID || records[0].Body != digest.WhatItNeeds {
+		records[0].Target.WorkItemID != item.ID {
 		t.Fatalf("notifications = %+v", records)
+	}
+	// Redaction contract: the raw agent question stays in the stored digest for
+	// the authenticated workflow detail view, while the lock-screen/socket/push
+	// notification carries only the bounded title and fixed safe phrase.
+	if records[0].Body != "Waiting for your answer" {
+		t.Fatalf("notification body = %q, want fixed phrase %q", records[0].Body, "Waiting for your answer")
+	}
+	if strings.Contains(records[0].Title, "Deploy to staging") || strings.Contains(records[0].Body, "Deploy to staging") {
+		t.Fatalf("sensitive question text leaked into notification: %+v", records[0])
 	}
 	// The id is keyed on the item, so a run that rests twice replaces its own
 	// notification instead of stacking a second one beside a stale state.
 	if records[0].Kind != notify.KindWorkflowAttention || records[0].ID != "workflow-item:"+item.ID {
 		t.Fatalf("notification identity = %+v", records[0])
+	}
+}
+
+func TestWorkflowAttentionRetractsOnResumeAndCancelsHeldPush(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, clock := pushHoldTestApp(t)
+	desktopSub := bus.Subscribe()
+	defer desktopSub.Close()
+	desktopSub.SetOriginLoopback(true)
+	desktopSub.SetPersonalDesktop(true)
+	desktopSub.SetPresenceState(false, true, nil)
+
+	osRec := &recordingWorkflowNotificationSender{wake: make(chan struct{}, 4)}
+	app.osNotifications = osRec
+	projectRow := testutil.EnsureProject(t, app.store, t.TempDir())
+	item := store.WorkItem{
+		ID: "retract-wf-item", ProjectID: projectRow.ID, Goal: "Review release checklist",
+		WorkflowID: "wf", WorkflowScope: "shared", State: string(engine.StateNeedsHuman),
+		Reason: string(engine.ReasonQuestion), Source: "manual", CreatedAt: 1, EndedAt: 2,
+	}
+	if err := app.store.CreateWorkItem(item); err != nil {
+		t.Fatal(err)
+	}
+	emitter := workflowEmitter{app: app, emit: func(eventchan.Event) {}}
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: item.ID, ProjectID: item.ProjectID,
+		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonQuestion,
+	}))
+	select {
+	case <-osRec.wake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for workflow park notification")
+	}
+	app.notifications.queue.Wait()
+	app.push.queue.Wait()
+	if len(sender.messages()) != 0 {
+		t.Fatalf("held workflow push sent immediately: %d", len(sender.messages()))
+	}
+
+	// User answers/resumes at 10s: workflow transitions to running, retracting
+	// workflow-item:<id> and cancelling the held 60s escalation.
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: item.ID, ProjectID: item.ProjectID,
+		From: engine.StateNeedsHuman, To: engine.StateRunning,
+	}))
+	app.workflowApplication().WaitWake()
+	app.notifications.queue.Wait()
+	app.push.queue.Wait()
+
+	// Even past the 60s urgent hold cap, the resolved workflow must never push.
+	clock.Advance(urgentPushHoldCap + time.Second)
+	app.push.queue.Wait()
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("resolved workflow escalated to phone push: got %d messages", got)
 	}
 }
 

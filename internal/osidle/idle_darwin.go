@@ -36,6 +36,8 @@ import "C"
 
 import "time"
 
+func platformSupported() bool { return true }
+
 func platformIdleDuration() (time.Duration, bool) {
 	secs := float64(C.aoIdleSeconds())
 	if secs < 0 {

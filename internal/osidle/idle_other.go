@@ -4,6 +4,8 @@ package osidle
 
 import "time"
 
+func platformSupported() bool { return false }
+
 func platformIdleDuration() (time.Duration, bool) {
 	return 0, false
 }

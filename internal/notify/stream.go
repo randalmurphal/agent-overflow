@@ -36,6 +36,11 @@ var ErrStreamReconnect = errors.New("notify stream requires reconnect")
 //     gaps, and live overflow gaps (signalling reconnect).
 //   - Optional replay folding (folding superseded alerts/retractions by Send.ID
 //     and silencing surviving replayed presentations).
+const (
+	maxStreamReplayEvents = 512
+	maxStreamReplayBytes  = 2 << 20
+)
+
 type StreamCursor struct {
 	foldReplay    bool
 	initialized   bool
@@ -43,6 +48,7 @@ type StreamCursor struct {
 	lastSeq       uint64
 	replayPending bool
 	pending       []StreamEvent
+	pendingBytes  int
 }
 
 // NewStreamCursor returns a cursor for one notification channel.
@@ -54,6 +60,13 @@ func NewStreamCursor(foldReplay bool) *StreamCursor {
 
 // LastSeq returns the current acknowledged sequence number.
 func (c *StreamCursor) LastSeq() uint64 { return c.lastSeq }
+
+// SetLastSeq seeds the cursor directly (for unit tests exercising specific
+// sequence/gap boundaries without replaying earlier frames).
+func (c *StreamCursor) SetLastSeq(seq uint64) {
+	c.initialized = true
+	c.lastSeq = seq
+}
 
 // BeginConnection prepares the cursor for a fresh connection and returns the
 // lastSeq to request in the `replay` frame.
@@ -72,7 +85,35 @@ func (c *StreamCursor) BeginConnection(launchID string, replayBaseline uint64) u
 	}
 	c.replayPending = true
 	c.pending = c.pending[:0]
+	c.pendingBytes = 0
 	return c.lastSeq
+}
+
+// ObserveLaunchID checks an asynchronously received hello launchId (used by
+// clients that send subscribe/replay before waiting for hello). If the server
+// restarted with a new launchId while we already held a non-zero cursor,
+// lastSeq resets to 0 and ErrStreamReconnect is returned so the caller redials
+// and replays from 0 even when the new head matches or exceeds the old cursor.
+func (c *StreamCursor) ObserveLaunchID(launchID string) error {
+	if launchID == "" {
+		return nil
+	}
+	if c.launchID == "" {
+		c.launchID = launchID
+		return nil
+	}
+	if c.launchID == launchID {
+		return nil
+	}
+	c.launchID = launchID
+	if c.lastSeq == 0 {
+		return nil
+	}
+	c.lastSeq = 0
+	c.pending = nil
+	c.pendingBytes = 0
+	c.replayPending = false
+	return fmt.Errorf("%w: server launch changed", ErrStreamReconnect)
 }
 
 // Push accepts one event frame from the wire. While replay is in flight it
@@ -80,7 +121,14 @@ func (c *StreamCursor) BeginConnection(launchID string, replayBaseline uint64) u
 // returns the decoded Send (if any).
 func (c *StreamCursor) Push(ev StreamEvent) ([]Send, error) {
 	if c.replayPending {
+		if len(c.pending) >= maxStreamReplayEvents || c.pendingBytes+len(ev.Data) > maxStreamReplayBytes {
+			c.pending = nil
+			c.pendingBytes = 0
+			c.replayPending = false
+			return nil, fmt.Errorf("%w: replay buffer limit exceeded", ErrStreamReconnect)
+		}
 		c.pending = append(c.pending, ev)
+		c.pendingBytes += len(ev.Data)
 		return nil, nil
 	}
 	send, ok, err := c.applyLive(ev)
@@ -94,6 +142,7 @@ func (c *StreamCursor) Push(ev StreamEvent) ([]Send, error) {
 func (c *StreamCursor) EndReplay() ([]Send, error) {
 	buffered := c.pending
 	c.pending = nil
+	c.pendingBytes = 0
 	c.replayPending = false
 
 	sort.SliceStable(buffered, func(i, j int) bool {

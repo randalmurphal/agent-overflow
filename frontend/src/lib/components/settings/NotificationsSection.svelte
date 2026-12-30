@@ -61,7 +61,7 @@
     pagePresentsNotificationsLocally,
   } from '../../stores/browserNotificationPresenter.svelte';
   import { isNativeShell } from '../../native/platform';
-  import { pushPlugin } from '../../native/plugins';
+  import { pushCapabilities, pushPlugin } from '../../native/plugins';
 
   const onPhoneShell = isNativeShell();
   const quietWhenHint = settingsFieldHint('notifications.quiet-when') ?? '';
@@ -102,6 +102,7 @@
     field: SettingsFieldId;
     label: string;
     hint: string;
+    previewBody: string;
     enabledKey: 'notifySoundTurnComplete' | 'notifySoundInputNeeded' | 'notifySoundAttention';
     cueKey: 'notifySoundCueTurnComplete' | 'notifySoundCueInputNeeded' | 'notifySoundCueAttention';
     testid: string;
@@ -110,6 +111,7 @@
       field: 'notifications.sound-input-needed',
       label: 'Needs you cue',
       hint: 'Plays for approvals, attention flags, and workflows waiting on you.',
+      previewBody: 'This is the needs you sound.',
       enabledKey: 'notifySoundInputNeeded',
       cueKey: 'notifySoundCueInputNeeded',
       testid: 'input-needed',
@@ -118,6 +120,7 @@
       field: 'notifications.sound-turn-complete',
       label: 'Finished cue',
       hint: 'Plays when the agent finishes a turn.',
+      previewBody: 'This is the finished sound.',
       enabledKey: 'notifySoundTurnComplete',
       cueKey: 'notifySoundCueTurnComplete',
       testid: 'turn-complete',
@@ -126,6 +129,7 @@
       field: 'notifications.sound-attention',
       label: 'Problems & updates cue',
       hint: 'Plays for errors, signed-out providers, and update notices.',
+      previewBody: 'This is the problems and updates sound.',
       enabledKey: 'notifySoundAttention',
       cueKey: 'notifySoundCueAttention',
       testid: 'attention',
@@ -201,7 +205,8 @@
     previewError = '';
     try {
       const bridge = await pushPlugin();
-      if (!bridge || typeof bridge.openNotificationSettings !== 'function') {
+      const caps = await pushCapabilities(bridge);
+      if (!bridge || !caps.notificationSettings) {
         previewError = 'Open notification settings from Android Settings or update the Android app.';
         return;
       }
@@ -293,7 +298,7 @@
     }
     try {
       new Notification('Agent Overflow', {
-        body: `This is the ${event.testid} sound.`,
+        body: event.previewBody,
         // Its own tag so a preview never replaces, or is replaced by, a real
         // notification about a thread.
         tag: 'agent-overflow-sound-preview',

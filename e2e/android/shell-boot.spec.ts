@@ -1895,15 +1895,13 @@ test('read-aloud reads a reply through the phone’s text-to-speech', async ({ d
 // Everything up to Google is machine-testable and tested: what the
 // backend composes (`tests/push.spec.ts`, against the harness recorder),
 // what the tray does with a message (`TrayNotifierTest`), and what a tap
-// does (the case above, extras delivered with `am start`). What none of
-// them can prove is that a REAL Firebase project accepts the credential,
-// that Google delivers the data message, and that `PushService` on a real
-// phone renders it into the tray. That needs an APK built with
-// `google-services.json` (mobile/AGENTS.md § google-services.json) and
-// the matching service-account key — machine-specific facts, so this case
-// skips itself unless `AO_ANDROID_PUSH_CREDENTIAL` names the key file.
-// It is a manual gate in the same sense as `make provider-smoke`: run it
-// when the Firebase project or the push path changes.
+// does (the case above, authenticated with `EXTRA_TAP_SECRET`). What none of
+// them can prove is that the live Cloud Run push relay, Firestore, and Google
+// FCM deliver a real encrypted push that `PushMessagingService` decrypts and
+// renders in the Android tray. That needs an APK built with
+// `google-services.json` (`mobile/AGENTS.md`) and `AO_LIVE_PUSH_RELAY_URL`
+// pointing at the live relay. It is a manual gate in the same sense as
+// `make provider-smoke`: run it when the relay or the push path changes.
 //
 // The app is backgrounded with HOME, not force-stopped: Android bars a
 // force-stopped app from receiving FCM until the user relaunches it, so

@@ -345,36 +345,81 @@ func TestBackendScreenReadsTheBackendMachinesOwnBucket(t *testing.T) {
 }
 
 func TestLegacySevenKindMutesPreserveUntilCategorySaved(t *testing.T) {
-	cases := []struct {
+	// Partial legacy mutes inside a multi-kind category must NOT silently drop
+	// higher-priority alerts (e.g. muting app updates must not mute errors;
+	// muting workflow attention must not mute tool approvals).
+	partialCases := []struct {
+		name      string
 		legacyKey string
-		checkOff  func(Settings) bool
-		newKey    string
+		stillOn   func(Settings) bool
 	}{
-		{"notifyTurnComplete", func(s Settings) bool { return !s.NotifyFinished }, "notifyFinished"},
-		{"notifyApprovalNeeded", func(s Settings) bool { return !s.NotifyNeedsYou }, "notifyNeedsYou"},
-		{"notifyThreadAttention", func(s Settings) bool { return !s.NotifyNeedsYou }, "notifyNeedsYou"},
-		{"notifyWorkflowAttention", func(s Settings) bool { return !s.NotifyNeedsYou }, "notifyNeedsYou"},
-		{"notifyError", func(s Settings) bool { return !s.NotifyProblems }, "notifyProblems"},
-		{"notifyProviderSignedOut", func(s Settings) bool { return !s.NotifyProblems }, "notifyProblems"},
-		{"notifyAppUpdate", func(s Settings) bool { return !s.NotifyProblems }, "notifyProblems"},
+		{"only workflow muted keeps needs-you on", "notifyWorkflowAttention", func(s Settings) bool { return s.NotifyNeedsYou }},
+		{"only attention muted keeps needs-you on", "notifyThreadAttention", func(s Settings) bool { return s.NotifyNeedsYou }},
+		{"only app-update muted keeps problems on", "notifyAppUpdate", func(s Settings) bool { return s.NotifyProblems }},
+		{"only signed-out muted keeps problems on", "notifyProviderSignedOut", func(s Settings) bool { return s.NotifyProblems }},
 	}
-	for _, tc := range cases {
-		t.Run(tc.legacyKey, func(t *testing.T) {
+	for _, tc := range partialCases {
+		t.Run(tc.name, func(t *testing.T) {
 			svc, store := tieredService(t)
-			bucket := "device:legacy-" + tc.legacyKey
+			bucket := "device:partial-" + tc.legacyKey
 			if err := store.SetUIState(bucket, map[string]string{tc.legacyKey: "false"}); err != nil {
 				t.Fatalf("seed legacy ui_state: %v", err)
 			}
 			got := svc.For(bucket).Get()
+			if !tc.stillOn(got) {
+				t.Fatalf("partial legacy mute %q silently muted category: %+v", tc.legacyKey, got)
+			}
+		})
+	}
+
+	// Muting every legacy kind in a category preserves the mute until the user
+	// writes under the new category key.
+	fullCases := []struct {
+		name       string
+		legacyKeys []string
+		checkOff   func(Settings) bool
+		newKey     string
+	}{
+		{
+			"finished",
+			[]string{"notifyTurnComplete"},
+			func(s Settings) bool { return !s.NotifyFinished },
+			"notifyFinished",
+		},
+		{
+			"needs-you",
+			[]string{"notifyApprovalNeeded", "notifyThreadAttention", "notifyWorkflowAttention"},
+			func(s Settings) bool { return !s.NotifyNeedsYou },
+			"notifyNeedsYou",
+		},
+		{
+			"problems",
+			[]string{"notifyError", "notifyProviderSignedOut", "notifyAppUpdate"},
+			func(s Settings) bool { return !s.NotifyProblems },
+			"notifyProblems",
+		},
+	}
+	for _, tc := range fullCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, store := tieredService(t)
+			bucket := "device:legacy-" + tc.name
+			rows := make(map[string]string, len(tc.legacyKeys))
+			for _, k := range tc.legacyKeys {
+				rows[k] = "false"
+			}
+			if err := store.SetUIState(bucket, rows); err != nil {
+				t.Fatalf("seed legacy ui_state: %v", err)
+			}
+			got := svc.For(bucket).Get()
 			if !tc.checkOff(got) {
-				t.Fatalf("legacy mute %q not preserved: %+v", tc.legacyKey, got)
+				t.Fatalf("full legacy mute %q not preserved: %+v", tc.name, got)
 			}
 			if _, err := svc.For(bucket).Update(map[string]any{tc.newKey: true}); err != nil {
 				t.Fatalf("update %s: %v", tc.newKey, err)
 			}
 			after := svc.For(bucket).Get()
 			if tc.checkOff(after) {
-				t.Fatalf("new key %s did not override legacy mute %q: %+v", tc.newKey, tc.legacyKey, after)
+				t.Fatalf("new key %s did not override legacy mute %q: %+v", tc.newKey, tc.name, after)
 			}
 		})
 	}

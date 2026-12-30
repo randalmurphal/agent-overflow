@@ -41,6 +41,8 @@ type pushDispatch struct {
 	lastError    string
 	osIdleActive func() bool
 	clock        pushClock
+	deliveryCtx  context.Context
+	deliveryStop context.CancelFunc
 
 	// Queue-only state (touched solely inside push.queue jobs).
 	loggedKinds map[notify.Kind]struct{}
@@ -82,7 +84,11 @@ func (a *App) loadPushSender() {
 		}
 		return
 	}
-	a.installPushSender(sender, sender.Host())
+	host := ""
+	if push.IsCustomRelayURL(relayURL) {
+		host = sender.Host()
+	}
+	a.installPushSender(sender, host)
 }
 
 // installPushSender swaps the sender live and advances senderGen so late
@@ -95,6 +101,27 @@ func (a *App) installPushSender(sender push.Sender, relayHost string) {
 	a.push.relayHost = relayHost
 	a.push.deviceErrors = nil
 	a.push.lastError = ""
+}
+
+// pushDeliveryCtx returns a context for outbound push delivery and shutdown
+// flushes that survives a.cancelLifeCtx() and is cancelled only when drainPush
+// completes or exhausts its bounded shutdown budget.
+func (a *App) pushDeliveryCtx() context.Context {
+	a.push.mu.Lock()
+	defer a.push.mu.Unlock()
+	if a.push.deliveryCtx == nil {
+		a.push.deliveryCtx, a.push.deliveryStop = context.WithCancel(context.WithoutCancel(a.lifeCtx()))
+	}
+	return a.push.deliveryCtx
+}
+
+func (a *App) cancelPushDelivery() {
+	a.push.mu.Lock()
+	stop := a.push.deliveryStop
+	a.push.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (a *App) currentPushSender() push.Sender {
@@ -135,7 +162,7 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	}
 	if send.Retract {
 		cancelledHeld := a.cancelHeldPush(send.ID)
-		a.dispatchPushNow(a.lifeCtx(), backendID, backendName, send, cancelledHeld)
+		a.dispatchPushNow(a.pushDeliveryCtx(), backendID, backendName, send, cancelledHeld)
 		return
 	}
 	if a.hasActivePersonalDesktop() {
@@ -149,7 +176,7 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 	// newer immediate send so a pending idle flush can never overwrite newer
 	// content with a higher revision.
 	a.cancelHeldPush(send.ID)
-	a.dispatchPushNow(a.lifeCtx(), backendID, backendName, send, false)
+	a.dispatchPushNow(a.pushDeliveryCtx(), backendID, backendName, send, false)
 }
 
 func (a *App) dispatchPushNow(ctx context.Context, backendID, backendName string, send notify.Send, cancelledHeld bool) {
@@ -167,10 +194,13 @@ func (a *App) dispatchPushNow(ctx context.Context, backendID, backendName string
 	if len(grants) == 0 {
 		return
 	}
-	rev, err := a.store.NextPushRevision()
-	if err != nil {
-		a.recordPushFailure(gen, "", send.Kind, fmt.Errorf("allocate push revision: %w", err))
-		return
+	rev := send.Rev
+	if rev == 0 {
+		rev, err = a.store.NextPushRevision()
+		if err != nil {
+			a.recordPushFailure(gen, "", send.Kind, fmt.Errorf("allocate push revision: %w", err))
+			return
+		}
 	}
 
 	for i, grant := range grants {
@@ -240,7 +270,7 @@ func findPushGrant(grants []store.PushGrant, deviceID string) (store.PushGrant, 
 //     attention, approvals after restart) always go through so pre-restart
 //     alerts clear.
 func (a *App) shouldSendPushRetract(deviceID, sendID string, cancelledHeld bool) bool {
-	if !cancelledHeld && !strings.HasPrefix(sendID, "thread:") {
+	if !cancelledHeld && !notify.IsThreadNotificationID(sendID) {
 		return true
 	}
 	if a.push.delivered == nil {
@@ -417,10 +447,12 @@ func (a *App) recomputePushLastErrorLocked() {
 
 func (a *App) drainPush(ctx context.Context, timeout time.Duration) error {
 	// Flush any held alerts within the bounded shutdown budget so quitting the
-	// desktop app while OS-active delivers pending phone alerts instead of
-	// stranding them, while never exceeding the drain timeout.
+	// desktop app while OS-active or closing the last subscriber delivers
+	// pending phone alerts instead of stranding them, while never exceeding
+	// the drain timeout.
 	flushCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	defer a.cancelPushDelivery()
 	a.push.queue.Go(func() { a.flushAllHeldPushes(flushCtx) })
 	return drainSerialQueue(ctx, &a.push.queue, timeout)
 }

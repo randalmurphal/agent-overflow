@@ -942,9 +942,10 @@ to migrate legacy view state into its own storage.
   The user tier and typed validation remain phase-4 work.
 - Device tier (per-screen notification and sound settings read by the backend
   notification gate, mirrored via `SyncDeviceSettings` and resolved per caller
-  bucket): `notificationsEnabled`, `notifyTurnComplete`, `notifyInputNeeded`,
-  `notifyError`, `notifyAppUpdate`, `notifyHiddenThreads`,
-  `notifyThreadAttention`, `notifyQuietWhen`, and the `notifySound*` keys.
+  bucket): `notificationsEnabled`, `notifyNeedsYou`, `notifyFinished`,
+  `notifyProblems`, `notifyHiddenThreads`, `notifyQuietWhen`, and the
+  `notifySound*` keys (superseded the earlier 7 per-kind keys with a 3-category
+  collapse while preserving legacy mutes).
   Purely frontend UI preferences (`fontSize`, `sansFont`, `monoFont`,
   `paneDensity`, `activityRunWindowRows`, `activityRunLiveDefault`,
   `streamingEnabled`, `diffWordWrap`, `collapseDiffPreviews`,
@@ -1071,8 +1072,12 @@ writes now happen only when a host key moves. A store-less Service
 keeps every tier in the file, which the pre-database boot readers
 (bind address, window geometry) depend on.
 
-Device-class defaults LANDED 2026-09-01 (wave 6c, phone phase): the
-class table (`internal/settings/classdefaults.go`) resolves a
+Device-class defaults LANDED 2026-09-01 (wave 6c, phone phase) — **SUPERSEDED:**
+`internal/settings/classdefaults.go` was deleted once every class inherited the
+global defaults and frontend preferences took ownership of per-screen defaults;
+`Service.For(bucket)` now resolves directly from `DefaultSettings` plus the
+bucket's own writes. Historical wave-6c note below:
+the class table (`internal/settings/classdefaults.go`) resolves a
 device-tier read as Default < class row < the bucket's own writes, AT
 READ and never written into a bucket, so a device that never wrote a
 key tracks a future table change with no migration. Every class currently
@@ -2624,7 +2629,14 @@ streaming; a socket the OS did close reconnects through the ordinary
 replay. The desktop and browser clients send no lease and stay exactly
 as they are.
 
-**Push (6g).** Native push on Android is Firebase Cloud Messaging: free,
+**Push (6g) — SUPERSEDED by `docs/architecture/push-relay.md`:** BYO Firebase
+service-account keys, `RegisterPushToken`, and background socket alerts were
+replaced by the hosted E2EE push relay (`cmd/ao-push-relay`), per-host
+revocable grants (`RegisterPushGrant` / `UnregisterPushGrant` at `threads:read`),
+active-desktop phone push holding, and Android's single-producer revision-gated
+tray reducer. Original 6g design note retained below for history:
+
+Native push on Android is Firebase Cloud Messaging: free,
 but SENDING requires the app's Firebase service credential, which
 belongs to the app's Firebase project and cannot be handed to every
 friend's backend. So:
@@ -4025,7 +4037,7 @@ leases) is a net *reduction* in wire and CPU cost, not an addition.
    migrations, per-class defaults. Tiered residency: LANDED 2026-08-31
    (wave 7a — §6). The session floor and view-only pairing: LANDED
    2026-08-31 (wave 7b — §6). Device-class defaults: LANDED 2026-09-01
-   (wave 6c — §6). **Phase 4 is complete.**
+   (wave 6c — §6; later removed when every class shared uniform defaults). **Phase 4 is complete.**
 5. **Serve mode, endpoint, TLS, tsnet, passkeys, remote update with
    rollback, provider remote re-auth.** DPoP mandatory here (the token
    endpoint accepts thumbprints from phase 2 so nothing reworks).

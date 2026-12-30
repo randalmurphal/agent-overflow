@@ -401,6 +401,68 @@ type ProviderAuthChange struct {
 // know which it was.
 func threadNotificationID(threadID string) string { return "thread:" + threadID }
 
+// IsThreadNotificationID reports whether id was allocated by the thread
+// rest/completion/error mapping.
+func IsThreadNotificationID(id string) bool { return strings.HasPrefix(id, "thread:") }
+
+// WorkflowNotificationID returns the stable notification identifier for one
+// workflow work item.
+func WorkflowNotificationID(itemID string) string { return "workflow-item:" + itemID }
+
+// WorkflowAttentionBody maps a workflow state and park/failure reason to a
+// fixed safe notification phrase. Raw agent questions, outputs, and error
+// strings stay in the authenticated workflow detail view and never cross into
+// lock-screen banners or push envelopes.
+func WorkflowAttentionBody(state, reason string) string {
+	switch reason {
+	case "question":
+		return "Waiting for your answer"
+	case "gate":
+		return "Waiting for your approval"
+	case "checkpoint":
+		return "Paused at checkpoint"
+	case "provider-usage-limited":
+		return "Paused — provider usage limit reached"
+	case "stuck":
+		return "Workflow is stuck"
+	case "budget-exhausted":
+		return "Workflow budget reached"
+	}
+	if state == "failed" {
+		return "Workflow failed"
+	}
+	return "Workflow needs attention"
+}
+
+// MapWorkflowAttention builds a redacted workflow attention notification safe
+// for local lock screens, remote browsers, and mobile push.
+func MapWorkflowAttention(itemID, goal, state, reason string) Send {
+	title := SummaryLine(goal, MaxTitleRunes)
+	if title == "" {
+		title = "Workflow"
+	}
+	return Send{
+		ID:    WorkflowNotificationID(itemID),
+		Kind:  KindWorkflowAttention,
+		Title: title,
+		Body:  WorkflowAttentionBody(state, reason),
+		Target: Target{
+			Kind:       TargetWorkflowItem,
+			WorkItemID: itemID,
+		},
+	}
+}
+
+// MapWorkflowAttentionCleared builds the retraction for a workflow item that
+// has resumed, completed, or been cancelled.
+func MapWorkflowAttentionCleared(itemID string) Send {
+	return Send{
+		ID:      WorkflowNotificationID(itemID),
+		Kind:    KindWorkflowAttention,
+		Retract: true,
+	}
+}
+
 // attentionNotificationID is per thread, apart from the rest id. A flag is
 // not a rest state: it asks for the user across turns, so no turn's start or
 // end may withdraw or replace it, and its withdrawal must not take a

@@ -36,15 +36,15 @@ import { startPushPresenter, stopPushPresenter } from './pushPresenter.svelte';
 import { notificationTag } from '../notifications/tag';
 
 interface FakeTray {
-  retracted: string[];
-  retract(options: { id: string }): Promise<void>;
+  retracted: { id: string; rev?: number }[];
+  retract(options: { id: string; rev?: number }): Promise<void>;
 }
 
 function fakeTray(): FakeTray {
   const tray: FakeTray = {
     retracted: [],
     async retract(options) {
-      tray.retracted.push(options.id);
+      tray.retracted.push(options);
     },
   };
   return tray;
@@ -85,12 +85,16 @@ describe('startPushPresenter', () => {
     expect(tray.retracted).toEqual([]);
   });
 
-  it('retracts by <backendId>|<id> tag, keeping machines separate', async () => {
+  it('retracts by <backendId>|<id> tag and forwards monotonic rev, keeping machines separate', async () => {
     await startPushPresenter();
-    await deliver({ id: 'thread:t-1', retract: true }, 'home-9');
-    await deliver({ id: 'thread:t-1', retract: true }, 'laptop');
+    await deliver({ id: 'thread:t-1', retract: true, rev: 12 }, 'home-9');
+    await deliver({ id: 'thread:t-1', retract: true, rev: 4 }, 'laptop');
     await deliver({ id: 'thread:t-1', retract: true }, '');
-    expect(tray.retracted).toEqual(['home-9|thread:t-1', 'laptop|thread:t-1', 'thread:t-1']);
+    expect(tray.retracted).toEqual([
+      { id: 'home-9|thread:t-1', rev: 12 },
+      { id: 'laptop|thread:t-1', rev: 4 },
+      { id: 'thread:t-1' },
+    ]);
   });
 
   it('ignores retractions with no id', async () => {

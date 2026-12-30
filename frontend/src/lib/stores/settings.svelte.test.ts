@@ -919,5 +919,52 @@ describe('settings store', () => {
         paneDensity: 'spacious',
       });
     });
+
+    it('normalizes legacy 7-key older host wire settings while preserving intentional all-off on new hosts', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      // Simulate Wails Settings.createFrom on an OLDER host response: absent
+      // new category booleans synthesized to false, while legacy keys are present.
+      setBindingMock('GetSettings', async () => ({
+        ...FULL_SETTINGS,
+        notificationsEnabled: true,
+        notifyNeedsYou: false,
+        notifyFinished: false,
+        notifyProblems: false,
+        notifyTurnComplete: true,
+        notifyApprovalNeeded: true,
+        notifyThreadAttention: true,
+        notifyWorkflowAttention: false,
+        notifyError: false,
+        notifyProviderSignedOut: false,
+        notifyAppUpdate: false,
+      }));
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().notifyFinished).toBe(true);
+      expect(getSettings().notifyNeedsYou).toBe(true); // partial mute does not drop approvals
+      expect(getSettings().notifyProblems).toBe(false); // all 3 legacy keys off -> muted
+
+      // On a NEW host (no legacy keys), intentional all-off is preserved intact.
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+      setBindingMock('GetSettings', async () => ({
+        ...FULL_SETTINGS,
+        notificationsEnabled: true,
+        notifyNeedsYou: false,
+        notifyFinished: false,
+        notifyProblems: false,
+      }));
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().notifyFinished).toBe(false);
+      expect(getSettings().notifyNeedsYou).toBe(false);
+      expect(getSettings().notifyProblems).toBe(false);
+    });
   });
 });

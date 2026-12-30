@@ -107,6 +107,24 @@ final class TrayStateStore {
             TrayNotifier.Action action,
             boolean foreground,
             long nowMs) {
+        applyLocked(tray, action, foreground, nowMs, null);
+    }
+
+    /**
+     * Atomically verifies optional grant authorization, checks revision/expiry,
+     * updates the persisted high-water mark, and applies {@code tray.post} or
+     * {@code tray.cancel} under the same monitor as {@link #clearBackendLocked}
+     * so a concurrent detach can never be overtaken by an in-flight push.
+     */
+    synchronized void applyLocked(
+            TrayNotifier.Tray tray,
+            TrayNotifier.Action action,
+            boolean foreground,
+            long nowMs,
+            TrayNotifier.AuthorizationCheck stillAuthorized) {
+        if (stillAuthorized != null && !stillAuthorized.isAuthorized()) {
+            return;
+        }
         if (!acceptLocked(action.tag, action.rev, action.retract, action.expiresAt, nowMs)) {
             return;
         }

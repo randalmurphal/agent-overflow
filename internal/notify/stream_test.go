@@ -108,3 +108,45 @@ func TestScopedIDBoundsLongIDsDeterministically(t *testing.T) {
 		t.Fatalf("scoped = %q vs %q", scoped1, scoped2)
 	}
 }
+
+func TestStreamCursorRejectsOverflowingReplayBuffer(t *testing.T) {
+	c := NewStreamCursor(false)
+	c.BeginConnection("launch-1", 0)
+	payload := marshalSend(t, Send{ID: "thread:x", Kind: KindTurnComplete, Title: "X", Target: Target{Kind: TargetNone}})
+	var overflowErr error
+	for i := uint64(1); i <= maxStreamReplayEvents+2; i++ {
+		if _, err := c.Push(StreamEvent{Seq: i, Data: payload}); err != nil {
+			overflowErr = err
+			break
+		}
+	}
+	if !errors.Is(overflowErr, ErrStreamReconnect) {
+		t.Fatalf("overflow err = %v, want ErrStreamReconnect", overflowErr)
+	}
+}
+
+func TestStreamCursorObserveLaunchIDResetsCursorOnRestart(t *testing.T) {
+	c := NewStreamCursor(false)
+	c.BeginConnection("", 0)
+	if err := c.ObserveLaunchID("launch-a"); err != nil {
+		t.Fatalf("first launchId: %v", err)
+	}
+	_, _ = c.Push(StreamEvent{Seq: 5, Data: marshalSend(t, Send{ID: "thread:a", Kind: KindTurnComplete, Title: "A", Target: Target{Kind: TargetNone}})})
+	if _, err := c.EndReplay(); err != nil {
+		t.Fatalf("EndReplay: %v", err)
+	}
+	if c.LastSeq() != 5 {
+		t.Fatalf("lastSeq = %d, want 5", c.LastSeq())
+	}
+
+	// Reconnect to a restarted server with a new launchId: even if the new
+	// server's head is >= 5, ObserveLaunchID resets lastSeq to 0 and signals
+	// ErrStreamReconnect so the caller replays from 0.
+	c.BeginConnection("", 0)
+	if err := c.ObserveLaunchID("launch-b"); !errors.Is(err, ErrStreamReconnect) {
+		t.Fatalf("restarted launchId err = %v, want ErrStreamReconnect", err)
+	}
+	if c.LastSeq() != 0 {
+		t.Fatalf("lastSeq after restart = %d, want 0", c.LastSeq())
+	}
+}

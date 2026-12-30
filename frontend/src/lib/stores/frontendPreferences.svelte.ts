@@ -121,8 +121,10 @@ function validatedDeviceSettings(value: object): Partial<BackendSettings> {
     if (typeof entry === 'string') return entry.length <= 4096;
     return typeof entry === 'boolean';
   })) as Partial<BackendSettings>;
-  // Preserve pre-collapse mutes from all 7 retired per-kind keys until the
-  // user writes under the 3 category keys.
+  // Preserve pre-collapse mutes from the 7 retired per-kind keys until the
+  // user writes under the 3 category keys. Multi-kind categories are muted
+  // only when EVERY legacy kind in that category was off so partial mutes
+  // (e.g. app-update notices) never silently drop approvals or errors.
   //ao:compat-expire v0.1.3
   const raw = value as Record<string, unknown>;
   if (out.notifyFinished === undefined && raw.notifyTurnComplete === false) {
@@ -130,21 +132,65 @@ function validatedDeviceSettings(value: object): Partial<BackendSettings> {
   }
   if (
     out.notifyNeedsYou === undefined
-    && (raw.notifyApprovalNeeded === false
-      || raw.notifyThreadAttention === false
-      || raw.notifyWorkflowAttention === false)
+    && raw.notifyApprovalNeeded === false
+    && raw.notifyThreadAttention === false
+    && raw.notifyWorkflowAttention === false
   ) {
     out.notifyNeedsYou = false;
   }
   if (
     out.notifyProblems === undefined
-    && (raw.notifyError === false
-      || raw.notifyProviderSignedOut === false
-      || raw.notifyAppUpdate === false)
+    && raw.notifyError === false
+    && raw.notifyProviderSignedOut === false
+    && raw.notifyAppUpdate === false
   ) {
     out.notifyProblems = false;
   }
   return out;
+}
+
+const LEGACY_NOTIFY_WIRE_KEYS = [
+  'notifyTurnComplete',
+  'notifyApprovalNeeded',
+  'notifyThreadAttention',
+  'notifyWorkflowAttention',
+  'notifyError',
+  'notifyProviderSignedOut',
+  'notifyAppUpdate',
+] as const;
+
+/**
+ * Normalizes a `GetSettings()` wire object before projection and seeding.
+ *
+ * Wails' generated `Settings.createFrom` initializes absent boolean fields
+ * (`notifyNeedsYou`, `notifyFinished`, `notifyProblems`) to `false` when
+ * talking to an older backend that only sends the 7 retired per-kind keys,
+ * while preserving those 7 legacy keys via `Object.assign(this, $$source)`.
+ * Translating them here keeps older hosts from projecting all categories as
+ * muted while preserving intentional all-off on new hosts (which omit all 7
+ * retired keys).
+ */
+//ao:compat-expire v0.1.3
+export function normalizeLegacyWireSettings(
+  wire: Partial<Settings>,
+): Partial<Settings> {
+  const raw = wire as Record<string, unknown>;
+  const fromLegacyHost = LEGACY_NOTIFY_WIRE_KEYS.some((key) => typeof raw[key] === 'boolean');
+  if (!fromLegacyHost) return wire;
+  return {
+    ...wire,
+    notifyFinished: raw.notifyTurnComplete !== false,
+    notifyNeedsYou: !(
+      raw.notifyApprovalNeeded === false
+      && raw.notifyThreadAttention === false
+      && raw.notifyWorkflowAttention === false
+    ),
+    notifyProblems: !(
+      raw.notifyError === false
+      && raw.notifyProviderSignedOut === false
+      && raw.notifyAppUpdate === false
+    ),
+  };
 }
 
 function read(): Partial<Settings> {
@@ -332,30 +378,14 @@ export function seedFrontendPreferences(
   rawWireSettings: Partial<Settings>,
   options: { includeClientPreferences?: boolean } = {},
 ): void {
+  const normalized = normalizeLegacyWireSettings(rawWireSettings);
   const allowClient = options.includeClientPreferences === true;
   const keysToCheck = allowClient ? FRONTEND_SETTINGS_KEYS : DEVICE_SETTINGS_KEYS;
-  // Wails' generated Settings.createFrom synthesizes `false` for boolean fields
-  // absent on an older backend. Guard against seeding all three new category
-  // keys as false when an older host returned notificationsEnabled: true.
-  //ao:compat-expire v0.1.3
-  const likelySynthesizedCategoryDefaults =
-    rawWireSettings.notificationsEnabled !== false
-    && rawWireSettings.notifyNeedsYou === false
-    && rawWireSettings.notifyFinished === false
-    && rawWireSettings.notifyProblems === false;
   const missing = Object.fromEntries(keysToCheck
-    .filter((key) => {
-      if (Object.hasOwn(preferences.current, key)) return false;
-      if (!Object.hasOwn(rawWireSettings, key) || rawWireSettings[key] === undefined) return false;
-      if (
-        likelySynthesizedCategoryDefaults
-        && (key === 'notifyNeedsYou' || key === 'notifyFinished' || key === 'notifyProblems')
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .map((key) => [key, rawWireSettings[key]]));
+    .filter((key) => !Object.hasOwn(preferences.current, key)
+      && Object.hasOwn(normalized, key)
+      && normalized[key] !== undefined)
+    .map((key) => [key, normalized[key]]));
   if (Object.keys(missing).length === 0) return;
   const validated = validatedFrontendPreferences(missing);
   if (Object.keys(validated).length === 0) return;

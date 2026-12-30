@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -54,15 +55,19 @@ func main() {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	shutErr := make(chan error, 1)
 	go func() {
 		<-sigCh
 		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = srv.Shutdown(shutCtx)
+		shutErr <- srv.Shutdown(shutCtx)
 	}()
 
 	log.Printf("ao-push-relay: listening on :%s (project=%s db=%s)", port, gcpProject, firestoreDB)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("ao-push-relay: %v", err)
+	}
+	if err := <-shutErr; err != nil {
+		log.Fatalf("ao-push-relay: shutdown: %v", err)
 	}
 }

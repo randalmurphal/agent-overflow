@@ -199,7 +199,7 @@ func runDesktop(listenAddr string, helper supervise.ProcessRef) {
 			if !launch {
 				return nil
 			}
-			appservice.SetOSIdleProbe(appService, osidle.ActiveNow)
+			installDesktopOSIdleProbe(appService, osidle.Supported(), osidle.ActiveNow)
 			appservice.SetPeerNotificationsEnabled(appService, true)
 			return []application.Service{
 				application.NewService(appservice.NewDesktopNotificationService(appService, getWindow)),

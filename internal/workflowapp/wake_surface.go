@@ -114,30 +114,10 @@ func (s *Service) surfaceResolvedDescendantPark(
 	}
 	// The root is the unit of attention: it carries the badge, the notification,
 	// and the binding, so the descendant's park is announced as the root's.
-	digest := Digest{
-		WhatHappened: fmt.Sprintf("A called run parked %s.", workflowStateText(child.State, child.Reason)),
-		WhatItNeeds:  fmt.Sprintf("Resolve called run %s before this run can continue.", child.ID),
-	}
-	if engine.Reason(child.Reason) == engine.ReasonCheckpoint {
-		// A checkpoint is not something to resolve; it is the stop that was
-		// asked for. Telling a human to "resolve" their own instruction would
-		// make the one benign park read like every other one.
-		digest = Digest{
-			WhatHappened: "The run stopped at the checkpoint you asked for, before starting the next call.",
-			WhatItNeeds:  fmt.Sprintf("Resume called run %s to continue, or leave it stopped.", child.ID),
-		}
-	} else if engine.Reason(child.Reason) == engine.ReasonProviderUsageLimited {
-		digest = Digest{
-			WhatHappened: "A called run paused because the provider account reached its usage limit.",
-			WhatItNeeds: fmt.Sprintf(
-				"Wait for the provider usage limit to reset or switch provider accounts, then resume called run %s.", child.ID,
-			),
-		}
-	}
 	if usage.Suppress {
 		return usage.Surface
 	}
-	s.queueWorkflowItemNotification(root, digest)
+	s.queueWorkflowItemNotification(root, child.State, child.Reason)
 	if root.OriginThreadID == "" {
 		return usage.Surface
 	}

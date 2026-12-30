@@ -10,8 +10,10 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import dev.agentoverflow.app.BuildConfig;
@@ -49,6 +51,8 @@ final class PushRelayClient {
     static final long RECONFIRM_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000;
     /** Renew installation at least 30 days before its relay TTL. */
     static final long INSTALL_RENEW_MARGIN_MS = 30L * 24 * 60 * 60 * 1000;
+    /** Coalesce repeat challenge starts while a pending verification push is still valid. */
+    static final long PENDING_CHALLENGE_TTL_MS = 2L * 60 * 1000;
 
     private static volatile PushRelayClient INSTANCE;
 
@@ -82,8 +86,9 @@ final class PushRelayClient {
     private final PushCrypto.KeyWrapper keyWrapper;
     private final Object stateLock = new Object();
 
-    // Single-flight challenge tracking (guarded by stateLock).
+    // Single-flight challenge tracking and per-slot detach fencing (guarded by stateLock).
     private String inFlightChallengeAddress = "";
+    private final Map<String, Long> slotGenerations = new HashMap<>();
 
     PushRelayClient(String baseUrl, OkHttpClient http, TrayStateStore.KV kv, PushCrypto.KeyWrapper keyWrapper) {
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
@@ -174,6 +179,19 @@ final class PushRelayClient {
             if (address.equals(inFlightChallengeAddress)) {
                 return false;
             }
+            // Coalesce while a previous verification challenge for this exact
+            // address is still within its 2-minute window so multiple startup
+            // triggers never overwrite pendingRequestId or burn the 3/min limit.
+            String existingPendingReq = state.optString("pendingRequestId", "");
+            String existingPendingAddr = state.optString("pendingAddress", "");
+            long pendingCreatedAt = state.optLong("pendingCreatedAt", 0L);
+            if (!forceReconfirm
+                    && !existingPendingReq.isEmpty()
+                    && address.equals(existingPendingAddr)
+                    && pendingCreatedAt > 0L
+                    && nowMs - pendingCreatedAt < PENDING_CHALLENGE_TTL_MS) {
+                return false;
+            }
             inFlightChallengeAddress = address;
             instId = state.optString("installationId", "");
             mgmtSecret = state.optString("mgmtSecret", "");
@@ -181,6 +199,7 @@ final class PushRelayClient {
             try {
                 state.put("pendingRequestId", requestId);
                 state.put("pendingAddress", address);
+                state.put("pendingCreatedAt", nowMs);
                 state.remove("stashedVerifyRequestId");
                 state.remove("stashedVerifyNonce");
                 saveState(state);
@@ -239,11 +258,22 @@ final class PushRelayClient {
         if (!instId.isEmpty() && (code == 404 || code == 401) && allowResetRetry) {
             String freshReqId = PushCrypto.randomToken(16);
             synchronized (stateLock) {
-                resetInstallationLocked(loadState(), freshReqId, address);
+                resetInstallationLocked(loadState(), freshReqId, address, nowMs);
             }
             return executeChallenge(platform, address, "", "", freshReqId, nowMs, false);
         }
         if (code < 200 || code >= 300) {
+            // Clear pendingRequestId on failure so a subsequent retry can start
+            // a clean challenge instead of coalescing behind a failed HTTP call.
+            synchronized (stateLock) {
+                JSONObject fresh = loadState();
+                if (requestId.equals(fresh.optString("pendingRequestId", ""))) {
+                    fresh.remove("pendingRequestId");
+                    fresh.remove("pendingAddress");
+                    fresh.remove("pendingCreatedAt");
+                    saveState(fresh);
+                }
+            }
             throw new IOException("relay challenge failed: HTTP " + code);
         }
 
@@ -380,6 +410,7 @@ final class PushRelayClient {
                 }
                 fresh.remove("pendingRequestId");
                 fresh.remove("pendingAddress");
+                fresh.remove("pendingCreatedAt");
                 fresh.remove("stashedVerifyRequestId");
                 fresh.remove("stashedVerifyNonce");
                 saveState(fresh);
@@ -394,12 +425,25 @@ final class PushRelayClient {
     /**
      * Returns an existing fresh grant for {@code backendId}, or mints a new
      * grant if absent, nearing expiry, or if Keystore unwrap failed.
+     *
+     * <p>When renewing a still-unexpired grant within {@link #GRANT_RENEW_MARGIN_MS},
+     * the old grant stays usable until {@link #confirmGrantRegistered} retires it
+     * after the host records the replacement (and if the relay is unreachable,
+     * the still-valid old grant is returned without destroying it).
      */
     GrantProvision provisionGrant(String backendId, long nowMs) throws IOException, GeneralSecurityException {
+        if (backendId == null || backendId.isEmpty()) {
+            throw new IOException("provisionGrant requires a non-empty backendId");
+        }
         String slot = normalizeBackendSlot(backendId);
         String instId;
         String mgmtSecret;
+        long startGen;
+        GrantProvision usableFallback = null;
+        String retiringOldGrantId = "";
+        String retiringOldWrappedKey = "";
         synchronized (stateLock) {
+            startGen = slotGenerationLocked(slot);
             JSONObject state = loadState();
             instId = state.optString("installationId", "");
             mgmtSecret = state.optString("mgmtSecret", "");
@@ -414,21 +458,42 @@ final class PushRelayClient {
                 String wrapped = existing.optString("wrappedKey", "");
                 long exp = existing.optLong("expiresAt", 0L);
                 boolean fresh = exp == 0L || nowMs < exp - GRANT_RENEW_MARGIN_MS;
-                if (fresh && !gid.isEmpty() && !sec.isEmpty() && !wrapped.isEmpty()) {
+                boolean stillUsable = exp == 0L || nowMs < exp;
+                if (!gid.isEmpty() && !sec.isEmpty() && !wrapped.isEmpty()) {
                     try {
                         byte[] rawKey = keyWrapper.unwrap(wrapped);
-                        return new GrantProvision("android", gid, sec, PushCrypto.encodeKey(rawKey));
+                        GrantProvision existingProv = new GrantProvision("android", gid, sec, PushCrypto.encodeKey(rawKey));
+                        if (fresh) {
+                            return existingProv;
+                        }
+                        if (stillUsable) {
+                            // Keep old usable grant alive until replacement succeeds
+                            // AND the host acknowledges RegisterPushGrant.
+                            usableFallback = existingProv;
+                            retiringOldGrantId = gid;
+                            retiringOldWrappedKey = wrapped;
+                        } else {
+                            // Truly expired: retire immediately before minting.
+                            grants.remove(slot);
+                            enqueuePendingRevokeLocked(state, gid);
+                            enqueuePendingRevokeLocked(state, existing.optString("prevGrantId", ""));
+                            try {
+                                state.put("grants", grants);
+                                saveState(state);
+                            } catch (JSONException ignored) {
+                            }
+                        }
                     } catch (GeneralSecurityException unwrapErr) {
-                        // Lost Keystore key: fall through to retire old grant and mint a fresh one.
+                        // Lost Keystore key: retire unreadable grant before minting.
+                        grants.remove(slot);
+                        enqueuePendingRevokeLocked(state, gid);
+                        enqueuePendingRevokeLocked(state, existing.optString("prevGrantId", ""));
+                        try {
+                            state.put("grants", grants);
+                            saveState(state);
+                        } catch (JSONException ignored) {
+                        }
                     }
-                }
-                // Retire expired or unreadable grant before minting replacement.
-                grants.remove(slot);
-                enqueuePendingRevokeLocked(state, gid);
-                try {
-                    state.put("grants", grants);
-                    saveState(state);
-                } catch (JSONException ignored) {
                 }
             }
         }
@@ -449,6 +514,11 @@ final class PushRelayClient {
         try (Response resp = http.newCall(req).execute()) {
             code = resp.code();
             respText = resp.body() != null ? resp.body().string() : "";
+        } catch (IOException netErr) {
+            if (usableFallback != null) {
+                return usableFallback;
+            }
+            throw netErr;
         }
         if (code == 404 || code == 401 || code == 409) {
             // Installation expired or address marked dead on relay: clear
@@ -456,7 +526,7 @@ final class PushRelayClient {
             synchronized (stateLock) {
                 JSONObject fresh = loadState();
                 if (code == 404 || code == 401) {
-                    resetInstallationLocked(fresh, "", "");
+                    resetInstallationLocked(fresh, "", "", 0L);
                 } else {
                     fresh.remove("confirmedAddress");
                     fresh.remove("confirmedAt");
@@ -466,6 +536,9 @@ final class PushRelayClient {
             throw new IOException("relay grant requires re-enrollment: HTTP " + code);
         }
         if (code < 200 || code >= 300) {
+            if (usableFallback != null) {
+                return usableFallback;
+            }
             throw new IOException("relay create grant failed: HTTP " + code);
         }
 
@@ -483,38 +556,93 @@ final class PushRelayClient {
 
         byte[] rawKey = PushCrypto.generateKey();
         String wrapped = keyWrapper.wrap(rawKey);
+        boolean detachedMidFlight = false;
         synchronized (stateLock) {
             JSONObject fresh = loadState();
-            JSONObject grants = fresh.optJSONObject("grants");
-            if (grants == null) {
-                grants = new JSONObject();
-            }
-            try {
-                JSONObject entry = new JSONObject();
-                entry.put("grantId", grantId);
-                entry.put("sendSecret", sendSecret);
-                entry.put("wrappedKey", wrapped);
-                entry.put("expiresAt", expiresAt);
-                entry.put("backendId", backendId == null ? "" : backendId);
-                grants.put(slot, entry);
-                fresh.put("grants", grants);
+            if (slotGenerationLocked(slot) != startGen) {
+                // Backend detached while POST /v1/grants was in flight: do not
+                // commit the grant; enqueue immediate relay revocation instead.
+                enqueuePendingRevokeLocked(fresh, grantId);
                 saveState(fresh);
-            } catch (JSONException e) {
-                throw new IOException("save grant", e);
+                detachedMidFlight = true;
+            } else {
+                JSONObject grants = fresh.optJSONObject("grants");
+                if (grants == null) {
+                    grants = new JSONObject();
+                }
+                JSONObject prevEntry = grants.optJSONObject(slot);
+                String stalePrevId = prevEntry != null ? prevEntry.optString("prevGrantId", "") : "";
+                try {
+                    JSONObject entry = new JSONObject();
+                    entry.put("grantId", grantId);
+                    entry.put("sendSecret", sendSecret);
+                    entry.put("wrappedKey", wrapped);
+                    entry.put("expiresAt", expiresAt);
+                    entry.put("backendId", backendId);
+                    if (!retiringOldGrantId.isEmpty() && !retiringOldGrantId.equals(grantId)) {
+                        entry.put("prevGrantId", retiringOldGrantId);
+                        entry.put("prevWrappedKey", retiringOldWrappedKey);
+                    }
+                    if (!stalePrevId.isEmpty() && !stalePrevId.equals(retiringOldGrantId) && !stalePrevId.equals(grantId)) {
+                        enqueuePendingRevokeLocked(fresh, stalePrevId);
+                    }
+                    grants.put(slot, entry);
+                    fresh.put("grants", grants);
+                    saveState(fresh);
+                } catch (JSONException e) {
+                    throw new IOException("save grant", e);
+                }
             }
         }
         flushPendingRevokes();
+        if (detachedMidFlight) {
+            throw new IOException("backend detached while provisioning grant");
+        }
         return new GrantProvision("android", grantId, sendSecret, PushCrypto.encodeKey(rawKey));
     }
 
     /**
-     * Synchronously wipes the local grant key and persists its grantId to the
-     * offline revoke queue. Must run BEFORE cancelling tray notifications so no
-     * concurrent FCM message can decrypt and re-post after cleanup.
+     * Retires any superseded prior grant for {@code backendId} once the host
+     * has acknowledged {@code grantId} via {@code RegisterPushGrant}.
+     */
+    void confirmGrantRegistered(String backendId, String grantId) {
+        if (backendId == null || backendId.isEmpty() || grantId == null || grantId.isEmpty()) {
+            return;
+        }
+        String slot = normalizeBackendSlot(backendId);
+        synchronized (stateLock) {
+            JSONObject state = loadState();
+            JSONObject grants = state.optJSONObject("grants");
+            JSONObject entry = grants != null ? grants.optJSONObject(slot) : null;
+            if (entry == null || !grantId.equals(entry.optString("grantId", ""))) {
+                return;
+            }
+            String prevId = entry.optString("prevGrantId", "");
+            if (prevId.isEmpty()) {
+                return;
+            }
+            entry.remove("prevGrantId");
+            entry.remove("prevWrappedKey");
+            enqueuePendingRevokeLocked(state, prevId);
+            try {
+                grants.put(slot, entry);
+                state.put("grants", grants);
+                saveState(state);
+            } catch (JSONException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Synchronously advances the slot generation (fencing any in-flight
+     * {@link #provisionGrant}), wipes the local grant key, and persists its
+     * grantId to the offline revoke queue. Must run BEFORE cancelling tray
+     * notifications so no concurrent FCM message can post after cleanup.
      */
     void revokeLocalKeyAndQueue(String backendId) {
         String slot = normalizeBackendSlot(backendId);
         synchronized (stateLock) {
+            slotGenerations.put(slot, slotGenerationLocked(slot) + 1L);
             JSONObject state = loadState();
             JSONObject grants = state.optJSONObject("grants");
             if (grants == null) {
@@ -526,10 +654,37 @@ final class PushRelayClient {
                 state.put("grants", grants);
                 if (existing != null) {
                     enqueuePendingRevokeLocked(state, existing.optString("grantId", ""));
+                    enqueuePendingRevokeLocked(state, existing.optString("prevGrantId", ""));
                 }
                 saveState(state);
             } catch (JSONException ignored) {
             }
+        }
+    }
+
+    /** Reports whether {@code grantId} is still locally authorized (not revoked). */
+    boolean hasGrant(String grantId) {
+        if (grantId == null || grantId.isEmpty()) {
+            return false;
+        }
+        synchronized (stateLock) {
+            JSONObject state = loadState();
+            JSONObject grants = state.optJSONObject("grants");
+            if (grants == null) {
+                return false;
+            }
+            Iterator<String> slots = grants.keys();
+            while (slots.hasNext()) {
+                JSONObject entry = grants.optJSONObject(slots.next());
+                if (entry == null) {
+                    continue;
+                }
+                if (grantId.equals(entry.optString("grantId", ""))
+                        || grantId.equals(entry.optString("prevGrantId", ""))) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -615,8 +770,16 @@ final class PushRelayClient {
             Iterator<String> slots = grants.keys();
             while (slots.hasNext()) {
                 JSONObject entry = grants.optJSONObject(slots.next());
-                if (entry != null && grantId.equals(entry.optString("grantId", ""))) {
+                if (entry == null) {
+                    continue;
+                }
+                if (grantId.equals(entry.optString("grantId", ""))) {
                     wrapped = entry.optString("wrappedKey", "");
+                    ownerBackendId = entry.optString("backendId", "");
+                    break;
+                }
+                if (grantId.equals(entry.optString("prevGrantId", ""))) {
+                    wrapped = entry.optString("prevWrappedKey", "");
                     ownerBackendId = entry.optString("backendId", "");
                     break;
                 }
@@ -634,7 +797,12 @@ final class PushRelayClient {
         }
     }
 
-    private void resetInstallationLocked(JSONObject state, String pendingReqId, String pendingAddr) {
+    private long slotGenerationLocked(String slot) {
+        Long g = slotGenerations.get(slot);
+        return g == null ? 0L : g;
+    }
+
+    private void resetInstallationLocked(JSONObject state, String pendingReqId, String pendingAddr, long pendingCreatedAt) {
         state.remove("installationId");
         state.remove("mgmtSecret");
         state.remove("confirmedAddress");
@@ -648,9 +816,11 @@ final class PushRelayClient {
             if (!pendingReqId.isEmpty()) {
                 state.put("pendingRequestId", pendingReqId);
                 state.put("pendingAddress", pendingAddr);
+                state.put("pendingCreatedAt", pendingCreatedAt);
             } else {
                 state.remove("pendingRequestId");
                 state.remove("pendingAddress");
+                state.remove("pendingCreatedAt");
             }
         } catch (JSONException ignored) {
         }

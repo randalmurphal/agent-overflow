@@ -255,7 +255,7 @@ func TestNotificationClientInstallEventDoesNotDisturbSendCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewNotificationClient: %v", err)
 	}
-	client.lastSeq = 4
+	client.cursor.SetLastSeq(4)
 
 	payload, err := json.Marshal(validInstallDirective())
 	if err != nil {
@@ -268,8 +268,8 @@ func TestNotificationClientInstallEventDoesNotDisturbSendCursor(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handleEvent = %v, want nil", err)
 	}
-	if client.lastSeq != 4 {
-		t.Fatalf("last notification sequence = %d, want 4 untouched", client.lastSeq)
+	if client.cursor.LastSeq() != 4 {
+		t.Fatalf("last notification sequence = %d, want 4 untouched", client.cursor.LastSeq())
 	}
 }
 

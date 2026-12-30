@@ -137,7 +137,7 @@ func TestNotificationClientDropsUnusableBrowserHostDirective(t *testing.T) {
 // into the replay cursor would fabricate gaps.
 func TestNotificationClientBrowserHostEventDoesNotDisturbSendCursor(t *testing.T) {
 	client, _ := newTestBrowserHostClient(t, "ws://127.0.0.1/ws", func(webview2host.Directive) {})
-	client.lastSeq = 4
+	client.cursor.SetLastSeq(4)
 
 	if err := client.handleEvent(notificationEvent{
 		Channel: string(eventchan.BrowserHost),
@@ -146,8 +146,8 @@ func TestNotificationClientBrowserHostEventDoesNotDisturbSendCursor(t *testing.T
 	}); err != nil {
 		t.Fatalf("handleEvent = %v, want nil", err)
 	}
-	if client.lastSeq != 4 {
-		t.Fatalf("last notification sequence = %d, want 4 untouched", client.lastSeq)
+	if client.cursor.LastSeq() != 4 {
+		t.Fatalf("last notification sequence = %d, want 4 untouched", client.cursor.LastSeq())
 	}
 }
 

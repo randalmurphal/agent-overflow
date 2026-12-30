@@ -461,3 +461,120 @@ func TestPushHoldSkipsWhenNoPhonePaired(t *testing.T) {
 		t.Fatalf("messages sent with no paired phone = %d, want 0", got)
 	}
 }
+
+func TestNativeLoopbackPresenceOverridesStaleSPAActivity(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, _ := pushHoldTestApp(t)
+
+	// Simulate WSL: no in-process OS probe, WebView2 SPA reports active=true
+	// over loopback, Windows launcher reports active=true with nativeActive=true.
+	spaSub := bus.Subscribe()
+	defer spaSub.Close()
+	spaSub.SetOriginLoopback(true)
+	spaSub.SetPersonalDesktop(true)
+	spaSub.SetPresenceState(true, true, nil)
+
+	launcherSub := bus.Subscribe()
+	defer launcherSub.Close()
+	launcherSub.SetOriginLoopback(true)
+	launcherSub.SetPersonalDesktop(true)
+	launcherSub.SetPresenceStateWithSource(false, true, true, nil)
+
+	firedPush(t, app, turnCompleteSend())
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("messages while Windows desktop active = %d, want 0", got)
+	}
+
+	// Windows screen locks: launcher sends active=false with nativeActive=true
+	// while the suspended WebView2 SPA still has active=true. Holds must flush
+	// immediately instead of waiting 2 minutes for SPA timeout.
+	launcherSub.SetPresenceStateWithSource(false, false, true, nil)
+	app.push.queue.Wait()
+	if got := len(sender.messages()); got != 1 {
+		t.Fatalf("messages after Windows lock with stale SPA active = %d, want 1", got)
+	}
+
+	// Independent active remote personal browser still holds even when local
+	// Windows launcher is locked.
+	remoteBrowser := bus.Subscribe()
+	defer remoteBrowser.Close()
+	remoteBrowser.SetOriginLoopback(false)
+	remoteBrowser.SetPersonalDesktop(true)
+	remoteBrowser.SetPresenceState(true, true, nil)
+
+	firedPush(t, app, notify.Send{
+		ID:     "thread:t-remote-hold",
+		Kind:   notify.KindTurnComplete,
+		Title:  "Second thread",
+		Body:   "Completed",
+		Target: notify.Target{Kind: notify.TargetThread, ThreadID: "t-remote-hold"},
+	})
+	if got := len(sender.messages()); got != 1 {
+		t.Fatalf("messages while remote personal browser active = %d, want 1", got)
+	}
+}
+
+type gatedPushSender struct {
+	fn func(ctx context.Context, msg push.Message) error
+}
+
+func (g *gatedPushSender) Send(ctx context.Context, msg push.Message) error {
+	return g.fn(ctx, msg)
+}
+
+func TestFullShutdownFlushesHeldPushesAcrossLifeCtxCancel(t *testing.T) {
+	t.Parallel()
+	app, _, bus, _ := pushHoldTestApp(t)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var delivered atomic.Int32
+	gatedSender := &gatedPushSender{fn: func(ctx context.Context, msg push.Message) error {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		select {
+		case <-release:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			delivered.Add(1)
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	app.installPushSender(gatedSender, "relay.test")
+
+	localSub := bus.Subscribe()
+	localSub.SetOriginLoopback(true)
+	localSub.SetPersonalDesktop(true)
+	localSub.SetPresenceState(true, true, nil)
+
+	app.pushFanout(turnCompleteSend())
+	app.push.queue.Wait()
+	if delivered.Load() != 0 {
+		t.Fatal("alert delivered before shutdown")
+	}
+
+	// Simulate real App.Shutdown order:
+	// 1. Transport closes last subscriber -> queues checkHeldPushActivity flush.
+	// 2. App cancels lifeCtx while the flush HTTP call is still in flight.
+	// 3. drainPush runs and waits for the flush to finish cleanly.
+	localSub.Close()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("disconnect flush did not start")
+	}
+	app.cancelLifeCtx()
+	close(release)
+	if err := app.drainPush(context.Background(), 2*time.Second); err != nil {
+		t.Fatalf("drainPush: %v", err)
+	}
+	if got := delivered.Load(); got != 1 {
+		t.Fatalf("delivered after shutdown across lifeCtx cancel = %d, want 1", got)
+	}
+}

@@ -89,7 +89,6 @@ final class TrayNotifier {
         }
         switch (kind) {
             case "approval-needed":
-            case "question-needed":
             case "thread-attention":
             case "workflow-attention":
                 return CHANNEL_NEEDS_YOU;
@@ -164,12 +163,23 @@ final class TrayNotifier {
         this.stateStore = stateStore;
     }
 
+    interface AuthorizationCheck {
+        boolean isAuthorized();
+    }
+
     void apply(Action action, boolean foreground, long nowMs) {
+        apply(action, foreground, nowMs, null);
+    }
+
+    void apply(Action action, boolean foreground, long nowMs, AuthorizationCheck stillAuthorized) {
         if (action == null) {
             return;
         }
         if (stateStore != null) {
-            stateStore.applyLocked(tray, action, foreground, nowMs);
+            stateStore.applyLocked(tray, action, foreground, nowMs, stillAuthorized);
+            return;
+        }
+        if (stillAuthorized != null && !stillAuthorized.isAuthorized()) {
             return;
         }
         if (action.retract) {

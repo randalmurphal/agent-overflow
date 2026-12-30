@@ -1,13 +1,47 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+interface FakeBackendEntry {
+  id: string;
+  home: boolean;
+  name: string;
+  backendId?: string;
+  status?: { status: string };
+  client?: {
+    onStatusChange: (cb: (snap: { status: string }) => void) => () => void;
+    emitStatus: (status: string) => void;
+  };
+}
+
+function makeBackendEntry(id: string, home: boolean, name: string, backendId = ''): FakeBackendEntry {
+  const statusHandlers = new Set<(snap: { status: string }) => void>();
+  const entry: FakeBackendEntry = {
+    id,
+    home,
+    name,
+    backendId,
+    status: { status: 'connected' },
+    client: {
+      onStatusChange(cb) {
+        statusHandlers.add(cb);
+        return () => statusHandlers.delete(cb);
+      },
+      emitStatus(next) {
+        entry.status = { status: next };
+        for (const cb of statusHandlers) cb({ status: next });
+      },
+    },
+  };
+  return entry;
+}
+
 const seam = vi.hoisted(() => ({
   native: true,
   bridge: null as unknown,
   pinned: null as string | null,
-  backends: [] as { id: string; home: boolean; name: string }[],
+  backends: [] as FakeBackendEntry[],
   identities: new Map<string, { backendId: string }>(),
   backendListeners: new Set<() => void>(),
-  identityListeners: new Set<() => void>(),
+  identityListeners: new Set<(identity: { backendId: string }, backendKey: string) => void>(),
   registered: [] as {
     backend: string | null;
     platform: string;
@@ -19,14 +53,22 @@ const seam = vi.hoisted(() => ({
   unreachable: new Set<string>(),
 }));
 
-vi.mock('./plugins', () => ({
-  pushPlugin: async () => seam.bridge,
-}));
+vi.mock('./plugins', async () => {
+  const actual = await vi.importActual<typeof import('./plugins')>('./plugins');
+  return {
+    pushPlugin: async () => seam.bridge,
+    pushCapabilities: actual.pushCapabilities,
+  };
+});
 
 vi.mock('../transport/backendIdentity', () => ({
   getBackendIdentity: (key: string) => seam.identities.get(key) ?? null,
-  onBackendIdentity: (listener: () => void) => {
+  onBackendIdentity: (listener: (identity: { backendId: string }, backendKey: string) => void) => {
     seam.identityListeners.add(listener);
+    // Match real backendIdentity.ts: fire synchronously for every known entry!
+    for (const [key, identity] of seam.identities) {
+      listener(identity, key);
+    }
     return () => seam.identityListeners.delete(listener);
   },
 }));
@@ -51,6 +93,7 @@ vi.mock('../stores/bindings', () => ({
 
 vi.mock('../transport/backends', () => ({
   attachedBackends: () => seam.backends,
+  backendById: (key: string) => seam.backends.find((entry) => entry.id === key),
   onBackendsChanged: (listener: () => void) => {
     seam.backendListeners.add(listener);
     return () => seam.backendListeners.delete(listener);
@@ -76,11 +119,15 @@ import {
 interface FakeBridge {
   permission: { granted: boolean } | Error;
   enrollment: { configured: boolean; enrolled: boolean } | Error;
+  caps: { relayPush: boolean; notificationSettings: boolean; revisionRetract: boolean } | Error;
   pendingTap: { id?: string; target?: string } | Error;
   prompts: number;
+  enrollCalls: number;
+  confirmedGrants: { backendId: string; grantId: string }[];
   revokedBackends: string[];
   listeners: { tap: ((tap: unknown) => void)[]; enrollmentChanged: (() => void)[] };
   removals: number;
+  capabilities(): Promise<{ relayPush: boolean; notificationSettings: boolean; revisionRetract: boolean }>;
   requestPermission(): Promise<{ granted: boolean }>;
   ensureEnrolled(): Promise<{ configured: boolean; enrolled: boolean }>;
   provisionGrant(options: { backendId: string }): Promise<{
@@ -89,8 +136,9 @@ interface FakeBridge {
     sendSecret: string;
     encKey: string;
   }>;
+  confirmGrantRegistered(options: { backendId: string; grantId: string }): Promise<void>;
   revokeGrant(options: { backendId: string }): Promise<void>;
-  retract(options: { id: string }): Promise<void>;
+  retract(options: { id: string; rev?: number }): Promise<void>;
   takePendingTap(): Promise<{ id?: string; target?: string }>;
   addListener(event: string, handler: (value: never) => void): Promise<{ remove: () => Promise<void> }>;
 }
@@ -99,17 +147,25 @@ function fakeBridge(): FakeBridge {
   const bridge: FakeBridge = {
     permission: { granted: true },
     enrollment: { configured: true, enrolled: true },
+    caps: { relayPush: true, notificationSettings: true, revisionRetract: true },
     pendingTap: {},
     prompts: 0,
+    enrollCalls: 0,
+    confirmedGrants: [],
     revokedBackends: [],
     listeners: { tap: [], enrollmentChanged: [] },
     removals: 0,
+    async capabilities() {
+      if (bridge.caps instanceof Error) throw bridge.caps;
+      return bridge.caps;
+    },
     async requestPermission() {
       bridge.prompts += 1;
       if (bridge.permission instanceof Error) throw bridge.permission;
       return bridge.permission;
     },
     async ensureEnrolled() {
+      bridge.enrollCalls += 1;
       if (bridge.enrollment instanceof Error) throw bridge.enrollment;
       return bridge.enrollment;
     },
@@ -121,6 +177,9 @@ function fakeBridge(): FakeBridge {
         sendSecret: `sec-${label}`,
         encKey: `key-${label}`,
       };
+    },
+    async confirmGrantRegistered(opts) {
+      bridge.confirmedGrants.push(opts);
     },
     async revokeGrant({ backendId }) {
       bridge.revokedBackends.push(backendId);
@@ -163,8 +222,8 @@ beforeEach(() => {
   seam.bridge = bridge;
   seam.pinned = null;
   seam.backends = [
-    { id: '', home: true, name: 'desk' },
-    { id: 'laptop', home: false, name: 'laptop' },
+    makeBackendEntry('', true, 'desk', 'uuid-home'),
+    makeBackendEntry('laptop', false, 'laptop', 'uuid-laptop'),
   ];
   seam.identities.clear();
   seam.identities.set('', { backendId: 'uuid-home' });
@@ -184,13 +243,70 @@ afterEach(() => {
 });
 
 describe('startPushRegistration', () => {
-  it('provisions a distinct grant and E2EE key keyed by real backend UUID', async () => {
+  it('provisions a distinct grant and E2EE key keyed by real backend UUID and calls ensureEnrolled once', async () => {
     await startPushRegistration();
+    expect(bridge.enrollCalls).toBe(1);
     expect(seam.registered).toEqual([
       { backend: '', platform: 'android', grantId: 'grant-uuid-home', sendSecret: 'sec-uuid-home', encKey: 'key-uuid-home' },
       { backend: 'laptop', platform: 'android', grantId: 'grant-uuid-laptop', sendSecret: 'sec-uuid-laptop', encKey: 'key-uuid-laptop' },
     ]);
+    expect(bridge.confirmedGrants).toEqual([
+      { backendId: 'uuid-home', grantId: 'grant-uuid-home' },
+      { backendId: 'uuid-laptop', grantId: 'grant-uuid-laptop' },
+    ]);
     expect(__pushEnrolledForTest()).toBe(true);
+  });
+
+  it('degrades cleanly on older APKs that do not implement Push.capabilities()', async () => {
+    bridge.caps = new Error('Push.capabilities() is not implemented on android');
+    await startPushRegistration();
+    expect(bridge.prompts).toBe(0);
+    expect(bridge.enrollCalls).toBe(0);
+    expect(seam.registered).toEqual([]);
+  });
+
+  it('defers provisioning for HOME until a non-empty backend UUID is known and retries on reconnect', async () => {
+    seam.backends = [makeBackendEntry('', true, 'desk', '')];
+    seam.identities.clear();
+    seam.identities.set('', { backendId: '' });
+    await startPushRegistration();
+    expect(seam.registered).toEqual([]);
+
+    // Once bootstrap delivers the UUID, HOME registers cleanly.
+    seam.identities.set('', { backendId: 'uuid-home' });
+    seam.unreachable.add('');
+    for (const listener of seam.identityListeners) listener({ backendId: 'uuid-home' }, '');
+    await Promise.resolve();
+    expect(seam.registered).toEqual([]);
+
+    // Unchanged reconnect (no new identity event) retries the failed registration!
+    seam.unreachable.delete('');
+    seam.backends[0].client!.emitStatus('reconnecting');
+    seam.backends[0].client!.emitStatus('connected');
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(1));
+    expect(seam.registered[0].grantId).toBe('grant-uuid-home');
+  });
+
+  it('fences detach racing await provisionGrant and revokes instead of registering', async () => {
+    let releaseProvision!: () => void;
+    const origProvision = bridge.provisionGrant.bind(bridge);
+    bridge.provisionGrant = async (opts) => {
+      if (opts.backendId === 'uuid-laptop') {
+        await new Promise<void>((resolve) => { releaseProvision = resolve; });
+      }
+      return origProvision(opts);
+    };
+    const startDone = startPushRegistration();
+    await vi.waitFor(() => expect(releaseProvision).toBeDefined());
+
+    // Detach laptop while provisionGrant is still awaiting.
+    seam.backends = seam.backends.filter((b) => b.id !== 'laptop');
+    await unregisterPushFrom('laptop');
+    releaseProvision();
+    await startDone;
+
+    expect(seam.registered.map((r) => r.backend)).toEqual(['']);
+    expect(bridge.revokedBackends).toContain('uuid-laptop');
   });
 
   it('does nothing off a shell or when plugin is absent', async () => {
@@ -224,7 +340,7 @@ describe('startPushRegistration', () => {
   it('provisions a grant for a backend attached after boot and on enrollmentChanged', async () => {
     await startPushRegistration();
     seam.registered = [];
-    seam.backends = [...seam.backends, { id: 'server', home: false, name: 'server' }];
+    seam.backends = [...seam.backends, makeBackendEntry('server', false, 'server', 'uuid-server')];
     seam.identities.set('server', { backendId: 'uuid-server' });
     for (const listener of seam.backendListeners) listener();
     await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
@@ -234,10 +350,11 @@ describe('startPushRegistration', () => {
     for (const listener of bridge.listeners.enrollmentChanged) listener();
     await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
 
-    // Re-pairing or reconnecting publishes identity on a new session -> re-registers.
+    // Re-pairing or reconnecting publishes identity on a new session -> re-registers that backend.
     seam.registered = [];
-    for (const listener of seam.identityListeners) listener();
-    await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
+    for (const listener of seam.identityListeners) listener({ backendId: 'uuid-server' }, 'server');
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(1));
+    expect(seam.registered[0].grantId).toBe('grant-uuid-server');
   });
 
   it('retries enrollment when backend identity arrives after offline boot failure', async () => {
@@ -247,8 +364,8 @@ describe('startPushRegistration', () => {
     expect(seam.registered).toEqual([]);
 
     bridge.enrollment = { configured: true, enrolled: true };
-    for (const listener of seam.identityListeners) listener();
-    await vi.waitFor(() => expect(seam.registered).toHaveLength(2));
+    for (const listener of seam.identityListeners) listener({ backendId: 'uuid-home' }, '');
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(1));
     expect(__pushEnrolledForTest()).toBe(true);
   });
 

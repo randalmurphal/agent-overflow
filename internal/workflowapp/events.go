@@ -3,11 +3,10 @@ package workflowapp
 import (
 	"bytes"
 	"encoding/json"
-	"strings"
 
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/notify"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/textgen"
 	"agent-overflow/internal/workflow/engine"
 )
 
@@ -96,9 +95,13 @@ func (s *Service) afterWorkflowStateEvent(event engine.StateEvent) {
 		// a rerun all land here — so whatever its bound thread was last told is
 		// spent, and the next wake delivers however familiar it looks. This is
 		// the record half of the coalescing rule; the comparison half lives in
-		// wakeAlreadyDelivered.
+		// wakeAlreadyDelivered. Also withdraw any active OS/phone workflow
+		// attention alert so resolved runs never linger or escalate to phones.
 		itemID, from := event.ItemID, event.From
-		s.wake.Go(func() { s.clearTreeWorkflowAttentionForTransition(itemID, from) })
+		s.wake.Go(func() {
+			s.clearTreeWorkflowAttentionForTransition(itemID, from)
+			s.retractTreeWorkflowNotification(itemID)
+		})
 		return
 	}
 	if !restingWorkflowState(event.To) {
@@ -109,9 +112,12 @@ func (s *Service) afterWorkflowStateEvent(event engine.StateEvent) {
 	}
 	// The ring head now is this rest's own transition: a wake hold that keeps
 	// the rest back measures later moves of the run from here.
-	itemID, restAt := event.ItemID, s.watch.Head()
+	itemID, restAt, toState := event.ItemID, s.watch.Head(), event.To
 	s.wake.Go(func() {
 		defer s.settleOwedReport(itemID)
+		if toState == engine.StateDone || toState == engine.StateCancelled {
+			s.retractTreeWorkflowNotification(itemID)
+		}
 		s.surfaceRestingWorkflowItem(itemID, restAt)
 	})
 }
@@ -194,7 +200,7 @@ func (s *Service) notifyWorkflowItemNeedsHuman(item store.WorkItem) {
 			digest = s.deps.Digest(context.Item, context.PhaseID, context.OutputEnvelope, context.Check)
 		}
 	}
-	s.queueWorkflowItemNotification(item, digest)
+	s.queueWorkflowItemNotification(item, item.State, item.Reason)
 	// Model upgrades are useful only when a transport-backed app can consume
 	// the refresh event. Headless unit constructions retain the deterministic
 	// template without spawning an external CLI.
@@ -203,23 +209,71 @@ func (s *Service) notifyWorkflowItemNeedsHuman(item store.WorkItem) {
 	}
 }
 
+// ItemNeedsNotification reports whether the latest ordered workflow lifecycle
+// transition for itemID still expects its attention alert to be active.
+func (s *Service) ItemNeedsNotification(itemID string) bool {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	return s.notifyActive[itemID]
+}
+
+func (s *Service) setNotificationActive(itemID string, active bool) {
+	s.notifyMu.Lock()
+	if s.notifyActive == nil {
+		s.notifyActive = make(map[string]bool)
+	}
+	if active {
+		s.notifyActive[itemID] = true
+	} else {
+		delete(s.notifyActive, itemID)
+	}
+	s.notifyMu.Unlock()
+}
+
+func (s *Service) retractTreeWorkflowNotification(itemID string) {
+	rootID := itemID
+	if s.deps.Store != nil {
+		if item, err := s.deps.Store.GetWorkItem(itemID); err == nil && item.ParentItemID != "" {
+			if chain, err := s.Ancestry(item); err == nil && len(chain) > 0 {
+				rootID = chain[0].ID
+			}
+		}
+	}
+	s.setNotificationActive(rootID, false)
+	if s.deps.Attention.Retract == nil {
+		return
+	}
+	if err := s.deps.Attention.Retract(rootID); err != nil {
+		s.deps.Logf("workflow notification retract item %s: %v", rootID, err)
+	}
+}
+
 // queueWorkflowItemNotification sends the notification off the caller's
 // goroutine. The send is a detached root that CloseEngine does not join:
 // the Linux notifier is an unbounded D-Bus call that the shell can close
 // only after App shutdown returns, so joining it could hang Quit.
-func (s *Service) queueWorkflowItemNotification(item store.WorkItem, digest Digest) {
-	go s.sendWorkflowItemNotification(item, digest)
+//
+// Only bounded run title and a fixed safe phrase are sent (never raw
+// digest.WhatItNeeds / agent question prose), matching the lock-screen and
+// push redaction contract.
+func (s *Service) queueWorkflowItemNotification(item store.WorkItem, state, reason string) {
+	s.setNotificationActive(item.ID, true)
+	go s.sendWorkflowItemNotification(item, state, reason)
 }
 
-func (s *Service) sendWorkflowItemNotification(item store.WorkItem, digest Digest) {
-	title := textgen.CapRunesWithEllipsis(strings.TrimSpace(item.Goal), 120)
-	if title == "" {
-		title = "Workflow needs attention"
+func (s *Service) sendWorkflowItemNotification(item store.WorkItem, state, reason string) {
+	if !s.ItemNeedsNotification(item.ID) {
+		return
 	}
+	title := notify.SummaryLine(item.Goal, notify.MaxTitleRunes)
+	if title == "" {
+		title = "Workflow"
+	}
+	body := notify.WorkflowAttentionBody(state, reason)
 	if s.deps.Attention.Notify == nil {
 		return
 	}
-	if err := s.deps.Attention.Notify(item.ID, title, digest.WhatItNeeds); err != nil {
+	if err := s.deps.Attention.Notify(item.ID, title, body); err != nil {
 		s.deps.Logf("workflow notification item %s: %v", item.ID, err)
 	}
 }

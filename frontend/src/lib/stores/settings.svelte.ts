@@ -18,7 +18,7 @@ import { isFrontendOnly } from '../transport/runMode';
 import { attachedBackends, backendById, onBackendDetached, withBackendTarget } from '../transport/backends';
 import { backendDisplayName, getAttachedBackends } from './attachedBackends.svelte';
 import {
-  frontendPreferences, isClientPreferencesHydrated, loadClientPreferences, seedFrontendPreferences, updateFrontendPreferences,
+  frontendPreferences, isClientPreferencesHydrated, loadClientPreferences, normalizeLegacyWireSettings, seedFrontendPreferences, updateFrontendPreferences,
   isFrontendPreference, validatedFrontendPreferences,
   LEGACY_HIDDEN_MODELS_KEYS, readLegacyHiddenModels,
 } from './frontendPreferences.svelte';
@@ -324,7 +324,8 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
     const result = await withBackendTarget(backend, () => GetSettings());
     if (signal.aborted || backendById(backend) !== target) return false;
     if (result) {
-      let saved = mergeSettingsWithDefaults(result as Partial<Settings>);
+      const normalized = normalizeLegacyWireSettings(result as Partial<Settings>);
+      let saved = mergeSettingsWithDefaults(normalized);
       computers.set(backend, {
         saved, pending: computers.get(backend).pending,
       });
@@ -333,7 +334,7 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
         if (signal.aborted || backendById(backend) !== target) return false;
         // Seed only keys the wire response actually carried (never merged
         // defaults), and only seed client keys once blob hydration succeeded.
-        seedFrontendPreferences(result as Partial<Settings>, { includeClientPreferences: hydrated });
+        seedFrontendPreferences(normalized, { includeClientPreferences: hydrated });
       }
       if (migrate) {
         const migrated = await migrateLegacyHiddenModels(backend, saved);

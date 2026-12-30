@@ -11,6 +11,9 @@ import (
 // ResolveRelayURL answers empty in builds without remote access.
 func ResolveRelayURL() string { return "" }
 
+// IsCustomRelayURL answers false in builds without remote access.
+func IsCustomRelayURL(string) bool { return false }
+
 // RelaySender is unavailable in builds without remote access.
 type RelaySender struct{}
 

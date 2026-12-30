@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/workflow/engine"
 )
 
 // CloseEngine joins a digest upgrade in flight, since it writes SQLite, and
@@ -96,7 +97,7 @@ func TestCloseEngineDoesNotWaitOnANotificationSend(t *testing.T) {
 	defer close(release)
 	bound, cancel := context.WithTimeout(t.Context(), waitfor.Budget(t))
 	defer cancel()
-	service.queueWorkflowItemNotification(store.WorkItem{ID: "run", Goal: "goal"}, Digest{WhatItNeeds: "attention"})
+	service.queueWorkflowItemNotification(store.WorkItem{ID: "run", Goal: "goal"}, string(engine.StateNeedsHuman), string(engine.ReasonQuestion))
 	select {
 	case <-notifying:
 	case <-bound.Done():

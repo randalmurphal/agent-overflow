@@ -171,7 +171,7 @@ push delivery and live socket clears.
 `mobile/android/app/google-services.json` is optional and gitignored for local
 dev builds (required in release workflows). The APK and JVM tests must build
 without it. Real push delivery is an explicit manual emulator case selected by
-`AO_ANDROID_PUSH_RELAY_URL`; automatic tests prove composition, E2EE,
+`AO_LIVE_PUSH_RELAY_URL`; automatic tests prove composition, E2EE,
 enrollment, revocation, and tray behavior.
 
 ## Local data and identity

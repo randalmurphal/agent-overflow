@@ -333,6 +333,11 @@ type ClientFrame struct {
 	// and Linux). Read only for a "presence" frame on personal desktop
 	// connections to decide whether phone pushes may be held briefly.
 	Active bool `json:"active,omitempty"`
+	// NativeActive marks an authoritative OS-level idle/lock report from a
+	// local native host launcher (e.g. Windows WSL launcher). When present on
+	// a loopback personal-desktop connection, its Active value takes precedence
+	// over lingering in-page SPA Active bits on the same loopback host.
+	NativeActive bool `json:"nativeActive,omitempty"`
 	// State carries a lease frame's whole-client lifecycle: "active" or
 	// "background", and nothing else (lease.go). Read only for a frame
 	// whose Type is already "lease", so `omitempty` costs nothing and no

@@ -126,4 +126,34 @@ public class TrayNotifierTest {
         assertNull(TrayNotifier.readEnvelope("{\"v\":2,\"id\":\"x\"}"));
         assertNull(TrayNotifier.readEnvelope("{\"v\":1}"));
     }
+
+    @Test
+    public void replayedSocketRetractionCannotCancelNewerFcmRaise() {
+        RecordingTray tray = new RecordingTray();
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+
+        // FCM delivers raise at rev=6 first.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 6, FUTURE, false, "Newer")), false, NOW);
+        // Replayed socket clear from earlier rev=5 arrives later: MUST be dropped.
+        notifier.apply(TrayNotifier.Action.retraction("be-1|thread:1", 5, 0L), false, NOW);
+        assertEquals(List.of("post:be-1|thread:1:ao-finished"), tray.calls);
+
+        // Newer socket clear at rev=7 DOES cancel it.
+        notifier.apply(TrayNotifier.Action.retraction("be-1|thread:1", 7, 0L), false, NOW);
+        assertEquals(List.of("post:be-1|thread:1:ao-finished", "cancel:be-1|thread:1"), tray.calls);
+    }
+
+    @Test
+    public void detachAuthorizationCheckFencesLatePost() {
+        RecordingTray tray = new RecordingTray();
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+
+        // Simulate grant already wiped by revokeGrant before applyLocked acquires the tray monitor.
+        notifier.apply(
+                TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 2, FUTURE, false, "Late")),
+                false,
+                NOW,
+                () -> false);
+        assertTrue(tray.calls.isEmpty());
+    }
 }

@@ -16,6 +16,7 @@ import { createStore } from '../utils/store.svelte';
 interface NotificationSend {
   id?: unknown;
   retract?: unknown;
+  rev?: unknown;
 }
 
 const store = createStore();
@@ -52,8 +53,12 @@ async function handleRetract(send: NotificationSend, backendId: string): Promise
   const id = typeof send.id === 'string' ? send.id : '';
   if (id === '') return;
   const tag = notificationTag(id, backendId);
+  const rev =
+    typeof send.rev === 'number' && Number.isFinite(send.rev) && send.rev > 0
+      ? Math.trunc(send.rev)
+      : undefined;
   try {
-    await bridge.retract({ id: tag });
+    await bridge.retract(rev !== undefined ? { id: tag, rev } : { id: tag });
   } catch (err) {
     console.warn('push: this notification could not be retracted', err);
   }
