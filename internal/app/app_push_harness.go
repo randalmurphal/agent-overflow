@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"log"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"agent-overflow/internal/harnessrpc"
@@ -71,10 +74,21 @@ func (s *harnessPushSender) clear() {
 
 // InstallHarnessPushSender gives a harness boot a sender that records
 // instead of contacting the push relay, so Playwright specs can verify the
-// full push fan-out and E2EE encryption end to end.
+// full push fan-out and E2EE encryption end to end. Setting
+// AO_LIVE_PUSH_RELAY_URL explicitly opts a live-push smoke run into the real
+// RelaySender instead of the recorder.
 func InstallHarnessPushSender(a *App) {
 	if a == nil || a.store == nil {
 		return
+	}
+	if liveURL := strings.TrimSpace(os.Getenv("AO_LIVE_PUSH_RELAY_URL")); liveURL != "" {
+		sender, err := push.NewRelaySender(liveURL)
+		if err != nil {
+			log.Printf("harness: AO_LIVE_PUSH_RELAY_URL invalid (%v); falling back to recorder", err)
+		} else {
+			a.installPushSender(sender, sender.Host())
+			return
+		}
 	}
 	recorder := &harnessPushSender{}
 	a.harnessPush.Store(recorder)

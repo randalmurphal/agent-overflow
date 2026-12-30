@@ -1906,10 +1906,10 @@ test('read-aloud reads a reply through the phone’s text-to-speech', async ({ d
 // force-stopped app from receiving FCM until the user relaunches it, so
 // a force-stop here would be testing Google's refusal, not our delivery.
 test('a real push crosses the relay and Google and lands in the tray', async ({ device, harness, page }) => {
-  const relayUrl = process.env.AO_PUSH_RELAY_URL ?? '';
+  const relayUrl = process.env.AO_LIVE_PUSH_RELAY_URL ?? '';
   test.skip(
     relayUrl === '',
-    'needs AO_PUSH_RELAY_URL (a live push relay) and an APK built with google-services.json',
+    'needs AO_LIVE_PUSH_RELAY_URL (a live push relay) and an APK built with google-services.json',
   );
 
   // A thread on the mock provider, ready to complete a turn on demand —

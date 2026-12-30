@@ -21,7 +21,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode shellBuild
         versionName (mainBuild ? "main.$mainBuild" : appVersion)
-        def pushRelayUrl = System.getenv('AO_PUSH_RELAY_URL') ?: 'https://push.agentoverflow.dev'
+        def pushRelayUrl = System.getenv('AO_PUSH_RELAY_URL') ?: 'https://ao-push-relay-133095181688.us-central1.run.app'
         buildConfigField "String", "PUSH_RELAY_URL", "\"${pushRelayUrl}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

@@ -22,7 +22,7 @@ of notification content.
 ## Provisioning (One-Time Setup)
 
 Replace `<PROJECT>`, `<REGION>` (e.g. `us-central1`), and `<DOMAIN>` (e.g.
-`push.agentoverflow.dev`).
+`ao-push-relay-133095181688.us-central1.run.app`).
 
 ```bash
 # 1. Enable APIs
