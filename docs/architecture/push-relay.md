@@ -19,29 +19,28 @@ of notification content.
   least-privilege GCP service account using Application Default Credentials
   (ADC) for Firestore and FCM HTTP v1.
 
-## Provisioning (One-Time Setup)
+## Provisioning and Redeploying
 
-Replace `<PROJECT>`, `<REGION>` (e.g. `us-central1`), and `<DOMAIN>` (e.g.
-`ao-push-relay-133095181688.us-central1.run.app`).
+The official Cloud Run service lives at
+`https://ao-push-relay-133095181688.us-central1.run.app` (project
+`agent-overflow-f6b7e`, region `us-central1`). Clients authenticate with
+`X-AO-Authorization: Bearer <secret>` (Cloud Run's Google Frontend reserves
+`Authorization: Bearer` for IAM OIDC JWTs and reserves `/healthz`, so the
+public health endpoint is `GET /v1/health`).
 
 ```bash
-# 1. Enable APIs
-gcloud services enable run.googleapis.com firestore.googleapis.com \
-  artifactregistry.googleapis.com fcm.googleapis.com --project=<PROJECT>
+# One-time setup (replace <PROJECT> and <REGION>)
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com firestore.googleapis.com fcm.googleapis.com \
+  --project=<PROJECT>
 
-# 2. Create a regional Firestore Native database + TTL policies on expiresAt
 gcloud firestore databases create --project=<PROJECT> \
-  --location=<REGION> --type=firestore-native
+  --database="(default)" --location=<REGION> --type=firestore-native
 gcloud firestore fields ttls update expiresAt --project=<PROJECT> \
   --collection-group=installations --enable-ttl
 gcloud firestore fields ttls update expiresAt --project=<PROJECT> \
   --collection-group=grants --enable-ttl
 
-# 3. Create Artifact Registry repo with cleanup policy (keep 2 recent images)
-gcloud artifacts repositories create ao-push-relay --project=<PROJECT> \
-  --location=<REGION> --repository-format=docker
-
-# 4. Create dedicated least-privilege runtime service account
 gcloud iam service-accounts create ao-push-relay --project=<PROJECT>
 gcloud projects add-iam-policy-binding <PROJECT> \
   --member="serviceAccount:ao-push-relay@<PROJECT>.iam.gserviceaccount.com" \
@@ -50,23 +49,23 @@ gcloud projects add-iam-policy-binding <PROJECT> \
   --member="serviceAccount:ao-push-relay@<PROJECT>.iam.gserviceaccount.com" \
   --role="roles/firebasecloudmessaging.admin"
 
-# 5. Build and deploy to Cloud Run
-gcloud builds submit --project=<PROJECT> --config=- . <<'EOF'
-steps:
-  - name: gcr.io/cloud-builders/docker
-    args: ['build', '-f', 'cmd/ao-push-relay/Dockerfile', '-t', '<REGION>-docker.pkg.dev/<PROJECT>/ao-push-relay/relay:latest', '.']
-images: ['<REGION>-docker.pkg.dev/<PROJECT>/ao-push-relay/relay:latest']
-EOF
+# Deploy or redeploy after editing cmd/ao-push-relay/
+TMPBUILD=$(mktemp -d)
+cp go.mod go.sum "$TMPBUILD/"
+cp cmd/ao-push-relay/Dockerfile "$TMPBUILD/Dockerfile"
+mkdir -p "$TMPBUILD/third_party/modernc-memory" "$TMPBUILD/cmd"
+cp third_party/modernc-memory/go.mod "$TMPBUILD/third_party/modernc-memory/go.mod"
+cp -R cmd/ao-push-relay "$TMPBUILD/cmd/"
 
 gcloud run deploy ao-push-relay --project=<PROJECT> --region=<REGION> \
-  --image="<REGION>-docker.pkg.dev/<PROJECT>/ao-push-relay/relay:latest" \
+  --source="$TMPBUILD" \
   --service-account="ao-push-relay@<PROJECT>.iam.gserviceaccount.com" \
   --allow-unauthenticated \
-  --min-instances=0 --max-instances=2 --cpu=1 --memory=256Mi \
+  --min-instances=0 --max-instances=2 --cpu=1 --memory=256Mi --concurrency=80 \
   --set-env-vars="GCP_PROJECT_ID=<PROJECT>"
+rm -rf "$TMPBUILD"
 ```
 
-Map `<DOMAIN>` to the Cloud Run service (or point your DNS / Cloudflare
-reverse proxy at the service) and set a GCP Billing Budget alert on `<PROJECT>`.
-Never hardcode the `*.run.app` hostname into released binaries; ship your own
-domain via `internal/push.DefaultRelayURL`.
+Set a GCP Billing Budget alert on `<PROJECT>`. If a custom domain is mapped to
+the Cloud Run service later, update `DefaultRelayURL` in
+`internal/push/relay.go` and `pushRelayUrl` in `mobile/android/app/build.gradle`.
