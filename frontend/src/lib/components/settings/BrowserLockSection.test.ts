@@ -2,16 +2,20 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import BrowserLockSection from './BrowserLockSection.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { stageBackend } from '../../../test/helpers/backends';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 import { browserLock, installBrowserLock } from '../../stores/browserLock.svelte';
+import { HOME_BACKEND } from '../../transport/backendKey';
 import { setPasskeysAvailableFromBootstrap } from '../../transport/passkey';
 import { BROWSER_LOCK_KEY } from '../../utils/browserLock';
 
 let dispose: (() => void) | undefined;
+let home: ReturnType<typeof stageBackend>;
 const originalCredentials = Object.getOwnPropertyDescriptor(navigator, 'credentials');
 beforeEach(() => {
   localStorage.clear();
   resetToLocalPage();
+  home = stageBackend({ id: HOME_BACKEND });
   setPasskeysAvailableFromBootstrap(false);
 });
 afterEach(() => {
@@ -56,6 +60,7 @@ it('lets a view-only browser enable after verification and disable without chang
   await waitFor(() => expect(view.getByRole('switch')).toHaveAttribute('aria-checked', 'true'));
   expect(verify).toHaveBeenCalledTimes(1);
   expect(verify).toHaveBeenCalledWith('unlock', expect.objectContaining({ id: 'credential' }));
+  expect(home.reconnect).not.toHaveBeenCalled();
   expect(localStorage.getItem(BROWSER_LOCK_KEY)).toBe('enabled');
   expect(localStorage.getItem('agent-overflow:deviceSession')).toBe(saved);
   await fireEvent.click(view.getByRole('switch'));

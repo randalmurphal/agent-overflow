@@ -38,6 +38,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Locator, Page } from '@playwright/test';
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { waitForFlushedHeld } from './agent-visibility-helpers.js';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import { processRuns } from '../src/harness-process.js';
 import { codexTransferScenario, primeTransferRecipient } from './conversation-transfer-helpers.js';
@@ -1523,8 +1524,9 @@ test('claude: a wake flushed mid-turn joins the person turn or runs as its own, 
     await harness.send(thread, 'do the work');
     const { mockId } = await awaitGate(harness, 'hold', cwd);
     // The loop fires while the person's turn is parked, and the app flushes
-    // its wake into the running session.
-    await harness.waitForEvent<{ threadId?: string }>('provider:queue_flushed', (data) => data.threadId === thread, 30_000);
+    // its wake into the running session. Wait for the mock's `queued` ack so
+    // releasing `hold` into `drainQueuedInput` cannot outrun stdin reading.
+    await waitForFlushedHeld(harness, thread, 1);
     await settleNotifications();
     const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(thread));
     await advanceGate(harness, mockId, 'hold');

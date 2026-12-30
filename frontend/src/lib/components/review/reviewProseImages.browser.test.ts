@@ -3,7 +3,8 @@
 // size is the painted size, and chat keeps its centered picture block.
 
 import { render, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { otherOrigin } from '../../../test/helpers/otherOrigin';
 import '../../../app.css';
 import ChatMarkdown from '../chat/ChatMarkdown.svelte';
 import { EMBEDDED_HTML_EXTENSIONS, Streamdown, sanitizeEmbeddedHtmlToken } from '../../markdown';
@@ -20,20 +21,17 @@ const svg = (width: number, height: number) =>
 // An 80x20 badge and a 4:1 banner, inline so the page needs no network.
 const BADGE = `data:image/svg+xml;base64,${btoa(svg(80, 20))}`;
 const BANNER = `data:image/svg+xml;base64,${btoa(svg(400, 100))}`;
-// The same two over http(s), the only scheme the bare renderer loads:
-// served by the test server under its other loopback name, since an
-// authored image never loads from the page's own origin. Built at run
-// time, since the bundler inlines a small asset it can see as a data: URL.
-const servedOrigin = (): string => {
-  const url = new URL(location.origin);
-  url.hostname = url.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
-  return url.origin;
-};
-const fixture = (name: string) => `${servedOrigin()}/src/test/fixtures/images/${name}`;
-const SERVED: Record<string, string> = {
-  [BADGE]: fixture('badge-80x20.svg'),
-  [BANNER]: fixture('banner-400x100.svg'),
-};
+// The same two over http(s) from a distinct IPv4 loopback origin:
+// the bare renderer only loads http(s) off the page's own origin.
+let SERVED: Record<string, string> = {};
+
+beforeAll(async () => {
+  const origin = await otherOrigin();
+  SERVED = {
+    [BADGE]: `${origin}/src/test/fixtures/images/badge-80x20.svg`,
+    [BANNER]: `${origin}/src/test/fixtures/images/banner-400x100.svg`,
+  };
+});
 
 const GITHUB: ForgeAttachmentSource = {
   pr: { forge: 'github', host: 'github.com', namespace: 'octo', repo: 'widget', number: 7 },

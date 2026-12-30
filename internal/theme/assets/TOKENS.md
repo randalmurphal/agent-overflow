@@ -88,6 +88,7 @@ skipped, per token, and everything else still applies.
 | `--color-*` | the @theme mapping layer, which re-exports tokens as utilities |
 | `--animate-*` | animation registrations, not colors |
 | `--run-map-*` | run-map lane geometry (lengths) |
+| `--ao-mac-*` | macOS native titlebar geometry (lengths) |
 | `--fade-*` | fade strengths (percentages) for the tokens.css fg tiers — mode-split in app.css because alpha compositing washes out faster toward a light ground; themes tune the tiers by overriding fg-muted/subtle/hint, not these |
 | `--text-micro` | type scale — shares the --text- stem with the text colors, so it is excluded by name |
 | `--text-xs` | type scale |

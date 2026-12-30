@@ -14,6 +14,7 @@
 // runs its continuation and drained inside it splits that turn mid-turn,
 // after the continuation's post, and the post still shows.
 import { expect, test, type SeedResult } from './fixtures.js';
+import { waitForFlushedHeld } from './agent-visibility-helpers.js';
 import { assistantRow, rowIn, rowStates } from './sidebar-sections-helpers.js';
 import type { NotificationSend } from './standing-agent-wake-helpers.js';
 import {
@@ -243,10 +244,7 @@ test('claude: a message drained inside the reminded continuation splits the turn
   expect((await reminded).report.input).toBe(POSTS_REMINDER);
   const parked = await continuing;
   await harness.send(agent, DRAINED);
-  await expect.poll(async () => {
-    const live = await harness.rpc<{ flushedItems?: unknown[] }>('GetThreadLiveState', agent);
-    return live.flushedItems?.length ?? 0;
-  }, { message: 'the message never reached the running session' }).toBe(1);
+  await waitForFlushedHeld(harness, agent, 1, { message: 'the mock never held the mid-turn message' });
   await advanceGate(harness, parked.mockId, 'continuing');
 
   // The drained message's row lands in the reminded turn, after its post,
