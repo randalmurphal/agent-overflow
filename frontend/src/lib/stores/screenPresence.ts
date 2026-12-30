@@ -41,7 +41,7 @@ import { isCompactLayout } from './layoutMode.svelte';
 import {
   browserNotificationPermission,
   pagePresentsNotificationsLocally,
-} from './browserNotificationPresenter.svelte';
+} from '../notifications/browserCapability';
 import { getFocusedThreadPaneId, getThreadPaneOf, openThreadIds, paneCommandTarget } from './panes.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
@@ -75,7 +75,6 @@ export function setNativeAppLocked(locked: boolean): void {
 
 const IN_PAGE_ACTIVE_MS = 2 * 60_000;
 const inPageActive = store.raw(() => false);
-let inPageIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
 export interface ScreenPresence {
   focused: boolean;
@@ -184,18 +183,12 @@ export function refreshScreenPresence(): void {
   setPresenceEverywhere(focused, threads, active);
 }
 
-function clearInPageIdleTimer(): void {
-  if (inPageIdleTimer !== null) {
-    clearTimeout(inPageIdleTimer);
-    inPageIdleTimer = null;
-  }
-}
-
 export function installScreenPresence(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
   }
   const life = createLifetime();
+  let releaseIdleTimer: (() => void) | null = null;
   const onChange = (): void => {
     resampleAttended();
     refreshScreenPresence();
@@ -204,9 +197,9 @@ export function installScreenPresence(): () => void {
     if (isNativeShell()) return;
     const wasActive = inPageActive.current;
     inPageActive.current = true;
-    clearInPageIdleTimer();
-    inPageIdleTimer = setTimeout(() => {
-      inPageIdleTimer = null;
+    releaseIdleTimer?.();
+    releaseIdleTimer = life.timeout(() => {
+      releaseIdleTimer = null;
       if (inPageActive.current) {
         inPageActive.current = false;
         refreshScreenPresence();
@@ -226,7 +219,7 @@ export function installScreenPresence(): () => void {
   }
   onChange();
   return () => {
-    clearInPageIdleTimer();
+    releaseIdleTimer = null;
     const wasActive = inPageActive.current;
     inPageActive.current = false;
     life.dispose();

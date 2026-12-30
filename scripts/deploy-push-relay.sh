@@ -63,6 +63,7 @@ fi
 
 TMPBUILD="$(mktemp -d)"
 trap 'rm -rf "$TMPBUILD"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 cp go.mod go.sum "$TMPBUILD/"
 cp cmd/ao-push-relay/Dockerfile "$TMPBUILD/Dockerfile"
@@ -85,13 +86,15 @@ gcloud run deploy "$SERVICE" \
   --concurrency=80 \
   --quiet
 
-URL="$(gcloud run services describe "$SERVICE" \
+rm -rf "$TMPBUILD"
+
+URL=`gcloud run services describe "$SERVICE" \
   --project="$PROJECT_ID" \
   --region="$REGION" \
-  --format='value(status.url)')"
+  --format='value(status.url)'`
 
 echo "==> Verifying ${URL}/v1/health"
-HEALTH="$(curl -fsS --retry 5 --retry-delay 2 "${URL}/v1/health")"
+HEALTH=`curl -fsS --retry 5 --retry-delay 2 "${URL}/v1/health"`
 echo "$HEALTH"
 if [[ "$HEALTH" != *'"status":"ok"'* ]]; then
   echo "ERROR: unexpected health response: ${HEALTH}" >&2
