@@ -117,7 +117,10 @@ func (s *Service) surfaceResolvedDescendantPark(
 	if usage.Suppress {
 		return usage.Surface
 	}
-	s.queueWorkflowItemNotification(root, child.ID, child.State, child.Reason)
+	// Use a stable generic root phrase for descendant alerts so when multiple
+	// parallel children park with different reasons and one is resolved first,
+	// the surviving root alert stays accurate without stale sibling prose.
+	s.queueWorkflowItemNotification(root, child.ID, string(engine.StateNeedsHuman), "")
 	if root.OriginThreadID == "" {
 		return usage.Surface
 	}

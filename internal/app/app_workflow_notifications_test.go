@@ -228,11 +228,52 @@ func TestWorkflowParallelChildDoneDoesNotClearParkedSiblingAlert(t *testing.T) {
 	app.notifications.queue.Wait()
 	app.push.queue.Wait()
 
-	// Advancing past 60s MUST still escalate Child A's unresolved alert to phone.
+	// Advancing past 60s MUST still escalate Child A's unresolved alert to phone
+	// with the stable generic root phrase ("Workflow needs attention"), never
+	// stale prose from a resolved sibling.
 	clock.Advance(urgentPushHoldCap + time.Second)
 	app.push.queue.Wait()
-	if got := len(sender.messages()); got != 1 {
-		t.Fatalf("messages after unrelated sibling completion + 60s = %d, want 1 (child-a still parked)", got)
+	msgs := sender.messages()
+	if len(msgs) != 1 {
+		t.Fatalf("messages after unrelated sibling completion + 60s = %d, want 1 (child-a still parked)", len(msgs))
+	}
+	records := osRec.snapshot()
+	if len(records) == 0 || records[len(records)-1].Body != "Workflow needs attention" {
+		t.Fatalf("descendant root notification body = %+v, want stable phrase %q", records, "Workflow needs attention")
+	}
+
+	// Second parked sibling (Child C with gate reason) resolves first: Child A
+	// still owns the root alert and keeps the same stable phrase.
+	childC := store.WorkItem{
+		ID: "child-c", ParentItemID: root.ID, ParentPhaseID: "wave", ParentAttempt: 1, CallDepth: 1, ProjectID: projectRow.ID,
+		Goal: "Child C", WorkflowID: "wf-child", WorkflowScope: "shared",
+		State: string(engine.StateNeedsHuman), Reason: string(engine.ReasonGate),
+		Source: "call", CreatedAt: 5,
+	}
+	if err := app.store.CreateWorkItem(childC); err != nil {
+		t.Fatal(err)
+	}
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: childC.ID, ProjectID: projectRow.ID,
+		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonGate,
+	}))
+	app.workflowApplication().WaitWake()
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: childC.ID, ProjectID: projectRow.ID,
+		From: engine.StateNeedsHuman, To: engine.StateRunning,
+	}))
+	app.workflowApplication().WaitWake()
+	if !app.workflowApplication().ItemNeedsNotification(root.ID) {
+		t.Fatal("root alert cleared while child-a was still parked")
+	}
+	// Resolving Child A finally clears the root alert.
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: childA.ID, ProjectID: projectRow.ID,
+		From: engine.StateNeedsHuman, To: engine.StateRunning,
+	}))
+	app.workflowApplication().WaitWake()
+	if app.workflowApplication().ItemNeedsNotification(root.ID) {
+		t.Fatal("root alert still active after all parked children resumed")
 	}
 }
 

@@ -30,8 +30,6 @@ doc = json.load(sys.stdin)
 if mode == "serving-rev":
     traffic = doc.get("status", {}).get("traffic", []) or []
     rev = next((t.get("revisionName", "") for t in traffic if t.get("percent") == 100), "")
-    if not rev:
-        rev = next((t.get("revisionName", "") for t in traffic if (t.get("percent") or 0) > 0), "")
     print(rev)
 elif mode == "env-hash":
     containers = doc.get("spec", {}).get("containers", []) or []
@@ -47,13 +45,15 @@ elif mode == "env-hash":
 elif mode == "verify-candidate":
     status = doc.get("status", {}) or {}
     latest = status.get("latestCreatedRevisionName", "")
+    if not latest:
+        sys.exit(0)
     traffic = status.get("traffic", []) or []
     cand = next((t for t in traffic if t.get("tag") == "verify"), None)
     if not cand:
         sys.exit(0)
     rev = cand.get("revisionName", "")
     url = cand.get("url", "")
-    if latest and rev != latest:
+    if rev != latest or not url:
         sys.exit(0)
     print(rev + "\t" + url)
 elif mode == "service-url":
@@ -116,12 +116,26 @@ fi
 
 SERVICE_JSON=""
 SERVICE_EXISTS=0
+DESCRIBE_ERR_FILE="$(mktemp)"
+trap 'rm -f "$DESCRIBE_ERR_FILE"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+
 if SERVICE_JSON=`gcloud run services describe "$SERVICE" \
   --project="$PROJECT_ID" \
   --region="$REGION" \
-  --format=json 2>/dev/null`; then
+  --format=json 2>"$DESCRIBE_ERR_FILE"`; then
   SERVICE_EXISTS=1
+else
+  DESCRIBE_ERR="$(cat "$DESCRIBE_ERR_FILE")"
+  if [[ "$DESCRIBE_ERR" == *"Cannot find service"* || "$DESCRIBE_ERR" == *"NOT_FOUND"* || "$DESCRIBE_ERR" == *"was not found"* ]]; then
+    SERVICE_EXISTS=0
+  else
+    echo "ERROR: failed to inspect existing Cloud Run service ${SERVICE} (refusing to fall back to unverified bootstrap deploy):" >&2
+    echo "$DESCRIBE_ERR" >&2
+    exit 1
+  fi
 fi
+rm -f "$DESCRIBE_ERR_FILE"
 
 if [[ "$mode" == "if-changed" && "$SERVICE_EXISTS" -eq 1 ]]; then
   # Read AO_SOURCE_HASH from the revision currently serving traffic (not a
@@ -146,7 +160,7 @@ if [[ "$mode" == "if-changed" && "$SERVICE_EXISTS" -eq 1 ]]; then
 fi
 
 TMPBUILD="$(mktemp -d)"
-trap 'rm -rf "$TMPBUILD"' EXIT
+trap 'rm -rf "$TMPBUILD" "$DESCRIBE_ERR_FILE"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 cp go.mod go.sum "$TMPBUILD/"

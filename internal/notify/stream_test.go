@@ -111,10 +111,16 @@ func TestScopedIDBoundsLongIDsDeterministically(t *testing.T) {
 
 func TestStreamCursorRejectsOverflowingReplayBuffer(t *testing.T) {
 	c := NewStreamCursor(false)
+	c.maxEvents = 16
 	c.BeginConnection("launch-1", 0)
 	payload := marshalSend(t, Send{ID: "thread:x", Kind: KindTurnComplete, Title: "X", Target: Target{Kind: TargetNone}})
+
+	// Interleave a live frame at seq 1000 BEFORE replay frames 1..16 arrive.
+	if _, err := c.Push(StreamEvent{Seq: 1000, Data: payload}); err != nil {
+		t.Fatalf("live 1000 push: %v", err)
+	}
 	var overflowErr error
-	for i := uint64(1); i <= maxStreamReplayEvents+2; i++ {
+	for i := uint64(1); i <= 16; i++ {
 		if _, err := c.Push(StreamEvent{Seq: i, Data: payload}); err != nil {
 			overflowErr = err
 			break
@@ -123,11 +129,22 @@ func TestStreamCursorRejectsOverflowingReplayBuffer(t *testing.T) {
 	if !errors.Is(overflowErr, ErrStreamReconnect) {
 		t.Fatalf("overflow err = %v, want ErrStreamReconnect", overflowErr)
 	}
-	// Next connection must advance past the overflowing batch so it makes
-	// forward progress instead of repeating the same failing replay forever.
+	// Next connection must advance ONLY to the contiguous prefix (16), NEVER
+	// jumping over the gap to 1000 so a retained clear at 700 is delivered.
 	nextCursor := c.BeginConnection("launch-1", 0)
-	if nextCursor < maxStreamReplayEvents {
-		t.Fatalf("next cursor after overflow = %d, want >= %d", nextCursor, maxStreamReplayEvents)
+	if nextCursor != 16 {
+		t.Fatalf("next cursor after interleaved overflow = %d, want contiguous prefix 16", nextCursor)
+	}
+	clearPayload := marshalSend(t, Send{ID: "thread:x", Kind: KindTurnComplete, Retract: true})
+	if _, err := c.Push(StreamEvent{Seq: 17, Gap: true, Data: clearPayload}); err != nil {
+		t.Fatalf("push gap-clear 17: %v", err)
+	}
+	got, err := c.EndReplay()
+	if err != nil {
+		t.Fatalf("EndReplay after reconnect: %v", err)
+	}
+	if len(got) != 1 || !got[0].Retract || got[0].ID != "thread:x" {
+		t.Fatalf("replayed clear = %+v, want retraction for thread:x", got)
 	}
 }
 

@@ -37,12 +37,17 @@ var ErrStreamReconnect = errors.New("notify stream requires reconnect")
 //   - Optional replay folding (folding superseded alerts/retractions by Send.ID
 //     and silencing surviving replayed presentations).
 const (
-	maxStreamReplayEvents = 512
-	maxStreamReplayBytes  = 2 << 20
+	// Match the transport event ring's 8192-event / 8 MiB retention capacity so
+	// any legitimate full replay fits intact, while still bounding memory
+	// against a misbehaving peer.
+	maxStreamReplayEvents = 8192
+	maxStreamReplayBytes  = 8 << 20
 )
 
 type StreamCursor struct {
 	foldReplay    bool
+	maxEvents     int
+	maxBytes      int
 	initialized   bool
 	launchID      string
 	lastSeq       uint64
@@ -55,7 +60,11 @@ type StreamCursor struct {
 // Set foldReplay=true for peer feeds so replayed alerts fold by ID and
 // surviving replayed presentations arrive silent.
 func NewStreamCursor(foldReplay bool) *StreamCursor {
-	return &StreamCursor{foldReplay: foldReplay}
+	return &StreamCursor{
+		foldReplay: foldReplay,
+		maxEvents:  maxStreamReplayEvents,
+		maxBytes:   maxStreamReplayBytes,
+	}
 }
 
 // LastSeq returns the current acknowledged sequence number.
@@ -121,21 +130,39 @@ func (c *StreamCursor) ObserveLaunchID(launchID string) error {
 // returns the decoded Send (if any).
 func (c *StreamCursor) Push(ev StreamEvent) ([]Send, error) {
 	if c.replayPending {
-		if len(c.pending) >= maxStreamReplayEvents || c.pendingBytes+len(ev.Data) > maxStreamReplayBytes {
-			// Advance lastSeq to the highest sequence observed across the
-			// overflowing replay batch so the subsequent reconnect makes
-			// forward progress instead of repeating the same overflowing
-			// backlog forever.
-			maxSeq := c.lastSeq
+		maxEvents := c.maxEvents
+		if maxEvents <= 0 {
+			maxEvents = maxStreamReplayEvents
+		}
+		maxBytes := c.maxBytes
+		if maxBytes <= 0 {
+			maxBytes = maxStreamReplayBytes
+		}
+		if len(c.pending) >= maxEvents || c.pendingBytes+len(ev.Data) > maxBytes {
+			// Advance lastSeq ONLY across the contiguous prefix starting from
+			// c.lastSeq (never jumping over a gap to an interleaved live frame
+			// such as live seq 1000 ahead of replay 1..512), so reconnect makes
+			// forward progress without silently skipping retained clears in
+			// between.
+			c.pending = append(c.pending, ev)
+			sort.SliceStable(c.pending, func(i, j int) bool {
+				if c.pending[i].Seq != c.pending[j].Seq {
+					return c.pending[i].Seq < c.pending[j].Seq
+				}
+				return c.pending[i].Gap && !c.pending[j].Gap
+			})
+			prefix := c.lastSeq
 			for _, p := range c.pending {
-				if p.Seq > maxSeq {
-					maxSeq = p.Seq
+				if p.Seq <= prefix {
+					continue
+				}
+				if p.Gap || prefix == 0 || p.Seq == prefix+1 {
+					prefix = p.Seq
+				} else {
+					break
 				}
 			}
-			if ev.Seq > maxSeq {
-				maxSeq = ev.Seq
-			}
-			c.lastSeq = maxSeq
+			c.lastSeq = prefix
 			c.pending = nil
 			c.pendingBytes = 0
 			c.replayPending = false
