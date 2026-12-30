@@ -208,10 +208,9 @@ The native HTTP bridge bypasses Playwright route interception, so browser mocks
 cannot prove this path.
 
 Only explicit manual cases may use external services or real credentials. The
-real Firebase delivery case self-skips unless
-`AO_ANDROID_PUSH_CREDENTIAL` names an isolated service-account key. Ordinary
-tests use mock providers and disposable homes and must not launch real provider
-binaries.
+real push delivery case self-skips unless `AO_LIVE_PUSH_RELAY_URL` points at
+a live push relay. Ordinary tests use mock providers and disposable homes and
+must not launch real provider binaries.
 
 ## Writing specs
 

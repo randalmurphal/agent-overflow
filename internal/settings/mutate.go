@@ -94,7 +94,7 @@ func (s *Service) changeObserver() ChangeObserver {
 // SQLite and a JSON file cannot be — so a failure part-way through returns the
 // error without restamping the cache or announcing anything; the next read
 // reloads from storage and sees whatever landed.
-func (s *Service) mutate(bucket string, class DeviceClass, apply func(current Settings) (Settings, error)) (Settings, error) {
+func (s *Service) mutate(bucket string, apply func(current Settings) (Settings, error)) (Settings, error) {
 	var changes []TierChange
 	result, err := func() (Settings, error) {
 		s.mu.Lock()
@@ -105,11 +105,8 @@ func (s *Service) mutate(bucket string, class DeviceClass, apply func(current Se
 			deviceScope = s.backendBucket
 		}
 		current := s.loadFromFile()
-		if rows := classOverrides(class); s.store != nil && (deviceScope != "" || len(rows) > 0) {
-			applyRows(&current, rows, TierDevice)
-			if deviceScope != "" {
-				current = overlayScope(current, s.store, deviceScope, TierDevice)
-			}
+		if s.store != nil && deviceScope != "" {
+			current = overlayScope(current, s.store, deviceScope, TierDevice)
 			current = sanitizeLoadedSettings(current)
 		}
 		// Probed BEFORE apply runs: apply is allowed to edit the value it

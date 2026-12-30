@@ -234,8 +234,9 @@ Mechanism in
   pill or flag line, and a flag raised there is still pending when its
   turn ends, so it notifies. The read lands when the person comes back
   (`isFocusedPaneAttended` in `frontend/src/lib/stores/screenPresence.ts`).
-  The phone shell's unlock cover is not part of the rule: the thread
-  under it is read before the person unlocks. A read the person earned
+  The phone shell's biometric lock cover is part of the same rule: a thread
+  under the cover stays unread until the person unlocks, so notifications on
+  other devices are not withdrawn behind a locked phone screen. A read the person earned
   reaches the thread's computer even if the pane moves on or closes
   (`persistThreadRead` in `frontend/src/lib/stores/threads.svelte.ts`).
   It carries the newest completion, flag or error time the pane held,

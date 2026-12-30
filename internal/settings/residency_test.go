@@ -74,7 +74,7 @@ func fileObject(t *testing.T, svc *Service) map[string]json.RawMessage {
 func TestUpdateRoutesEachTierToItsOwnStorage(t *testing.T) {
 	svc, store := tieredService(t)
 
-	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{
+	if _, err := svc.For("client:phone").Update(map[string]any{
 		"retention":            map[string]any{"days": 7}, // host
 		"backgroundGitFetch":   false,                     // user
 		"notificationsEnabled": false,                     // device
@@ -107,17 +107,17 @@ func TestUpdateRoutesEachTierToItsOwnStorage(t *testing.T) {
 func TestDeviceTierResolvesPerCaller(t *testing.T) {
 	svc, _ := tieredService(t)
 
-	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{"notifyQuietWhen": NotifyQuietNever}); err != nil {
+	if _, err := svc.For("client:phone").Update(map[string]any{"notifyQuietWhen": NotifyQuietNever}); err != nil {
 		t.Fatalf("phone Update: %v", err)
 	}
-	if _, err := svc.For("client:desk", DeviceDesktop).Update(map[string]any{"notifyQuietWhen": NotifyQuietWhenThreadVisible, "backgroundGitFetch": false}); err != nil {
+	if _, err := svc.For("client:desk").Update(map[string]any{"notifyQuietWhen": NotifyQuietWhenThreadVisible, "backgroundGitFetch": false}); err != nil {
 		t.Fatalf("desk Update: %v", err)
 	}
 
-	if got := svc.For("client:phone", DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietNever {
+	if got := svc.For("client:phone").Get().NotifyQuietWhen; got != NotifyQuietNever {
 		t.Errorf("phone NotifyQuietWhen = %q, want %q", got, NotifyQuietNever)
 	}
-	if got := svc.For("client:desk", DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietWhenThreadVisible {
+	if got := svc.For("client:desk").Get().NotifyQuietWhen; got != NotifyQuietWhenThreadVisible {
 		t.Errorf("desk NotifyQuietWhen = %q, want %q", got, NotifyQuietWhenThreadVisible)
 	}
 	// A caller with no device of its own reads the default, because it has no
@@ -127,7 +127,7 @@ func TestDeviceTierResolvesPerCaller(t *testing.T) {
 	}
 	// The user tier is shared: one write, both callers see it.
 	for _, bucket := range []string{"client:phone", "client:desk"} {
-		if svc.For(bucket, DeviceDesktop).Get().BackgroundGitFetch {
+		if svc.For(bucket).Get().BackgroundGitFetch {
 			t.Errorf("%s still sees backgroundGitFetch on", bucket)
 		}
 	}
@@ -149,7 +149,7 @@ func TestValidatorsRunForEveryDestination(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			svc, store := tieredService(t)
-			if _, err := svc.For("client:phone", DeviceDesktop).Update(testCase.patch); err == nil {
+			if _, err := svc.For("client:phone").Update(testCase.patch); err == nil {
 				t.Fatalf("Update(%v) succeeded", testCase.patch)
 			}
 			if testCase.scope != "" {
@@ -193,12 +193,12 @@ func TestSeedingMovesFileValuesIntoTheirScopes(t *testing.T) {
 	if got := svc.Get().BackgroundGitFetch; got {
 		t.Error("the seeded user value is not visible through Get")
 	}
-	if got := svc.For(testBackendBucket, DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietNever {
+	if got := svc.For(testBackendBucket).Get().NotifyQuietWhen; got != NotifyQuietNever {
 		t.Errorf("seeded NotifyQuietWhen = %q, want %q", got, NotifyQuietNever)
 	}
 	// A device that never paired starts from the defaults, not from this
 	// machine's screen.
-	if got := svc.For("client:phone", DeviceDesktop).Get().NotificationsEnabled; got != DefaultSettings.NotificationsEnabled {
+	if got := svc.For("client:phone").Get().NotificationsEnabled; got != DefaultSettings.NotificationsEnabled {
 		t.Errorf("a fresh device's NotificationsEnabled = %v, want the default %v", got, DefaultSettings.NotificationsEnabled)
 	}
 }
@@ -255,10 +255,10 @@ func TestMovedKeysLeaveTheFileOnTheNextHostWrite(t *testing.T) {
 	svc.AttachTierStore(store, testBackendBucket)
 
 	// Change the row out from under the stale file value.
-	if _, err := svc.For(testBackendBucket, DeviceDesktop).Update(map[string]any{"notifyQuietWhen": NotifyQuietWhenThreadVisible}); err != nil {
+	if _, err := svc.For(testBackendBucket).Update(map[string]any{"notifyQuietWhen": NotifyQuietWhenThreadVisible}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if got := svc.For(testBackendBucket, DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietWhenThreadVisible {
+	if got := svc.For(testBackendBucket).Get().NotifyQuietWhen; got != NotifyQuietWhenThreadVisible {
 		t.Fatalf("NotifyQuietWhen = %q, want the row's %q rather than the file's never", got, NotifyQuietWhenThreadVisible)
 	}
 
@@ -288,7 +288,7 @@ func TestADeviceOnlyWriteLeavesTheFileAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{"notificationsEnabled": false}); err != nil {
+	if _, err := svc.For("client:phone").Update(map[string]any{"notificationsEnabled": false}); err != nil {
 		t.Fatalf("device Update: %v", err)
 	}
 	after, err := os.Stat(svc.Path())
@@ -319,28 +319,109 @@ func TestABucketLessDeviceWriteLandsOnTheBackendScreen(t *testing.T) {
 func TestBackendScreenReadsTheBackendMachinesOwnBucket(t *testing.T) {
 	svc, _ := tieredService(t)
 
-	if _, err := svc.For(testBackendBucket, DeviceDesktop).Update(map[string]any{
-		"notifyTurnComplete": false,
+	if _, err := svc.For(testBackendBucket).Update(map[string]any{
+		"notifyFinished": false,
 	}); err != nil {
 		t.Fatalf("backend Update: %v", err)
 	}
-	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{
-		"notifyApprovalNeeded": false,
+	if _, err := svc.For("client:phone").Update(map[string]any{
+		"notifyNeedsYou": false,
 	}); err != nil {
 		t.Fatalf("phone Update: %v", err)
 	}
 
 	backend := svc.BackendScreen().Get()
-	if backend.NotifyTurnComplete {
+	if backend.NotifyFinished {
 		t.Error("BackendScreen ignored the preference set on the backend's own screen")
 	}
-	if !backend.NotifyApprovalNeeded {
+	if !backend.NotifyNeedsYou {
 		t.Error("BackendScreen adopted another device's preference")
 	}
 	// And the phone keeps its own answer, unaffected by the backend's.
-	phone := svc.For("client:phone", DeviceDesktop).Get()
-	if !phone.NotifyTurnComplete || phone.NotifyApprovalNeeded {
+	phone := svc.For("client:phone").Get()
+	if !phone.NotifyFinished || phone.NotifyNeedsYou {
 		t.Errorf("phone view = %+v, want only its own toggle off", phone)
+	}
+}
+
+func TestLegacySevenKindMutesPreserveUntilCategorySaved(t *testing.T) {
+	// Partial legacy mutes inside a multi-kind category must NOT silently drop
+	// higher-priority alerts (e.g. muting app updates must not mute errors;
+	// muting workflow attention must not mute tool approvals).
+	partialCases := []struct {
+		name      string
+		legacyKey string
+		stillOn   func(Settings) bool
+	}{
+		{"only workflow muted keeps needs-you on", "notifyWorkflowAttention", func(s Settings) bool { return s.NotifyNeedsYou }},
+		{"only attention muted keeps needs-you on", "notifyThreadAttention", func(s Settings) bool { return s.NotifyNeedsYou }},
+		{"only app-update muted keeps problems on", "notifyAppUpdate", func(s Settings) bool { return s.NotifyProblems }},
+		{"only signed-out muted keeps problems on", "notifyProviderSignedOut", func(s Settings) bool { return s.NotifyProblems }},
+	}
+	for _, tc := range partialCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, store := tieredService(t)
+			bucket := "device:partial-" + tc.legacyKey
+			if err := store.SetUIState(bucket, map[string]string{tc.legacyKey: "false"}); err != nil {
+				t.Fatalf("seed legacy ui_state: %v", err)
+			}
+			got := svc.For(bucket).Get()
+			if !tc.stillOn(got) {
+				t.Fatalf("partial legacy mute %q silently muted category: %+v", tc.legacyKey, got)
+			}
+		})
+	}
+
+	// Muting every legacy kind in a category preserves the mute until the user
+	// writes under the new category key.
+	fullCases := []struct {
+		name       string
+		legacyKeys []string
+		checkOff   func(Settings) bool
+		newKey     string
+	}{
+		{
+			"finished",
+			[]string{"notifyTurnComplete"},
+			func(s Settings) bool { return !s.NotifyFinished },
+			"notifyFinished",
+		},
+		{
+			"needs-you",
+			[]string{"notifyApprovalNeeded", "notifyThreadAttention", "notifyWorkflowAttention"},
+			func(s Settings) bool { return !s.NotifyNeedsYou },
+			"notifyNeedsYou",
+		},
+		{
+			"problems",
+			[]string{"notifyError", "notifyProviderSignedOut", "notifyAppUpdate"},
+			func(s Settings) bool { return !s.NotifyProblems },
+			"notifyProblems",
+		},
+	}
+	for _, tc := range fullCases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, store := tieredService(t)
+			bucket := "device:legacy-" + tc.name
+			rows := make(map[string]string, len(tc.legacyKeys))
+			for _, k := range tc.legacyKeys {
+				rows[k] = "false"
+			}
+			if err := store.SetUIState(bucket, rows); err != nil {
+				t.Fatalf("seed legacy ui_state: %v", err)
+			}
+			got := svc.For(bucket).Get()
+			if !tc.checkOff(got) {
+				t.Fatalf("full legacy mute %q not preserved: %+v", tc.name, got)
+			}
+			if _, err := svc.For(bucket).Update(map[string]any{tc.newKey: true}); err != nil {
+				t.Fatalf("update %s: %v", tc.newKey, err)
+			}
+			after := svc.For(bucket).Get()
+			if tc.checkOff(after) {
+				t.Fatalf("new key %s did not override legacy mute %q: %+v", tc.newKey, tc.name, after)
+			}
+		})
 	}
 }
 
@@ -348,7 +429,7 @@ func TestBackendScreenReadsTheBackendMachinesOwnBucket(t *testing.T) {
 // main.go and main_desktop.go both do) answers defaults rather than failing.
 func TestBackendScreenWithoutAStoreAnswersDefaults(t *testing.T) {
 	svc := NewService(t.TempDir())
-	if got := svc.BackendScreen().Get(); !got.NotificationsEnabled || !got.NotifyError {
+	if got := svc.BackendScreen().Get(); !got.NotificationsEnabled || !got.NotifyProblems {
 		t.Fatalf("store-less BackendScreen = %+v, want the defaults", got)
 	}
 }
@@ -358,17 +439,10 @@ func TestBackendScreenWithoutAStoreAnswersDefaults(t *testing.T) {
 // off would be a silent behaviour change for every existing install.
 func TestNotificationPreferencesDefaultOnExceptTheHiddenThreadOptIn(t *testing.T) {
 	for key, on := range map[string]bool{
-		"notificationsEnabled":    DefaultSettings.NotificationsEnabled,
-		"notifyTurnComplete":      DefaultSettings.NotifyTurnComplete,
-		"notifyApprovalNeeded":    DefaultSettings.NotifyApprovalNeeded,
-		"notifyError":             DefaultSettings.NotifyError,
-		"notifyProviderSignedOut": DefaultSettings.NotifyProviderSignedOut,
-		// The two kinds that predated the mapping have toggles of their own
-		// now, and they default ON for the same reason the other four do:
-		// they were unconditional before the keys existed.
-		"notifyWorkflowAttention": DefaultSettings.NotifyWorkflowAttention,
-		"notifyAppUpdate":         DefaultSettings.NotifyAppUpdate,
-		"notifyThreadAttention":   DefaultSettings.NotifyThreadAttention,
+		"notificationsEnabled": DefaultSettings.NotificationsEnabled,
+		"notifyNeedsYou":       DefaultSettings.NotifyNeedsYou,
+		"notifyFinished":       DefaultSettings.NotifyFinished,
+		"notifyProblems":       DefaultSettings.NotifyProblems,
 	} {
 		if !on {
 			t.Errorf("%s defaults off", key)
@@ -426,7 +500,7 @@ func TestAnUnreadableRowDoesNotCostTheWholeBucket(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := svc.For("client:phone", DeviceDesktop).Get()
+	got := svc.For("client:phone").Get()
 	if got.NotifyQuietWhen != NotifyQuietNever {
 		t.Errorf("NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, NotifyQuietNever)
 	}
@@ -440,7 +514,7 @@ func TestAnUnreadableRowDoesNotCostTheWholeBucket(t *testing.T) {
 func TestAnUnreadableBucketFallsBackToDefaults(t *testing.T) {
 	svc, store := tieredService(t)
 	store.readErr = fmt.Errorf("ui_state is unavailable")
-	if got := svc.For("client:phone", DeviceDesktop).Get().NotifyQuietWhen; got != DefaultSettings.NotifyQuietWhen {
+	if got := svc.For("client:phone").Get().NotifyQuietWhen; got != DefaultSettings.NotifyQuietWhen {
 		t.Errorf("NotifyQuietWhen = %q, want the default %q", got, DefaultSettings.NotifyQuietWhen)
 	}
 }
@@ -486,7 +560,7 @@ func TestARetieredKeyIsPromotedOutOfTheScreenThatWroteIt(t *testing.T) {
 	}
 
 	svc.promoteKeys(screen, commitStyleLeftTheDevice)
-	got := svc.For(screen, DeviceDesktop).Get()
+	got := svc.For(screen).Get()
 	if got.CommitMessageStyle != "repo" {
 		t.Fatalf("CommitMessageStyle = %q, want the value the screen still held", got.CommitMessageStyle)
 	}
@@ -513,7 +587,7 @@ func TestPromotingARetieredKeyNeverOverwritesItsNewHome(t *testing.T) {
 	}
 
 	svc.promoteKeys(screen, commitStyleLeftTheDevice)
-	got := svc.For(screen, DeviceDesktop).Get()
+	got := svc.For(screen).Get()
 	if got.CommitMessageStyle != "custom" {
 		t.Fatalf("CommitMessageStyle = %q, want the value already in its new home", got.CommitMessageStyle)
 	}
@@ -532,11 +606,11 @@ func TestAPromotedKeyReachesEveryOtherScreen(t *testing.T) {
 		t.Fatalf("seed the old device row: %v", err)
 	}
 	svc.promoteKeys(first, commitStyleLeftTheDevice)
-	if got := svc.For(first, DeviceDesktop).Get(); got.CommitMessageStyle != "repo" {
+	if got := svc.For(first).Get(); got.CommitMessageStyle != "repo" {
 		t.Fatalf("first screen read %q", got.CommitMessageStyle)
 	}
 
-	if got := svc.For("device:a-phone", DevicePhone).Get(); got.CommitMessageStyle != "repo" {
+	if got := svc.For("device:a-phone").Get(); got.CommitMessageStyle != "repo" {
 		t.Fatalf("second screen read %q, want the promoted value", got.CommitMessageStyle)
 	}
 }
@@ -548,7 +622,7 @@ func TestAnUnreadableBucketPromotesNothing(t *testing.T) {
 	store.readErr = fmt.Errorf("bucket unreadable")
 
 	svc.promoteKeys("client:unreadable", commitStyleLeftTheDevice)
-	got := svc.For("client:unreadable", DeviceDesktop).Get()
+	got := svc.For("client:unreadable").Get()
 	if got.CommitMessageStyle != DefaultSettings.CommitMessageStyle {
 		t.Fatalf("CommitMessageStyle = %q, want the default", got.CommitMessageStyle)
 	}

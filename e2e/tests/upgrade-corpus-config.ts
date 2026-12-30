@@ -39,7 +39,20 @@ export interface MigrationException {
   reason: string;
 }
 
-export const migrationExceptions: MigrationException[] = [];
+export const migrationExceptions: MigrationException[] = [
+  {
+    version: 201,
+    table: 'push_tokens',
+    dropped: true,
+    reason: 'replaced by session-bound E2EE push_grants backed by the hosted push relay',
+  },
+  {
+    version: 201,
+    table: 'push_sender',
+    dropped: true,
+    reason: 'BYO Firebase service-account key storage retired in favor of the hosted push relay',
+  },
+];
 
 /**
  * Tables the old-row comparison skips, with the reason. Row counts are
@@ -850,8 +863,7 @@ export const coverageAllowlist: CoverageAllowance[] = [
     reason: "a link minted for a browser, phone, CLI or peer backend, a canceled link, an introduction one computer sponsors for another and a computer pairing window's invitation (v164); the top-up redeems one link between two computers of the person's own",
   },
   { table: 'passkeys', reason: 'a WebAuthn registration from a browser' },
-  { table: 'push_sender', reason: 'the push credential a paired phone registers' },
-  { table: 'push_tokens', reason: 'push tokens paired phones register' },
+  { table: 'push_grants', reason: 'hosted relay push grants paired phones register (v201)' },
   { table: 'recovery_codes', columns: ['consumed_at', 'consumed_by'], reason: 'a recovery code a sign-in consumed' },
   { table: 'sessions', columns: ['revoked_at', 'last_seen_at'], values: { binding_class: ['public'] }, reason: 'sessions a public link opens, and a revoked or seen session' },
   { table: 'users', columns: ['disabled_at', 'webauthn_user_handle'], values: { role: ['member'] }, reason: 'a second (member) user, a disabled user or a passkey holder' },

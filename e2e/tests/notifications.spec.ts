@@ -10,22 +10,19 @@ import { rowIn, shellIn } from './sidebar-sections-helpers.js';
 import { advanceGate, awaitGate, postText, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 /**
- * The pipe under test is: `notifyOS` -> the transport sender -> the
- * `notification:send` channel a host-side presenter (the Windows
- * launcher) subscribes to -> a click -> `notification:activated` ->
- * frontend routing.
+ * The pipe under test is: `publishNotification` -> `notification:send`
+ * (ungated canonical fact for remote screens) AND `notifyOS` -> the host
+ * transport sender -> `notification:present` (host-gated command for the
+ * Windows launcher) -> a click -> `notification:activated` -> frontend routing.
  *
- * An isolated boot installs the REAL sender, the same one `runHeadless`
- * does, so everything except the OS presentation itself is production
- * code. `HarnessNotify` therefore SUCCEEDS and the send is observable on
- * the wire; this spec used to assert a refusal stub's error message,
- * which meant the emission half was never executed at all.
+ * An isolated boot installs the REAL transport sender, the same one
+ * `runHeadless` does, so everything except the OS presentation itself is
+ * production code. `HarnessNotify` therefore SUCCEEDS and the host presentation
+ * is observable on `notification:present`.
  *
  * The second half of the file covers the EVENT MAPPING: a real turn on the
  * mock provider, the `emit` tap, the ordered dispatch queue, the SQLite
  * title read and the device-tier preference gate, all in a running app.
- * That is what the Go tests cannot prove — they exercise the tap with
- * hand-built payloads, not with the ones the triage router actually emits.
  */
 type NotificationSend = {
   id: string;
@@ -69,7 +66,7 @@ test('notification activation opens a seeded thread and none logs a no-op', asyn
     (target) => target.kind === 'thread' && target.threadId === targetThreadId,
   );
   const sent = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     (payload) => payload.target.kind === 'thread' && payload.target.threadId === targetThreadId,
   );
 
@@ -97,7 +94,7 @@ test('notification activation opens a seeded thread and none logs a no-op', asyn
     (message) => message.text() === 'notification:activated: no target',
   );
   const noTargetSend = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     (data) => data.target.kind === 'none',
   );
   await harness.rpc('HarnessNotify', 'Ready', 'Nothing to open', { kind: 'none' });
@@ -137,9 +134,10 @@ test('a completed turn notifies by name and resuming the thread withdraws it', a
   const threadId = await seedAgentThread(harness, 'notify-mapping', 'Rewrite the parser');
   await startMock(harness, threadId);
 
-  const completed = harness.waitForEvent<NotificationSend>('notification:send', turnComplete(threadId));
+  const completed = harness.waitForEvent<NotificationSend>('notification:present', turnComplete(threadId));
+  const canonical = harness.waitForEvent<NotificationSend>('notification:send', turnComplete(threadId));
   await harness.send(threadId, 'first question');
-  const presented = await completed;
+  const [presented, fact] = await Promise.all([completed, canonical]);
 
   // Named after the thread, and saying only that it is at rest — the
   // assistant's own answer never crosses the redaction line.
@@ -149,18 +147,20 @@ test('a completed turn notifies by name and resuming the thread withdraws it', a
   expect(presented.id).toBe(`thread:${threadId}`);
   expect(presented.target.backendId).toBeTruthy();
 
-  // EXACTLY ONE SOUND. The default turn-complete cue is a built-in, so the
-  // app plays it and the banner must ask the platform for silence rather
-  // than stacking a second sound on top.
+  // EXACTLY ONE SOUND on the host presentation. The default turn-complete cue
+  // is a built-in, so the app plays it and the host banner asks the platform
+  // for silence; the canonical fact on notification:send stays un-silenced so
+  // remote screens resolve their own sound.
   expect(presented.silent).toBe(true);
+  expect(fact.silent).toBeFalsy();
 
   // Working again is the "handled elsewhere" that takes it back.
   const withdrawn = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     (data) => Boolean(data.retract) && data.id === presented.id,
   );
   const completedAgain = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     turnComplete(threadId),
   );
   await harness.send(threadId, 'second question');
@@ -175,7 +175,7 @@ test('a completed turn notifies by name and resuming the thread withdraws it', a
   expect((await completedAgain).id).toBe(presented.id);
 });
 
-test('turning turn-complete off silences it without stranding a retraction', async ({
+test('turning turn-complete off silences host presentation without hiding the canonical fact or stranding a retraction', async ({
   harness,
 }) => {
   await harness.rpc('HarnessSetScenario', { scenario: fourTurnScenario() });
@@ -184,26 +184,28 @@ test('turning turn-complete off silences it without stranding a retraction', asy
 
   // The preference is device-tier and this connection names no device, so
   // the write lands on the backend machine's own screen — the same screen
-  // the host-side sender reads. That is the pairing under test.
-  await harness.rpc('UpdateSettings', { notifyTurnComplete: false });
+  // the host-side sender reads.
+  await harness.rpc('UpdateSettings', { notifyFinished: false });
 
-  const before = harness.countEvents<NotificationSend>('notification:send', turnComplete(threadId));
+  const beforePresent = harness.countEvents<NotificationSend>('notification:present', turnComplete(threadId));
+  const canonicalFact = harness.waitForEvent<NotificationSend>('notification:send', turnComplete(threadId));
   await harness.send(threadId, 'first question');
   await harness.waitForEvent('provider:turn_completed');
+  // Remote screens still observe the ungated canonical fact.
+  await canonicalFact;
 
   // The barrier: the next turn's START queues a retraction BEHIND the
   // completion job on the same ordered queue, so observing it proves the
-  // suppressed job has already run. Absence assertions need a barrier, not
-  // a timeout.
+  // suppressed host job has already run.
   const withdrawn = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     (data) => Boolean(data.retract) && data.id === `thread:${threadId}`,
   );
   await harness.send(threadId, 'second question');
   await withdrawn;
 
-  expect(harness.countEvents<NotificationSend>('notification:send', turnComplete(threadId)))
-    .toBe(before);
+  expect(harness.countEvents<NotificationSend>('notification:present', turnComplete(threadId)))
+    .toBe(beforePresent);
 
   // A retraction is never gated: a toggle flipped mid-flight must not
   // strand what is already on a screen.
@@ -213,11 +215,11 @@ test('every notification send carries a distinct id', async ({ harness }) => {
   // Ids are what a presenter dedupes and replaces by, so two sends
   // colliding would silently collapse into one visible notification.
   const first = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     (data) => data.body === 'first',
   );
   const second = harness.waitForEvent<NotificationSend>(
-    'notification:send',
+    'notification:present',
     (data) => data.body === 'second',
   );
   await harness.rpc('HarnessNotify', 'Ready', 'first', { kind: 'none' });

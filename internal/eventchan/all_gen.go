@@ -32,6 +32,7 @@ func All() []Channel {
 		MCPOAuthCompleted,
 		MCPStatus,
 		NotificationActivated,
+		NotificationPresent,
 		NotificationSend,
 		NotificationSound,
 		OwnDevicesChanged,

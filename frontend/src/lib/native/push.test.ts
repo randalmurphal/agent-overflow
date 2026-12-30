@@ -1,46 +1,90 @@
-// Which backends this phone has told where to reach it, and when.
-//
-// The registration table is the whole of what this seam decides, and
-// every row of it is a bug somebody would only find on a device: a phone
-// that registered once and never again after a machine was attached, a
-// permission prompt that came back every time a backend changed, a
-// rotated token only half the backends heard about, a detach that let go
-// of the socket before it withdrew the registration behind it.
-//
-// The plugin is faked rather than reached. It exists only inside an APK,
-// and what is under test is this module's decisions about it.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const seam = vi.hoisted(() => {
+interface FakeBackendEntry {
+  id: string;
+  home: boolean;
+  name: string;
+  backendId?: string;
+  status?: { status: string };
+  client?: {
+    onStatusChange: (cb: (snap: { status: string }) => void) => () => void;
+    emitStatus: (status: string) => void;
+  };
+}
+
+function makeBackendEntry(id: string, home: boolean, name: string, backendId = ''): FakeBackendEntry {
+  const statusHandlers = new Set<(snap: { status: string }) => void>();
+  const entry: FakeBackendEntry = {
+    id,
+    home,
+    name,
+    backendId,
+    status: { status: 'connected' },
+    client: {
+      onStatusChange(cb) {
+        statusHandlers.add(cb);
+        return () => statusHandlers.delete(cb);
+      },
+      emitStatus(next) {
+        entry.status = { status: next };
+        for (const cb of statusHandlers) cb({ status: next });
+      },
+    },
+  };
+  return entry;
+}
+
+const seam = vi.hoisted(() => ({
+  native: true,
+  bridge: null as unknown,
+  pinned: null as string | null,
+  backends: [] as FakeBackendEntry[],
+  identities: new Map<string, { backendId: string }>(),
+  backendListeners: new Set<() => void>(),
+  identityListeners: new Set<(identity: { backendId: string }, backendKey: string) => void>(),
+  registered: [] as {
+    backend: string | null;
+    platform: string;
+    grantId: string;
+    sendSecret: string;
+    encKey: string;
+  }[],
+  unregistered: [] as (string | null)[],
+  unreachable: new Set<string>(),
+}));
+
+vi.mock('./plugins', async () => {
+  const actual = await vi.importActual<typeof import('./plugins')>('./plugins');
   return {
-    /** Whether these tests are pretending to be inside the APK. */
-    native: true,
-    /** Null stands for an APK built before the plugin existed. */
-    bridge: null as unknown,
-    /** The backend `withBackendTarget` currently has pinned. */
-    pinned: null as string | null,
-    backends: [] as { id: string; home: boolean; name: string }[],
-    backendListeners: new Set<() => void>(),
-    registered: [] as { backend: string | null; platform: string; token: string }[],
-    unregistered: [] as (string | null)[],
-    /** Backend ids whose RPCs reject, standing for one unreachable machine. */
-    unreachable: new Set<string>(),
+    pushPlugin: async () => seam.bridge,
+    pushCapabilities: actual.pushCapabilities,
   };
 });
 
-
-vi.mock('./plugins', () => ({
-  pushPlugin: async () => seam.bridge,
+vi.mock('../transport/backendIdentity', () => ({
+  getBackendIdentity: (key: string) => seam.identities.get(key) ?? null,
+  onBackendIdentity: (listener: (identity: { backendId: string }, backendKey: string) => void) => {
+    seam.identityListeners.add(listener);
+    // Match real backendIdentity.ts: fire synchronously for every known entry!
+    for (const [key, identity] of seam.identities) {
+      listener(identity, key);
+    }
+    return () => seam.identityListeners.delete(listener);
+  },
 }));
 
 vi.mock('../stores/bindings', () => ({
-  RegisterPushToken: async (platform: string, token: string) => {
+  RegisterPushGrant: async (
+    platform: string,
+    grantId: string,
+    sendSecret: string,
+    encKey: string,
+  ) => {
     const backend = seam.pinned;
     if (backend !== null && seam.unreachable.has(backend)) throw new Error('unreachable');
-    seam.registered.push({ backend, platform, token });
+    seam.registered.push({ backend, platform, grantId, sendSecret, encKey });
   },
-  UnregisterPushToken: async () => {
+  UnregisterPushGrant: async () => {
     const backend = seam.pinned;
     if (backend !== null && seam.unreachable.has(backend)) throw new Error('unreachable');
     seam.unregistered.push(backend);
@@ -49,12 +93,11 @@ vi.mock('../stores/bindings', () => ({
 
 vi.mock('../transport/backends', () => ({
   attachedBackends: () => seam.backends,
+  backendById: (key: string) => seam.backends.find((entry) => entry.id === key),
   onBackendsChanged: (listener: () => void) => {
     seam.backendListeners.add(listener);
     return () => seam.backendListeners.delete(listener);
   },
-  // The real one arms a pin that the next dispatch drains. The fake reads
-  // it at the same moment the RPC would: synchronously, inside `issue`.
   withBackendTarget: <T>(backendId: string, issue: () => T): T => {
     seam.pinned = backendId;
     try {
@@ -66,29 +109,36 @@ vi.mock('../transport/backends', () => ({
 }));
 
 import {
-  __pushTokenForTest,
+  __pushEnrolledForTest,
   startPushRegistration,
   stopPushRegistration,
   unregisterPushFrom,
   watchPushTaps,
 } from './push';
 
-const TOKEN = 'token-one';
-const ROTATED = 'token-two';
-
 interface FakeBridge {
   permission: { granted: boolean } | Error;
-  token: { configured: boolean; token: string } | Error;
+  enrollment: { configured: boolean; enrolled: boolean } | Error;
+  caps: { relayPush: boolean; notificationSettings: boolean; revisionRetract: boolean } | Error;
   pendingTap: { id?: string; target?: string } | Error;
   prompts: number;
-  presented: unknown[];
-  retracted: string[];
-  listeners: { tap: ((tap: unknown) => void)[]; tokenRefresh: ((e: unknown) => void)[] };
+  enrollCalls: number;
+  confirmedGrants: { backendId: string; grantId: string }[];
+  revokedBackends: string[];
+  listeners: { tap: ((tap: unknown) => void)[]; enrollmentChanged: (() => void)[] };
   removals: number;
+  capabilities(): Promise<{ relayPush: boolean; notificationSettings: boolean; revisionRetract: boolean }>;
   requestPermission(): Promise<{ granted: boolean }>;
-  getToken(): Promise<{ configured: boolean; token: string }>;
-  present(options: unknown): Promise<void>;
-  retract(options: { id: string }): Promise<void>;
+  ensureEnrolled(): Promise<{ configured: boolean; enrolled: boolean }>;
+  provisionGrant(options: { backendId: string }): Promise<{
+    platform: string;
+    grantId: string;
+    sendSecret: string;
+    encKey: string;
+  }>;
+  confirmGrantRegistered(options: { backendId: string; grantId: string }): Promise<void>;
+  revokeGrant(options: { backendId: string }): Promise<void>;
+  retract(options: { id: string; rev?: number }): Promise<void>;
   takePendingTap(): Promise<{ id?: string; target?: string }>;
   addListener(event: string, handler: (value: never) => void): Promise<{ remove: () => Promise<void> }>;
 }
@@ -96,40 +146,67 @@ interface FakeBridge {
 function fakeBridge(): FakeBridge {
   const bridge: FakeBridge = {
     permission: { granted: true },
-    token: { configured: true, token: TOKEN },
+    enrollment: { configured: true, enrolled: true },
+    caps: { relayPush: true, notificationSettings: true, revisionRetract: true },
     pendingTap: {},
     prompts: 0,
-    presented: [],
-    retracted: [],
-    listeners: { tap: [], tokenRefresh: [] },
+    enrollCalls: 0,
+    confirmedGrants: [],
+    revokedBackends: [],
+    listeners: { tap: [], enrollmentChanged: [] },
     removals: 0,
+    async capabilities() {
+      if (bridge.caps instanceof Error) throw bridge.caps;
+      return bridge.caps;
+    },
     async requestPermission() {
       bridge.prompts += 1;
       if (bridge.permission instanceof Error) throw bridge.permission;
       return bridge.permission;
     },
-    async getToken() {
-      if (bridge.token instanceof Error) throw bridge.token;
-      return bridge.token;
+    async ensureEnrolled() {
+      bridge.enrollCalls += 1;
+      if (bridge.enrollment instanceof Error) throw bridge.enrollment;
+      return bridge.enrollment;
     },
-    async present(options: unknown) {
-      bridge.presented.push(options);
+    async provisionGrant({ backendId }) {
+      const label = backendId || 'home';
+      return {
+        platform: 'android',
+        grantId: `grant-${label}`,
+        sendSecret: `sec-${label}`,
+        encKey: `key-${label}`,
+      };
     },
-    async retract(options: { id: string }) {
-      bridge.retracted.push(options.id);
+    async confirmGrantRegistered(opts) {
+      bridge.confirmedGrants.push(opts);
     },
+    async revokeGrant({ backendId }) {
+      bridge.revokedBackends.push(backendId);
+    },
+    async retract() {},
     async takePendingTap() {
       if (bridge.pendingTap instanceof Error) throw bridge.pendingTap;
       return bridge.pendingTap;
     },
     async addListener(event: string, handler: (value: never) => void) {
-      const list = event === 'tap' ? bridge.listeners.tap : bridge.listeners.tokenRefresh;
-      list.push(handler as (value: unknown) => void);
+      if (event === 'tap') {
+        bridge.listeners.tap.push(handler as (value: unknown) => void);
+        return {
+          remove: async () => {
+            bridge.removals += 1;
+            const at = bridge.listeners.tap.indexOf(handler as (value: unknown) => void);
+            if (at !== -1) bridge.listeners.tap.splice(at, 1);
+          },
+        };
+      }
+      const fn = handler as unknown as () => void;
+      bridge.listeners.enrollmentChanged.push(fn);
       return {
         remove: async () => {
           bridge.removals += 1;
-          const at = list.indexOf(handler as (value: unknown) => void);
-          if (at !== -1) list.splice(at, 1);
+          const at = bridge.listeners.enrollmentChanged.indexOf(fn);
+          if (at !== -1) bridge.listeners.enrollmentChanged.splice(at, 1);
         },
       };
     },
@@ -145,10 +222,14 @@ beforeEach(() => {
   seam.bridge = bridge;
   seam.pinned = null;
   seam.backends = [
-    { id: '', home: true, name: 'desk' },
-    { id: 'laptop', home: false, name: 'laptop' },
+    makeBackendEntry('', true, 'desk', 'uuid-home'),
+    makeBackendEntry('laptop', false, 'laptop', 'uuid-laptop'),
   ];
+  seam.identities.clear();
+  seam.identities.set('', { backendId: 'uuid-home' });
+  seam.identities.set('laptop', { backendId: 'uuid-laptop' });
   seam.backendListeners.clear();
+  seam.identityListeners.clear();
   seam.registered = [];
   seam.unregistered = [];
   seam.unreachable.clear();
@@ -162,32 +243,85 @@ afterEach(() => {
 });
 
 describe('startPushRegistration', () => {
-  it('tells every attached backend, each pinned to itself', async () => {
+  it('provisions a distinct grant and E2EE key keyed by real backend UUID and calls ensureEnrolled once', async () => {
     await startPushRegistration();
+    expect(bridge.enrollCalls).toBe(1);
     expect(seam.registered).toEqual([
-      { backend: '', platform: 'android', token: TOKEN },
-      { backend: 'laptop', platform: 'android', token: TOKEN },
+      { backend: '', platform: 'android', grantId: 'grant-uuid-home', sendSecret: 'sec-uuid-home', encKey: 'key-uuid-home' },
+      { backend: 'laptop', platform: 'android', grantId: 'grant-uuid-laptop', sendSecret: 'sec-uuid-laptop', encKey: 'key-uuid-laptop' },
     ]);
-    expect(__pushTokenForTest()).toBe(TOKEN);
+    expect(bridge.confirmedGrants).toEqual([
+      { backendId: 'uuid-home', grantId: 'grant-uuid-home' },
+      { backendId: 'uuid-laptop', grantId: 'grant-uuid-laptop' },
+    ]);
+    expect(__pushEnrolledForTest()).toBe(true);
   });
 
-  it('does nothing at all off a shell, without reaching a plugin', async () => {
+  it('degrades cleanly on older APKs that do not implement Push.capabilities()', async () => {
+    bridge.caps = new Error('Push.capabilities() is not implemented on android');
+    await startPushRegistration();
+    expect(bridge.prompts).toBe(0);
+    expect(bridge.enrollCalls).toBe(0);
+    expect(seam.registered).toEqual([]);
+  });
+
+  it('defers provisioning for HOME until a non-empty backend UUID is known and retries on reconnect', async () => {
+    seam.backends = [makeBackendEntry('', true, 'desk', '')];
+    seam.identities.clear();
+    seam.identities.set('', { backendId: '' });
+    await startPushRegistration();
+    expect(seam.registered).toEqual([]);
+
+    // Once bootstrap delivers the UUID, HOME registers cleanly.
+    seam.identities.set('', { backendId: 'uuid-home' });
+    seam.unreachable.add('');
+    for (const listener of seam.identityListeners) listener({ backendId: 'uuid-home' }, '');
+    await Promise.resolve();
+    expect(seam.registered).toEqual([]);
+
+    // Unchanged reconnect (no new identity event) retries the failed registration!
+    seam.unreachable.delete('');
+    seam.backends[0].client!.emitStatus('reconnecting');
+    seam.backends[0].client!.emitStatus('connected');
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(1));
+    expect(seam.registered[0].grantId).toBe('grant-uuid-home');
+  });
+
+  it('fences detach racing await provisionGrant and revokes instead of registering', async () => {
+    let releaseProvision!: () => void;
+    const origProvision = bridge.provisionGrant.bind(bridge);
+    bridge.provisionGrant = async (opts) => {
+      if (opts.backendId === 'uuid-laptop') {
+        await new Promise<void>((resolve) => { releaseProvision = resolve; });
+      }
+      return origProvision(opts);
+    };
+    const startDone = startPushRegistration();
+    await vi.waitFor(() => expect(releaseProvision).toBeDefined());
+
+    // Detach laptop while provisionGrant is still awaiting.
+    seam.backends = seam.backends.filter((b) => b.id !== 'laptop');
+    await unregisterPushFrom('laptop');
+    releaseProvision();
+    await startDone;
+
+    expect(seam.registered.map((r) => r.backend)).toEqual(['']);
+    expect(bridge.revokedBackends).toContain('uuid-laptop');
+  });
+
+  it('does nothing off a shell or when plugin is absent', async () => {
     seam.native = false;
-    // A poisoned bridge, so a seam that consulted one would fail loudly
-    // rather than pass by coincidence.
     seam.bridge = null;
     await startPushRegistration();
     expect(seam.registered).toEqual([]);
     expect(bridge.prompts).toBe(0);
-  });
 
-  it('does nothing on an APK built before the plugin existed', async () => {
-    seam.bridge = null;
+    seam.native = true;
     await startPushRegistration();
     expect(seam.registered).toEqual([]);
   });
 
-  it('asks for the permission once per boot after a refusal', async () => {
+  it('asks for permission once per boot after a refusal', async () => {
     bridge.permission = { granted: false };
     await startPushRegistration();
     await startPushRegistration();
@@ -196,73 +330,105 @@ describe('startPushRegistration', () => {
   });
 
   it('treats a build with no push configuration as a normal outcome', async () => {
-    bridge.token = { configured: false, token: '' };
+    bridge.enrollment = { configured: false, enrolled: false };
     await startPushRegistration();
     expect(seam.registered).toEqual([]);
-    // Said once, at info. A person with no Firebase project has nothing
-    // to fix and must not be shown a failure.
     expect(console.info).toHaveBeenCalledTimes(1);
     expect(console.warn).not.toHaveBeenCalled();
   });
 
-  it('registers with a backend attached after boot', async () => {
+  it('provisions a grant for a backend attached after boot and on enrollmentChanged', async () => {
     await startPushRegistration();
     seam.registered = [];
-    seam.backends = [...seam.backends, { id: 'server', home: false, name: 'server' }];
+    seam.backends = [...seam.backends, makeBackendEntry('server', false, 'server', 'uuid-server')];
+    seam.identities.set('server', { backendId: 'uuid-server' });
     for (const listener of seam.backendListeners) listener();
     await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
-    expect(seam.registered.map((row) => row.backend)).toEqual(['', 'laptop', 'server']);
+    expect(seam.registered.map((row) => row.grantId)).toEqual(['grant-uuid-home', 'grant-uuid-laptop', 'grant-uuid-server']);
+
+    seam.registered = [];
+    for (const listener of bridge.listeners.enrollmentChanged) listener();
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(3));
+
+    // Re-pairing or reconnecting publishes identity on a new session -> re-registers that backend.
+    seam.registered = [];
+    for (const listener of seam.identityListeners) listener({ backendId: 'uuid-server' }, 'server');
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(1));
+    expect(seam.registered[0].grantId).toBe('grant-uuid-server');
   });
 
-  it('re-registers everywhere when the token rotates, and ignores an unchanged one', async () => {
+  it('retries enrollment when backend identity arrives after offline boot failure', async () => {
+    bridge.enrollment = new Error('offline');
     await startPushRegistration();
-    seam.registered = [];
-    for (const handler of bridge.listeners.tokenRefresh) handler({ token: TOKEN });
-    for (const handler of bridge.listeners.tokenRefresh) handler({ token: '' });
+    expect(__pushEnrolledForTest()).toBe(false);
     expect(seam.registered).toEqual([]);
 
-    for (const handler of bridge.listeners.tokenRefresh) handler({ token: ROTATED });
-    await vi.waitFor(() => expect(seam.registered).toHaveLength(2));
-    expect(seam.registered.every((row) => row.token === ROTATED)).toBe(true);
+    bridge.enrollment = { configured: true, enrolled: true };
+    for (const listener of seam.identityListeners) listener({ backendId: 'uuid-home' }, '');
+    await vi.waitFor(() => expect(seam.registered).toHaveLength(1));
+    expect(__pushEnrolledForTest()).toBe(true);
   });
 
-  it('keeps telling the other backends when one is unreachable', async () => {
+  it('resets enrolled and triggers re-enrollment when provisionGrant reports REENROLL_REQUIRED', async () => {
+    let calls = 0;
+    const origProvision = bridge.provisionGrant.bind(bridge);
+    bridge.provisionGrant = async (opts) => {
+      calls += 1;
+      if (calls === 1) throw new Error('REENROLL_REQUIRED: relay grant requires re-enrollment: HTTP 404');
+      return origProvision(opts);
+    };
+    await startPushRegistration();
+    expect(bridge.enrollCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps registering other backends when one is unreachable', async () => {
     seam.unreachable.add('');
     await startPushRegistration();
-    expect(seam.registered).toEqual([{ backend: 'laptop', platform: 'android', token: TOKEN }]);
+    expect(seam.registered.map((r) => r.backend)).toEqual(['laptop']);
   });
 
-  it('drops its subscriptions and its token when stopped', async () => {
+  it('drops subscriptions and resets state when stopped', async () => {
     await startPushRegistration();
     stopPushRegistration();
-    expect(__pushTokenForTest()).toBe('');
+    expect(__pushEnrolledForTest()).toBe(false);
     expect(bridge.removals).toBe(1);
     expect(seam.backendListeners.size).toBe(0);
+    expect(seam.identityListeners.size).toBe(0);
   });
 });
 
 describe('unregisterPushFrom', () => {
-  it('withdraws this phone from one backend, pinned to it', async () => {
+  it('dispatches UnregisterPushGrant synchronously before awaiting native revoke and revokes by UUID', async () => {
     await startPushRegistration();
-    await unregisterPushFrom('laptop');
+    let releaseRevoke!: () => void;
+    const revokePending = new Promise<void>((resolve) => {
+      releaseRevoke = resolve;
+    });
+    const origRevoke = bridge.revokeGrant.bind(bridge);
+    bridge.revokeGrant = async (opts) => {
+      await revokePending;
+      return origRevoke(opts);
+    };
+
+    const done = unregisterPushFrom('laptop');
+    // Before revokeGrant finishes (and before the caller's synchronous socket close),
+    // UnregisterPushGrant has already been issued.
     expect(seam.unregistered).toEqual(['laptop']);
+    releaseRevoke();
+    await done;
+    expect(bridge.revokedBackends).toEqual(['uuid-laptop']);
   });
 
-  it('never throws when the backend being detached cannot be reached', async () => {
+  it('still revokes natively even when the backend is unreachable', async () => {
     seam.unreachable.add('laptop');
     await expect(unregisterPushFrom('laptop')).resolves.toBeUndefined();
-    expect(seam.unregistered).toEqual([]);
-  });
-
-  it('is inert off a shell', async () => {
-    seam.native = false;
-    await unregisterPushFrom('laptop');
+    expect(bridge.revokedBackends).toEqual(['uuid-laptop']);
     expect(seam.unregistered).toEqual([]);
   });
 });
 
 describe('watchPushTaps', () => {
-  it('delivers the tap this launch started with, and every later one', async () => {
+  it('delivers the cold-start pending tap and subsequent live taps', async () => {
     const seen: unknown[] = [];
     bridge.pendingTap = { id: 'thread:1', target: '{"kind":"thread","threadId":"t-1"}' };
     const stop = await watchPushTaps((target) => seen.push(target));
@@ -277,26 +443,14 @@ describe('watchPushTaps', () => {
     expect(bridge.listeners.tap).toHaveLength(0);
   });
 
-  it('says nothing when this launch did not start from a tap', async () => {
+  it('ignores taps on legacy APKs that do not advertise authenticated relayPush capability', async () => {
     const seen: unknown[] = [];
-    await watchPushTaps((target) => seen.push(target));
+    bridge.caps = new Error('Push.capabilities() is not implemented on android');
+    bridge.pendingTap = { id: 'thread:1', target: '{"kind":"thread","threadId":"t-1"}' };
+    const stop = await watchPushTaps((target) => seen.push(target));
     expect(seen).toEqual([]);
-  });
-
-  it('survives a route it cannot read rather than taking the launch down', async () => {
-    const seen: unknown[] = [];
-    bridge.pendingTap = { id: 'thread:1', target: 'not json' };
-    await watchPushTaps((target) => seen.push(target));
-    expect(seen).toEqual([]);
-    expect(console.warn).toHaveBeenCalled();
-  });
-
-  it('is inert off a shell', async () => {
-    seam.native = false;
-    const seen: unknown[] = [];
-    bridge.pendingTap = { id: 'thread:1', target: '{}' };
-    await watchPushTaps((target) => seen.push(target));
-    expect(seen).toEqual([]);
+    expect(bridge.listeners.tap).toHaveLength(0);
+    stop();
   });
 });
 

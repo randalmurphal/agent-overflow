@@ -1,8 +1,10 @@
 package dev.agentoverflow.app.push;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.provider.Settings;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -15,25 +17,14 @@ import com.getcapacitor.annotation.PermissionCallback;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
 
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The five calls {@code frontend/src/lib/native/push.ts} and {@code
- * stores/pushPresenter.svelte.ts} make, plus the tap event.
- *
- * <p>Ours rather than {@code @capacitor/push-notifications}, for the
- * reason {@link PushMessagingService} states: that plugin renders only
- * Google-composed notifications and cannot cancel one, and cancelling is
- * half of this feature.
- *
- * <p><b>A build with no {@code google-services.json} still works.</b>
- * Firebase self-initialises from resources that file generates, so
- * without it there is no default {@code FirebaseApp} and every messaging
- * call would throw. {@link #getToken} therefore answers a TYPED "not
- * configured" instead, and the web seam reads that as "this phone cannot
- * be woken" and stops — no error banner, no retry loop. That is the
- * state of the development box, and it is a state an APK is allowed to
- * be in.
+ * Capacitor plugin bridging Android FID push enrollment, per-backend grant
+ * provisioning/revocation, live-socket retractions, and authenticated tap
+ * routing.
  */
 @CapacitorPlugin(
         name = "Push",
@@ -43,61 +34,32 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class PushPlugin extends Plugin {
 
     static final String NOTIFICATIONS = "notifications";
-
-    /**
-     * Whether this app is on screen right now.
-     *
-     * <p>Read by {@link PushMessagingService}, which runs on its own
-     * thread with no activity of its own, to decide whether to drop a
-     * presentation the app's own socket is already showing.
-     *
-     * <p>Static and set from the plugin's own resume/pause hooks rather
-     * than through {@code androidx.lifecycle:lifecycle-process}. Same
-     * answer, one fewer dependency, and it fails in the right direction:
-     * a process that was killed comes back with this false, so a message
-     * arriving before the app is up is POSTED rather than silently
-     * dropped.
-     */
     private static final AtomicBoolean FOREGROUND = new AtomicBoolean(false);
-
-    /**
-     * The live instance, for {@link PushMessagingService#onNewToken} to
-     * reach. Null whenever the bridge is not up, which is normal: the
-     * token is stored before this is consulted, and the next launch reads
-     * it from there.
-     */
     private static volatile PushPlugin live;
 
     static boolean appIsForeground() {
         return FOREGROUND.get();
     }
 
-    /**
-     * Offer a rotated token to the page, if there is a page.
-     *
-     * <p>Fire and forget by design. {@link PushMessagingService} has
-     * already written it down, so a phone whose app is not running
-     * registers the new token on its next launch instead.
-     */
-    static void deliverRefreshedToken(String token) {
+    static void notifyEnrollmentChanged() {
         PushPlugin plugin = live;
         if (plugin == null) {
             return;
         }
-        JSObject payload = new JSObject();
-        payload.put("token", token);
-        plugin.notifyListeners("tokenRefresh", payload);
+        plugin.notifyListeners("enrollmentChanged", new JSObject());
     }
+
+    private JSObject pendingTap;
 
     @Override
     public void load() {
         live = this;
-        // The cold-start intent. A tap on a notification while the app is
-        // DEAD launches the activity with the extras attached, and there
-        // is no onNewIntent for that case — reading only that one would
-        // lose every tap on a phone that had been idle, which is most of
-        // them.
-        pendingTap = tapFrom(getActivity() == null ? null : getActivity().getIntent());
+        Context ctx = getContext();
+        if (ctx != null) {
+            AndroidTray.ensureChannels(ctx);
+            AndroidTray.tapSecret(ctx);
+        }
+        pendingTap = tapFrom(ctx, getActivity() == null ? null : getActivity().getIntent());
     }
 
     @Override
@@ -111,6 +73,8 @@ public class PushPlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         FOREGROUND.set(true);
+        Context appCtx = getContext().getApplicationContext();
+        PushMessagingService.RELAY_IO.execute(() -> PushRelayClient.getInstance(appCtx).flushPendingRevokes());
     }
 
     @Override
@@ -120,28 +84,14 @@ public class PushPlugin extends Plugin {
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
-        JSObject tap = tapFrom(intent);
+        JSObject tap = tapFrom(getContext(), intent);
         if (tap != null) {
             notifyListeners("tap", tap);
         }
     }
 
-    /**
-     * A tap that arrived before the web layer was listening.
-     *
-     * <p>Held rather than emitted, because a cold start reaches {@link
-     * #load} long before the page has added its listener, and an event
-     * fired into nobody is a tap that opened nothing. The page collects
-     * it with {@link #takePendingTap} as its first act.
-     */
-    private JSObject pendingTap;
-
-    /** The permission prompt, on the versions that have one. */
     @PluginMethod
     public void requestPermission(PluginCall call) {
-        // Below API 33 posting a notification needs no runtime grant, so
-        // the honest answer is "granted" rather than a prompt that would
-        // never appear.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             call.resolve(granted(true));
             return;
@@ -159,71 +109,119 @@ public class PushPlugin extends Plugin {
     }
 
     /**
-     * This device's registration token.
-     *
-     * <p>Answers {@code {configured: false, token: ""}} when Firebase is
-     * not initialised, which is a fact about the build rather than a
-     * failure of this call — hence a resolve and not a reject. The web
-     * seam stops there and never asks again this launch.
+     * Ensures this installation has an active FCM FID confirmed with the push
+     * relay. Uses {@code FirebaseMessaging.register()} (required by
+     * firebase-messaging 25.1.3 when {@code firebase_messaging_installation_id_enabled=true});
+     * the FID arrives via {@link PushMessagingService#onRegistered(String)}
+     * and fires {@code enrollmentChanged} once confirmed.
      */
     @PluginMethod
-    public void getToken(PluginCall call) {
-        if (FirebaseApp.getApps(getContext()).isEmpty()) {
+    public void ensureEnrolled(PluginCall call) {
+        Context appCtx = getContext().getApplicationContext();
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
             JSObject answer = new JSObject();
             answer.put("configured", false);
-            answer.put("token", "");
+            answer.put("enrolled", false);
             call.resolve(answer);
             return;
         }
+        boolean force = Boolean.TRUE.equals(call.getBoolean("forceReconfirm", false));
+        String fid = PushMessagingService.rememberedFid(appCtx);
+        if (fid != null && !fid.isEmpty()) {
+            PushMessagingService.RELAY_IO.execute(() -> {
+                try {
+                    boolean confirmed = PushRelayClient.getInstance(appCtx)
+                            .startChallengeIfNeeded("android", fid, System.currentTimeMillis(), force);
+                    JSObject answer = new JSObject();
+                    answer.put("configured", true);
+                    answer.put("enrolled", confirmed);
+                    call.resolve(answer);
+                } catch (IOException e) {
+                    call.reject(e.getMessage());
+                }
+            });
+            return;
+        }
+        // Trigger FCM FID registration; PushMessagingService.onRegistered will
+        // run the relay challenge and emit `enrollmentChanged` once confirmed.
         FirebaseMessaging.getInstance()
-                .getToken()
+                .register()
                 .addOnCompleteListener(task -> {
                     if (!task.isSuccessful()) {
                         Exception cause = task.getException();
-                        call.reject(cause == null ? "no registration token" : cause.getMessage());
+                        call.reject(cause == null ? "FCM registration failed" : cause.getMessage());
                         return;
                     }
-                    String token = task.getResult();
-                    PushMessagingService.rememberToken(getContext(), token);
                     JSObject answer = new JSObject();
                     answer.put("configured", true);
-                    answer.put("token", token);
+                    answer.put("enrolled", false);
                     call.resolve(answer);
                 });
     }
 
-    /**
-     * Present a notification the app's own socket delivered.
-     *
-     * <p>Through the SAME {@link TrayNotifier} the pushed path uses, so
-     * the two cannot drift apart on channel, tag, or what a retraction
-     * cancels. The foreground flag is passed as false because the caller
-     * has already decided: the page only calls this while its lease says
-     * background.
-     *
-     * <p>This content came over the paired session and not through
-     * Google, so it may carry the thread title the pushed payload may
-     * not. That difference is the whole reason both paths exist.
-     */
     @PluginMethod
-    public void present(PluginCall call) {
-        String id = call.getString("id", "");
-        if (id == null || id.isEmpty()) {
-            call.reject("a notification needs an id");
+    public void capabilities(PluginCall call) {
+        JSObject answer = new JSObject();
+        answer.put("relayPush", true);
+        answer.put("notificationSettings", true);
+        answer.put("revisionRetract", true);
+        call.resolve(answer);
+    }
+
+    @PluginMethod
+    public void provisionGrant(PluginCall call) {
+        String backendId = call.getString("backendId", "");
+        if (backendId == null || backendId.isEmpty()) {
+            call.reject("provisionGrant requires a non-empty backendId");
             return;
         }
-        notifier().apply(
-                TrayNotifier.Action.presentation(new TrayNotifier.Presentation(
-                        id,
-                        call.getString("kind", ""),
-                        call.getString("title", ""),
-                        call.getString("body", ""),
-                        call.getString("target", ""))),
-                false);
+        Context appCtx = getContext().getApplicationContext();
+        PushMessagingService.RELAY_IO.execute(() -> {
+            try {
+                PushRelayClient.GrantProvision prov = PushRelayClient.getInstance(appCtx)
+                        .provisionGrant(backendId, System.currentTimeMillis());
+                JSObject answer = new JSObject();
+                answer.put("platform", prov.platform);
+                answer.put("grantId", prov.grantId);
+                answer.put("sendSecret", prov.sendSecret);
+                answer.put("encKey", prov.encKeyB64);
+                call.resolve(answer);
+            } catch (IOException | GeneralSecurityException e) {
+                call.reject(e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void confirmGrantRegistered(PluginCall call) {
+        String backendId = call.getString("backendId", "");
+        String grantId = call.getString("grantId", "");
+        Context appCtx = getContext().getApplicationContext();
+        PushRelayClient relay = PushRelayClient.getInstance(appCtx);
+        relay.confirmGrantRegistered(backendId, grantId);
+        PushMessagingService.RELAY_IO.execute(relay::flushPendingRevokes);
         call.resolve();
     }
 
-    /** Withdraw one by id. */
+    /**
+     * Strict revoke order:
+     * 1) Synchronously wipe local grant key + queue relay DELETE (prevents any
+     *    concurrent FCM push from decrypting after this call).
+     * 2) Atomically cancel active tray entries and clear revision state under
+     *    the tray lock.
+     * 3) Flush relay DELETE asynchronously on the IO executor.
+     */
+    @PluginMethod
+    public void revokeGrant(PluginCall call) {
+        String backendId = call.getString("backendId", "");
+        Context appCtx = getContext().getApplicationContext();
+        PushRelayClient relay = PushRelayClient.getInstance(appCtx);
+        relay.revokeLocalKeyAndQueue(backendId);
+        TrayStateStore.getInstance(appCtx).clearBackendLocked(new AndroidTray(appCtx), backendId);
+        PushMessagingService.RELAY_IO.execute(relay::flushPendingRevokes);
+        call.resolve();
+    }
+
     @PluginMethod
     public void retract(PluginCall call) {
         String id = call.getString("id", "");
@@ -231,23 +229,48 @@ public class PushPlugin extends Plugin {
             call.reject("a retraction needs an id");
             return;
         }
-        notifier().apply(TrayNotifier.Action.retraction(id), false);
+        long rev = readRev(call);
+        Context appCtx = getContext().getApplicationContext();
+        TrayNotifier notifier = new TrayNotifier(
+                new AndroidTray(appCtx),
+                TrayStateStore.getInstance(appCtx));
+        notifier.apply(TrayNotifier.Action.retraction(id, rev, 0L), false, System.currentTimeMillis());
         call.resolve();
     }
 
     /**
-     * The tap this launch started with, once. Answers an empty object
-     * when the app was opened normally.
+     * Reads the monotonic notification revision from Capacitor's JSObject.
+     * {@code PluginCall.getLong} returns null for small JSON numbers parsed as
+     * {@link Integer} by {@code org.json}, so read through {@code optLong}.
      */
+    static long readRev(PluginCall call) {
+        if (call == null || call.getData() == null) {
+            return 0L;
+        }
+        long rev = call.getData().optLong("rev", 0L);
+        return Math.max(rev, 0L);
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        try {
+            Context appCtx = getContext().getApplicationContext();
+            AndroidTray.ensureChannels(appCtx);
+            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, appCtx.getPackageName())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            appCtx.startActivity(intent);
+            call.resolve();
+        } catch (RuntimeException e) {
+            call.reject("could not open system notification settings", e);
+        }
+    }
+
     @PluginMethod
     public void takePendingTap(PluginCall call) {
         JSObject tap = pendingTap;
         pendingTap = null;
         call.resolve(tap == null ? new JSObject() : tap);
-    }
-
-    private TrayNotifier notifier() {
-        return new TrayNotifier(new AndroidTray(getContext()));
     }
 
     private static JSObject granted(boolean value) {
@@ -257,12 +280,16 @@ public class PushPlugin extends Plugin {
     }
 
     /**
-     * The tap payload an intent carries, or null when it carries none.
-     * The target rides through untouched: its field names belong to the
-     * Go and page halves, not to this one.
+     * Validates that the tap intent carries this installation's private tap
+     * secret so external apps cannot forge navigation intents to exported
+     * {@code MainActivity}.
      */
-    private static JSObject tapFrom(Intent intent) {
-        if (intent == null) {
+    private static JSObject tapFrom(Context context, Intent intent) {
+        if (context == null || intent == null) {
+            return null;
+        }
+        String suppliedSecret = intent.getStringExtra(AndroidTray.EXTRA_TAP_SECRET);
+        if (suppliedSecret == null || !suppliedSecret.equals(AndroidTray.tapSecret(context))) {
             return null;
         }
         String target = intent.getStringExtra(AndroidTray.EXTRA_TARGET);

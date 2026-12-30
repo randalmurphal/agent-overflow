@@ -128,6 +128,7 @@ const SHELL_ORIGIN = 'https://shell.agent-overflow.invalid';
  */
 const EXTRA_TARGET = 'dev.agentoverflow.app.push.TARGET';
 const EXTRA_ID = 'dev.agentoverflow.app.push.ID';
+const EXTRA_TAP_SECRET = 'dev.agentoverflow.app.push.TAP_SECRET';
 
 /**
  * The PIN `scripts/android-smoke.sh` sets before the run and clears after.
@@ -446,7 +447,10 @@ const test = base.extend<ShellFixtures>({
   // phone can reach it. Torn down in the order it was built up, so a
   // failed run does not leave a forward pointing at a dead port.
   harness: async ({ device }, use) => {
-    const harness = await launchHarness();
+    const liveRelay = process.env.AO_LIVE_PUSH_RELAY_URL ?? '';
+    const harness = await launchHarness(
+      liveRelay !== '' ? { env: { AO_LIVE_PUSH_RELAY_URL: liveRelay } } : undefined,
+    );
     const port = String(harness.bootstrap.port);
     const serial = device.serial();
     await run(adbPath(), ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
@@ -1597,10 +1601,33 @@ test('a notification tap opens its thread after the lock is answered', async ({
   const target = JSON.stringify({ kind: 'thread', threadId: tappedThreadId });
   const tag = `thread:${tappedThreadId}`;
 
-  // A dead process is the case: a phone woken by a push was not running.
+  // 1. An unauthenticated external intent (missing EXTRA_TAP_SECRET) must be
+  //    rejected so other apps cannot spoof navigation into exported MainActivity.
   await device.shell(`am force-stop ${SHELL_PACKAGE}`);
   await device.shell(
     `am start -n ${SHELL_ACTIVITY} --es ${EXTRA_TARGET} '${target}' --es ${EXTRA_ID} '${tag}'`,
+  );
+  const spoofed = await shellPage(device);
+  const spoofedLock = spoofed.getByTestId('app-lock');
+  await expect(spoofedLock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
+  await passCredentialPrompt(device, spoofedLock);
+  await expect(spoofed.getByTestId('thread-row').filter({ hasText: 'Tapped thread' })).toBeVisible({
+    timeout: PAIRED_MOUNT_MS,
+  });
+  await expect(spoofed.locator('html')).toHaveAttribute('data-compact-screen', 'list');
+
+  // 2. Read the installation's private tap secret (debuggable build only) and
+  //    deliver an authentic notification tap on a cold process.
+  const prefsXml = (
+    await device.shell(`run-as ${SHELL_PACKAGE} cat shared_prefs/dev.agentoverflow.app.push.tap.xml`)
+  ).toString();
+  const secretMatch = prefsXml.match(/name="secret">([^<]+)</);
+  expect(secretMatch?.[1], 'PushPlugin must persist a per-install tap secret').toBeTruthy();
+  const tapSecret = secretMatch![1];
+
+  await device.shell(`am force-stop ${SHELL_PACKAGE}`);
+  await device.shell(
+    `am start -n ${SHELL_ACTIVITY} --es ${EXTRA_TARGET} '${target}' --es ${EXTRA_ID} '${tag}' --es ${EXTRA_TAP_SECRET} '${tapSecret}'`,
   );
 
   const tapped = await shellPage(device);
@@ -1626,6 +1653,64 @@ test('a notification tap opens its thread after the lock is answered', async ({
     timeout: PAIRED_MOUNT_MS,
   });
   await expect(tapped.getByTestId('chat-header-title')).toHaveText('Tapped thread');
+});
+
+test('phone notification channels, mobile Notifications settings, and Open system settings work on Android', async ({
+  device,
+  harness,
+  page,
+}) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'shell-notif-settings',
+        repo: { commits: [{ files: { 'README.md': 'ok' } }] },
+        threads: [{ title: 'Notif settings thread', turns: [{ userText: 'hi', items: [{ kind: 'assistant_text', summary: 'ok' }] }] }],
+      },
+    ],
+  });
+  await pairAndUnlock(harness, page, device);
+  await expect(page.getByTestId('thread-row').filter({ hasText: 'Notif settings thread' })).toBeVisible({
+    timeout: PAIRED_MOUNT_MS,
+  });
+
+  // 1. All three notification channels are registered on boot with the right
+  //    importance levels, and the legacy single channel is absent.
+  const notifDump = (await device.shell('dumpsys notification --noredact')).toString();
+  expect(notifDump).toContain("mId='ao-needs-you', mName=Needs you");
+  expect(notifDump).toContain("mId='ao-finished', mName=Finished");
+  expect(notifDump).toContain("mId='ao-problems', mName=Problems & updates");
+  expect(notifDump).not.toContain("mId='agent-overflow'");
+
+  // 2. Settings -> Notifications shows mobile controls (Master, 3 categories,
+  //    hidden threads, Open system settings) and hides desktop-only controls.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+  await expect(page.getByText('Needs you', { exact: true })).toBeVisible();
+  await expect(page.getByText('Finished', { exact: true })).toBeVisible();
+  await expect(page.getByText('Problems & updates', { exact: true })).toBeVisible();
+  await expect(page.getByText('Threads not in the sidebar', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('open-phone-notification-settings')).toBeVisible();
+  await expect(page.getByText('Quiet when', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Sounds', { exact: true })).toHaveCount(0);
+
+  // 3. Tapping Open system settings opens Android's OS notification settings
+  //    activity over the app, and Back returns cleanly with no error.
+  await page.getByTestId('open-phone-notification-settings').click();
+  await expect
+    .poll(async () => focusedWindow(device), {
+      message: 'Open system settings must launch Android notification settings',
+      timeout: 15_000,
+    })
+    .not.toContain(SHELL_PACKAGE);
+  await pressBack(device);
+  await expect
+    .poll(async () => focusedWindow(device), {
+      message: 'Back must return to the Agent Overflow shell',
+      timeout: 15_000,
+    })
+    .toContain(SHELL_PACKAGE);
+  await expect(page.getByTestId('phone-notification-settings-error')).toHaveCount(0);
 });
 
 /** One event the `Speech` plugin sent the page, in arrival order. */
@@ -1810,27 +1895,23 @@ test('read-aloud reads a reply through the phone’s text-to-speech', async ({ d
 // Everything up to Google is machine-testable and tested: what the
 // backend composes (`tests/push.spec.ts`, against the harness recorder),
 // what the tray does with a message (`TrayNotifierTest`), and what a tap
-// does (the case above, extras delivered with `am start`). What none of
-// them can prove is that a REAL Firebase project accepts the credential,
-// that Google delivers the data message, and that `PushService` on a real
-// phone renders it into the tray. That needs an APK built with
-// `google-services.json` (mobile/AGENTS.md § google-services.json) and
-// the matching service-account key — machine-specific facts, so this case
-// skips itself unless `AO_ANDROID_PUSH_CREDENTIAL` names the key file.
-// It is a manual gate in the same sense as `make provider-smoke`: run it
-// when the Firebase project or the push path changes.
+// does (the case above, authenticated with `EXTRA_TAP_SECRET`). What none of
+// them can prove is that the live Cloud Run push relay, Firestore, and Google
+// FCM deliver a real encrypted push that `PushMessagingService` decrypts and
+// renders in the Android tray. That needs an APK built with
+// `google-services.json` (`mobile/AGENTS.md`) and `AO_LIVE_PUSH_RELAY_URL`
+// pointing at the live relay. It is a manual gate in the same sense as
+// `make provider-smoke`: run it when the relay or the push path changes.
 //
 // The app is backgrounded with HOME, not force-stopped: Android bars a
 // force-stopped app from receiving FCM until the user relaunches it, so
 // a force-stop here would be testing Google's refusal, not our delivery.
-test('a real push crosses Google and lands in the tray', async ({ device, harness, page }) => {
-  const credentialPath = process.env.AO_ANDROID_PUSH_CREDENTIAL ?? '';
+test('a real push crosses the relay and Google and lands in the tray', async ({ device, harness, page }) => {
+  const relayUrl = process.env.AO_LIVE_PUSH_RELAY_URL ?? '';
   test.skip(
-    credentialPath === '',
-    'needs AO_ANDROID_PUSH_CREDENTIAL (a Firebase service-account key) and an APK built with google-services.json',
+    relayUrl === '',
+    'needs AO_LIVE_PUSH_RELAY_URL (a live push relay) and an APK built with google-services.json',
   );
-  const credentialJSON = fs.readFileSync(credentialPath, 'utf8');
-  await harness.rpc('SetPushSenderCredential', credentialJSON);
 
   // A thread on the mock provider, ready to complete a turn on demand —
   // the same staging `tests/push.spec.ts` uses against the recorder.
@@ -1888,11 +1969,10 @@ test('a real push crosses Google and lands in the tray', async ({ device, harnes
     )
     .toContain(`thread:${threadId}`);
 
-  // The phrase is one of `notify.KindPhrase`'s six, never thread content:
-  // §9's redaction rule, observed on the far side of Google.
+  // E2EE decryption on the phone restores the real thread title and body.
   const dump = (await device.shell('dumpsys notification --noredact')).toString();
-  expect(dump).toContain('Turn complete');
-  expect(dump).not.toContain('Real push thread');
+  expect(dump).toContain('Real push thread');
+  expect(dump).toContain('Completed');
 });
 
 // ---------------------------------------------------------------------

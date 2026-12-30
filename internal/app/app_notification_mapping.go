@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,7 +60,9 @@ type notificationDispatch struct {
 	// still needs a counter.
 	harnessSeq atomic.Uint64
 
-	signedOut   map[string]bool
+	signedOut map[string]bool
+
+	loggedMu    sync.Mutex
 	loggedCodes map[NotificationErrorCode]struct{}
 }
 
@@ -276,27 +279,14 @@ func (a *App) observeProviderAuth(providerName string, signedOut bool) notify.Pr
 }
 
 // queueNotification runs one mapping on the notification queue and sends
-// whatever it produces.
+// whatever it produces through the single canonical publish funnel.
 func (a *App) queueNotification(build func() (notify.Notification, bool)) {
 	a.notifications.queue.Go(func() {
 		notification, ok := build()
 		if !ok {
 			return
 		}
-		send := notification.Send
-		// Only a presentation carries a route to attribute; a retraction
-		// carries an id and a kind and nothing else, by contract.
-		if !send.Retract {
-			send.Target.BackendID = a.notificationBackendID()
-		}
-		a.logNotificationFailure(a.notifyOS(send))
-		// The phones get the SAME send, not a second mapping of the same
-		// moment. Handing it on after notifyOS rather than instead of it is
-		// what makes a phone's tray and the desktop's toast two views of one
-		// fact — including the withdrawal, which reaches both or neither.
-		// The fan-out hands the work to its own queue and returns; a slow
-		// Google cannot delay the next toast. See app_push.go.
-		a.pushFanout(send)
+		_ = a.publishNotification(notification.Send)
 	})
 }
 
@@ -350,14 +340,23 @@ func (a *App) withdrawAgentWatchFailing(wakeID string) {
 // database fault must not swallow a notification the user may be waiting on,
 // and the mapping renders the missing title as its untitled fallback.
 func (a *App) notificationThreadRef(threadID string) notify.ThreadRef {
+	ref, _ := a.readNotificationThreadRef(threadID)
+	return ref
+}
+
+// readNotificationThreadRef reads thread notification metadata and reports
+// whether the database read succeeded. Withdrawal callers check ok so a
+// transient SQLite failure never reads as "thread is read" and strips a live
+// alert.
+func (a *App) readNotificationThreadRef(threadID string) (notify.ThreadRef, bool) {
 	ref := notify.ThreadRef{ID: threadID}
 	if a.store == nil || threadID == "" {
-		return ref
+		return ref, false
 	}
 	facts, err := a.store.GetThreadNotificationFacts(threadID)
 	if err != nil {
 		log.Printf("notifications: read thread %s for its notification: %v", threadID, err)
-		return ref
+		return ref, false
 	}
 	ref.Title = facts.Title
 	ref.Hidden = !facts.Exists || threadmode.IsHidden(facts.Mode)
@@ -371,8 +370,10 @@ func (a *App) notificationThreadRef(threadID string) notify.ThreadRef {
 		ref.Hidden = paused
 	}
 	ref.Owned = facts.Owned
+	ref.HasRest = facts.HasRest
+	ref.Unread = facts.Unread
 	ref.Attention = facts.Attention
-	return ref
+	return ref, true
 }
 
 // notificationBackendID is this backend's UUID, the attribution half of §9's
@@ -403,13 +404,16 @@ func (a *App) logNotificationFailure(err error) {
 	if code == NotificationSuppressed || code == NotificationScreenAttended || code == NotificationHiddenThread {
 		return
 	}
+	a.notifications.loggedMu.Lock()
 	if a.notifications.loggedCodes == nil {
 		a.notifications.loggedCodes = make(map[NotificationErrorCode]struct{}, 4)
 	}
 	if _, logged := a.notifications.loggedCodes[code]; logged {
+		a.notifications.loggedMu.Unlock()
 		return
 	}
 	a.notifications.loggedCodes[code] = struct{}{}
+	a.notifications.loggedMu.Unlock()
 	log.Printf("notifications: %v (further %s failures are not logged)", err, code)
 }
 

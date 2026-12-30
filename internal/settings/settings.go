@@ -498,32 +498,14 @@ type Settings struct {
 	// either the agent has stopped needing the machine and started needing
 	// the person, or nothing will run again until the person acts.
 	NotificationsEnabled bool `json:"notificationsEnabled"`
-	// NotifyTurnComplete covers a top-level turn arriving at rest. The
-	// noisiest of the four by volume, and the first one a user with many
-	// threads turns off.
-	NotifyTurnComplete bool `json:"notifyTurnComplete"`
-	// NotifyApprovalNeeded covers the agent blocked on permission.
-	NotifyApprovalNeeded bool `json:"notifyApprovalNeeded"`
-	// NotifyError covers a turn that failed and a provider process that
-	// died under a thread.
-	NotifyError bool `json:"notifyError"`
-	// NotifyProviderSignedOut covers a provider whose login is gone.
-	NotifyProviderSignedOut bool `json:"notifyProviderSignedOut"`
-	// NotifyWorkflowAttention covers a workflow item waiting on a person or
-	// failed. It reaches the same gate as the four above; there is no
-	// "predates the mapping" carve-out any more, because a kind nobody can
-	// silence individually is one the master switch is the only answer to.
-	NotifyWorkflowAttention bool `json:"notifyWorkflowAttention"`
-	// NotifyAppUpdate covers notify.KindAppUpdate: a desktop or WSL update
-	// that didn't apply, a supervised computer's update outcome, and an
-	// unfinished deferred store migration. Same reasoning as
-	// NotifyWorkflowAttention.
-	NotifyAppUpdate bool `json:"notifyAppUpdate"`
-	// NotifyThreadAttention covers notify.KindThreadAttention: an agent
-	// raising its thread's attention flag, a decision, a review or a
-	// problem. It is how a loop or watch turn that ends cleanly reaches the
-	// user.
-	NotifyThreadAttention bool `json:"notifyThreadAttention"`
+	// NotifyNeedsYou covers moments blocked waiting on you: tool approvals,
+	// questions, thread attention flags, and workflow gates/attention.
+	NotifyNeedsYou bool `json:"notifyNeedsYou"`
+	// NotifyFinished covers a top-level turn arriving at rest.
+	NotifyFinished bool `json:"notifyFinished"`
+	// NotifyProblems covers turn/provider errors, signed-out providers, and
+	// app or maintenance notices.
+	NotifyProblems bool `json:"notifyProblems"`
 	// NotifyHiddenThreads lets a thread the sidebar does not list (a
 	// workflow-owned mode, or a thread with no row) interrupt this screen.
 	// It narrows the per-kind toggles above rather than adding a kind: a
@@ -667,14 +649,10 @@ var DefaultSettings = Settings{
 	// Every notification preference defaults ON so an absent key reads as
 	// the unconditional behaviour that shipped before these keys existed.
 	// See the block on the fields.
-	NotificationsEnabled:    true,
-	NotifyTurnComplete:      true,
-	NotifyApprovalNeeded:    true,
-	NotifyError:             true,
-	NotifyProviderSignedOut: true,
-	NotifyWorkflowAttention: true,
-	NotifyAppUpdate:         true,
-	NotifyThreadAttention:   true,
+	NotificationsEnabled: true,
+	NotifyNeedsYou:       true,
+	NotifyFinished:       true,
+	NotifyProblems:       true,
 	// Muting a screen you are already looking at is what a person means by
 	// "notify me": the interruption is worth nothing when the answer is
 	// already in front of them.
@@ -939,10 +917,10 @@ func (s *Service) cacheFreshLocked(settingsState fileState) bool {
 // guard keeps a future caller (including a refactor or remote loopback
 // path) from regressing the contract.
 func (s *Service) Update(patch map[string]any) (Settings, error) {
-	return s.update("", DeviceDesktop, patch)
+	return s.update("", patch)
 }
 
-func (s *Service) update(bucket string, class DeviceClass, patch map[string]any) (Settings, error) {
+func (s *Service) update(bucket string, patch map[string]any) (Settings, error) {
 	for _, key := range []string{"claudeCustomEnv", "codexCustomEnv", "agyCustomEnv"} {
 		if _, ok := patch[key]; ok {
 			// GetSettings redacts sensitive values, so a read-mutate-write
@@ -967,7 +945,7 @@ func (s *Service) update(bucket string, class DeviceClass, patch map[string]any)
 		// step-up for the same change, which was two answers to one question.
 		return Settings{}, fmt.Errorf("settings: use WorkflowSetGlobalPause to pause or resume workflows")
 	}
-	return s.mutate(bucket, class, func(current Settings) (Settings, error) {
+	return s.mutate(bucket, func(current Settings) (Settings, error) {
 		patched, err := applyPatch(current, patch)
 		if err != nil {
 			return Settings{}, fmt.Errorf("settings: apply patch: %w", err)
@@ -999,7 +977,7 @@ func (s *Service) SetNetwork(n NetworkSettings) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("settings: validate: %w", err)
 	}
-	return s.mutate("", DeviceDesktop, func(current Settings) (Settings, error) {
+	return s.mutate("", func(current Settings) (Settings, error) {
 		current.Network = validated
 		return current, nil
 	})
@@ -1011,7 +989,7 @@ func (s *Service) SetNetwork(n NetworkSettings) (Settings, error) {
 // threads:autonomy-scoped WorkflowSetGlobalPause RPC, and a generic settings
 // patch must not persist a pause the engine never heard about.
 func (s *Service) SetWorkflowPaused(paused bool) (Settings, error) {
-	return s.mutate("", DeviceDesktop, func(current Settings) (Settings, error) {
+	return s.mutate("", func(current Settings) (Settings, error) {
 		current.WorkflowPaused = paused
 		return current, nil
 	})

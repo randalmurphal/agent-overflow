@@ -6426,16 +6426,16 @@ describe('presence frame', () => {
     // a pane reorder that changes nothing writes nothing.
     client.setPresence(true, ['t-a', 't-b']);
     expect(presenceFrames(ws)).toEqual([
-      { type: 'presence', focused: true, threads: ['t-a', 't-b'] },
+      { type: 'presence', focused: true, active: false, threads: ['t-a', 't-b'] },
     ]);
 
     // Blurred AND the panes gone, in one frame. Not a latch.
     client.setPresence(false, []);
-    expect(presenceFrames(ws).at(-1)).toEqual({ type: 'presence', focused: false, threads: [] });
+    expect(presenceFrames(ws).at(-1)).toEqual({ type: 'presence', focused: false, active: false, threads: [] });
 
     // Either half alone is a change.
     client.setPresence(true, []);
-    expect(presenceFrames(ws).at(-1)).toEqual({ type: 'presence', focused: true, threads: [] });
+    expect(presenceFrames(ws).at(-1)).toEqual({ type: 'presence', focused: true, active: false, threads: [] });
 
     client.close();
   });
@@ -6456,7 +6456,7 @@ describe('presence frame', () => {
     expect(warn).toHaveBeenCalled();
     // A truncated set would claim a thread is off screen when it is not.
     expect(presenceFrames(ws)).toEqual([
-      { type: 'presence', focused: true, threads: ['t-a'] },
+      { type: 'presence', focused: true, active: false, threads: ['t-a'] },
     ]);
 
     client.close();
@@ -6481,7 +6481,7 @@ describe('presence frame', () => {
       await flushMicrotasks();
       // Beside the watch and lease restatements, ahead of the replay.
       expect(presenceFrames(second)).toEqual([
-        { type: 'presence', focused: true, threads: ['t-a'] },
+        { type: 'presence', focused: true, active: false, threads: ['t-a'] },
       ]);
       expect(second.sent.at(-1)).toMatchObject({ type: 'replay' });
 
@@ -6497,7 +6497,7 @@ describe('presence frame', () => {
       third.acceptOpen();
       await flushMicrotasks();
       expect(presenceFrames(third)).toEqual([
-        { type: 'presence', focused: false, threads: [] },
+        { type: 'presence', focused: false, active: false, threads: [] },
       ]);
 
       client.close();

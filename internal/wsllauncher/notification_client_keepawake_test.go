@@ -37,7 +37,7 @@ func TestNotificationClientSubscribeChannelsFollowKeepAwakeHandler(t *testing.T)
 	}
 
 	with, _ := newTestKeepAwakeClient(t, func(string) {})
-	want := []string{notify.SendChannel, string(eventchan.PowerKeepAwake)}
+	want := []string{notify.PresentChannel, string(eventchan.PowerKeepAwake)}
 	if !slices.Equal(with.channels, want) {
 		t.Fatalf("channels = %v, want %v", with.channels, want)
 	}
@@ -215,7 +215,7 @@ func TestNotificationClientIgnoresKeepAwakeGapMarker(t *testing.T) {
 // cursor — that cursor is history, this one is a level.
 func TestNotificationClientKeepAwakeEventDoesNotDisturbSendCursor(t *testing.T) {
 	client, _ := newTestKeepAwakeClient(t, func(string) {})
-	client.lastSeq = 6
+	client.cursor.SetLastSeq(6)
 
 	if err := client.handleEvent(notificationEvent{
 		Channel: string(eventchan.PowerKeepAwake),
@@ -224,7 +224,7 @@ func TestNotificationClientKeepAwakeEventDoesNotDisturbSendCursor(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("handleEvent = %v, want nil", err)
 	}
-	if client.lastSeq != 6 {
-		t.Fatalf("last notification sequence = %d, want 6 untouched", client.lastSeq)
+	if client.cursor.LastSeq() != 6 {
+		t.Fatalf("last notification sequence = %d, want 6 untouched", client.cursor.LastSeq())
 	}
 }

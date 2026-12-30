@@ -1487,7 +1487,7 @@ export class WSClient {
   //
   // It is also the dedup key. A window focus event fires on every alt-tab and
   // a pane recompute on every open, so an unchanged screen writes no bytes.
-  private presence: { focused: boolean; threads: string[] } | null = null;
+  private presence: { focused: boolean; active: boolean; threads: string[] } | null = null;
 
   constructor(opts: WSClientOptions = {}) {
     this.fetchBootstrap = opts.bootstrap ?? defaultBootstrap;
@@ -1791,7 +1791,7 @@ export class WSClient {
    * meant for callers is `stores/screenPresence.ts`, which states it to every
    * attached backend.
    */
-  setPresence(focused: boolean, threadIds: readonly string[]): void {
+  setPresence(focused: boolean, threadIds: readonly string[], active = false): void {
     // Sorted + deduped for the same reason the watch set is: pane registries
     // iterate in insertion order, and a reorder that changes nothing about
     // what is on screen must not write a frame.
@@ -1806,12 +1806,17 @@ export class WSClient {
       return;
     }
     const previous = this.presence;
-    if (previous !== null && previous.focused === focused && sameStringList(previous.threads, threads)) {
+    if (
+      previous !== null &&
+      previous.focused === focused &&
+      previous.active === active &&
+      sameStringList(previous.threads, threads)
+    ) {
       return;
     }
-    this.presence = { focused, threads };
+    this.presence = { focused, active, threads };
     if (this.readySocket() !== null && this.protocolMismatch === null) {
-      this.sendFrame({ type: 'presence', focused, threads });
+      this.sendFrame({ type: 'presence', focused, active, threads });
     }
   }
 
@@ -2759,6 +2764,7 @@ export class WSClient {
         this.sendFrame({
           type: 'presence',
           focused: this.presence.focused,
+          active: this.presence.active,
           threads: this.presence.threads,
         });
       }

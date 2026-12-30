@@ -158,6 +158,9 @@ type EventBus struct {
 	// onReplay, if non-nil (tests only), observes the channel map handed to
 	// Replay before taking b.mu.RLock.
 	onReplay func(map[string]uint64)
+	// onPersonalDesktopInactive fires outside b.mu whenever the last active
+	// personal-desktop subscriber transitions to inactive or disconnects.
+	onPersonalDesktopInactive atomic.Pointer[func()]
 }
 
 // ring is a bounded circular buffer keyed by per-channel seq.
@@ -883,26 +886,15 @@ func (b *EventBus) RemoteReceiverCount(channel string) int {
 	return count
 }
 
-// LocalScreenPresence answers what the BACKEND MACHINE's own screen is
-// already showing, for the OS-notification gate and for nothing else
-// (presence.go states the doctrine; internal/app notifyOS is the caller).
+// LocalScreenAttended evaluates match(focused, threadVisible) PER loopback
+// subscriber and returns whether ANY local screen matches, along with the
+// aggregate focused/visible summary for decision logging.
 //
-// focused is true when any client on this machine has window focus.
-// threadVisible is true when any of them has threadID on screen. An empty
-// threadID asks only the first question, which is what a notification with
-// no thread behind it (a signed-out provider, an update notice, a workflow
-// item) has to ask.
-//
-// ORed over subscribers rather than answered by one, because "this machine's
-// screen" is not one connection: the embedded webview and a `--connect`
-// browser tab beside it are two, and either one being looked at is a person
-// looking. Loopback is what makes a subscriber local — the same flag
-// eventVisibleToOrigin reads, so the two cannot disagree about which
-// connections are this machine's own. A subscriber with no origin recorded
-// (the harness waiter and every other non-connection subscriber) is not a
-// screen and does not count, and neither does a remote one: a phone in
-// another room being focused must not silence the desk.
-func (b *EventBus) LocalScreenPresence(threadID string) (focused, threadVisible bool) {
+// Evaluating per subscriber rather than ORing focused and threadVisible
+// independently prevents two separate windows (Window A focused on thread B,
+// Window B unfocused showing thread A) from falsely synthesizing
+// "focused AND threadVisible" for thread A.
+func (b *EventBus) LocalScreenAttended(threadID string, match func(focused, threadVisible bool) bool) (attended, anyFocused, anyVisible bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, subscriber := range b.subList {
@@ -917,18 +909,170 @@ func (b *EventBus) LocalScreenPresence(threadID string) (focused, threadVisible 
 		if presence == nil {
 			continue
 		}
-		if presence.focused {
-			focused = true
-		}
+		subFocused := presence.focused
+		subVisible := false
 		if threadID != "" {
-			if _, ok := presence.threads[threadID]; ok {
-				threadVisible = true
-			}
+			_, subVisible = presence.threads[threadID]
 		}
-		if focused && (threadVisible || threadID == "") {
-			break
+		if subFocused {
+			anyFocused = true
+		}
+		if subVisible {
+			anyVisible = true
+		}
+		if match != nil && match(subFocused, subVisible) {
+			attended = true
 		}
 	}
+	return attended, anyFocused, anyVisible
+}
+
+// HasLoopbackSoundReceiver reports whether at least one open loopback
+// subscriber can receive `notification:sound` (i.e. an unfiltered SPA page
+// or a subscriber explicitly subscribed to NotificationSound). Narrow
+// launcher bridges that subscribe only to directive channels are excluded.
+// When false (e.g. a headless host or a minimized/suspended renderer whose
+// socket dropped), the OS banner falls back to the platform sound instead
+// of going completely silent.
+func (b *EventBus) HasLoopbackSoundReceiver() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	channel := string(eventchan.NotificationSound)
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback == nil || !*loopback {
+			continue
+		}
+		if subscriber.accepts(channel) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetOnPersonalDesktopInactive registers a callback invoked whenever the last
+// active personal-desktop subscriber becomes inactive or disconnects.
+func (b *EventBus) SetOnPersonalDesktopInactive(fn func()) {
+	if fn == nil {
+		b.onPersonalDesktopInactive.Store(nil)
+		return
+	}
+	b.onPersonalDesktopInactive.Store(&fn)
+}
+
+// HasActivePersonalDesktop reports whether at least one connected trusted
+// personal-desktop subscriber currently reports recent human activity.
+func (b *EventBus) HasActivePersonalDesktop() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.hasActivePersonalDesktopLocked()
+}
+
+// HasActiveLoopbackPersonalDesktop reports whether this loopback host is
+// currently actively attended by a personal desktop. When a loopback native
+// OS-idle reporter (such as the Windows WSL launcher) is connected, its
+// report is authoritative over any lingering in-page SPA active bit on the
+// same host so locking the screen flushes held pushes immediately.
+func (b *EventBus) HasActiveLoopbackPersonalDesktop() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.hasActiveLoopbackPersonalDesktopLocked()
+}
+
+// HasActiveRemotePersonalDesktop reports whether at least one non-loopback
+// personal-desktop subscriber (e.g. a paired MacBook or own-device browser)
+// reports active=true.
+func (b *EventBus) HasActiveRemotePersonalDesktop() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.hasActiveRemotePersonalDesktopLocked()
+}
+
+func (b *EventBus) hasActiveLoopbackPersonalDesktopLocked() bool {
+	hasNative := false
+	nativeActive := false
+	pageActive := false
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() || !subscriber.personalDesktop.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback == nil || !*loopback {
+			continue
+		}
+		presence := subscriber.presence.Load()
+		if presence == nil {
+			continue
+		}
+		if presence.nativeActive {
+			hasNative = true
+			if presence.active {
+				nativeActive = true
+			}
+		} else if presence.active {
+			pageActive = true
+		}
+	}
+	if hasNative {
+		return nativeActive
+	}
+	return pageActive
+}
+
+func (b *EventBus) hasActiveRemotePersonalDesktopLocked() bool {
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() || !subscriber.personalDesktop.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback != nil && *loopback {
+			continue
+		}
+		presence := subscriber.presence.Load()
+		if presence != nil && presence.active {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *EventBus) hasActivePersonalDesktopLocked() bool {
+	return b.hasActiveLoopbackPersonalDesktopLocked() || b.hasActiveRemotePersonalDesktopLocked()
+}
+
+// HasLoopbackPersonalDesktop reports whether at least one local loopback
+// personal-desktop subscriber is connected (embedded webview, local browser,
+// or WSL launcher).
+func (b *EventBus) HasLoopbackPersonalDesktop() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, subscriber := range b.subList {
+		if subscriber.closed.Load() || !subscriber.personalDesktop.Load() {
+			continue
+		}
+		loopback := subscriber.loopback.Load()
+		if loopback != nil && *loopback {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *EventBus) notifyPersonalDesktopInactive() {
+	if ptr := b.onPersonalDesktopInactive.Load(); ptr != nil && *ptr != nil {
+		(*ptr)()
+	}
+}
+
+// LocalScreenPresence answers what the BACKEND MACHINE's own screen is
+// already showing, ORed across loopback subscribers. Callers evaluating
+// correlated predicates like focused && threadVisible must use
+// LocalScreenAttended so two different windows cannot combine their flags.
+func (b *EventBus) LocalScreenPresence(threadID string) (focused, threadVisible bool) {
+	_, focused, threadVisible = b.LocalScreenAttended(threadID, nil)
 	return focused, threadVisible
 }
 
@@ -1118,6 +1262,9 @@ type Subscriber struct {
 	// "not attended". Never consulted by deliver — it changes what the OS
 	// notification gate RAISES, never what this subscriber is sent.
 	presence atomic.Pointer[subscriberPresence]
+	// personalDesktop is true for the local host's own clients and for
+	// owner-owned paired desktop/browser sessions (never phones or guests).
+	personalDesktop atomic.Bool
 	// gapped records the channels this subscriber has dropped events on
 	// since it last learned about the loss, each with the entity keys of
 	// the frames dropped (nil when the loss is not attributed, see
@@ -1229,20 +1376,51 @@ func (s *Subscriber) SetBackground(background bool) {
 	s.background.Store(background)
 }
 
+// SetPersonalDesktop marks whether this subscriber represents a trusted
+// personal desktop/browser screen eligible to hold phone pushes while active.
+func (s *Subscriber) SetPersonalDesktop(personal bool) {
+	prev := s.personalDesktop.Swap(personal)
+	if prev && !personal && s.bus != nil {
+		p := s.presence.Load()
+		if p != nil && p.active && !s.bus.HasActivePersonalDesktop() {
+			s.bus.notifyPersonalDesktopInactive()
+		}
+	}
+}
+
 // SetPresence records what this connection's screen is showing (presence.go).
 // Like SetBackground and unlike SetChannels / SetWatch this is NOT a
 // latch: each call replaces both halves at once, because they describe one
 // instant and a focus bit paired with a stale thread set is a fact that was
 // never true.
 func (s *Subscriber) SetPresence(focused bool, threadIDs []string) {
-	next := &subscriberPresence{focused: focused}
+	s.SetPresenceState(focused, false, threadIDs)
+}
+
+// SetPresenceState replaces this subscriber's focus, activity, and visible
+// thread set atomically.
+func (s *Subscriber) SetPresenceState(focused, active bool, threadIDs []string) {
+	s.SetPresenceStateWithSource(focused, active, false, threadIDs)
+}
+
+// SetPresenceStateWithSource replaces this subscriber's focus, activity,
+// native-probe provenance, and visible thread set atomically. If the bus
+// transitions from active personal desktop to inactive, the inactivity
+// observer fires outside the bus mutex.
+func (s *Subscriber) SetPresenceStateWithSource(focused, active, nativeActive bool, threadIDs []string) {
+	next := &subscriberPresence{focused: focused, active: active, nativeActive: nativeActive}
 	if len(threadIDs) > 0 {
 		next.threads = make(map[string]struct{}, len(threadIDs))
 		for _, id := range threadIDs {
 			next.threads[id] = struct{}{}
 		}
 	}
-	s.presence.Store(next)
+	prev := s.presence.Swap(next)
+	if s.bus != nil && s.personalDesktop.Load() && ((prev != nil && prev.active && !active) || (nativeActive && !active)) {
+		if !s.bus.HasActivePersonalDesktop() {
+			s.bus.notifyPersonalDesktopInactive()
+		}
+	}
 }
 
 // SetOriginLoopback arms enqueue-time origin-visibility filtering for a
@@ -1704,12 +1882,24 @@ func (s *Subscriber) noteDropLocked(e Event) {
 // to call multiple times. The events channel is intentionally not
 // closed to avoid send-on-closed races in deliver().
 func (s *Subscriber) Close() {
+	wasActiveDesktop := s.personalDesktop.Load()
+	if wasActiveDesktop {
+		p := s.presence.Load()
+		wasActiveDesktop = p != nil && p.active
+	}
 	s.close()
+	notifyInactive := false
 	if s.bus != nil {
 		s.bus.mu.Lock()
 		delete(s.bus.subs, s)
 		s.bus.subList = removeSub(s.bus.subList, s)
+		if wasActiveDesktop && !s.bus.hasActivePersonalDesktopLocked() {
+			notifyInactive = true
+		}
 		s.bus.mu.Unlock()
+		if notifyInactive {
+			s.bus.notifyPersonalDesktopInactive()
+		}
 	}
 }
 

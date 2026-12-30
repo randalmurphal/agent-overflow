@@ -212,15 +212,15 @@ func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
 			if err := tc.read(h); err != nil {
 				t.Fatal(err)
 			}
-			n = h.expectSends(n, string(notify.KindThreadAttention)+" "+attention, "retract "+attention)
+			n = h.expectSends(n, string(notify.KindThreadAttention)+" "+attention, "retract "+rest, "retract "+attention)
 			// The flag read, the next turn completes as with no flag, and
-			// reading that completion covers no pending flag.
+			// reading that completion withdraws its rest notification too.
 			h.start()
 			h.end()
 			if err := tc.read(h); err != nil {
 				t.Fatal(err)
 			}
-			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
+			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest, "retract "+rest)
 		})
 	}
 }
@@ -279,8 +279,42 @@ func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 		n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
 		open(h)
 		read(h)
-		h.expectSends(n)
+		h.expectSends(n, "retract thread:"+h.thread)
 	})
+}
+
+func TestWithdrawThreadReadDoesNotRetractNewerUnreadCompletion(t *testing.T) {
+	t.Parallel()
+	h := newTurnHarness(t, "read-race-newer")
+	h.end()
+	n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
+
+	// Use a shownAt strictly older than turn 2's completion timestamp. A stale
+	// MarkThreadReadShown carrying that earlier timestamp must leave turn 2
+	// unread and must NOT retract thread:<id>.
+	first, err := h.app.store.GetThread(h.thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shownAt := first.UpdatedAt - 1
+	h.start()
+	h.end()
+	n = h.expectSends(n, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
+
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, shownAt); err != nil {
+		t.Fatal(err)
+	}
+	h.expectSends(n)
+
+	// Reading through the newer completion DOES retract thread:<id>.
+	second, err := h.app.store.GetThread(h.thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, second.UpdatedAt+1000); err != nil {
+		t.Fatal(err)
+	}
+	h.expectSends(n, "retract thread:"+h.thread)
 }
 
 // A flag the retired thread_attention tool raised before the upgrade is the

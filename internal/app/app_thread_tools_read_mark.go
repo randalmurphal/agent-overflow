@@ -80,6 +80,7 @@ func (a *App) stampAnsweredRead(threadID string, at int64) {
 	}
 	if changed {
 		a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, row.ID)
+		a.withdrawThreadRead(row.ID)
 	}
 }
 

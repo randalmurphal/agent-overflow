@@ -453,7 +453,7 @@ describe('settings store', () => {
         calls.push({ backend, values: patch });
         if (backend === 'nexus') {
           const skipped: Array<{ key: string; reason: string }> = [];
-          if ('notifyThreadAttention' in patch) skipped.push({ key: 'notifyThreadAttention', reason: 'unknown' });
+          if ('notifyNeedsYou' in patch) skipped.push({ key: 'notifyNeedsYou', reason: 'unknown' });
           if (patch.notifyQuietWhen === 'focusedAndThreadVisible') skipped.push({ key: 'notifyQuietWhen', reason: 'invalid' });
           return { skipped };
         }
@@ -464,7 +464,7 @@ describe('settings store', () => {
         calls.length = 0;
 
         await updateSettingsPatch({
-          notifyThreadAttention: false,
+          notifyNeedsYou: false,
           notifyQuietWhen: 'focusedAndThreadVisible',
           notificationsEnabled: false,
         });
@@ -473,7 +473,7 @@ describe('settings store', () => {
             {
               backend: 'nexus',
               values: {
-                notifyThreadAttention: false,
+                notifyNeedsYou: false,
                 notifyQuietWhen: 'focusedAndThreadVisible',
                 notificationsEnabled: false,
               },
@@ -485,13 +485,13 @@ describe('settings store', () => {
         // rejected value, while a sibling key still lands cleanly.
         calls.length = 0;
         await updateSettingsPatch({
-          notifyThreadAttention: true,
+          notifyNeedsYou: true,
           notifyQuietWhen: 'focusedAndThreadVisible',
-          notifyError: false,
+          notifyProblems: false,
         });
         await vi.waitFor(() => {
           expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
-            { backend: 'nexus', values: { notifyError: false } },
+            { backend: 'nexus', values: { notifyProblems: false } },
           ]);
         });
 
@@ -508,10 +508,10 @@ describe('settings store', () => {
         currentHello = { ...currentHello, bundleVersion: '0.1.1', launchId: 'l2' };
         stageBackend({ id: 'nexus', backendId: 'nexus-id', hello: currentHello });
         calls.length = 0;
-        mirrorFrontendPreferences('nexus', { notifyThreadAttention: true });
+        mirrorFrontendPreferences('nexus', { notifyNeedsYou: true });
         await vi.waitFor(() => {
           expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
-            { backend: 'nexus', values: { notifyThreadAttention: true } },
+            { backend: 'nexus', values: { notifyNeedsYou: true } },
           ]);
         });
       } finally {
@@ -557,10 +557,10 @@ describe('settings store', () => {
           await vi.waitFor(() => expect(received).toEqual([{ notificationsEnabled: transientMode === 'timeout' }]));
 
           mode = 'ok';
-          mirrorFrontendPreferences('nexus', { notifyError: transientMode === 'timeout' });
+          mirrorFrontendPreferences('nexus', { notifyProblems: transientMode === 'timeout' });
           await vi.waitFor(() => expect(received.at(-1)).toEqual({
             notificationsEnabled: transientMode === 'timeout',
-            notifyError: transientMode === 'timeout',
+            notifyProblems: transientMode === 'timeout',
           }));
         }
 
@@ -569,14 +569,14 @@ describe('settings store', () => {
           mode = refusalMode;
           received.length = 0;
           diagnostics.mockClear();
-          await updateSetting('notifyTurnComplete', refusalMode === 'auth');
+          await updateSetting('notifyFinished', refusalMode === 'auth');
           await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith('Device settings mirror refused', expect.any(String)));
-          expect(received).toEqual([{ notifyTurnComplete: refusalMode === 'auth' }]);
+          expect(received).toEqual([{ notifyFinished: refusalMode === 'auth' }]);
 
           mode = 'ok';
           received.length = 0;
-          await updateSetting('notifyAppUpdate', refusalMode === 'auth');
-          await vi.waitFor(() => expect(received).toEqual([{ notifyAppUpdate: refusalMode === 'auth' }]));
+          await updateSetting('notifyNeedsYou', refusalMode === 'auth');
+          await vi.waitFor(() => expect(received).toEqual([{ notifyNeedsYou: refusalMode === 'auth' }]));
         }
 
         // Protocol mismatch is intentionally gated; drop silently with no warn or diagnostic noise.
@@ -584,8 +584,8 @@ describe('settings store', () => {
         received.length = 0;
         warn.mockClear();
         diagnostics.mockClear();
-        await updateSetting('notifyError', true);
-        await vi.waitFor(() => expect(received).toEqual([{ notifyError: true }]));
+        await updateSetting('notifyProblems', true);
+        await vi.waitFor(() => expect(received).toEqual([{ notifyProblems: true }]));
         await Promise.resolve();
         expect(warn).not.toHaveBeenCalled();
         expect(diagnostics).not.toHaveBeenCalled();
@@ -918,6 +918,53 @@ describe('settings store', () => {
         fontSize: 18,
         paneDensity: 'spacious',
       });
+    });
+
+    it('normalizes legacy 7-key older host wire settings while preserving intentional all-off on new hosts', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      // Simulate Wails Settings.createFrom on an OLDER host response: absent
+      // new category booleans synthesized to false, while legacy keys are present.
+      setBindingMock('GetSettings', async () => ({
+        ...FULL_SETTINGS,
+        notificationsEnabled: true,
+        notifyNeedsYou: false,
+        notifyFinished: false,
+        notifyProblems: false,
+        notifyTurnComplete: true,
+        notifyApprovalNeeded: true,
+        notifyThreadAttention: true,
+        notifyWorkflowAttention: false,
+        notifyError: false,
+        notifyProviderSignedOut: false,
+        notifyAppUpdate: false,
+      }));
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().notifyFinished).toBe(true);
+      expect(getSettings().notifyNeedsYou).toBe(true); // partial mute does not drop approvals
+      expect(getSettings().notifyProblems).toBe(false); // all 3 legacy keys off -> muted
+
+      // On a NEW host (no legacy keys), intentional all-off is preserved intact.
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+      setBindingMock('GetSettings', async () => ({
+        ...FULL_SETTINGS,
+        notificationsEnabled: true,
+        notifyNeedsYou: false,
+        notifyFinished: false,
+        notifyProblems: false,
+      }));
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().notifyFinished).toBe(false);
+      expect(getSettings().notifyNeedsYou).toBe(false);
+      expect(getSettings().notifyProblems).toBe(false);
     });
   });
 });

@@ -59,6 +59,7 @@ import (
 	"agent-overflow/internal/nativenetwork"
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/observability/pprofserve"
+	"agent-overflow/internal/osidle"
 	"agent-overflow/internal/pagehost"
 	"agent-overflow/internal/startuppage"
 	"agent-overflow/internal/supervise"
@@ -1586,7 +1587,8 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 	// Windows-side in window.json, not the WSL settings.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		w, flush := uiwindow.RestoreAndTrack(app, opts, loadWindowGeometry(), windowPlacementSink(applier))
-		stopTrim := attachWebviewTrimController(w)
+		stopTrim, webviewSuspended := attachWebviewTrimController(w)
+		notificationService.setWebviewSuspended(webviewSuspended)
 		// Every SPA document this window loads is handed its one-time
 		// page ticket here, so the URL the launcher navigates to (and
 		// logs, and reports in a window diagnostic) carries no
@@ -1678,6 +1680,7 @@ func (a *launcherApp) startNotificationBridge(bs *wsllauncher.Bootstrap, distro 
 		HandleBrowserHost: func(directive webview2host.Directive) {
 			a.handleBrowserHostDirective(bs, directive)
 		},
+		OSIdleActive: osidle.ActiveNow,
 	})
 	if err != nil {
 		return err

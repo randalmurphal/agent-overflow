@@ -18,7 +18,7 @@ import { isFrontendOnly } from '../transport/runMode';
 import { attachedBackends, backendById, onBackendDetached, withBackendTarget } from '../transport/backends';
 import { backendDisplayName, getAttachedBackends } from './attachedBackends.svelte';
 import {
-  frontendPreferences, isClientPreferencesHydrated, loadClientPreferences, seedFrontendPreferences, updateFrontendPreferences,
+  frontendPreferences, isClientPreferencesHydrated, loadClientPreferences, normalizeLegacyWireSettings, seedFrontendPreferences, updateFrontendPreferences,
   isFrontendPreference, validatedFrontendPreferences,
   LEGACY_HIDDEN_MODELS_KEYS, readLegacyHiddenModels,
 } from './frontendPreferences.svelte';
@@ -42,6 +42,10 @@ const projections = store.collection(new Map<BackendKey, {
 }>());
 
 const mirroredKeys = new Set<string>(DEVICE_SETTINGS_KEYS);
+
+function mergeNormalizedSettings(raw: Partial<Settings>): Settings {
+  return mergeSettingsWithDefaults(normalizeLegacyWireSettings(raw));
+}
 interface PreferenceMirror { pending: Partial<Settings>; running: boolean }
 interface SkippedDeviceCache {
   hello: TransportHello | null;
@@ -306,7 +310,7 @@ async function migrateLegacyHiddenModels(backend: BackendKey, saved: Settings): 
   try {
     const updated = await withBackendTarget(backend, () => UpdateSettings(patch));
     writeStorageValue(marker, '1');
-    return updated ? mergeSettingsWithDefaults(updated as Partial<Settings>) : { ...saved, ...patch };
+    return updated ? mergeNormalizedSettings(updated as Partial<Settings>) : { ...saved, ...patch };
   } catch (err) {
     if (isPermanentMigrationRefusal(err)) {
       writeStorageValue(marker, '1');
@@ -324,7 +328,8 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
     const result = await withBackendTarget(backend, () => GetSettings());
     if (signal.aborted || backendById(backend) !== target) return false;
     if (result) {
-      let saved = mergeSettingsWithDefaults(result as Partial<Settings>);
+      const normalized = normalizeLegacyWireSettings(result as Partial<Settings>);
+      let saved = mergeSettingsWithDefaults(normalized);
       computers.set(backend, {
         saved, pending: computers.get(backend).pending,
       });
@@ -333,7 +338,7 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
         if (signal.aborted || backendById(backend) !== target) return false;
         // Seed only keys the wire response actually carried (never merged
         // defaults), and only seed client keys once blob hydration succeeded.
-        seedFrontendPreferences(result as Partial<Settings>, { includeClientPreferences: hydrated });
+        seedFrontendPreferences(normalized, { includeClientPreferences: hydrated });
       }
       if (migrate) {
         const migrated = await migrateLegacyHiddenModels(backend, saved);
@@ -426,7 +431,7 @@ export function updateSettingsPatch(
       if (signal.aborted || backendById(backend) !== target) return;
       const state = computers.get(backend);
       const saved = result
-        ? mergeSettingsWithDefaults(result as Partial<Settings>)
+        ? mergeNormalizedSettings(result as Partial<Settings>)
         : { ...state.saved, ...pending.patch };
       computers.set(backend, { ...state, saved });
       outcome = { status: 'saved', saved };
@@ -456,7 +461,7 @@ export function applySettingsSnapshot(
   result: Partial<Settings>, backend: BackendKey = HOME_BACKEND,
 ): void {
   computers.set(backend, {
-    saved: mergeSettingsWithDefaults(result), pending: computers.get(backend).pending,
+    saved: mergeNormalizedSettings(result), pending: computers.get(backend).pending,
   });
 }
 

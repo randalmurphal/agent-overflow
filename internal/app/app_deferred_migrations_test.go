@@ -242,8 +242,8 @@ func TestDeferredMigrationFailureNoticesAndTheNextStartRetries(t *testing.T) {
 	notice := sends[0]
 	if notice.ID != deferredMigrationNoticeID || notice.Kind != notify.KindAppUpdate || notice.Retract ||
 		notice.Title != "History repair incomplete" ||
-		!strings.HasPrefix(notice.Body, "1 item failed; retrying on next start.") ||
-		!strings.Contains(notice.Body, "injected fault") ||
+		notice.Body != "1 item failed; retrying on next start." ||
+		strings.Contains(notice.Body, "injected fault") ||
 		notice.Target != (notify.Target{Kind: notify.TargetNone, BackendID: "backend-under-test"}) {
 		t.Fatalf("notice = %#v", notice)
 	}
@@ -265,7 +265,12 @@ func TestDeferredMigrationFailureNoticesAndTheNextStartRetries(t *testing.T) {
 	if !sealedRowFolded(t, app, "sealed") {
 		t.Fatal("the retry did not fold the row")
 	}
-	if len(sends) != 2 || sends[1] != (notify.Send{ID: deferredMigrationNoticeID, Kind: notify.KindAppUpdate, Retract: true}) {
+	retract := notify.Send{}
+	if len(sends) == 2 {
+		retract = sends[1]
+		retract.Rev = 0
+	}
+	if len(sends) != 2 || retract != (notify.Send{ID: deferredMigrationNoticeID, Kind: notify.KindAppUpdate, Retract: true}) {
 		t.Fatalf("sends after the retry = %#v, want the notice retracted", sends)
 	}
 }
@@ -279,16 +284,19 @@ func TestDeferredMigrationRunErrorNotices(t *testing.T) {
 	app.osNotifications = recorder
 
 	app.reportDeferredMigrations(false, errors.New("record watermark: disk I/O error"))
+	app.notifications.queue.Wait()
 	sends := recorder.snapshot()
 	if len(sends) != 1 || sends[0].Title != "Database maintenance incomplete" ||
-		sends[0].Body != "record watermark: disk I/O error. Retrying on next start." || sends[0].Kind != notify.KindAppUpdate {
+		sends[0].Body != "Retrying on next start. Check the app log for details." ||
+		strings.Contains(sends[0].Body, "disk I/O") || sends[0].Kind != notify.KindAppUpdate {
 		t.Fatalf("sends = %#v", sends)
 	}
 
-	if _, err := app.settings.Update(map[string]any{"notifyAppUpdate": false}); err != nil {
+	if _, err := app.settings.Update(map[string]any{"notifyProblems": false}); err != nil {
 		t.Fatal(err)
 	}
 	app.reportDeferredMigrations(false, errors.New("again"))
+	app.notifications.queue.Wait()
 	if sends := recorder.snapshot(); len(sends) != 1 {
 		t.Fatalf("a silenced kind still sent: %#v", sends)
 	}

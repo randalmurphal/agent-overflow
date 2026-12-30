@@ -23,5 +23,6 @@ type WakeDeliveryPorts struct {
 // outside workflowapp while preserving their ordering relative to wake work.
 type AttentionPorts struct {
 	Notify           func(itemID, title, body string) error
+	Retract          func(itemID string) error
 	CanUpgradeDigest func() bool
 }

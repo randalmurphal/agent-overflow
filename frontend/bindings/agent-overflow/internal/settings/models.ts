@@ -1194,51 +1194,21 @@ export class Settings {
     "notificationsEnabled": boolean;
 
     /**
-     * NotifyTurnComplete covers a top-level turn arriving at rest. The
-     * noisiest of the four by volume, and the first one a user with many
-     * threads turns off.
+     * NotifyNeedsYou covers moments blocked waiting on you: tool approvals,
+     * questions, thread attention flags, and workflow gates/attention.
      */
-    "notifyTurnComplete": boolean;
+    "notifyNeedsYou": boolean;
 
     /**
-     * NotifyApprovalNeeded covers the agent blocked on permission.
+     * NotifyFinished covers a top-level turn arriving at rest.
      */
-    "notifyApprovalNeeded": boolean;
+    "notifyFinished": boolean;
 
     /**
-     * NotifyError covers a turn that failed and a provider process that
-     * died under a thread.
+     * NotifyProblems covers turn/provider errors, signed-out providers, and
+     * app or maintenance notices.
      */
-    "notifyError": boolean;
-
-    /**
-     * NotifyProviderSignedOut covers a provider whose login is gone.
-     */
-    "notifyProviderSignedOut": boolean;
-
-    /**
-     * NotifyWorkflowAttention covers a workflow item waiting on a person or
-     * failed. It reaches the same gate as the four above; there is no
-     * "predates the mapping" carve-out any more, because a kind nobody can
-     * silence individually is one the master switch is the only answer to.
-     */
-    "notifyWorkflowAttention": boolean;
-
-    /**
-     * NotifyAppUpdate covers notify.KindAppUpdate: a desktop or WSL update
-     * that didn't apply, a supervised computer's update outcome, and an
-     * unfinished deferred store migration. Same reasoning as
-     * NotifyWorkflowAttention.
-     */
-    "notifyAppUpdate": boolean;
-
-    /**
-     * NotifyThreadAttention covers notify.KindThreadAttention: an agent
-     * raising its thread's attention flag, a decision, a review or a
-     * problem. It is how a loop or watch turn that ends cleanly reaches the
-     * user.
-     */
-    "notifyThreadAttention": boolean;
+    "notifyProblems": boolean;
 
     /**
      * NotifyHiddenThreads lets a thread the sidebar does not list (a
@@ -1478,26 +1448,14 @@ export class Settings {
         if (!("notificationsEnabled" in $$source)) {
             this["notificationsEnabled"] = false;
         }
-        if (!("notifyTurnComplete" in $$source)) {
-            this["notifyTurnComplete"] = false;
+        if (!("notifyNeedsYou" in $$source)) {
+            this["notifyNeedsYou"] = false;
         }
-        if (!("notifyApprovalNeeded" in $$source)) {
-            this["notifyApprovalNeeded"] = false;
+        if (!("notifyFinished" in $$source)) {
+            this["notifyFinished"] = false;
         }
-        if (!("notifyError" in $$source)) {
-            this["notifyError"] = false;
-        }
-        if (!("notifyProviderSignedOut" in $$source)) {
-            this["notifyProviderSignedOut"] = false;
-        }
-        if (!("notifyWorkflowAttention" in $$source)) {
-            this["notifyWorkflowAttention"] = false;
-        }
-        if (!("notifyAppUpdate" in $$source)) {
-            this["notifyAppUpdate"] = false;
-        }
-        if (!("notifyThreadAttention" in $$source)) {
-            this["notifyThreadAttention"] = false;
+        if (!("notifyProblems" in $$source)) {
+            this["notifyProblems"] = false;
         }
         if (!("notifyHiddenThreads" in $$source)) {
             this["notifyHiddenThreads"] = false;
@@ -1559,7 +1517,7 @@ export class Settings {
         const $$createField65_0 = $$createType16;
         const $$createField66_0 = $$createType17;
         const $$createField67_0 = $$createType18;
-        const $$createField89_0 = $$createType19;
+        const $$createField85_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("dictationAPILanguages" in $$parsedSource) {
             $$parsedSource["dictationAPILanguages"] = $$createField9_0($$parsedSource["dictationAPILanguages"]);
@@ -1628,7 +1586,7 @@ export class Settings {
             $$parsedSource["retention"] = $$createField67_0($$parsedSource["retention"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField89_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField85_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

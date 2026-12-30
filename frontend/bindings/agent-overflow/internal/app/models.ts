@@ -6001,32 +6001,21 @@ export class ProviderTerminalHandle {
 }
 
 /**
- * PushSenderStatus is what the owner is shown about this backend's ability
- * to wake a phone.
- * 
- * The credential itself is NOT here and cannot be: it is backend-local
- * secret material of the same class as `signing_keys.secret`, and this shape
- * is read by an admin device that is not at the machine. The project and the
- * service account are what identify it; `LastError` is what says whether it
- * still works.
+ * PushSenderStatus is what Settings shows about phone push on this computer.
  */
 export class PushSenderStatus {
-    "configured": boolean;
-    "projectId": string;
-    "clientEmail": string;
+    "enabled": boolean;
+    "relayHost": string;
     "lastError": string;
     "registeredDevices": number;
 
     /** Creates a new PushSenderStatus instance. */
     constructor($$source: Partial<PushSenderStatus> = {}) {
-        if (!("configured" in $$source)) {
-            this["configured"] = false;
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
         }
-        if (!("projectId" in $$source)) {
-            this["projectId"] = "";
-        }
-        if (!("clientEmail" in $$source)) {
-            this["clientEmail"] = "";
+        if (!("relayHost" in $$source)) {
+            this["relayHost"] = "";
         }
         if (!("lastError" in $$source)) {
             this["lastError"] = "";

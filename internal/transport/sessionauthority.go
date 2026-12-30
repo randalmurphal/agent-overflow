@@ -38,6 +38,14 @@ type SessionAuthority interface {
 	Check(sessionID string) SessionStatus
 }
 
+// PersonalDesktopAuthority is an optional extension of SessionAuthority
+// queried once at WebSocket upgrade and on periodic session rechecks (never
+// on every RPC) to determine whether a session belongs to the owner's own
+// personal desktop or browser membership.
+type PersonalDesktopAuthority interface {
+	IsPersonalDesktop(sessionID string) bool
+}
+
 // SessionStatus is a current admission decision, never a connection's cached
 // authorization. A zero Deadline denotes a process-bound local session.
 // LocalChannel is true only for the host's own loopback-only local page

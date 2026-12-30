@@ -60,8 +60,12 @@
     browserNotificationPermission,
     pagePresentsNotificationsLocally,
   } from '../../stores/browserNotificationPresenter.svelte';
+  import { isNativeShell } from '../../native/platform';
+  import { pushCapabilities, pushPlugin } from '../../native/plugins';
 
+  const onPhoneShell = isNativeShell();
   const quietWhenHint = settingsFieldHint('notifications.quiet-when') ?? '';
+  const hiddenThreadsHint = settingsFieldHint('notifications.hidden-threads') ?? '';
 
   const QUIET_WHEN_OPTIONS: Array<{
     value: NotifyQuietWhen;
@@ -98,30 +102,34 @@
     field: SettingsFieldId;
     label: string;
     hint: string;
+    previewBody: string;
     enabledKey: 'notifySoundTurnComplete' | 'notifySoundInputNeeded' | 'notifySoundAttention';
     cueKey: 'notifySoundCueTurnComplete' | 'notifySoundCueInputNeeded' | 'notifySoundCueAttention';
     testid: string;
   }> = [
     {
-      field: 'notifications.sound-turn-complete',
-      label: 'Turn complete cue',
-      hint: 'Plays when the agent finishes a turn.',
-      enabledKey: 'notifySoundTurnComplete',
-      cueKey: 'notifySoundCueTurnComplete',
-      testid: 'turn-complete',
-    },
-    {
       field: 'notifications.sound-input-needed',
-      label: 'Approval needed cue',
-      hint: 'Plays when the agent is blocked waiting on you, or flags a thread for you.',
+      label: 'Needs you cue',
+      hint: 'Plays for approvals, attention flags, and workflows waiting on you.',
+      previewBody: 'This is the needs you sound.',
       enabledKey: 'notifySoundInputNeeded',
       cueKey: 'notifySoundCueInputNeeded',
       testid: 'input-needed',
     },
     {
+      field: 'notifications.sound-turn-complete',
+      label: 'Finished cue',
+      hint: 'Plays when the agent finishes a turn.',
+      previewBody: 'This is the finished sound.',
+      enabledKey: 'notifySoundTurnComplete',
+      cueKey: 'notifySoundCueTurnComplete',
+      testid: 'turn-complete',
+    },
+    {
       field: 'notifications.sound-attention',
-      label: 'Attention cue',
-      hint: 'Plays for errors, a signed-out provider, a workflow that needs you, and update notices.',
+      label: 'Problems & updates cue',
+      hint: 'Plays for errors, signed-out providers, and update notices.',
+      previewBody: 'This is the problems and updates sound.',
       enabledKey: 'notifySoundAttention',
       cueKey: 'notifySoundCueAttention',
       testid: 'attention',
@@ -185,12 +193,28 @@
     }
   }
 
-  // The pickers below offer the library whether or not the user is about to
-  // edit it, so the listing is acquired with the section. CustomSoundsBlock
-  // acquires it too; the hold is shared and idempotent.
+  // The pickers below offer the library on desktop/browser screens. On the
+  // phone shell, Android owns channel sound and vibration in OS settings.
   $effect(() => {
-    ensureCustomSounds();
+    if (!onPhoneShell) {
+      ensureCustomSounds();
+    }
   });
+
+  async function openPhoneNotificationSettings(): Promise<void> {
+    previewError = '';
+    try {
+      const bridge = await pushPlugin();
+      const caps = await pushCapabilities(bridge);
+      if (!bridge || !caps.notificationSettings) {
+        previewError = 'Open notification settings from Android Settings or update the Android app.';
+        return;
+      }
+      await bridge.openNotificationSettings();
+    } catch (cause) {
+      previewError = userFacingError(cause, 'Could not open system notification settings.');
+    }
+  }
 
   let library = $derived(peekCustomSounds());
   let libraryLoaded = $derived(customSoundsLoaded());
@@ -274,7 +298,7 @@
     }
     try {
       new Notification('Agent Overflow', {
-        body: `This is the ${event.testid} sound.`,
+        body: event.previewBody,
         // Its own tag so a preview never replaces, or is replaced by, a real
         // notification about a thread.
         tag: 'agent-overflow-sound-preview',
@@ -403,97 +427,48 @@
 
     {#if settings.notificationsEnabled}
       <SettingsField
-        id="notifications.turn-complete"
-        label="Turn complete"
+        id="notifications.needs-you"
+        label="Needs you"
+        hint="Tool approvals, questions, agent attention flags, and workflows waiting on you."
+      >
+        <ToggleSwitch
+          checked={settings.notifyNeedsYou}
+          ariaLabel="Toggle needs you notifications"
+          onToggle={(value) => updateSetting('notifyNeedsYou', value)}
+        />
+      </SettingsField>
+
+      <SettingsField
+        id="notifications.finished"
+        label="Finished"
         hint="When the agent finishes a turn and the thread is waiting on you."
       >
         <ToggleSwitch
-          checked={settings.notifyTurnComplete}
-          ariaLabel="Toggle turn complete notifications"
-          onToggle={(value) => updateSetting('notifyTurnComplete', value)}
+          checked={settings.notifyFinished}
+          ariaLabel="Toggle finished notifications"
+          onToggle={(value) => updateSetting('notifyFinished', value)}
         />
       </SettingsField>
 
       <SettingsField
-        id="notifications.approval-needed"
-        label="Approval needed"
-        hint="When the agent is blocked asking permission to use a tool."
+        id="notifications.problems"
+        label="Problems & updates"
+        hint="Turn or provider errors, signed-out providers, and app or maintenance notices."
       >
         <ToggleSwitch
-          checked={settings.notifyApprovalNeeded}
-          ariaLabel="Toggle approval needed notifications"
-          onToggle={(value) => updateSetting('notifyApprovalNeeded', value)}
+          checked={settings.notifyProblems}
+          ariaLabel="Toggle problems and updates notifications"
+          onToggle={(value) => updateSetting('notifyProblems', value)}
         />
       </SettingsField>
 
-      <SettingsField
-        id="notifications.thread-attention"
-        label="Thread needs attention"
-        hint="When an agent flags its thread as needing you: a decision, something to review or a problem. Sent once, as the agent raises it. A loop or watch turn that ends cleanly reaches you only this way."
-      >
-        <ToggleSwitch
-          checked={settings.notifyThreadAttention}
-          ariaLabel="Toggle thread needs attention notifications"
-          onToggle={(value) => updateSetting('notifyThreadAttention', value)}
-        />
-      </SettingsField>
-
-      <SettingsField
-        id="notifications.errors"
-        label="Errors"
-        hint="When a turn fails, or a provider stops while a thread is using it."
-      >
-        <ToggleSwitch
-          checked={settings.notifyError}
-          ariaLabel="Toggle error notifications"
-          onToggle={(value) => updateSetting('notifyError', value)}
-        />
-      </SettingsField>
-
-      <SettingsField
-        id="notifications.provider-signed-out"
-        label="Provider signed out"
-        hint="When a provider's login is gone and nothing will run until you sign in again."
-      >
-        <ToggleSwitch
-          checked={settings.notifyProviderSignedOut}
-          ariaLabel="Toggle provider signed out notifications"
-          onToggle={(value) => updateSetting('notifyProviderSignedOut', value)}
-        />
-      </SettingsField>
-
-      <SettingsField
-        id="notifications.workflow-attention"
-        label="Workflow needs attention"
-        hint="When a workflow item is waiting on a person, or failed."
-      >
-        <ToggleSwitch
-          checked={settings.notifyWorkflowAttention}
-          ariaLabel="Toggle workflow needs attention notifications"
-          onToggle={(value) => updateSetting('notifyWorkflowAttention', value)}
-        />
-      </SettingsField>
-
-      <SettingsField
-        id="notifications.app-update"
-        label="App update notices"
-        hint="When a computer’s update finished or did not apply, or database maintenance could not finish and will retry."
-      >
-        <ToggleSwitch
-          checked={settings.notifyAppUpdate}
-          ariaLabel="Toggle app update notifications"
-          onToggle={(value) => updateSetting('notifyAppUpdate', value)}
-        />
-      </SettingsField>
-
-      <!-- Not a kind: a narrowing of the kinds above for threads the sidebar
-           does not list. Off by default, unlike every row above it, because a
-           thread you cannot click is not worth an interruption until you say
-           so. -->
+      <!-- Not a kind: a narrowing of the categories above for threads the
+           sidebar does not list. Off by default because a thread you cannot
+           click is not worth an interruption until you say so. -->
       <SettingsField
         id="notifications.hidden-threads"
         label="Threads not in the sidebar"
-        hint="Workflow threads and other threads the sidebar does not list. Off keeps them silent even when their kind is on."
+        hint={hiddenThreadsHint}
       >
         <ToggleSwitch
           checked={settings.notifyHiddenThreads}
@@ -502,98 +477,112 @@
         />
       </SettingsField>
 
-      <!-- The second stack, headed rather than sectioned: it belongs to the
-           same question the toggles above answer, one step further in, and
-           the phone-push block stays at the foot of the whole thing. -->
-      <div
-        class="pt-3"
-        data-settings-field="notifications.quiet-when"
-        data-settings-label="Quiet when"
-        data-settings-hint={quietWhenHint}
-      >
-        <SettingsHeader
-          title="Quiet when"
-          description={quietWhenHint}
-        />
-        <div
-          class="grid gap-2"
-          role="radiogroup"
-          aria-label="Quiet when"
-          data-testid="quiet-when-radiogroup"
+      {#if onPhoneShell}
+        <SettingsField
+          id="notifications.phone-sound-settings"
+          label="Sound and vibration"
+          hint="Configure sound, vibration, and priority per category in system notification settings."
         >
-          {#each QUIET_WHEN_OPTIONS as option (option.value)}
-            {@const checked = settings.notifyQuietWhen === option.value}
-            <label
-              class={[
-                'flex cursor-pointer items-start gap-3 rounded-[var(--radius-field)] border px-3 py-2 transition-colors',
-                checked
-                  ? 'border-accent/50 bg-accent/10 text-fg'
-                  : 'border-border-subtle bg-surface-1/30 text-fg-muted hover:border-border hover:text-fg',
-              ].join(' ')}
-              data-testid={`quiet-when-option-${option.value}`}
-            >
-              <input
-                type="radio"
-                name="quiet-when"
-                value={option.value}
-                {checked}
-                onchange={() => void updateSetting('notifyQuietWhen', option.value)}
-                class="mt-1 h-3.5 w-3.5 accent-accent"
-              />
-              <span class="min-w-0">
-                <span class="text-[0.8125rem] font-medium">{option.label}</span>
-                <span class="mt-0.5 block text-[0.75rem] leading-5 text-fg-muted">
-                  {option.description}
-                </span>
-              </span>
-            </label>
-          {/each}
-        </div>
-      </div>
-
-      <!-- The third stack. A cue is a second PRESENTATION of a notification
-           the toggles above already allowed, not a fourth kind of send: the
-           backend decides once and tells this screen which cue to play, so
-           everything above — including "Quiet when" — applies to sounds
-           without being restated here. -->
-      <div class="pt-3">
-        <SettingsHeader
-          title="Sounds"
-          description="A short cue alongside the notification, on this screen's speakers."
-        />
-        <div class="flex flex-col gap-1">
-          <SettingsField
-            id="notifications.sounds"
-            label="Play sounds"
-            hint="A short cue alongside the notification. It follows the toggles above, so a silenced kind stays silent."
+          <Button
+            variant="secondary"
+            size="sm"
+            testId="open-phone-notification-settings"
+            onclick={() => void openPhoneNotificationSettings()}
           >
-            <ToggleSwitch
-              checked={settings.notificationSoundsEnabled}
-              ariaLabel="Toggle notification sounds"
-              onToggle={(value) => updateSetting('notificationSoundsEnabled', value)}
-            />
-          </SettingsField>
-          {#if settings.notificationSoundsEnabled}
-            {#each SOUND_EVENTS as event (event.field)}
-              {@render soundEvent(event)}
+            Open system settings
+          </Button>
+        </SettingsField>
+        {#if previewError}
+          <SettingsCallout tone="error">
+            <span data-testid="phone-notification-settings-error">{previewError}</span>
+          </SettingsCallout>
+        {/if}
+      {:else}
+        <!-- The second stack, headed rather than sectioned: desktop and browser
+             screens choose when the open window suppresses banners. Phones use
+             OS channels and active-desktop push holding instead. -->
+        <div
+          class="pt-3"
+          data-settings-field="notifications.quiet-when"
+          data-settings-label="Quiet when"
+          data-settings-hint={quietWhenHint}
+        >
+          <SettingsHeader
+            title="Quiet when"
+            description={quietWhenHint}
+          />
+          <div
+            class="grid gap-2"
+            role="radiogroup"
+            aria-label="Quiet when"
+            data-testid="quiet-when-radiogroup"
+          >
+            {#each QUIET_WHEN_OPTIONS as option (option.value)}
+              {@const checked = settings.notifyQuietWhen === option.value}
+              <label
+                class={[
+                  'flex cursor-pointer items-start gap-3 rounded-[var(--radius-field)] border px-3 py-2 transition-colors',
+                  checked
+                    ? 'border-accent/50 bg-accent/10 text-fg'
+                    : 'border-border-subtle bg-surface-1/30 text-fg-muted hover:border-border hover:text-fg',
+                ].join(' ')}
+                data-testid={`quiet-when-option-${option.value}`}
+              >
+                <input
+                  type="radio"
+                  name="quiet-when"
+                  value={option.value}
+                  {checked}
+                  onchange={() => void updateSetting('notifyQuietWhen', option.value)}
+                  class="mt-1 h-3.5 w-3.5 accent-accent"
+                />
+                <span class="min-w-0">
+                  <span class="text-[0.8125rem] font-medium">{option.label}</span>
+                  <span class="mt-0.5 block text-[0.75rem] leading-5 text-fg-muted">
+                    {option.description}
+                  </span>
+                </span>
+              </label>
             {/each}
-            {#if previewError}
-              <SettingsCallout tone="error">
-                <span data-testid="settings-sound-preview-error">{previewError}</span>
-              </SettingsCallout>
-            {/if}
-
-            <!-- The library the three pickers above draw from. It hides with
-                 the rest of the stack when sounds are off, the section's rule
-                 throughout: a library of cues that cannot play reads as
-                 broken. -->
-            <CustomSoundsBlock />
-          {/if}
+          </div>
         </div>
-      </div>
+
+        <!-- The third stack: in-app cues on desktop and browser speakers. -->
+        <div class="pt-3">
+          <SettingsHeader
+            title="Sounds"
+            description="A short cue alongside the notification, on this screen's speakers."
+          />
+          <div class="flex flex-col gap-1">
+            <SettingsField
+              id="notifications.sounds"
+              label="Play sounds"
+              hint="A short cue alongside the notification. It follows the toggles above, so a silenced category stays silent."
+            >
+              <ToggleSwitch
+                checked={settings.notificationSoundsEnabled}
+                ariaLabel="Toggle notification sounds"
+                onToggle={(value) => updateSetting('notificationSoundsEnabled', value)}
+              />
+            </SettingsField>
+            {#if settings.notificationSoundsEnabled}
+              {#each SOUND_EVENTS as event (event.field)}
+                {@render soundEvent(event)}
+              {/each}
+              {#if previewError}
+                <SettingsCallout tone="error">
+                  <span data-testid="settings-sound-preview-error">{previewError}</span>
+                </SettingsCallout>
+              {/if}
+
+              <CustomSoundsBlock />
+            {/if}
+          </div>
+        </div>
+      {/if}
     {/if}
 
-    {#if remoteAccessAvailable()}
+    {#if remoteAccessAvailable() && !onPhoneShell}
       <PhonePushBlock />
     {/if}
   </div>

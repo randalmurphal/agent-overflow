@@ -24,6 +24,7 @@ import (
 // directly.
 const (
 	ActivatedChannel = string(eventchan.NotificationActivated)
+	PresentChannel   = string(eventchan.NotificationPresent)
 	SendChannel      = string(eventchan.NotificationSend)
 )
 
@@ -102,19 +103,21 @@ type Send struct {
 	// interrupted, and the presenter applying it is not always this process.
 	// Never set on a retraction; ValidateSend refuses one that carries it.
 	HiddenThread bool `json:"hiddenThread,omitempty"`
-	// Silent is the HOST screen presenter's answer to "does the banner play
-	// the platform's own notification sound": true means a cue is playing in
-	// the app for this notification, or this screen muted sounds, so the
-	// platform must not add its own sound. Resolved by App.notifyOS from the
-	// backend screen's settings, so exactly one sound is heard per
-	// notification. A sender that sets it asks for no sound at all: the
-	// host plays no cue and the banner none.
-	//
-	// A remote presenter reads its own screen's preferences and ignores this
-	// field; a phone push never sees it. Never set on a retraction;
-	// ValidateSend refuses one that carries it, because a withdrawal plays
-	// nothing on any platform.
+	// Silent suppresses the platform's own banner sound. On canonical
+	// `notification:send` this carries ONLY the producer's intentional-quiet
+	// flag (e.g. a committed update); on host-gated `notification:present` it
+	// also carries host in-app-cue suppression. Never set on a retraction.
 	Silent bool `json:"silent,omitempty"`
+	// FallbackSound is set on host-gated `notification:present` directives
+	// when Silent is true SOLELY because an in-app cue is expected to play
+	// (not because the user muted sounds or the notice is intentionally quiet).
+	// A host launcher whose webview is suspended un-silences the OS banner so
+	// the notification does not go mute. Never set on a retraction.
+	FallbackSound bool `json:"fallbackSound,omitempty"`
+	// Rev is a per-backend monotonic revision allocated once before socket
+	// broadcast and push dispatch diverge, so mobile clients can order live
+	// socket retractions and asynchronous E2EE push deliveries on one timeline.
+	Rev int64 `json:"rev,omitempty"`
 }
 
 // NewID allocates a throwaway identifier for a notification that names no
@@ -211,7 +214,7 @@ func ValidateSend(send Send) error {
 		return fmt.Errorf("notification kind %q is unsupported", send.Kind)
 	}
 	if send.Retract {
-		if send.Title != "" || send.Body != "" || send.Target != (Target{}) || send.HiddenThread || send.Silent {
+		if send.Title != "" || send.Body != "" || send.Target != (Target{}) || send.HiddenThread || send.Silent || send.FallbackSound {
 			return errors.New("notification retraction must carry only an id and a kind")
 		}
 		return nil

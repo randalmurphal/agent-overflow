@@ -76,8 +76,8 @@ func TestASettledUpdateNotifiesScreensAndPhonesOnce(t *testing.T) {
 			if send.Target.BackendID == "" {
 				t.Errorf("the send names no backend for a click to route to: %+v", send.Target)
 			}
-			if pushes[0].Data[push.KeyKind] != string(notify.KindAppUpdate) {
-				t.Errorf("the phone was told kind %q, want %q", pushes[0].Data[push.KeyKind], notify.KindAppUpdate)
+			if pushes[0].Envelope.Kind != notify.KindAppUpdate {
+				t.Errorf("the phone was told kind %q, want %q", pushes[0].Envelope.Kind, notify.KindAppUpdate)
 			}
 			wantTitle := "Update to version 1.5.0 on "
 			if settled == supervise.UpdateCommitted {
@@ -125,14 +125,14 @@ func TestServiceUpdateOutcomeNotificationCopy(t *testing.T) {
 			title:    "ryzen-shine updated to version 1.5.0",
 		},
 		{
-			name: "rolled back",
+			name: "rolled back redacts raw reason on threads:read feed",
 			outcome: ServiceUpdateOutcome{
 				UpdateID: "u2", Outcome: "rolled-back", Version: "1.4.0", Target: "1.5.0",
 				Reason: "the new version reported no progress within 2m0s of starting",
 			},
 			computer: "ryzen-shine",
 			title:    "Update to version 1.5.0 on ryzen-shine rolled back",
-			body:     "Still running version 1.4.0: the new version reported no progress within 2m0s of starting",
+			body:     "Still running version 1.4.0.",
 		},
 		{
 			name:     "failed without a reason",
@@ -217,8 +217,11 @@ func TestAnUnappliedUpdateNotifiesScreensAndPhones(t *testing.T) {
 	if send.ID != "app-update-apply-failure" || send.Kind != notify.KindAppUpdate || send.Title != "Update didn't apply" {
 		t.Errorf("send = %+v", send)
 	}
-	if !strings.Contains(send.Body, "the new version did not start") {
-		t.Errorf("body = %q, want the reason", send.Body)
+	if send.Body != "The update did not apply. Check Settings for details." {
+		t.Errorf("body = %q, want fixed non-diagnostic copy", send.Body)
+	}
+	if strings.Contains(send.Body, "the new version did not start") {
+		t.Errorf("body leaked raw admin update reason onto threads:read feed: %q", send.Body)
 	}
 	if send.Target.BackendID == "" {
 		t.Errorf("the send names no backend: %+v", send.Target)

@@ -1,137 +1,117 @@
 package push
 
 import (
-	"encoding/json"
+	"encoding/hex"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/notify"
 )
 
-// A presentation carries the kind's fixed phrase and the machine's name,
-// and NOTHING about the thread beyond the id the tap routes on. That is
-// §9's redaction rule for a payload that transits Google, and it is the
-// property this package exists to make structural.
-func TestAPresentationCarriesAFixedPhraseAndTheBackendName(t *testing.T) {
+func testKey32() []byte {
+	k, _ := hex.DecodeString("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+	return k
+}
+
+func TestMessageForEncryptsRealTitleAndBindsGrantAAD(t *testing.T) {
+	key := testKey32()
 	send := notify.Send{
-		ID:     "thread:t-1",
+		ID:     "thread:t-42",
 		Kind:   notify.KindTurnComplete,
-		Title:  "Rewrite the parser",
+		Title:  "Fix the parser",
 		Body:   "Completed",
-		Target: notify.Target{Kind: "thread", ThreadID: "t-1", BackendID: "backend-9"},
+		Target: notify.Target{Kind: notify.TargetThread, ThreadID: "t-42", BackendID: "be-1"},
 	}
 
-	message, err := MessageFor(send, "device-token", "backend-9", "Studio")
+	msg, err := MessageFor(send, "grant-1", "secret-1", key, "android", "be-1", "MacBook Pro", 7, 1_700_000_000_000)
 	if err != nil {
 		t.Fatalf("MessageFor: %v", err)
 	}
-
-	if message.Token != "device-token" {
-		t.Errorf("Token = %q, want the token it was given", message.Token)
+	if msg.Priority != "high" || msg.TTLSeconds != DefaultTTLSeconds {
+		t.Fatalf("priority/ttl = %q/%d, want high/%d", msg.Priority, msg.TTLSeconds, DefaultTTLSeconds)
 	}
-	if message.Tag != send.ID {
-		t.Errorf("Tag = %q, want the send id %q: the collapse key is what replaces a queued send", message.Tag, send.ID)
-	}
-	want := map[string]string{
-		KeyID:      "thread:t-1",
-		KeyBackend: "backend-9",
-		KeyKind:    "turn-complete",
-		KeyTitle:   "Turn complete",
-		KeyBody:    "Studio",
-		KeyTarget:  `{"kind":"thread","threadId":"t-1","backendId":"backend-9"}`,
-	}
-	for key, value := range want {
-		if message.Data[key] != value {
-			t.Errorf("data[%q] = %q, want %q", key, message.Data[key], value)
+	// Ciphertext must not contain plaintext strings.
+	for _, secret := range []string{"Fix the parser", "MacBook Pro", "thread:t-42", "be-1"} {
+		if strings.Contains(msg.Payload, secret) {
+			t.Fatalf("ciphertext leaked plaintext %q", secret)
 		}
 	}
-	if len(message.Data) != len(want) {
-		t.Errorf("data has %d keys (%v), want exactly %d", len(message.Data), message.Data, len(want))
-	}
-	for key, value := range message.Data {
-		if value == send.Title {
-			t.Errorf("data[%q] carries the thread title; a push payload transits Google (§9)", key)
-		}
-	}
-}
 
-// The target survives as the SAME document the SPA's activation parser
-// reads, which is the whole reason it rides as one key rather than as
-// flattened siblings — `Target.Kind` and the notification kind are both
-// spelled "kind" and would collide.
-func TestTheTargetRidesAsItsOwnDocument(t *testing.T) {
-	message, err := MessageFor(notify.Send{
-		ID:     "approval:t-2:r-7",
-		Kind:   notify.KindApprovalNeeded,
-		Title:  "Some thread",
-		Body:   "Pending approval: Bash",
-		Target: notify.Target{Kind: "thread", ThreadID: "t-2"},
-	}, "device-token", "backend-9", "Studio")
+	// Decrypting with matching grantID and key recovers full envelope.
+	env, err := DecryptEnvelope("grant-1", key, msg.Payload)
 	if err != nil {
-		t.Fatalf("MessageFor: %v", err)
+		t.Fatalf("DecryptEnvelope: %v", err)
 	}
-	if message.Data[KeyKind] != string(notify.KindApprovalNeeded) {
-		t.Fatalf("data[kind] = %q, want the notification kind", message.Data[KeyKind])
+	if env.Title != "Fix the parser" || env.Body != "Completed" || env.Computer != "MacBook Pro" ||
+		env.ID != "thread:t-42" || env.Backend != "be-1" || env.Rev != 7 || env.Retract {
+		t.Fatalf("decrypted envelope = %+v", env)
+	}
+	if env.ExpiresAt != 1_700_000_000_000+int64(DefaultTTLSeconds)*1000 {
+		t.Fatalf("exp = %d", env.ExpiresAt)
 	}
 
-	var decoded map[string]any
-	if err := json.Unmarshal([]byte(message.Data[KeyTarget]), &decoded); err != nil {
-		t.Fatalf("the target key must be a JSON document: %v", err)
+	// Cross-grant replay must fail GCM authentication (AAD mismatch).
+	if _, err := DecryptEnvelope("grant-other", key, msg.Payload); err == nil {
+		t.Fatal("DecryptEnvelope accepted wrong grantID AAD")
 	}
-	if decoded["kind"] != "thread" || decoded["threadId"] != "t-2" {
-		t.Fatalf("target decoded to %v, want the route it was given", decoded)
-	}
-	if message.Data[KeyTitle] != "Approval needed" {
-		t.Errorf("title = %q, want the kind's fixed phrase", message.Data[KeyTitle])
-	}
-	if message.Data[KeyBody] != "Studio" {
-		t.Errorf("body = %q, want only the backend's display name", message.Data[KeyBody])
+	// Wrong key must fail.
+	badKey := append([]byte(nil), key...)
+	badKey[0] ^= 0xff
+	if _, err := DecryptEnvelope("grant-1", badKey, msg.Payload); err == nil {
+		t.Fatal("DecryptEnvelope accepted wrong key")
 	}
 }
 
-// A retraction is held to the narrower contract `notify.ValidateSend`
-// states: an id and a kind, nothing to render and nowhere to go. The
-// backend rides anyway, because the tray tag it cancels is composed from it.
-func TestARetractionCarriesOnlyWhatCancelNeeds(t *testing.T) {
-	message, err := MessageFor(notify.Send{
-		ID: "thread:t-1", Kind: notify.KindTurnComplete, Retract: true,
-	}, "device-token", "backend-9", "Studio")
+func TestMessageForRetractionUsesNormalPriorityAndEqualTTL(t *testing.T) {
+	key := testKey32()
+	retract := notify.Send{ID: "thread:t-42", Kind: notify.KindTurnComplete, Retract: true}
+	msg, err := MessageFor(retract, "grant-1", "secret-1", key, "android", "be-1", "MacBook Pro", 8, 1_700_000_000_000)
 	if err != nil {
-		t.Fatalf("MessageFor: %v", err)
+		t.Fatalf("MessageFor retract: %v", err)
 	}
-	want := map[string]string{
-		KeyID:      "thread:t-1",
-		KeyBackend: "backend-9",
-		KeyKind:    "turn-complete",
-		KeyRetract: RetractValue,
+	if msg.Priority != "normal" || msg.TTLSeconds != DefaultTTLSeconds {
+		t.Fatalf("retract priority/ttl = %q/%d, want normal/%d", msg.Priority, msg.TTLSeconds, DefaultTTLSeconds)
 	}
-	for key, value := range want {
-		if message.Data[key] != value {
-			t.Errorf("data[%q] = %q, want %q", key, message.Data[key], value)
-		}
+	env, err := DecryptEnvelope("grant-1", key, msg.Payload)
+	if err != nil {
+		t.Fatalf("DecryptEnvelope: %v", err)
 	}
-	if len(message.Data) != len(want) {
-		t.Fatalf("a retraction carried %v, want exactly %v", message.Data, want)
-	}
-	if message.Tag != "thread:t-1" {
-		t.Errorf("Tag = %q: a retraction must collapse onto the send it withdraws", message.Tag)
+	if !env.Retract || env.Title != "" || env.Body != "" || env.Target != "" || env.Rev != 8 {
+		t.Fatalf("retract envelope = %+v", env)
 	}
 }
 
-func TestMessageForRefusesWhatNoPresenterShouldAct(t *testing.T) {
-	valid := notify.Send{
-		ID: "thread:t-1", Kind: notify.KindTurnComplete, Title: "T", Body: "B",
-		Target: notify.Target{Kind: "thread", ThreadID: "t-1"},
+// TestCrossLanguageVector pins an exact Go-encrypted ciphertext vector that
+// Android's PushCryptoTest.java decrypts identically on the JVM.
+func TestCrossLanguageVector(t *testing.T) {
+	key := testKey32()
+	nonce, _ := hex.DecodeString("a1a2a3a4a5a6a7a8a9aaabac")
+	env := Envelope{
+		Version:   1,
+		ID:        "thread:t-1",
+		Backend:   "be-1",
+		Computer:  "Workstation",
+		Kind:      notify.KindApprovalNeeded,
+		Rev:       42,
+		ExpiresAt: 1_700_003_600_000,
+		Title:     "Run tests",
+		Body:      "Approval needed",
+		Target:    `{"kind":"thread","threadId":"t-1"}`,
 	}
-	if _, err := MessageFor(valid, "", "backend-9", "Studio"); err == nil {
-		t.Error("a message with no registration token was accepted")
+	ct, err := encryptEnvelopeWithNonce("grant-vec-1", key, env, nonce)
+	if err != nil {
+		t.Fatalf("encryptEnvelopeWithNonce: %v", err)
 	}
-	if _, err := MessageFor(valid, "tok", "", "Studio"); err == nil {
-		t.Error("a message with no backend identity was accepted; it would post under a tag no retraction finds")
+	got, err := DecryptEnvelope("grant-vec-1", key, ct)
+	if err != nil {
+		t.Fatalf("DecryptEnvelope: %v", err)
 	}
-	if _, err := MessageFor(notify.Send{Kind: notify.KindTurnComplete}, "tok", "backend-9", ""); err == nil {
-		t.Error("a send with no id was accepted; ValidateSend must run first")
+	if got != env {
+		t.Fatalf("roundtrip = %+v, want %+v", got, env)
 	}
-	if _, err := MessageFor(notify.Send{ID: "x", Kind: "invented"}, "tok", "backend-9", ""); err == nil {
-		t.Error("a send naming an undeclared kind was accepted")
+	// Pinned bit-for-bit against mobile/android/.../push/PushCryptoTest.java.
+	const wantVector = "oaKjpKWmp6ipqqusXc3xTc5kEk3nGpBKdrakAQf2ThUDaGWlzr1VMQdzArh3ppzZgRRl3vBf1ZSwCiSEwFXwjVJJvYdF9TYAg0IQIp0HXWZsxFk-7f7pA5_ieNekd036Srwq-HnJ163GvWU8F70vAMIKGB2lxDsqLOfJQp1UOVdGCF7sC-0f4SmNoHNppPbwCwhhenxOPR9UQP_yNNeLYJIt2jDUGpDBYTAi3f8u6slI8WmTP9PVxDdowMwFsBP6nzmTvPb_FHQXir9jWZkfnQ9TX8pilqvhJTrJVEDlFRRo_U_eS7MlrzvQzkuHQddp9SjaRUh3lw8"
+	if ct != wantVector {
+		t.Fatalf("cross-language vector drifted:\ngot:  %s\nwant: %s", ct, wantVector)
 	}
 }

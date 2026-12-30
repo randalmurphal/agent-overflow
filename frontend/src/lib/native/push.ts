@@ -1,135 +1,148 @@
-// The phone shell's half of push: tell every attached backend where to
-// reach this device (docs/specs/remote-access.md §9, "Push").
+// The phone shell's half of push: enroll this installation with the push
+// relay and hand each attached backend its own revocable grant + E2EE key.
 //
-// The backend does the deciding — which moments are worth a notification,
-// which phones may be woken, what the payload is allowed to say. This
-// module owns one fact and its lifecycle: THE REGISTRATION TOKEN, and
-// which backends have been told it.
-//
-// **Shell only, and inert everywhere else.** Every export returns
-// immediately off a shell, the same shape every other seam in this
-// directory has, so a browser build never resolves a Capacitor module.
-//
-// **A denied permission is remembered for THIS BOOT and asked again on
-// the next cold start.** No prompt storm, no retry loop, and no
-// permanent refusal either: a person who says no once and changes their
-// mind restarts the app, which is a thing people already do.
-//
-// **Registering is idempotent and cheap.** The backend keys one row per
-// device, so a re-registration replaces rather than accumulates. That is
-// what lets this module answer "a backend was attached" and "the token
-// rotated" with the same call and no bookkeeping about which pairs it has
-// already done.
+// Each grant is keyed natively by the computer's durable backend UUID (never
+// the empty legacy home key) so Android enforces backend isolation and cleans
+// up tray entries cleanly on detach.
 
-import { RegisterPushToken, UnregisterPushToken } from '../stores/bindings';
-import { attachedBackends, onBackendsChanged, withBackendTarget } from '../transport/backends';
+import { RegisterPushGrant, UnregisterPushGrant } from '../stores/bindings';
+import { errString } from '../utils/errors';
+import { getBackendIdentity, onBackendIdentity } from '../transport/backendIdentity';
+import {
+  attachedBackends,
+  backendById,
+  onBackendsChanged,
+  withBackendTarget,
+} from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { isNativeShell } from './platform';
-import { pushPlugin, type PushNotificationPlugin, type PushTap } from './plugins';
-
-/** The platform this registration is for. One shell, one value. */
-const PLATFORM = 'android';
+import {
+  pushCapabilities,
+  pushPlugin,
+  type PushNotificationPlugin,
+  type PushTap,
+} from './plugins';
 
 let plugin: PushNotificationPlugin | null = null;
-let token = '';
-/** Set once a permission prompt is refused, for this launch only. */
+let enrolled = false;
 let refusedThisBoot = false;
+let enrollmentInFlight: Promise<boolean> | null = null;
 let installed: (() => void)[] = [];
 let removeListeners: (() => Promise<void>)[] = [];
+const statusSubs = new Map<BackendKey, () => void>();
+const detachedBackends = new Set<BackendKey>();
 
 /**
- * Ask for the permission, get the token, and register it with every
- * attached backend — then keep doing that as backends come and go.
- *
- * Answers a teardown. Called from `native/boot.ts` once the app lock has
- * first passed — the first thing this does is raise a platform prompt,
- * and two platform prompts on one screen is the failure `boot.ts` names
- * — and never awaited, never on anything's critical path. A phone that
- * never gets here is a phone that is not woken, which is the pre-push
- * behaviour and not a failure.
+ * Ask for notification permission, enroll this phone installation at the push
+ * relay, and register a per-backend grant with every attached computer.
  */
 export async function startPushRegistration(): Promise<() => void> {
   if (!isNativeShell()) return () => {};
   plugin = await pushPlugin();
-  // No plugin is an APK built before this seam existed. It keeps working
-  // in every other way; it just cannot be woken.
   if (plugin === null) return () => {};
 
+  const caps = await pushCapabilities(plugin);
+  if (!caps.relayPush) {
+    console.info('push: installed Android shell predates relay push; update the APK to enable phone notifications');
+    plugin = null;
+    return () => {};
+  }
+
   if (!(await ensurePermission(plugin))) return () => {};
-  if (!(await ensureToken(plugin))) return () => {};
 
-  await registerEverywhere();
-
+  // Install listeners BEFORE enrollment completes so rotations, late attaches,
+  // and reconnects never miss registration. Suppress synchronous initial
+  // callbacks from `onBackendIdentity` so startup issues ONE single-flight
+  // enrollment instead of one per known backend.
   removeListeners = [];
-  // A rotated token is the one event that invalidates what every backend
-  // was told, so it re-registers all of them rather than tracking which.
-  const refresh = await plugin.addListener('tokenRefresh', (event) => {
-    if (event.token === '' || event.token === token) return;
-    token = event.token;
-    void registerEverywhere();
+  const enrollmentSub = await plugin.addListener('enrollmentChanged', () => {
+    void refreshEnrollmentAndRegister();
   });
-  removeListeners.push(refresh.remove);
+  removeListeners.push(enrollmentSub.remove);
 
-  // A backend attached from Settings after boot has never been told this
-  // token. Re-registering everywhere is one RPC per backend on an event
-  // that happens when a person adds a machine, and it removes the need to
-  // remember which ones already know.
-  installed = [onBackendsChanged(() => void registerEverywhere())];
+  let initializing = true;
+  installed = [
+    onBackendsChanged(() => {
+      syncStatusWatchers();
+      void ensureAndRegisterAll();
+    }),
+    onBackendIdentity((_identity, backendKey) => {
+      if (initializing) return;
+      void ensureAndRegisterBackend(backendKey);
+    }),
+  ];
+  initializing = false;
+  syncStatusWatchers();
 
+  await refreshEnrollmentAndRegister();
   return stopPushRegistration;
 }
 
-/** Drop every subscription and forget this launch's token. */
 export function stopPushRegistration(): void {
   for (const cancel of installed) cancel();
   installed = [];
+  for (const cancel of statusSubs.values()) cancel();
+  statusSubs.clear();
   for (const remove of removeListeners) void remove();
   removeListeners = [];
+  detachedBackends.clear();
   plugin = null;
-  token = '';
+  enrolled = false;
   refusedThisBoot = false;
+  enrollmentInFlight = null;
 }
 
 /**
  * Stop one backend waking this phone.
  *
- * **Called BEFORE the socket closes**, which is why it is a step in
- * `transport/backendAttach.ts`'s removal door rather than something this
- * module watches for: the registration lives on that backend, and the
- * only way to withdraw it is over the connection being taken away. A
- * device that has already dropped the socket has no way to say "stop
- * waking me", and the backend would keep sending until the token died of
- * old age.
- *
- * Never throws. A backend that is unreachable at the moment it is
- * detached cannot be told anything, and failing the detach over it would
- * leave the person with a machine they cannot remove.
+ * `UnregisterPushGrant` MUST be dispatched BEFORE any await because the detach
+ * step closes the WebSocket synchronously right after firing this callback.
+ * Native key wipe + tray cancel + offline-resilient relay DELETE run alongside
+ * it so even an offline computer can never wake this phone again.
  */
 export async function unregisterPushFrom(backend: BackendKey): Promise<void> {
   if (!isNativeShell()) return;
+  detachedBackends.add(backend);
+  const backendUuid = resolveBackendUuid(backend);
+  // Dispatch RPC synchronously BEFORE any await while the session's WebSocket
+  // is still open (backendAttach closes synchronously after firing detach steps).
+  let syncRpc: Promise<unknown>;
   try {
-    await withBackendTarget(backend, () => UnregisterPushToken());
+    syncRpc = withBackendTarget(backend, () => UnregisterPushGrant());
   } catch (err) {
     console.warn('push: could not withdraw this phone from a backend being detached', err);
+    syncRpc = Promise.resolve();
   }
+
+  const nativeRevoke = (async () => {
+    const bridge = plugin ?? (await pushPlugin());
+    if (bridge === null || backendUuid === '') return;
+    const caps = await pushCapabilities(bridge);
+    if (!caps.relayPush) return;
+    try {
+      await bridge.revokeGrant({ backendId: backendUuid });
+    } catch (err) {
+      console.warn('push: could not revoke local/relay grant on detach', err);
+    }
+  })();
+
+  await Promise.all([
+    syncRpc.catch((err) => {
+      console.warn('push: could not withdraw this phone from a backend being detached', err);
+    }),
+    nativeRevoke,
+  ]);
 }
 
-/**
- * The tap route this launch started with, plus every later tap.
- *
- * Both doors, because they are different launches of the same gesture: a
- * tap on a RUNNING app arrives as an event, and a tap that woke a DEAD
- * one arrives as the intent the process started with — long before any
- * listener exists, which is why the native side holds it until asked.
- *
- * The target is parsed by the caller, not here: this module has no
- * opinion about routes, and the page's own `parseNotificationTarget` is
- * the one reader of that shape.
- */
 export async function watchPushTaps(onTap: (target: unknown) => void): Promise<() => void> {
   if (!isNativeShell()) return () => {};
   const bridge = plugin ?? (await pushPlugin());
   if (bridge === null) return () => {};
+  // Legacy pre-relay APKs did not authenticate MainActivity tap extras with a
+  // private tap secret; require the authenticated push capability before
+  // subscribing or consuming pending taps.
+  const caps = await pushCapabilities(bridge);
+  if (!caps.relayPush) return () => {};
 
   const deliver = (tap: Partial<PushTap>): void => {
     const raw = tap.target ?? '';
@@ -152,10 +165,33 @@ export async function watchPushTaps(onTap: (target: unknown) => void): Promise<(
   };
 }
 
-/**
- * Ask once per boot. A refusal is remembered for the launch, so nothing
- * below asks again and no loop can turn into a prompt storm.
- */
+function syncStatusWatchers(): void {
+  const activeKeys = new Set<BackendKey>();
+  for (const entry of attachedBackends()) {
+    activeKeys.add(entry.id);
+    detachedBackends.delete(entry.id);
+    if (statusSubs.has(entry.id)) continue;
+    const client = entry.client;
+    if (client && typeof client.onStatusChange === 'function') {
+      let prevStatus = entry.status?.status;
+      const unsub = client.onStatusChange((snap) => {
+        const nextStatus = snap?.status;
+        if (nextStatus === 'connected' && prevStatus !== 'connected') {
+          void ensureAndRegisterBackend(entry.id);
+        }
+        prevStatus = nextStatus;
+      });
+      statusSubs.set(entry.id, unsub);
+    }
+  }
+  for (const [key, unsub] of statusSubs) {
+    if (!activeKeys.has(key)) {
+      unsub();
+      statusSubs.delete(key);
+    }
+  }
+}
+
 async function ensurePermission(bridge: PushNotificationPlugin): Promise<boolean> {
   if (refusedThisBoot) return false;
   try {
@@ -172,49 +208,117 @@ async function ensurePermission(bridge: PushNotificationPlugin): Promise<boolean
   }
 }
 
-/**
- * The registration token, or false when this build has no Firebase
- * configuration.
- *
- * `configured: false` is not an error and is not logged as one: it is the
- * state of every build made without the owner's configuration file, and
- * saying so once at info level is the whole of what a person needs.
- */
-async function ensureToken(bridge: PushNotificationPlugin): Promise<boolean> {
-  try {
-    const answer = await bridge.getToken();
-    if (!answer.configured) {
-      console.info('push: this build carries no push configuration; this phone will not be woken');
-      return false;
-    }
-    if (answer.token === '') return false;
-    token = answer.token;
-    return true;
-  } catch (err) {
-    console.warn('push: this phone could not obtain a registration token', err);
-    return false;
+async function ensureEnrolledSingleFlight(): Promise<boolean> {
+  if (enrollmentInFlight !== null) {
+    return enrollmentInFlight;
   }
-}
-
-/**
- * Tell every attached backend. One call each, routed per backend, because
- * a registration belongs to the machine that will do the waking — and the
- * DEVICE it registers is the one behind that connection's own session, so
- * the call carries no device id at all.
- */
-async function registerEverywhere(): Promise<void> {
-  if (token === '') return;
-  for (const entry of attachedBackends()) {
+  const bridge = plugin;
+  if (bridge === null) return false;
+  let run!: Promise<boolean>;
+  run = (async (): Promise<boolean> => {
     try {
-      await withBackendTarget(entry.id, () => RegisterPushToken(PLATFORM, token));
+      const status = await bridge.ensureEnrolled();
+      if (!status.configured) {
+        console.info('push: this build carries no push configuration; this phone will not be woken');
+        enrolled = false;
+        return false;
+      }
+      enrolled = status.enrolled;
+      return enrolled;
     } catch (err) {
-      // One unreachable backend must not stop the others being told.
-      console.warn(`push: ${entry.id} did not record this phone`, err);
+      console.warn('push: this phone could not enroll with the push relay', err);
+      enrolled = false;
+      return false;
+    } finally {
+      if (enrollmentInFlight === run) {
+        enrollmentInFlight = null;
+      }
     }
+  })();
+  enrollmentInFlight = run;
+  return run;
+}
+
+async function ensureAndRegisterAll(): Promise<void> {
+  if (!enrolled) {
+    const ok = await ensureEnrolledSingleFlight();
+    if (!ok) return;
+  }
+  await registerEverywhere();
+}
+
+async function ensureAndRegisterBackend(key: BackendKey): Promise<void> {
+  if (!enrolled) {
+    const ok = await ensureEnrolledSingleFlight();
+    if (!ok) return;
+  }
+  await registerBackend(key);
+}
+
+async function refreshEnrollmentAndRegister(): Promise<void> {
+  const ok = await ensureEnrolledSingleFlight();
+  if (!ok) return;
+  await registerEverywhere();
+}
+
+async function registerEverywhere(): Promise<void> {
+  if (!enrolled || plugin === null) return;
+  for (const entry of attachedBackends()) {
+    await registerBackend(entry.id);
   }
 }
 
-/** Test seam: what this module believes it registered. */
-export function __pushTokenForTest(): string {
-  return token;
+async function registerBackend(key: BackendKey): Promise<void> {
+  const bridge = plugin;
+  if (!enrolled || bridge === null) return;
+  if (!isBackendAttached(key)) return;
+  const backendUuid = resolveBackendUuid(key);
+  // Defer provisioning until a real backend UUID is known (never mint an
+  // unbound grant keyed on empty HOME_BACKEND).
+  if (backendUuid === '') return;
+
+  try {
+    const grant = await bridge.provisionGrant({ backendId: backendUuid });
+    // Fence against detach racing await provisionGrant: if the backend was
+    // removed while provisioning ran, revoke the grant instead of registering.
+    if (detachedBackends.has(key) || !isBackendAttached(key) || resolveBackendUuid(key) !== backendUuid) {
+      await bridge.revokeGrant({ backendId: backendUuid }).catch((err) => {
+        console.warn(`push: could not revoke fenced grant for ${backendUuid}`, err);
+      });
+      return;
+    }
+    await withBackendTarget(key, () =>
+      RegisterPushGrant(grant.platform, grant.grantId, grant.sendSecret, grant.encKey),
+    );
+    if (typeof bridge.confirmGrantRegistered === 'function') {
+      await bridge.confirmGrantRegistered({ backendId: backendUuid, grantId: grant.grantId }).catch((err) => {
+        console.warn(`push: could not retire superseded grant for ${backendUuid}`, err);
+      });
+    }
+  } catch (err) {
+    const msg = errString(err);
+    if (msg.includes('REENROLL_REQUIRED') || msg.includes('not enrolled at relay')) {
+      enrolled = false;
+      void ensureEnrolledSingleFlight();
+    }
+    console.warn(`push: ${key} did not record this phone`, err);
+  }
+}
+
+function isBackendAttached(key: BackendKey): boolean {
+  return attachedBackends().some((entry) => entry.id === key);
+}
+
+function resolveBackendUuid(key: BackendKey): string {
+  const live = getBackendIdentity(key)?.backendId;
+  if (live && live !== '') return live;
+  const entry = backendById(key);
+  if (entry?.backendId && entry.backendId !== '') return entry.backendId;
+  // Attached remote entries use their backend UUID as their BackendKey, while
+  // HOME_BACKEND is "" and must wait for bootstrap/pairing identity.
+  return key !== '' ? key : '';
+}
+
+export function __pushEnrolledForTest(): boolean {
+  return enrolled;
 }

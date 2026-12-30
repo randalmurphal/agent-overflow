@@ -44,13 +44,9 @@ export type NotificationRefusal = 'suppressed' | 'hidden_thread' | 'screen_atten
 /** The preferences the gate reads. `Settings` satisfies it structurally. */
 export interface NotificationGateSettings {
   notificationsEnabled: boolean;
-  notifyTurnComplete: boolean;
-  notifyApprovalNeeded: boolean;
-  notifyError: boolean;
-  notifyProviderSignedOut: boolean;
-  notifyWorkflowAttention: boolean;
-  notifyAppUpdate: boolean;
-  notifyThreadAttention: boolean;
+  notifyNeedsYou: boolean;
+  notifyFinished: boolean;
+  notifyProblems: boolean;
   notifyHiddenThreads: boolean;
   notifyQuietWhen: NotifyQuietWhen;
   notificationSoundsEnabled: boolean;
@@ -91,20 +87,16 @@ export interface NotificationScreenFacts {
 function kindEnabled(settings: NotificationGateSettings, kind: string): boolean {
   if (!settings.notificationsEnabled) return false;
   switch (kind) {
-    case 'turn-complete':
-      return settings.notifyTurnComplete;
     case 'approval-needed':
-      return settings.notifyApprovalNeeded;
-    case 'error':
-      return settings.notifyError;
-    case 'provider-signed-out':
-      return settings.notifyProviderSignedOut;
-    case 'workflow-attention':
-      return settings.notifyWorkflowAttention;
-    case 'app-update':
-      return settings.notifyAppUpdate;
     case 'thread-attention':
-      return settings.notifyThreadAttention;
+    case 'workflow-attention':
+      return settings.notifyNeedsYou;
+    case 'turn-complete':
+      return settings.notifyFinished;
+    case 'error':
+    case 'provider-signed-out':
+    case 'app-update':
+      return settings.notifyProblems;
     default:
       return false;
   }
@@ -180,10 +172,10 @@ export function soundEventFor(kind: string): NotifySoundEvent | null {
       return 'turn-complete';
     case 'approval-needed':
     case 'thread-attention':
+    case 'workflow-attention':
       return 'input-needed';
     case 'error':
     case 'provider-signed-out':
-    case 'workflow-attention':
     case 'app-update':
       return 'attention';
     default:

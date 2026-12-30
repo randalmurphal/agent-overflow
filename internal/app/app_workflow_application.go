@@ -82,20 +82,40 @@ func (a *App) workflowApplication() *workflowapp.Service {
 					if err := a.waitForBootSteps(a.lifeCtx()); err != nil {
 						return err
 					}
-					// Keyed on the item, so a run that rests twice replaces
-					// its own notification instead of stacking a second one
-					// beside a state that is no longer true.
-					return a.notifyOS(notify.Send{
-						ID:    "workflow-item:" + itemID,
-						Kind:  notify.KindWorkflowAttention,
-						Title: title,
-						Body:  body,
-						Target: notify.Target{
-							Kind:       notify.TargetWorkflowItem,
-							WorkItemID: itemID,
-							BackendID:  a.notificationBackendID(),
-						},
+					// Route through the notification queue so concurrent
+					// workflow rests serialize with every other publish across
+					// socket, OS, and push, and failures log once. Re-check
+					// that the run still needs attention so a late detached
+					// raise can never overtake a resume/answer/cancel retract.
+					a.notifications.queue.Go(func() {
+						if !a.workflowApplication().ItemNeedsNotification(itemID) {
+							return
+						}
+						// Keyed on the item, so a run that rests twice replaces
+						// its own notification instead of stacking a second one
+						// beside a state that is no longer true.
+						_ = a.publishNotification(notify.Send{
+							ID:    notify.WorkflowNotificationID(itemID),
+							Kind:  notify.KindWorkflowAttention,
+							Title: title,
+							Body:  body,
+							Target: notify.Target{
+								Kind:       notify.TargetWorkflowItem,
+								WorkItemID: itemID,
+								BackendID:  a.notificationBackendID(),
+							},
+						})
 					})
+					return nil
+				},
+				Retract: func(itemID string) error {
+					if err := a.waitForBootSteps(a.lifeCtx()); err != nil {
+						return err
+					}
+					a.notifications.queue.Go(func() {
+						_ = a.publishNotification(notify.MapWorkflowAttentionCleared(itemID))
+					})
+					return nil
 				},
 				CanUpgradeDigest: func() bool {
 					return a.eventBus.Load() != nil && a.osNotifications != nil

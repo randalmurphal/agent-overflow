@@ -37,7 +37,7 @@ func TestNotificationClientSubscribeChannelsFollowWebviewTrimHandler(t *testing.
 	}
 
 	withTrim, _ := newTestTrimClient(t, func(string) {})
-	want := []string{notify.SendChannel, string(eventchan.WebviewTrim)}
+	want := []string{notify.PresentChannel, string(eventchan.WebviewTrim)}
 	if !slices.Equal(withTrim.channels, want) {
 		t.Fatalf("channels = %v, want %v", withTrim.channels, want)
 	}
@@ -89,7 +89,7 @@ func TestNotificationClientDropsMalformedWebviewTrimDirective(t *testing.T) {
 // must never fold into notification:send's replay cursor.
 func TestNotificationClientWebviewTrimEventDoesNotDisturbSendCursor(t *testing.T) {
 	client, _ := newTestTrimClient(t, func(string) {})
-	client.lastSeq = 4
+	client.cursor.SetLastSeq(4)
 
 	if err := client.handleEvent(notificationEvent{
 		Channel: string(eventchan.WebviewTrim),
@@ -98,7 +98,7 @@ func TestNotificationClientWebviewTrimEventDoesNotDisturbSendCursor(t *testing.T
 	}); err != nil {
 		t.Fatalf("handleEvent = %v, want nil", err)
 	}
-	if client.lastSeq != 4 {
-		t.Fatalf("last notification sequence = %d, want 4 untouched", client.lastSeq)
+	if client.cursor.LastSeq() != 4 {
+		t.Fatalf("last notification sequence = %d, want 4 untouched", client.cursor.LastSeq())
 	}
 }

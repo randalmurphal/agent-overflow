@@ -35,11 +35,11 @@ const (
 var soundEvents = map[Kind]SoundEvent{
 	KindTurnComplete:      SoundTurnComplete,
 	KindApprovalNeeded:    SoundInputNeeded,
+	KindThreadAttention:   SoundInputNeeded,
+	KindWorkflowAttention: SoundInputNeeded,
 	KindError:             SoundAttention,
 	KindProviderSignedOut: SoundAttention,
-	KindWorkflowAttention: SoundAttention,
 	KindAppUpdate:         SoundAttention,
-	KindThreadAttention:   SoundInputNeeded,
 }
 
 // SoundEventFor answers which cue event a kind belongs to. An undeclared kind

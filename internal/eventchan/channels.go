@@ -76,18 +76,18 @@ const (
 	MCPStatus         Channel = "mcp:status"
 )
 
-// notification:* carries the OS-notification pipe between this backend and a
-// host-side presenter (the Windows launcher). Both spellings are also
-// exported from internal/notify as plain strings, defined AS these
-// constants, because the launcher subscribes by string.
+// notification:* carries notification facts and host-side presentation
+// directives. The strings are mirrored in internal/notify because the Windows
+// launcher subscribes by string.
 const (
 	NotificationActivated Channel = "notification:activated"
+	NotificationPresent   Channel = "notification:present"
 	NotificationSend      Channel = "notification:send"
 	// NotificationSound is the cue that accompanies a notification the host
 	// already decided to raise. It carries no thread, title or text (only
 	// which cue to play) and it exists because the desktop presenter is
-	// in-process on macOS and Linux, so `notification:send` does not reach a
-	// client there. Emitting it after the gate is what keeps the sound
+	// in-process on macOS and Linux, so `notification:present` does not reach
+	// a client there. Emitting it after the gate is what keeps the sound
 	// decision from becoming a second one.
 	NotificationSound Channel = "notification:sound"
 )

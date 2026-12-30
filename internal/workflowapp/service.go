@@ -79,6 +79,8 @@ type Service struct {
 	autoResume         autoResumeState
 	digestMu           sync.Mutex
 	digestSlots        chan struct{}
+	notifyMu           sync.Mutex
+	notifySources      map[string]map[string]struct{}
 	watch              workflowwatch.Hub
 	definitionsWatcher *workflowdefs.Watcher
 	// detached joins the work this service starts off its caller's

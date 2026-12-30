@@ -65,9 +65,8 @@ async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   });
   // The notifications block below reads the push status on mount.
   setBindingMock('GetPushSenderStatus', async () => ({
-    configured: false,
-    projectId: '',
-    clientEmail: '',
+    enabled: false,
+    relayHost: '',
     lastError: '',
     registeredDevices: 0,
   }));
@@ -90,13 +89,9 @@ async function renderSection() {
 }
 
 const perKind: Array<[string, keyof Settings]> = [
-  ['Toggle turn complete notifications', 'notifyTurnComplete'],
-  ['Toggle approval needed notifications', 'notifyApprovalNeeded'],
-  ['Toggle thread needs attention notifications', 'notifyThreadAttention'],
-  ['Toggle error notifications', 'notifyError'],
-  ['Toggle provider signed out notifications', 'notifyProviderSignedOut'],
-  ['Toggle workflow needs attention notifications', 'notifyWorkflowAttention'],
-  ['Toggle app update notifications', 'notifyAppUpdate'],
+  ['Toggle needs you notifications', 'notifyNeedsYou'],
+  ['Toggle finished notifications', 'notifyFinished'],
+  ['Toggle problems and updates notifications', 'notifyProblems'],
 ];
 
 // The second stack answers a different question and is one picker, not a
@@ -179,23 +174,21 @@ describe('<NotificationsSection>', () => {
     expect(mock!.mock.calls[0][0]).toEqual({ notifyHiddenThreads: true });
   });
 
-  it('reflects a single kind turned off without touching the others', async () => {
-    await seed({ notifyTurnComplete: false });
+  it('reflects a single category turned off without touching the others', async () => {
+    await seed({ notifyFinished: false });
     const { getByRole } = render(NotificationsSection);
-    expect(getByRole('switch', { name: 'Toggle turn complete notifications' })
+    expect(getByRole('switch', { name: 'Toggle finished notifications' })
       .getAttribute('aria-checked')).toBe('false');
-    expect(getByRole('switch', { name: 'Toggle approval needed notifications' })
+    expect(getByRole('switch', { name: 'Toggle needs you notifications' })
       .getAttribute('aria-checked')).toBe('true');
   });
 
-  // The third stack. Three EVENTS, not seven kinds: the cue answers "finished",
-  // "needs you" or "something is wrong", and any built-in cue may be
-  // assigned to any of them.
+  // The third stack. Three EVENTS matching the three categories 1-to-1.
   describe('sounds', () => {
     const soundEvents: Array<[string, keyof Settings, keyof Settings, string, string]> = [
-      ['Toggle the Turn complete cue', 'notifySoundTurnComplete', 'notifySoundCueTurnComplete', 'turn-complete', 'swoosh'],
-      ['Toggle the Approval needed cue', 'notifySoundInputNeeded', 'notifySoundCueInputNeeded', 'input-needed', 'knock'],
-      ['Toggle the Attention cue', 'notifySoundAttention', 'notifySoundCueAttention', 'attention', 'hum'],
+      ['Toggle the Finished cue', 'notifySoundTurnComplete', 'notifySoundCueTurnComplete', 'turn-complete', 'swoosh'],
+      ['Toggle the Needs you cue', 'notifySoundInputNeeded', 'notifySoundCueInputNeeded', 'input-needed', 'knock'],
+      ['Toggle the Problems & updates cue', 'notifySoundAttention', 'notifySoundCueAttention', 'attention', 'hum'],
     ];
     const cueOptions = ['swoosh', 'marimba', 'chord', 'knock', 'pop', 'hum', 'chime', 'system'];
 
@@ -624,7 +617,7 @@ describe('<NotificationsSection> on a remote screen', () => {
     expect(preview).not.toHaveBeenCalled();
     expect(constructed).toHaveLength(1);
     expect(constructed[0].title).toBe('Agent Overflow');
-    expect(constructed[0].options.body).toBe('This is the turn-complete sound.');
+    expect(constructed[0].options.body).toBe('This is the finished sound.');
     // `silent: false` is the whole point: the platform sound is what is
     // being auditioned, and it only ever arrives attached to a banner.
     expect(constructed[0].options.silent).toBe(false);
@@ -662,5 +655,44 @@ describe('<NotificationsSection> on a remote screen', () => {
 
     expect((await findByTestId('settings-sound-preview-error')).textContent)
       .toContain('service worker');
+  });
+});
+
+describe('<NotificationsSection> on the phone shell', () => {
+  let capacitorDescriptor: PropertyDescriptor | undefined;
+
+  beforeEach(async () => {
+    capacitorDescriptor = Object.getOwnPropertyDescriptor(window, 'Capacitor');
+    (window as Window & { Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string } }).Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+    };
+    await seed();
+  });
+
+  afterEach(() => {
+    if (capacitorDescriptor) Object.defineProperty(window, 'Capacitor', capacitorDescriptor);
+    else delete (window as Window & { Capacitor?: unknown }).Capacitor;
+  });
+
+  it('shows only master, three categories, hidden threads, and OS sound link (hiding desktop controls)', () => {
+    const { getByRole, getByTestId, queryByRole, queryByTestId } = render(NotificationsSection);
+    expect(getByRole('switch', { name: 'Toggle notifications' })).toBeTruthy();
+    expect(getByRole('switch', { name: 'Toggle needs you notifications' })).toBeTruthy();
+    expect(getByRole('switch', { name: 'Toggle finished notifications' })).toBeTruthy();
+    expect(getByRole('switch', { name: 'Toggle problems and updates notifications' })).toBeTruthy();
+    expect(getByRole('switch', { name: 'Toggle notifications for threads not in the sidebar' })).toBeTruthy();
+    expect(getByTestId('open-phone-notification-settings')).toBeTruthy();
+    // Desktop-only controls are hidden on phones.
+    expect(queryByRole('radiogroup', { name: 'Quiet when' })).toBeNull();
+    expect(queryByRole('switch', { name: 'Toggle notification sounds' })).toBeNull();
+    expect(queryByTestId('phone-push-block')).toBeNull();
+  });
+
+  it('surfaces an error callout when opening Android notification settings is unavailable', async () => {
+    const { getByTestId, findByTestId } = render(NotificationsSection);
+    await fireEvent.click(getByTestId('open-phone-notification-settings'));
+    const err = await findByTestId('phone-notification-settings-error');
+    expect(err.textContent?.trim().length).toBeGreaterThan(0);
   });
 });

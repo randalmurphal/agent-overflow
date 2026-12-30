@@ -106,14 +106,13 @@ export interface BundleSyncPlugin {
   discardPending(options: { id: string }): Promise<void>;
 }
 
-/** One notification, as the tray renders it. Mirrors `notify.Send`. */
-export interface PushPresentation {
-  id: string;
-  kind: string;
-  title: string;
-  body: string;
-  /** The tap route, as its own JSON document. Opaque to the shell. */
-  target: string;
+/** A per-backend revocable push relay grant + E2EE key provisioned natively. */
+export interface PushGrantProvision {
+  platform: string;
+  grantId: string;
+  sendSecret: string;
+  /** 32-byte AES-256-GCM key, base64url encoded, for this grant only. */
+  encKey: string;
 }
 
 /** A tap that reached the app, from the launch intent or a live one. */
@@ -123,25 +122,45 @@ export interface PushTap {
   target: string;
 }
 
+export interface PushCapabilities {
+  relayPush: boolean;
+  notificationSettings: boolean;
+  revisionRetract: boolean;
+}
+
 /**
- * The in-app `Push` plugin: the permission, the registration token, the
- * tray, and the tap.
- *
- * Local Java like `Bundle` is, and for a stronger reason: the published
- * push plugin renders only Google-composed notifications and cannot
- * cancel one, and cancelling is half of this feature (mobile/AGENTS.md
- * § Push).
+ * The in-app `Push` plugin: permission, relay enrollment, per-backend
+ * revocable grants with native Keystore-wrapped E2EE keys, live socket
+ * retractions, and tap routing.
  */
 export interface PushNotificationPlugin {
+  /** Runtime feature detection so bundles stay safe on older APKs (build 10018). */
+  capabilities?(): Promise<Partial<PushCapabilities>>;
   requestPermission(): Promise<{ granted: boolean }>;
   /**
-   * `configured` is false on a build with no Firebase configuration file,
-   * which is a fact about the APK rather than a failure — hence a value
-   * and not a rejection.
+   * Ensure this phone installation is enrolled and challenge-verified at the
+   * push relay. `configured` is false on keyless local dev builds.
    */
-  getToken(): Promise<{ configured: boolean; token: string }>;
-  present(options: PushPresentation): Promise<void>;
-  retract(options: { id: string }): Promise<void>;
+  ensureEnrolled(): Promise<{ configured: boolean; enrolled: boolean }>;
+  /**
+   * Provision (or return existing) per-backend relay grant and E2EE key for
+   * `backendId`. The decryption key is persisted natively in Android Keystore.
+   */
+  provisionGrant(options: { backendId: string }): Promise<PushGrantProvision>;
+  /**
+   * Retire any superseded prior grant for `backendId` once the host has
+   * confirmed `grantId` via `RegisterPushGrant`.
+   */
+  confirmGrantRegistered?(options: { backendId: string; grantId: string }): Promise<void>;
+  /**
+   * Immediately wipe local decryption key, cancel tray entries for `backendId`,
+   * and unilaterally revoke the grant at the push relay (with offline retry).
+   */
+  revokeGrant(options: { backendId: string }): Promise<void>;
+  /** Withdraw one tray notification by `<backendId>|<id>` tag, gated by monotonic revision. */
+  retract(options: { id: string; rev?: number }): Promise<void>;
+  /** Open the OS per-app notification channel settings screen. */
+  openNotificationSettings(): Promise<void>;
   /** The tap this launch started with, once. `{}` when there was none. */
   takePendingTap(): Promise<Partial<PushTap>>;
   addListener(
@@ -149,8 +168,8 @@ export interface PushNotificationPlugin {
     handler: (tap: PushTap) => void,
   ): Promise<{ remove: () => Promise<void> }>;
   addListener(
-    event: 'tokenRefresh',
-    handler: (event: { token: string }) => void,
+    event: 'enrollmentChanged',
+    handler: () => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -263,6 +282,44 @@ export async function pushPlugin(): Promise<PushNotificationPlugin | null> {
   } catch (err) {
     console.warn('native: the push plugin did not register', err);
     return null;
+  }
+}
+
+/**
+ * Probes which native push capabilities the installed APK implements.
+ * An older APK (before relay push shipped) rejects `Push.capabilities()` with
+ * Capacitor's UNIMPLEMENTED error, which cleanly maps to all-false instead of
+ * crashing startup or settings.
+ */
+export async function pushCapabilities(
+  bridge: PushNotificationPlugin | null,
+): Promise<PushCapabilities> {
+  const none: PushCapabilities = {
+    relayPush: false,
+    notificationSettings: false,
+    revisionRetract: false,
+  };
+  if (bridge === null) return none;
+  if (typeof bridge.capabilities !== 'function') {
+    // Plain unit-test stubs that omit `capabilities` support relay push if
+    // `ensureEnrolled` is present. On real Capacitor proxies every property is
+    // a function, so older APKs enter the try/catch branch below.
+    const hasRelay = typeof bridge.ensureEnrolled === 'function';
+    return {
+      relayPush: hasRelay,
+      notificationSettings: typeof bridge.openNotificationSettings === 'function',
+      revisionRetract: hasRelay,
+    };
+  }
+  try {
+    const caps = await bridge.capabilities();
+    return {
+      relayPush: caps?.relayPush === true,
+      notificationSettings: caps?.notificationSettings === true,
+      revisionRetract: caps?.revisionRetract === true,
+    };
+  } catch {
+    return none;
   }
 }
 

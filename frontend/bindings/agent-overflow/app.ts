@@ -831,22 +831,6 @@ export function ClearBrowserSiteData(): $CancellablePromise<void> {
 }
 
 /**
- * ClearPushSenderCredential stops this backend sending.
- * 
- * The REGISTRATIONS are deliberately left alone. A credential can be
- * replaced in a minute, and dropping every phone's token with it would cost
- * each of them a launch to come back — while the phones themselves have not
- * changed their minds about being woken.
- * 
- * Same scope and proof as installing one: withdrawing the credential is the
- * same decision from the other side, and the owner who can no longer reach
- * the machine is the one who most needs to be able to make it.
- */
-export function ClearPushSenderCredential(): $CancellablePromise<void> {
-    return $Call.ByID(1055713894);
-}
-
-/**
  * ClearThreadTicket removes the thread's ticket link and returns its row.
  */
 export function ClearThreadTicket(threadID: string): $CancellablePromise<store$0.Thread> {
@@ -2468,13 +2452,7 @@ export function GetProviderUpdates(): $CancellablePromise<providerupdate$0.Statu
 }
 
 /**
- * GetPushSenderStatus answers whether this backend can wake a phone, and
- * how many are registered.
- * 
- * `access:admin`, like the credential writes, and without their step-up:
- * reading whether this works changes nothing. "My phone stopped buzzing" is
- * answered by this shape, and answering it should not require walking to
- * the machine.
+ * GetPushSenderStatus reports hosted push availability and registered device count.
  */
 export function GetPushSenderStatus(): $CancellablePromise<app$0.PushSenderStatus> {
     return $Call.ByID(447579616).then(($result: any) => {
@@ -2578,11 +2556,10 @@ export function GetServiceUpdateStatus(): $CancellablePromise<app$0.ServiceUpdat
  * 
  * Resolved PER CALLER. The host and user tiers are global to this backend;
  * the device tier comes out of the calling connection's own ui_state bucket
- * over its DEVICE-CLASS defaults (docs/specs/remote-access.md §6,
- * internal/settings/classdefaults.go), so two screens attached to one backend
+ * (docs/specs/remote-access.md §6), so two screens attached to one backend
  * keep independent notification preferences while sharing host and user
  * settings. A caller with no device behind it — a background saga, a test —
- * reads the desktop class's defaults.
+ * reads the global defaults.
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {
     return $Call.ByID(2554697378).then(($result: any) => {
@@ -5343,16 +5320,14 @@ export function RegisterOwnDevice(member: app$0.OwnDeviceMember): $CancellablePr
 }
 
 /**
- * RegisterPushToken records the platform registration token of the calling
- * device, so this backend can wake it.
+ * RegisterPushGrant records the calling paired phone's relay grant and
+ * per-grant 32-byte AES-256-GCM encryption key (base64url or standard base64).
  * 
- * At the SESSION FLOOR, on the same argument as the ui_state calls: the
- * authority is decided by the caller's own identity rather than by a grant,
- * because this call reaches exactly one row — the calling device's — and no
- * other. A session that was granted nothing still owns its own phone.
+ * Requires `threads:read`, matching `notification:send`, and binds the grant
+ * atomically to the calling session.
  */
-export function RegisterPushToken(platform: string, token: string): $CancellablePromise<void> {
-    return $Call.ByID(2641306153, platform, token);
+export function RegisterPushGrant(platform: string, grantID: string, sendSecret: string, encKeyBase64: string): $CancellablePromise<void> {
+    return $Call.ByID(2663828594, platform, grantID, sendSecret, encKeyBase64);
 }
 
 /**
@@ -6636,30 +6611,6 @@ export function SetProviderCustomEnvVar(providerName: string, name: string, valu
     });
 }
 
-/**
- * SetPushSenderCredential installs the service-account key this backend
- * sends with.
- * 
- * `access:admin` plus //ao:stepup, the posture of every other
- * credential-shaped write on the admin surface (minting a pairing link,
- * beginning a passkey registration, the network exposure writes). NOT
- * `host`: host presence is granted to no session, so a host annotation would
- * make the paste reachable from nowhere but the machine's own window — and
- * the machine this credential most needs installing on is the serve host
- * nobody sits at. The step-up is the proof §4 asks of a write that changes
- * what every registered phone is woken by.
- * 
- * VALIDATION IS SHAPE ONLY. Minting a token against the key would be the
- * stronger check and it is deliberately not done: it would put a network
- * call inside an RPC that must be testable, and this repo's tests reach no
- * network. The first real send reports the rest, through
- * GetPushSenderStatus's lastError, which is the surface the owner is already
- * watching.
- */
-export function SetPushSenderCredential(credentialJSON: string): $CancellablePromise<void> {
-    return $Call.ByID(719170063, credentialJSON);
-}
-
 export function SetThreadContext(threadID: string, model: string, pref: contextpolicy$0.Preference): $CancellablePromise<store$0.Thread> {
     return $Call.ByID(2740159002, threadID, model, pref).then(($result: any) => {
         return $$createType8($result);
@@ -7834,15 +7785,11 @@ export function UnpinThread(id: string): $CancellablePromise<store$0.Thread> {
 }
 
 /**
- * UnregisterPushToken forgets the calling device's registration.
- * 
- * The shell calls this before it closes the socket to a backend it is
- * detaching, which is the only moment it still can: the registration lives
- * on the backend, and a device that has already dropped the connection has
- * no way to say "stop waking me".
+ * UnregisterPushGrant forgets the calling device's relay grant and
+ * best-effort relinquishes it at the push relay.
  */
-export function UnregisterPushToken(): $CancellablePromise<void> {
-    return $Call.ByID(3065043012);
+export function UnregisterPushGrant(): $CancellablePromise<void> {
+    return $Call.ByID(1604948791);
 }
 
 /**

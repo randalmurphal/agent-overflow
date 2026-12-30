@@ -116,7 +116,7 @@ func (s *Service) MigratePromptFiles() error {
 	if !pending {
 		return nil
 	}
-	_, err := s.mutate("", DeviceDesktop, func(current Settings) (Settings, error) {
+	_, err := s.mutate("", func(current Settings) (Settings, error) {
 		return current, nil
 	})
 	if err != nil {

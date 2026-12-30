@@ -4,34 +4,30 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.junit.Test;
 
 /**
- * The data → notification decision, on the JVM.
- *
- * <p>This is the point of {@link TrayNotifier} taking a {@link
- * TrayNotifier.Tray} and no Android type: which message becomes a
- * notification, which one cancels one, and which one is dropped is the
- * part of push a person notices being wrong, and none of it should need
- * an emulator to be proved. What is left for a device is the part only a
- * device has — that the builder really posts, and that the intent really
- * reaches the activity.
+ * JVM unit tests for the revision/tombstone-gated {@link TrayNotifier} reducer
+ * and 3-channel routing.
  */
 public class TrayNotifierTest {
 
-    /** Records what the tray was asked to do, in order. */
+    private static final long NOW = 1_700_000_000_000L;
+    private static final long FUTURE = NOW + 3_600_000L;
+
     private static final class RecordingTray implements TrayNotifier.Tray {
         final List<String> calls = new ArrayList<>();
         final List<TrayNotifier.Presentation> posted = new ArrayList<>();
 
         @Override
         public void post(TrayNotifier.Presentation presentation) {
-            calls.add("post:" + presentation.tag);
+            calls.add("post:" + presentation.tag + ":" + presentation.channelId);
             posted.add(presentation);
         }
 
@@ -41,150 +37,143 @@ public class TrayNotifierTest {
         }
     }
 
-    private static Map<String, String> presentationData() {
-        Map<String, String> data = new HashMap<>();
-        data.put(TrayNotifier.KEY_ID, "thread:t-1");
-        data.put(TrayNotifier.KEY_BACKEND, "backend-9");
-        data.put(TrayNotifier.KEY_KIND, "turn-complete");
-        data.put(TrayNotifier.KEY_TITLE, "Turn complete");
-        data.put(TrayNotifier.KEY_BODY, "workshop");
-        data.put(TrayNotifier.KEY_TARGET, "{\"kind\":\"thread\",\"threadId\":\"t-1\"}");
-        return data;
+    private static String envelope(String id, String backend, String kind, long rev, long exp, boolean retract, String title) {
+        if (retract) {
+            return String.format(
+                    "{\"v\":1,\"id\":\"%s\",\"backend\":\"%s\",\"kind\":\"%s\",\"rev\":%d,\"exp\":%d,\"retract\":true}",
+                    id, backend, kind, rev, exp);
+        }
+        return String.format(
+                "{\"v\":1,\"id\":\"%s\",\"backend\":\"%s\",\"computer\":\"MacBook\",\"kind\":\"%s\",\"rev\":%d,\"exp\":%d,\"title\":\"%s\",\"body\":\"Completed\",\"target\":\"{\\\"kind\\\":\\\"thread\\\",\\\"threadId\\\":\\\"t-1\\\"}\"}",
+                id, backend, kind, rev, exp, title);
     }
 
     @Test
-    public void aMessageBecomesOneNotificationTaggedByBackendAndId() {
+    public void routesKindsOntoThreeAndroidChannelsWithRealTitleAndComputer() {
         RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(presentationData()), false);
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
 
-        assertEquals(List.of("post:backend-9|thread:t-1"), tray.calls);
-        TrayNotifier.Presentation posted = tray.posted.get(0);
-        assertEquals("Turn complete", posted.title);
-        assertEquals("workshop", posted.body);
-        assertEquals("turn-complete", posted.kind);
-        // The tag is the backend and the id. The id is what makes a later
-        // state change replace this notification rather than stack a
-        // second one beside a fact that is no longer true; the backend is
-        // what keeps two machines' identical ids apart on one tray.
-        assertEquals("backend-9|thread:t-1", posted.tag);
+        notifier.apply(TrayNotifier.readEnvelope(envelope("approval:1", "be-1", "approval-needed", 1, FUTURE, false, "Approve deploy")), false, NOW);
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 2, FUTURE, false, "Fix parser")), false, NOW);
+        notifier.apply(TrayNotifier.readEnvelope(envelope("provider-auth:claude", "be-1", "provider-signed-out", 3, FUTURE, false, "Claude signed out")), false, NOW);
+
+        assertEquals(List.of(
+                "post:be-1|approval:1:ao-needs-you",
+                "post:be-1|thread:1:ao-finished",
+                "post:be-1|provider-auth:claude:ao-problems"), tray.calls);
+        assertEquals("Fix parser", tray.posted.get(1).title);
+        assertEquals("MacBook", tray.posted.get(1).computer);
     }
 
-    /**
-     * The same id from two backends is two notifications. Without the
-     * namespace, one machine's sign-out notice would silently replace
-     * another's.
-     */
     @Test
-    public void theSameIdFromTwoBackendsIsTwoNotifications() {
-        Map<String, String> other = presentationData();
-        other.put(TrayNotifier.KEY_BACKEND, "backend-2");
-
+    public void dropsStaleOutOfOrderRaiseAfterRetractionAndStaleRetractionAfterNewerRaise() {
         RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(presentationData()), false);
-        new TrayNotifier(tray).apply(TrayNotifier.read(other), false);
-        assertEquals(List.of("post:backend-9|thread:t-1", "post:backend-2|thread:t-1"), tray.calls);
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+
+        // Retraction rev=10 arrives BEFORE stale alert rev=9 -> rev=9 MUST NOT resurrect it.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 10, FUTURE, true, "")), false, NOW);
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 9, FUTURE, false, "Old turn")), false, NOW);
+        assertEquals(List.of("cancel:be-1|thread:1"), tray.calls);
+
+        // Newer alert rev=12 arrives -> posts cleanly.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 12, FUTURE, false, "New turn")), false, NOW);
+        // Out-of-order older retraction rev=11 arrives -> MUST NOT cancel rev=12.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 11, FUTURE, true, "")), false, NOW);
+        assertEquals(List.of("cancel:be-1|thread:1", "post:be-1|thread:1:ao-finished"), tray.calls);
     }
 
-    /** The rule the socket presenter and the Go side mirror, spelled once. */
     @Test
-    public void theTagIsBackendThenIdAndABareIdWhenThereIsNone() {
-        assertEquals("backend-9|thread:t-1", TrayNotifier.tagFor("backend-9", "thread:t-1"));
-        assertEquals("thread:t-1", TrayNotifier.tagFor("", "thread:t-1"));
-    }
-
-    @Test
-    public void theTargetRidesThroughUntouched() {
+    public void dropsExpiredPresentations() {
         RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(presentationData()), false);
-        // Not parsed here, and deliberately not: the route's field names
-        // belong to the Go side and to the page, and a third spelling in
-        // Java would be a third thing to keep true.
-        assertEquals("{\"kind\":\"thread\",\"threadId\":\"t-1\"}", tray.posted.get(0).target);
-    }
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
 
-    @Test
-    public void aRetractionCancelsByTheSameTagAndCarriesNothingElse() {
-        Map<String, String> data = new HashMap<>();
-        data.put(TrayNotifier.KEY_ID, "thread:t-1");
-        data.put(TrayNotifier.KEY_BACKEND, "backend-9");
-        data.put(TrayNotifier.KEY_KIND, "turn-complete");
-        data.put(TrayNotifier.KEY_RETRACT, TrayNotifier.RETRACT_VALUE);
-
-        TrayNotifier.Action action = TrayNotifier.read(data);
-        assertTrue(action.retract);
-        assertNull(action.presentation);
-
-        RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(presentationData()), false);
-        new TrayNotifier(tray).apply(action, false);
-        assertEquals(List.of("post:backend-9|thread:t-1", "cancel:backend-9|thread:t-1"), tray.calls);
-    }
-
-    /**
-     * The foreground drop. The app's own socket is already showing this
-     * one, exactly as on the desktop, and posting a tray notification
-     * over an app the person is looking at is the double notification
-     * the whole seam exists to avoid.
-     */
-    @Test
-    public void aPresentationIsDroppedWhileTheAppIsOnScreen() {
-        RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(presentationData()), true);
-        assertTrue("a notification was posted over the app the person is looking at", tray.calls.isEmpty());
-    }
-
-    /**
-     * A RETRACTION IS NEVER DROPPED, and this is the case that matters:
-     * the notification was posted while the app was in the background,
-     * and the app coming to the foreground does not take it off the tray.
-     * Gating the withdrawal on the flag that gated the posting would
-     * strand exactly those notifications forever.
-     */
-    @Test
-    public void aRetractionStillCancelsWhileTheAppIsOnScreen() {
-        Map<String, String> data = new HashMap<>();
-        data.put(TrayNotifier.KEY_ID, "thread:t-1");
-        data.put(TrayNotifier.KEY_BACKEND, "backend-9");
-        data.put(TrayNotifier.KEY_RETRACT, TrayNotifier.RETRACT_VALUE);
-
-        RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(data), true);
-        assertEquals(List.of("cancel:backend-9|thread:t-1"), tray.calls);
-    }
-
-    /**
-     * A message with no id is dropped rather than posted under some
-     * substitute tag: a notification that can never be withdrawn is worse
-     * than no notification.
-     */
-    @Test
-    public void aMessageWithNoIdIsNotANotification() {
-        Map<String, String> data = new HashMap<>();
-        data.put(TrayNotifier.KEY_TITLE, "Turn complete");
-        assertNull(TrayNotifier.read(data));
-
-        RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(data), false);
-        new TrayNotifier(tray).apply(TrayNotifier.read(null), false);
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 1, NOW - 1, false, "Stale")), false, NOW);
         assertTrue(tray.calls.isEmpty());
     }
 
-    /**
-     * A message that names only some of the presentation keys still
-     * posts, under the bare id when it named no backend. The backend
-     * composes all of them, so this is not a shape it sends — but an older
-     * backend that did not is a phone that should still buzz, not one
-     * that silently shows nothing.
-     */
     @Test
-    public void aSparseMessageStillPostsWithEmptyText() {
-        Map<String, String> data = new HashMap<>();
-        data.put(TrayNotifier.KEY_ID, "approval:t-1:r-9");
+    public void dropsForegroundPresentationWhileAdvancingRevisionAndAlwaysAppliesRetraction() {
+        RecordingTray tray = new RecordingTray();
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+
+        // Foreground drops presentation for rev=5, but records rev=5 so a late rev=4 cannot appear.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 5, FUTURE, false, "Live")), true, NOW);
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 4, FUTURE, false, "Older")), false, NOW);
+        assertTrue(tray.calls.isEmpty());
+
+        // Retraction ALWAYS cancels even in foreground.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 6, FUTURE, true, "")), true, NOW);
+        assertEquals(List.of("cancel:be-1|thread:1"), tray.calls);
+    }
+
+    @Test
+    public void preservesSilentFlagAndRejectsCrossBackendGrantSpoofing() {
+        String silentJson = "{\"v\":1,\"id\":\"app-update\",\"backend\":\"be-1\",\"computer\":\"MacBook\",\"kind\":\"app-update\",\"rev\":1,\"exp\":"
+                + FUTURE + ",\"silent\":true,\"title\":\"App update\",\"body\":\"Updated\",\"target\":\"{\\\"kind\\\":\\\"none\\\"}\"}";
+        TrayNotifier.Action silent = TrayNotifier.readEnvelope(silentJson, "be-1");
+        assertTrue(silent != null && silent.presentation != null && silent.presentation.silent);
+
+        // Grant owned by be-1 must NOT accept an envelope claiming backend be-2.
+        String wrongBackend = envelope("thread:1", "be-2", "turn-complete", 2, FUTURE, false, "Spoof");
+        assertNull(TrayNotifier.readEnvelope(wrongBackend, "be-1"));
+
+        // Grant owned by be-1 must NOT accept a target.backendId redirecting to be-2.
+        String wrongTarget = "{\"v\":1,\"id\":\"thread:1\",\"backend\":\"be-1\",\"computer\":\"MacBook\",\"kind\":\"turn-complete\",\"rev\":3,\"exp\":"
+                + FUTURE + ",\"title\":\"Spoof\",\"body\":\"Completed\",\"target\":\"{\\\"kind\\\":\\\"thread\\\",\\\"threadId\\\":\\\"t-1\\\",\\\"backendId\\\":\\\"be-2\\\"}\"}";
+        assertNull(TrayNotifier.readEnvelope(wrongTarget, "be-1"));
+    }
+
+    @Test
+    public void ignoresMalformedOrVersionlessEnvelope() {
+        assertNull(TrayNotifier.readEnvelope(""));
+        assertNull(TrayNotifier.readEnvelope("{\"v\":2,\"id\":\"x\"}"));
+        assertNull(TrayNotifier.readEnvelope("{\"v\":1}"));
+    }
+
+    @Test
+    public void replayedSocketRetractionCannotCancelNewerFcmRaise() {
+        RecordingTray tray = new RecordingTray();
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+
+        // FCM delivers raise at rev=6 first.
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 6, FUTURE, false, "Newer")), false, NOW);
+        // Replayed socket clear from earlier rev=5 arrives later: MUST be dropped.
+        notifier.apply(TrayNotifier.Action.retraction("be-1|thread:1", 5, 0L), false, NOW);
+        assertEquals(List.of("post:be-1|thread:1:ao-finished"), tray.calls);
+
+        // Newer socket clear at rev=7 DOES cancel it.
+        notifier.apply(TrayNotifier.Action.retraction("be-1|thread:1", 7, 0L), false, NOW);
+        assertEquals(List.of("post:be-1|thread:1:ao-finished", "cancel:be-1|thread:1"), tray.calls);
+    }
+
+    @Test
+    public void detachAuthorizationCheckFencesLatePost() {
+        RecordingTray tray = new RecordingTray();
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+
+        // Simulate grant already wiped by revokeGrant before applyLocked acquires the tray monitor.
+        notifier.apply(
+                TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 2, FUTURE, false, "Late")),
+                false,
+                NOW,
+                () -> false);
+        assertTrue(tray.calls.isEmpty());
+    }
+
+    @Test
+    public void capacitorPluginCallReadsSmallIntegerRevisionAndRejectsStaleSocketClear() throws Exception {
+        // Real Android JSON parses small integers like 11 as Integer (not Long),
+        // where Capacitor's PluginCall.getLong returns null. PushPlugin.readRev
+        // must decode 11L so a stale socket clear cannot cancel a newer FCM raise at 12.
+        JSObject data = new JSObject("{\"id\":\"be-1|thread:1\",\"rev\":11}");
+        PluginCall call = new PluginCall(null, "Push", "cb-1", "retract", data);
+        long rev = PushPlugin.readRev(call);
+        assertEquals(11L, rev);
 
         RecordingTray tray = new RecordingTray();
-        new TrayNotifier(tray).apply(TrayNotifier.read(data), false);
-        assertEquals(List.of("post:approval:t-1:r-9"), tray.calls);
-        assertEquals("", tray.posted.get(0).title);
-        assertEquals("", tray.posted.get(0).target);
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 12, FUTURE, false, "New")), false, NOW);
+        notifier.apply(TrayNotifier.Action.retraction(call.getString("id", ""), rev, 0L), false, NOW);
+        assertEquals(List.of("post:be-1|thread:1:ao-finished"), tray.calls);
     }
 }

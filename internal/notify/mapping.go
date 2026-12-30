@@ -188,6 +188,13 @@ type ThreadRef struct {
 	// notifies the user, and its prompts still notify while the user is to
 	// answer them.
 	Owned bool
+	// HasRest reports whether this thread has ever recorded a completed turn
+	// or turn error.
+	HasRest bool
+	// Unread reports whether a completed turn or turn error on this thread
+	// is still unread. Read-triggered retractions check this so a newer
+	// completion arriving after the read is never withdrawn.
+	Unread bool
 	// Attention is the kind of the thread's pending attention flag
 	// (store.AttentionDecision and the rest), empty when none is pending.
 	// A fixed value, never the reason the agent gave: that is the thread's
@@ -394,6 +401,68 @@ type ProviderAuthChange struct {
 // know which it was.
 func threadNotificationID(threadID string) string { return "thread:" + threadID }
 
+// IsThreadNotificationID reports whether id was allocated by the thread
+// rest/completion/error mapping.
+func IsThreadNotificationID(id string) bool { return strings.HasPrefix(id, "thread:") }
+
+// WorkflowNotificationID returns the stable notification identifier for one
+// workflow work item.
+func WorkflowNotificationID(itemID string) string { return "workflow-item:" + itemID }
+
+// WorkflowAttentionBody maps a workflow state and park/failure reason to a
+// fixed safe notification phrase. Raw agent questions, outputs, and error
+// strings stay in the authenticated workflow detail view and never cross into
+// lock-screen banners or push envelopes.
+func WorkflowAttentionBody(state, reason string) string {
+	switch reason {
+	case "question":
+		return "Waiting for your answer"
+	case "gate":
+		return "Waiting for your approval"
+	case "checkpoint":
+		return "Paused at checkpoint"
+	case "provider-usage-limited":
+		return "Paused — provider usage limit reached"
+	case "stuck":
+		return "Workflow is stuck"
+	case "budget-exhausted":
+		return "Workflow budget reached"
+	}
+	if state == "failed" {
+		return "Workflow failed"
+	}
+	return "Workflow needs attention"
+}
+
+// MapWorkflowAttention builds a redacted workflow attention notification safe
+// for local lock screens, remote browsers, and mobile push.
+func MapWorkflowAttention(itemID, goal, state, reason string) Send {
+	title := SummaryLine(goal, MaxTitleRunes)
+	if title == "" {
+		title = "Workflow"
+	}
+	return Send{
+		ID:    WorkflowNotificationID(itemID),
+		Kind:  KindWorkflowAttention,
+		Title: title,
+		Body:  WorkflowAttentionBody(state, reason),
+		Target: Target{
+			Kind:       TargetWorkflowItem,
+			WorkItemID: itemID,
+		},
+	}
+}
+
+// MapWorkflowAttentionCleared builds the retraction for a workflow item that
+// has resumed, completed, or been cancelled.
+func MapWorkflowAttentionCleared(itemID string) Send {
+	return Send{
+		ID:      WorkflowNotificationID(itemID),
+		Kind:    KindWorkflowAttention,
+		Retract: true,
+	}
+}
+
 // attentionNotificationID is per thread, apart from the rest id. A flag is
 // not a rest state: it asks for the user across turns, so no turn's start or
 // end may withdraw or replace it, and its withdrawal must not take a
@@ -545,6 +614,27 @@ func MapWatchRecovered(recovered WatchRecovered) (Notification, bool) {
 	return Notification{Send: Send{
 		ID:      watchNotificationID(recovered.WakeID),
 		Kind:    KindError,
+		Retract: true,
+	}}, true
+}
+
+// ThreadRead is the thread's read state after a user read stamp landed.
+type ThreadRead struct {
+	Thread ThreadRef
+}
+
+// MapThreadRead retracts a thread's rest/error notification once the thread
+// has a prior rest/error and no unread completion or error left. Re-checking
+// HasRest and Unread inside the notification queue prevents both spurious
+// retractions on fresh/flag-only threads and withdrawing a newer completion
+// that landed after the read.
+func MapThreadRead(read ThreadRead) (Notification, bool) {
+	if read.Thread.ID == "" || !read.Thread.HasRest || read.Thread.Unread {
+		return Notification{}, false
+	}
+	return Notification{Send: Send{
+		ID:      threadNotificationID(read.Thread.ID),
+		Kind:    KindTurnComplete,
 		Retract: true,
 	}}, true
 }

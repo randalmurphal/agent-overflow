@@ -152,13 +152,61 @@ func (a *App) notifyOS(send notify.Send) error {
 		// stays quiet.
 		// A send that arrives Silent asks for no sound at all: a quiet
 		// report, such as an update that committed.
+		// When sounds are enabled with an in-app cue (not "system"), the
+		// OS banner is silenced ONLY while a loopback renderer is connected
+		// to play the cue; FallbackSound tells the Windows launcher that
+		// Silent was chosen solely for the in-app cue so it can un-silence
+		// the toast whenever WebView2 is suspended.
 		quiet := send.Silent
-		send.Silent = quiet || hostBannerSilentIn(current, send.Kind)
+		bannerSilent := quiet || hostBannerSilentIn(current, send.Kind)
+		fallbackSound := false
+		if !quiet && bannerSilent {
+			if event, ok := notify.SoundEventFor(send.Kind); ok {
+				if _, enabled := notificationSoundCueIn(current, event); enabled {
+					fallbackSound = true
+					bus := a.eventBus.Load()
+					if bus != nil && !bus.HasLoopbackSoundReceiver() {
+						bannerSilent = false
+						fallbackSound = false
+					}
+				}
+			}
+		}
+		send.Silent = bannerSilent
+		send.FallbackSound = fallbackSound
 		if !quiet {
 			a.publishNotificationSound(current, send.Kind)
 		}
 	}
 	return a.notifyOSUngated(send)
+}
+
+// publishNotification is the single canonical notification funnel: validates
+// once, stamps this backend's identity on presentations, broadcasts the
+// ungated fact on `notification:send` via a.emit, queues mobile push BEFORE
+// host presentation (so a blocking OS daemon like Linux D-Bus never stalls
+// remote screens or phones), and runs the local host presenter (notifyOS).
+func (a *App) publishNotification(send notify.Send) error {
+	if err := notify.ValidateSend(send); err != nil {
+		log.Printf("notifications: invalid notification dropped (id=%q kind=%q): %v", send.ID, send.Kind, err)
+		return err
+	}
+	if !send.Retract && send.Target.BackendID == "" {
+		send.Target.BackendID = a.notificationBackendID()
+	}
+	// Allocate one monotonic revision before socket broadcast and push
+	// dispatch diverge so mobile clients order live-socket retractions and
+	// asynchronous FCM pushes on the same timeline.
+	if a.store != nil && send.Rev == 0 {
+		if rev, err := a.store.NextPushRevision(); err == nil {
+			send.Rev = rev
+		}
+	}
+	a.emit(notificationSendChannel.With(send))
+	a.pushFanout(send)
+	hostErr := a.notifyOS(send)
+	a.logNotificationFailure(hostErr)
+	return hostErr
 }
 
 // backendScreenSettings reads the preferences of the screen this process
@@ -320,11 +368,11 @@ func (a *App) PreviewNotificationSound(event string) error {
 func notificationPreviewFor(event notify.SoundEvent) (notify.Kind, string, bool) {
 	switch event {
 	case notify.SoundTurnComplete:
-		return notify.KindTurnComplete, "This is the turn complete sound.", true
+		return notify.KindTurnComplete, "This is the finished sound.", true
 	case notify.SoundInputNeeded:
-		return notify.KindApprovalNeeded, "This is the approval needed sound.", true
+		return notify.KindApprovalNeeded, "This is the needs you sound.", true
 	case notify.SoundAttention:
-		return notify.KindError, "This is the attention sound.", true
+		return notify.KindError, "This is the problems and updates sound.", true
 	default:
 		return "", "", false
 	}
@@ -433,8 +481,11 @@ func (a *App) screenIsAlreadyLooking(current settings.Settings, send notify.Send
 		threadID = send.Target.ThreadID
 	}
 	presence.read = "read"
-	presence.focused, presence.threadVisible = bus.LocalScreenPresence(threadID)
-	return screenAttendedIn(current.NotifyQuietWhen, presence.focused, presence.threadVisible, presence.hasThreadTarget), presence
+	attended, anyFocused, anyVisible := bus.LocalScreenAttended(threadID, func(focused, threadVisible bool) bool {
+		return screenAttendedIn(current.NotifyQuietWhen, focused, threadVisible, presence.hasThreadTarget)
+	})
+	presence.focused, presence.threadVisible = anyFocused, anyVisible
+	return attended, presence
 }
 
 // screenPresence is what screenIsAlreadyLooking read. read says whether the
@@ -528,20 +579,12 @@ func notificationKindEnabledIn(current settings.Settings, kind notify.Kind) bool
 		return false
 	}
 	switch kind {
+	case notify.KindApprovalNeeded, notify.KindThreadAttention, notify.KindWorkflowAttention:
+		return current.NotifyNeedsYou
 	case notify.KindTurnComplete:
-		return current.NotifyTurnComplete
-	case notify.KindApprovalNeeded:
-		return current.NotifyApprovalNeeded
-	case notify.KindError:
-		return current.NotifyError
-	case notify.KindProviderSignedOut:
-		return current.NotifyProviderSignedOut
-	case notify.KindWorkflowAttention:
-		return current.NotifyWorkflowAttention
-	case notify.KindAppUpdate:
-		return current.NotifyAppUpdate
-	case notify.KindThreadAttention:
-		return current.NotifyThreadAttention
+		return current.NotifyFinished
+	case notify.KindError, notify.KindProviderSignedOut, notify.KindAppUpdate:
+		return current.NotifyProblems
 	default:
 		return false
 	}
@@ -582,12 +625,12 @@ func (s *transportNotificationSender) send(payload notify.Send) error {
 			Cause: errors.New("notification transport is not configured"),
 		}
 	}
-	if bus.ChannelSubscriberCount(notify.SendChannel) == 0 {
+	if bus.ChannelSubscriberCount(notify.PresentChannel) == 0 {
 		s.noSubscriberOnce.Do(func() {
 			log.Printf("notifications: bridge accepted notification with no connected launcher subscriber")
 		})
 	}
-	if _, err := bus.EmitEvent(notificationSendChannel.With(payload)); err != nil {
+	if _, err := bus.EmitEvent(notificationPresentChannel.With(payload)); err != nil {
 		return fmt.Errorf("publish notification to launcher: %w", err)
 	}
 	return nil

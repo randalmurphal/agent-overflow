@@ -305,6 +305,7 @@ func (a *App) reconcileProviderHome() error {
 func (a *App) startUnattendedWork() []bootStep {
 	return []bootStep{
 		infallibleBootStep(a.startOwnDeviceConnections),
+		infallibleBootStep(a.startPeerNotifications),
 		// The activity recorder's flushes write and prune its tables.
 		infallibleBootStep(a.startActivity),
 		infallibleBootStep(a.startRemoteMCPRefresh),

@@ -201,7 +201,7 @@ describe('the remote browser notification presenter', () => {
   });
 
   it('refuses a kind this screen turned off', async () => {
-    await seedSettings({ notifyQuietWhen: 'never', notifyTurnComplete: false });
+    await seedSettings({ notifyQuietWhen: 'never', notifyFinished: false });
     const stop = startPresenter();
     emit(send());
 
@@ -384,6 +384,29 @@ describe('the remote browser notification presenter', () => {
     const stop = startPresenter();
     emit(send({ id: '' }));
     expect(raised).toEqual([]);
+    stop();
+  });
+
+  it('silences replayed system-sound banners and intentionally quiet notices', async () => {
+    await seedSettings({
+      notifySoundCueTurnComplete: 'system',
+      notifySoundCueAttention: 'chime',
+    });
+    const stop = startPresenter();
+
+    // Live system-sound frame is audible.
+    emit(send({ id: 'thread:live' }));
+    expect(raised[0].options?.silent).toBe(false);
+
+    // Replayed system-sound frame must stay silent so reconnect never replays sound.
+    emit(send({ id: 'thread:replayed' }), true);
+    expect(raised[1].options?.silent).toBe(true);
+
+    // Producer-marked intentionally quiet notice (e.g. committed update) stays silent
+    // and plays no in-app cue even when a built-in cue is configured.
+    emit(send({ id: 'service-update:1', kind: 'app-update', silent: true, target: { kind: 'none' } }));
+    expect(raised[2].options?.silent).toBe(true);
+    expect(playNotificationCue).not.toHaveBeenCalled();
     stop();
   });
 

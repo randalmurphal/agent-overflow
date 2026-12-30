@@ -85,6 +85,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// further step begins, and the one running finishes before anything it
 	// uses is torn down.
 	a.activation.stop()
+	a.stopPeerNotifications()
 	// The attached computers' network waits end before the drain, so a call
 	// waiting on one (an introduction's redemption or rotation, a pairing's
 	// first steps) returns inside it. A person's pairing whose redemption has

@@ -27,6 +27,7 @@ import (
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/clientmode"
+	"agent-overflow/internal/osidle"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/supervise"
 	"agent-overflow/internal/theme"
@@ -198,6 +199,8 @@ func runDesktop(listenAddr string, helper supervise.ProcessRef) {
 			if !launch {
 				return nil
 			}
+			installDesktopOSIdleProbe(appService, osidle.Supported(), osidle.ActiveNow)
+			appservice.SetPeerNotificationsEnabled(appService, true)
 			return []application.Service{
 				application.NewService(appservice.NewDesktopNotificationService(appService, getWindow)),
 				desktopConfig.Service(appService),

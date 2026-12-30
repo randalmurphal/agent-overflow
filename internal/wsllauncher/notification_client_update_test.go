@@ -38,11 +38,11 @@ func TestNotificationClientSubscribeChannelsFollowUpdateHandler(t *testing.T) {
 		handler func(selfupdate.InstallDirective)
 		want    []string
 	}{
-		{"without update handler", nil, []string{notify.SendChannel}},
+		{"without update handler", nil, []string{notify.PresentChannel}},
 		{
 			"with update handler",
 			func(selfupdate.InstallDirective) {},
-			[]string{notify.SendChannel, selfupdate.ChannelInstall},
+			[]string{notify.PresentChannel, selfupdate.ChannelInstall},
 		},
 	}
 	for _, tc := range cases {
@@ -255,7 +255,7 @@ func TestNotificationClientInstallEventDoesNotDisturbSendCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewNotificationClient: %v", err)
 	}
-	client.lastSeq = 4
+	client.cursor.SetLastSeq(4)
 
 	payload, err := json.Marshal(validInstallDirective())
 	if err != nil {
@@ -268,8 +268,8 @@ func TestNotificationClientInstallEventDoesNotDisturbSendCursor(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handleEvent = %v, want nil", err)
 	}
-	if client.lastSeq != 4 {
-		t.Fatalf("last notification sequence = %d, want 4 untouched", client.lastSeq)
+	if client.cursor.LastSeq() != 4 {
+		t.Fatalf("last notification sequence = %d, want 4 untouched", client.cursor.LastSeq())
 	}
 }
 
@@ -406,7 +406,7 @@ func TestNotificationClientResubscribesInstallChannelAfterReconnect(t *testing.T
 
 	select {
 	case got := <-secondSubscribe:
-		want := []string{notify.SendChannel, selfupdate.ChannelInstall}
+		want := []string{notify.PresentChannel, selfupdate.ChannelInstall}
 		if !slices.Equal(got, want) {
 			t.Fatalf("reconnect subscribe channels = %v, want %v", got, want)
 		}

@@ -70,3 +70,8 @@ test('sync bumps once and a release merged from an older commit republishes the 
   assert.notEqual(nativeInputs(), published);
   assert.equal(checkoutBuild(), 10019);
 });
+
+test('repository mobile/shell-build.txt stays on a valid release base', () => {
+  const base = Number(readFileSync(new URL('../mobile/shell-build.txt', import.meta.url), 'utf8'));
+  assert.equal(mainBuild(base, 0), base + 1);
+});

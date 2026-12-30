@@ -25,7 +25,7 @@
   },
   {
     "name": "turn-complete on",
-    "settings": { "notifyTurnComplete": true },
+    "settings": { "notifyFinished": true },
     "send": { "kind": "turn-complete", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
@@ -33,7 +33,7 @@
   },
   {
     "name": "turn-complete off",
-    "settings": { "notifyTurnComplete": false },
+    "settings": { "notifyFinished": false },
     "send": { "kind": "turn-complete", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -41,7 +41,7 @@
   },
   {
     "name": "approval-needed on",
-    "settings": { "notifyApprovalNeeded": true },
+    "settings": { "notifyNeedsYou": true },
     "send": { "kind": "approval-needed", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
@@ -49,7 +49,7 @@
   },
   {
     "name": "approval-needed off",
-    "settings": { "notifyApprovalNeeded": false },
+    "settings": { "notifyNeedsYou": false },
     "send": { "kind": "approval-needed", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -57,7 +57,7 @@
   },
   {
     "name": "thread-attention on",
-    "settings": { "notifyThreadAttention": true },
+    "settings": { "notifyNeedsYou": true },
     "send": { "kind": "thread-attention", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
@@ -65,7 +65,7 @@
   },
   {
     "name": "thread-attention off",
-    "settings": { "notifyThreadAttention": false },
+    "settings": { "notifyNeedsYou": false },
     "send": { "kind": "thread-attention", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -73,7 +73,7 @@
   },
   {
     "name": "error on",
-    "settings": { "notifyError": true },
+    "settings": { "notifyProblems": true },
     "send": { "kind": "error", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
@@ -81,7 +81,7 @@
   },
   {
     "name": "error off",
-    "settings": { "notifyError": false },
+    "settings": { "notifyProblems": false },
     "send": { "kind": "error", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -89,7 +89,7 @@
   },
   {
     "name": "provider-signed-out on, and it names no thread",
-    "settings": { "notifyProviderSignedOut": true },
+    "settings": { "notifyProblems": true },
     "send": { "kind": "provider-signed-out", "target": { "kind": "none" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
@@ -97,7 +97,7 @@
   },
   {
     "name": "provider-signed-out off",
-    "settings": { "notifyProviderSignedOut": false },
+    "settings": { "notifyProblems": false },
     "send": { "kind": "provider-signed-out", "target": { "kind": "none" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -105,23 +105,23 @@
   },
   {
     "name": "workflow-attention on, targeting a work item",
-    "settings": { "notifyWorkflowAttention": true },
+    "settings": { "notifyNeedsYou": true },
     "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
-    "cue": "hum"
+    "cue": "knock"
   },
   {
     "name": "workflow-attention off",
-    "settings": { "notifyWorkflowAttention": false },
+    "settings": { "notifyNeedsYou": false },
     "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
-    "cue": "hum"
+    "cue": "knock"
   },
   {
     "name": "app-update on",
-    "settings": { "notifyAppUpdate": true },
+    "settings": { "notifyProblems": true },
     "send": { "kind": "app-update", "target": { "kind": "none" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
@@ -129,7 +129,7 @@
   },
   {
     "name": "app-update off",
-    "settings": { "notifyAppUpdate": false },
+    "settings": { "notifyProblems": false },
     "send": { "kind": "app-update", "target": { "kind": "none" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -161,7 +161,7 @@
   },
   {
     "name": "the per-kind toggle is answered before the hidden-thread opt-in",
-    "settings": { "notifyTurnComplete": false, "notifyHiddenThreads": false },
+    "settings": { "notifyFinished": false, "notifyHiddenThreads": false },
     "send": { "kind": "turn-complete", "hiddenThread": true, "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",
@@ -269,7 +269,7 @@
     "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
-    "cue": "hum"
+    "cue": "knock"
   },
   {
     "name": "quiet focused judges a targetless send by focus alone",
@@ -277,7 +277,7 @@
     "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
     "screen": { "focused": true, "threadVisible": false },
     "refusal": "screen_attended",
-    "cue": "hum"
+    "cue": "knock"
   },
   {
     "name": "quiet focused, unfocused, thread visible, no thread target",
@@ -285,7 +285,7 @@
     "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
     "screen": { "focused": false, "threadVisible": true },
     "refusal": null,
-    "cue": "hum"
+    "cue": "knock"
   },
   {
     "name": "quiet focused, focused, thread visible, no thread target",
@@ -293,7 +293,7 @@
     "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
     "screen": { "focused": true, "threadVisible": true },
     "refusal": "screen_attended",
-    "cue": "hum"
+    "cue": "knock"
   },
   {
     "name": "quiet threadVisible, unfocused, thread not visible, thread target",
@@ -425,7 +425,7 @@
   },
   {
     "name": "the per-kind toggle is answered before the attended screen",
-    "settings": { "notifyTurnComplete": false, "notifyQuietWhen": "focused" },
+    "settings": { "notifyFinished": false, "notifyQuietWhen": "focused" },
     "send": { "kind": "turn-complete", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": true, "threadVisible": true },
     "refusal": "suppressed",
@@ -466,7 +466,7 @@
   {
     "name": "the attention sound toggle off covers every kind folded onto it",
     "settings": { "notifySoundAttention": false },
-    "send": { "kind": "workflow-attention", "target": { "kind": "workflow-item", "workItemId": "w1" } },
+    "send": { "kind": "error", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": null,
     "cue": null
@@ -497,7 +497,7 @@
   },
   {
     "name": "a refused send still reports the cue its event would have used",
-    "settings": { "notifyError": false, "notifySoundCueAttention": "custom:desk-bell" },
+    "settings": { "notifyProblems": false, "notifySoundCueAttention": "custom:desk-bell" },
     "send": { "kind": "error", "target": { "kind": "thread", "threadId": "t1" } },
     "screen": { "focused": false, "threadVisible": false },
     "refusal": "suppressed",

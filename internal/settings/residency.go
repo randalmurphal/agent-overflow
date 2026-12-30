@@ -118,22 +118,12 @@ func (s *Service) InvalidateTierCache() {
 type Caller struct {
 	svc    *Service
 	bucket string
-	class  DeviceClass
 }
 
-// For binds the service to one caller's device bucket AND the class of screen
-// behind it. `For("", DeviceDesktop)` is the backend's own view, which is what
-// the bucket-free Service methods use.
-//
-// The class is a parameter rather than a second method because a bucket and a
-// class are two halves of one answer to "which screen is this?", and the bug
-// this wave exists to prevent is exactly the two travelling apart: a paired
-// phone read through a call that named its bucket and forgot its class would
-// silently answer desktop defaults. Every caller therefore states one; a
-// caller that genuinely cannot name the screen passes DeviceDesktop, which is
-// what every device resolved as before the table existed.
-func (s *Service) For(bucket string, class DeviceClass) Caller {
-	return Caller{svc: s, bucket: bucket, class: class}
+// For binds the service to one caller's device bucket. `For("")` is the
+// backend's own view, which is what the bucket-free Service methods use.
+func (s *Service) For(bucket string) Caller {
+	return Caller{svc: s, bucket: bucket}
 }
 
 // BackendScreen binds the service to the BACKEND MACHINE's own screen: the
@@ -163,60 +153,31 @@ func (s *Service) BackendScreen() Caller {
 	s.mu.RLock()
 	bucket := s.backendBucket
 	s.mu.RUnlock()
-	return s.For(bucket, DeviceDesktop)
+	return s.For(bucket)
 }
 
 // Get returns the settings this caller sees: the shared host+user snapshot
-// with its class defaults and then its own device slice overlaid.
+// with its own device slice overlaid.
 func (c Caller) Get() Settings {
-	return c.svc.getFor(c.bucket, c.class)
+	return c.svc.getFor(c.bucket)
 }
 
 // Update applies a partial patch, routing each key to its tier's storage, and
 // returns the caller's own view of the result.
 func (c Caller) Update(patch map[string]any) (Settings, error) {
-	return c.svc.update(c.bucket, c.class, patch)
+	return c.svc.update(c.bucket, patch)
 }
 
-// getFor is Get plus the caller's class defaults and then its device overlay.
-// The host+user half is the cached in-memory snapshot; the class half is a
-// table lookup; the device half is one `ui_state` read.
-//
-// The two device layers are applied in that order and never merged: the class
-// row is what a screen of this kind gets, the bucket's rows are what THIS
-// screen chose, and a choice outranks a class. sanitizeLoadedSettings runs
-// once at the end, over the merged result, so a class default is clamped by
-// exactly the rules a hand-edited row is.
-//
-// Deliberately NOT cached per bucket. The rows a bucket holds are written by
-// this package AND by internal/app (the settings.json migration, device
-// revocation, the harness reset), so a cache here would need an invalidation edge from
-// code that knows nothing about settings; a staleness bug in exchange for saving one indexed SELECT
-// on a table with a handful of rows, on an RPC the UI issues at page load and
-// on `settings:updated`. Backend logic never takes this path at all: it reads
-// Get(), which touches no database and belongs to no screen.
-//
-// A STORE-LESS service applies neither layer. That is the pre-database boot
-// reader (internal/boot boot.go, desktop.go), where the device tier still
-// lives in settings.json, so the file's own value is the screen's write, and a class
-// row applied over the top would outrank it. No store, no residency, no
-// class.
-func (s *Service) getFor(bucket string, class DeviceClass) Settings {
+func (s *Service) getFor(bucket string) Settings {
 	s.promoteRetieredKeys(bucket)
 	current := s.Get()
 	s.mu.RLock()
 	store := s.store
 	s.mu.RUnlock()
-	rows := classOverrides(class)
-	if store == nil || (bucket == "" && len(rows) == 0) {
-		// Nothing to overlay: the shared snapshot is already sanitized, so
-		// re-running the pass here would be work with no possible effect.
+	if store == nil || bucket == "" {
 		return current
 	}
-	applyRows(&current, rows, TierDevice)
-	if bucket != "" {
-		current = overlayScope(current, store, bucket, TierDevice)
-	}
+	current = overlayScope(current, store, bucket, TierDevice)
 	return sanitizeLoadedSettings(current)
 }
 
@@ -420,6 +381,7 @@ func applyRows(target *Settings, rows map[string]string, want Tier) {
 		size += len(key) + len(value) + 4
 	}
 	if matched == 0 {
+		applyLegacyNotifyRows(target, rows, want)
 		return
 	}
 	buf := make([]byte, 0, size)
@@ -439,6 +401,7 @@ func applyRows(target *Settings, rows map[string]string, want Tier) {
 	}
 	buf = append(buf, '}')
 	if err := json.Unmarshal(buf, target); err == nil {
+		applyLegacyNotifyRows(target, rows, want)
 		return
 	}
 	for key, value := range rows {
@@ -454,6 +417,35 @@ func applyRows(target *Settings, rows map[string]string, want Tier) {
 		if err := json.Unmarshal(buf, target); err != nil {
 			log.Printf("settings: drop unreadable %s row %q: %v", want, key, err)
 		}
+	}
+	applyLegacyNotifyRows(target, rows, want)
+}
+
+// applyLegacyNotifyRows preserves pre-collapse mutes from the 7 retired
+// per-kind device keys until the screen saves a value under the 3 category
+// keys. A multi-kind category is muted only when EVERY legacy kind in that
+// category was off, so muting e.g. app-update notices never silently drops
+// error alerts and muting workflow attention never silently drops approvals.
+//
+//ao:compat-expire v0.1.3
+func applyLegacyNotifyRows(target *Settings, rows map[string]string, want Tier) {
+	if want != TierDevice {
+		return
+	}
+	if _, hasNew := rows["notifyFinished"]; !hasNew && rows["notifyTurnComplete"] == "false" {
+		target.NotifyFinished = false
+	}
+	if _, hasNew := rows["notifyNeedsYou"]; !hasNew &&
+		rows["notifyApprovalNeeded"] == "false" &&
+		rows["notifyThreadAttention"] == "false" &&
+		rows["notifyWorkflowAttention"] == "false" {
+		target.NotifyNeedsYou = false
+	}
+	if _, hasNew := rows["notifyProblems"]; !hasNew &&
+		rows["notifyError"] == "false" &&
+		rows["notifyProviderSignedOut"] == "false" &&
+		rows["notifyAppUpdate"] == "false" {
+		target.NotifyProblems = false
 	}
 }
 
@@ -526,6 +518,14 @@ func (s *Service) seedTiers() {
 		log.Printf("settings: decode %s for tier seeding: %v", s.path, err)
 		return
 	}
+	// Preserve pre-collapse mutes stored in settings.json under the retired
+	// 7-kind keys when seeding into the backend screen's device bucket.
+	//ao:compat-expire v0.1.3
+	rawStr := make(map[string]string, len(raw))
+	for k, v := range raw {
+		rawStr[k] = string(v)
+	}
+	applyLegacyNotifyRows(&loaded, rawStr, TierDevice)
 	values, err := keyValues(sanitizeLoadedSettings(loaded))
 	if err != nil {
 		log.Printf("settings: project file for tier seeding: %v", err)
@@ -569,6 +569,22 @@ func (s *Service) seedTiers() {
 				continue
 			}
 			entries[key] = value
+		}
+		if target.tier == TierDevice {
+			// Also seed migrated category keys derived from retired 7-kind keys
+			// in settings.json (which were not named directly in raw).
+			//ao:compat-expire v0.1.3
+			for _, key := range []string{"notifyNeedsYou", "notifyFinished", "notifyProblems"} {
+				if _, taken := existing[key]; taken {
+					continue
+				}
+				if _, already := entries[key]; already {
+					continue
+				}
+				if value, ok := values[key]; ok && value != defaults[key] {
+					entries[key] = value
+				}
+			}
 		}
 		if len(entries) == 0 {
 			continue

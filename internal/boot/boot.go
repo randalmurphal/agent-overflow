@@ -866,6 +866,7 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 
 	srv := bootTransport(appService, listenAddr, bootTransportOptions{UpdatingTo: updatingTo})
 	appservice.ConfigureTransportNotifications(appService)
+	appservice.SetPeerNotificationsEnabled(appService, true)
 	log.Printf("transport: headless mode")
 
 	phaseStarted := time.Now()

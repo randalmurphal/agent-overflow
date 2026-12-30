@@ -44,6 +44,7 @@
 
 import { rememberedIdentity, forgetRememberedIdentity } from './rememberedIdentity';
 import { isNativeShell } from '../native/platform';
+import { pagePresentsNotificationsLocally } from '../notifications/browserCapability';
 import { isFrontendOnly } from './runMode';
 import { storedBackendEndpoint } from './homeEndpoint';
 import { pairedComputerId } from './deviceSession';
@@ -138,7 +139,7 @@ export interface TransportHandle {
    * machine's connections. ./backends.ts fans it out
    * (`setPresenceEverywhere`) and `stores/screenPresence.ts` composes it.
    */
-  setPresence(focused: boolean, threadIds: readonly string[]): void;
+  setPresence(focused: boolean, threadIds: readonly string[], active?: boolean): void;
   /**
    * Subscribe to `channel`. The handler's third argument marks a frame
    * delivered out of the reconnect replay window rather than as it happened;
@@ -297,7 +298,7 @@ onThreadOwnershipChanged((id) => {
 // afterwards" is this module's fact. `null` is "nothing composed yet", which
 // every backend treats as unattended, so a backend attached before the first
 // compose needs no catch-up frame.
-let screenPresence: { focused: boolean; threads: string[] } | null = null;
+let screenPresence: { focused: boolean; active: boolean; threads: string[] } | null = null;
 
 // The handle for one entry. Identical in shape to the single-connection
 // handle it replaced.
@@ -324,8 +325,8 @@ function createHandle(entry: () => Entry, id: string): TransportHandle {
     setWatchedThreads(threadIds: readonly string[], scopes: readonly WatchScope[]): void {
       entry().client.setWatchedThreads(threadIds, scopes);
     },
-    setPresence(focused: boolean, threadIds: readonly string[]): void {
-      entry().client.setPresence(focused, threadIds);
+    setPresence(focused: boolean, threadIds: readonly string[], active = false): void {
+      entry().client.setPresence(focused, threadIds, active);
     },
     subscribe(
       channel: string,
@@ -738,14 +739,28 @@ export function setLeaseEverywhere(state: LeaseState): void {
  * the connection's origin, so a phone stating a focused presence to the
  * desktop it is attached to silences nothing there.
  */
-export function setPresenceEverywhere(focused: boolean, threadIds: readonly string[]): void {
-  screenPresence = { focused, threads: [...threadIds] };
+export function setPresenceEverywhere(
+  focused: boolean,
+  threadIds: readonly string[],
+  active = false,
+): void {
+  screenPresence = { focused, active, threads: [...threadIds] };
   for (const entry of entries) sendScreenPresence(entry);
 }
 
 function sendScreenPresence(entry: Entry): void {
   if (screenPresence === null) return;
-  entry.handle.setPresence(screenPresence.focused, screenPresence.threads);
+  // On a local desktop webview (macOS/Windows/WSL/Linux), the home backend's
+  // peer notification feed owns reporting this desktop's local/OS activity to
+  // paired computers. Suppressing in-page activity on carried non-home sockets
+  // prevents a suspended or locked desktop webview from masking the native
+  // OS-idle inactivity report on a paired peer, while standalone remote
+  // browsers (where pagePresentsNotificationsLocally() is true) still report
+  // directly.
+  const active = entry.home || pagePresentsNotificationsLocally()
+    ? screenPresence.active
+    : false;
+  entry.handle.setPresence(screenPresence.focused, screenPresence.threads, active);
 }
 
 /**

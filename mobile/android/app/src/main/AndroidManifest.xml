@@ -64,6 +64,10 @@
             so a second declaration anywhere in the merged manifest would
             silently take the messages instead.
         -->
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
+
         <service
             android:name=".push.PushMessagingService"
             android:exported="false">

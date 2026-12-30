@@ -39,7 +39,6 @@ var contextBackgroundBudgets = map[string]int{
 	"internal/provider/detect.go":                   1,
 	"internal/provideraccounts/credentials.go":      1,
 	"internal/providerupdate/service.go":            1,
-	"internal/push/fcm.go":                          1,
 	"internal/selfupdate/stage.go":                  1,
 	"internal/store/agent_wakes.go":                 4,
 	"internal/store/chat_bar.go":                    2,

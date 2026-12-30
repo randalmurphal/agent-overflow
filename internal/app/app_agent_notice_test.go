@@ -199,9 +199,11 @@ func TestANoticeWhoseSessionWillNotStartNotifiesUntilTheThreadStarts(t *testing.
 		Body:   "The agent could not start. Open the thread to see why.",
 		Target: notify.Target{Kind: notify.TargetThread, ThreadID: thread.ID, BackendID: "backend-under-test"},
 	}
-	// Silent is the screen's sound preference, not the mapping's.
+	// Silent, FallbackSound, and Rev are added by presentation/publication, not the mapping.
 	if len(sends) == 1 {
 		want.Silent = sends[0].Silent
+		want.FallbackSound = sends[0].FallbackSound
+		want.Rev = sends[0].Rev
 	}
 	if len(sends) != 1 || sends[0] != want {
 		t.Fatalf("sends %#v, want one %#v", sends, want)
@@ -217,6 +219,9 @@ func TestANoticeWhoseSessionWillNotStartNotifiesUntilTheThreadStarts(t *testing.
 	a.notifications.queue.Wait()
 	sends = recorder.snapshot()
 	retract := notify.Send{ID: want.ID, Kind: notify.KindError, Retract: true}
+	if len(sends) == 2 {
+		retract.Rev = sends[1].Rev
+	}
 	if len(sends) != 2 || sends[1] != retract {
 		t.Fatalf("sends %#v, want the failure then one %#v", sends, retract)
 	}
@@ -565,6 +570,9 @@ func TestALaterFireRetriesAStartThatFailed(t *testing.T) {
 	}
 	sends := recorder.snapshot()
 	retract := notify.Send{ID: "session-start:" + thread.ID, Kind: notify.KindError, Retract: true}
+	if len(sends) == 2 {
+		retract.Rev = sends[1].Rev
+	}
 	if len(sends) != 2 || sends[1] != retract {
 		t.Fatalf("sends %#v, want the failure then %#v", sends, retract)
 	}
@@ -873,7 +881,11 @@ func TestAStartFailureRaisedBeforeARestartIsWithdrawnAfterIt(t *testing.T) {
 		}
 	}
 	after.notifications.queue.Wait()
-	if sends := withdrawn.snapshot(); len(sends) != 1 || sends[0] != retract {
+	sends := withdrawn.snapshot()
+	if len(sends) == 1 {
+		retract.Rev = sends[0].Rev
+	}
+	if len(sends) != 1 || sends[0] != retract {
 		t.Fatalf("after the restart: %#v, want one %#v", sends, retract)
 	}
 

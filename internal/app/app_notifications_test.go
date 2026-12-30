@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
 
@@ -104,7 +105,7 @@ func TestTransportNotificationSenderPublishesTypedPayload(t *testing.T) {
 	if err := a.notifyOS(send); err != nil {
 		t.Fatalf("notifyOS: %v", err)
 	}
-	events := bus.Replay(map[string]uint64{notify.SendChannel: 0})
+	events := bus.Replay(map[string]uint64{notify.PresentChannel: 0})
 	if len(events) != 1 {
 		t.Fatalf("replayed events = %d, want 1", len(events))
 	}
@@ -173,7 +174,7 @@ func TestIsolatedBootInstallsTheRealNotificationSender(t *testing.T) {
 		t.Fatalf("HarnessNotify on an isolated boot: %v", err)
 	}
 
-	events := bus.Replay(map[string]uint64{notify.SendChannel: 0})
+	events := bus.Replay(map[string]uint64{notify.PresentChannel: 0})
 	if len(events) != 1 {
 		t.Fatalf("replayed notification:send events = %d, want 1", len(events))
 	}
@@ -202,11 +203,97 @@ func TestIsolatedNotificationSendSucceedsWithNoSubscriber(t *testing.T) {
 	t.Cleanup(bus.Close)
 	app.SetEventBus(bus)
 
-	if got := bus.ChannelSubscriberCount(notify.SendChannel); got != 0 {
+	if got := bus.ChannelSubscriberCount(notify.PresentChannel); got != 0 {
 		t.Fatalf("fixture has %d explicit subscribers, want none", got)
 	}
 	if err := app.notifyOS(testSend(notify.Target{Kind: "none"})); err != nil {
 		t.Fatalf("send with no subscriber: %v, want success", err)
+	}
+}
+
+func TestPublishNotificationBroadcastsUngatedEvenWhenHostSilenced(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	bus := transport.NewEventBus(8)
+	t.Cleanup(bus.Close)
+	app.SetEventBus(bus)
+	hostRecorder := &recordingNotificationSender{}
+	app.osNotifications = hostRecorder
+	app.storeIdentity.Store(&store.Identity{BackendID: "host-uuid"})
+
+	// Silence notifications on the host screen itself.
+	if _, err := app.settings.Update(map[string]any{"notificationsEnabled": false}); err != nil {
+		t.Fatalf("Update settings: %v", err)
+	}
+
+	send := testSend(notify.Target{Kind: notify.TargetThread, ThreadID: "t-1"})
+	_ = app.publishNotification(send)
+
+	// Host presenter stayed quiet.
+	if got := hostRecorder.snapshot(); len(got) != 0 {
+		t.Fatalf("host presenter raised %d banners while silenced, want 0", len(got))
+	}
+	// Remote feed (notification:send) still received the canonical ungated event
+	// with Silent left false (only producer intentional-quiet rides on Send).
+	events := bus.Replay(map[string]uint64{notify.SendChannel: 0})
+	if len(events) != 1 {
+		t.Fatalf("notification:send events = %d, want 1", len(events))
+	}
+	var frame transport.ServerFrame
+	if err := json.Unmarshal(events[0].WireBytes, &frame); err != nil {
+		t.Fatalf("decode frame: %v", err)
+	}
+	var got notify.Send
+	if err := json.Unmarshal(frame.Data, &got); err != nil {
+		t.Fatalf("decode send: %v", err)
+	}
+	if got.Silent {
+		t.Fatalf("broadcast notification:send mutated Silent=true from host settings")
+	}
+	if got.Target.BackendID != "host-uuid" {
+		t.Fatalf("broadcast target backendId = %q, want host-uuid", got.Target.BackendID)
+	}
+}
+
+func TestHostBannerFallsBackToPlatformSoundWhenNoLoopbackRendererConnected(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWithStore(t)
+	bus := transport.NewEventBus(8)
+	t.Cleanup(bus.Close)
+	app.SetEventBus(bus)
+	hostRecorder := &recordingNotificationSender{}
+	app.osNotifications = hostRecorder
+
+	// Built-in in-app cue (swoosh) selected, sounds enabled.
+	if _, err := app.settings.Update(map[string]any{
+		"notificationSoundsEnabled":  true,
+		"notifySoundTurnComplete":    true,
+		"notifySoundCueTurnComplete": settings.NotifyCueSwoosh,
+	}); err != nil {
+		t.Fatalf("Update settings: %v", err)
+	}
+
+	// With NO loopback SPA subscriber (e.g. minimized Windows WebView2 suspended),
+	// the OS banner must NOT be silenced so the platform sound plays as fallback.
+	if err := app.notifyOS(testSend(notify.Target{Kind: notify.TargetNone})); err != nil {
+		t.Fatalf("notifyOS without renderer: %v", err)
+	}
+	sends := hostRecorder.snapshot()
+	if len(sends) != 1 || sends[0].Silent {
+		t.Fatalf("without renderer: sends = %+v, want Silent=false fallback", sends)
+	}
+
+	// Once a loopback SPA subscriber is connected, the OS banner IS silenced so
+	// only the in-app cue plays (no double sound).
+	spa := bus.Subscribe()
+	spa.SetOriginLoopback(true)
+	t.Cleanup(spa.Close)
+	if err := app.notifyOS(testSend(notify.Target{Kind: notify.TargetNone})); err != nil {
+		t.Fatalf("notifyOS with renderer: %v", err)
+	}
+	sends = hostRecorder.snapshot()
+	if len(sends) != 2 || !sends[1].Silent {
+		t.Fatalf("with renderer: sends = %+v, want Silent=true to avoid double sound", sends)
 	}
 }
 
@@ -264,7 +351,7 @@ func TestEveryGateDecisionLogsOneLineWithoutContent(t *testing.T) {
 		setup: func(t *testing.T) *App {
 			app, _, subscriber := attendedApp(t)
 			subscriber.SetPresence(true, []string{mappingThreadID})
-			if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyTurnComplete": false}); err != nil {
+			if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyFinished": false}); err != nil {
 				t.Fatalf("turn the kind off: %v", err)
 			}
 			return app

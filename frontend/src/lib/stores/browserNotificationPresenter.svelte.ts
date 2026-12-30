@@ -31,10 +31,13 @@
 // was refused, the sound is the only channel left, and withholding it would
 // silence the user twice for one platform refusal.
 
-import { isNativeShell } from '../native/platform';
+import {
+  browserNotificationPermission,
+  browserNotificationsAvailable,
+  pagePresentsNotificationsLocally,
+} from '../notifications/browserCapability';
 import { notificationRefusal, soundCueFor, soundEventFor } from '../notifications/gate';
 import { notificationTag } from '../notifications/tag';
-import { pageServedOverLoopback } from '../transport/bootstrap';
 import { backendKeyForOrigin } from '../transport/backends';
 import type { EventOrigin } from '../transport/handle';
 import { applyNotificationActivated } from './eventsNotification';
@@ -54,6 +57,7 @@ interface NotificationSend {
   title?: unknown;
   body?: unknown;
   retract?: unknown;
+  silent?: unknown;
   hiddenThread?: unknown;
   target?: unknown;
 }
@@ -75,34 +79,11 @@ store.onReset(() => stopBrowserNotificationPresenter());
 // is the one symptom this presenter must not have.
 const RAISE_FAILED = 'browser notification could not be raised';
 
-/**
- * Whether this page presents notifications itself.
- *
- * Exported so the settings page asks the same question rather than composing
- * its own: the permission callout and the local sound preview exist exactly
- * where this presenter does, and two spellings of "am I the remote screen"
- * would eventually disagree about one of the two.
- */
-export function pagePresentsNotificationsLocally(): boolean {
-  return !pageServedOverLoopback() && !isNativeShell();
-}
-
-/** Whether this engine can put a notification on screen at all. */
-export function browserNotificationsAvailable(): boolean {
-  return typeof Notification === 'function';
-}
-
-/**
- * The permission this page holds, or 'unavailable' where the API is absent.
- *
- * A capability that does not exist is a THIRD state rather than a denial: the
- * settings page offers an Allow button for 'default' and says "blocked" for
- * 'denied', and neither sentence is true of a page served over plain HTTP,
- * where the constructor is simply not there to ask.
- */
-export function browserNotificationPermission(): NotificationPermission | 'unavailable' {
-  return browserNotificationsAvailable() ? Notification.permission : 'unavailable';
-}
+export {
+  browserNotificationPermission,
+  browserNotificationsAvailable,
+  pagePresentsNotificationsLocally,
+};
 
 /**
  * Start presenting this backend's notifications on this screen.
@@ -184,26 +165,12 @@ function present(send: NotificationSend, origin: EventOrigin, _sequence: number 
   );
   if (refusal !== null) return;
 
-  const cue = soundCueFor(settings, text(send.kind));
-  raise(send, tag, cue);
-  // THE CUE IS THE SECOND PRESENTATION, and it rides the one decision above
-  // rather than asking again — the same structure `notifyOS` holds, so a
-  // sound can never fire where a banner was suppressed. It plays even where
-  // `raise` put nothing on screen, because a screen with no notification
-  // permission still has speakers.
-  //
-  // `system` names the platform's own banner sound, which `raise` asked for
-  // by leaving `silent` false. Playing a cue for it too would be the double
-  // sound the host's `hostBannerSilentIn` exists to prevent.
-  //
-  // NOT FOR A REPLAYED FRAME. A banner re-raised after a reconnect replaces
-  // itself by tag and still describes something true; a cue names a MOMENT,
-  // and one replayed minutes later is a noise with nothing behind it.
+  const quiet = send.silent === true;
+  const cue = quiet ? null : soundCueFor(settings, text(send.kind));
+  // Replayed frames never replay any sound — including the OS banner's system
+  // sound — because a sound names a moment, not a reconnect catch-up.
+  raise(send, tag, replayed ? null : cue);
   if (cue !== null && cue !== 'system' && !replayed) {
-    // The event travels so a `custom:<id>` this screen's listing has lost
-    // falls back to that event's default rather than to silence — the same
-    // substitution a host-sent frame gets, and the reason that frame carries
-    // its event at all.
     playNotificationCue(cue, soundEventFor(text(send.kind)) ?? undefined);
   }
 }
@@ -225,11 +192,10 @@ function threadVisible(target: unknown, threads: readonly string[]): boolean {
  * Put one notification on this screen, replacing whatever this page raised
  * under the same tag.
  *
- * `silent` is this SCREEN's answer, resolved from the settings read above —
- * never `send.silent`, which is the host presenter's answer about the desk's
- * speakers and says nothing about this room. The banner keeps the platform's
- * own sound in exactly one case, the same one the host keeps it in: this
- * screen's cue for the event IS the system sound.
+ * `cue` is this screen's resolved sound answer (null when the producer marked
+ * the notification quiet, when the frame is replayed, or when this screen's
+ * setting is none). The banner keeps the platform's own sound only when this
+ * screen's cue is `'system'`.
  */
 function raise(send: NotificationSend, tag: string, cue: string | null): void {
   if (!browserNotificationsAvailable() || Notification.permission !== 'granted') return;

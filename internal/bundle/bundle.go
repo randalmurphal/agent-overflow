@@ -66,6 +66,10 @@ import (
 // change that adds the seam. Never for a web-only change: a bump costs
 // every phone below it its updates until the person installs a new APK.
 // Build 10 makes the system camera visible to WebView image capture.
+// Newer PushPlugin features (relay grants, E2EE, OS notification settings) are
+// guarded via runtime plugin capability checks (`Push.capabilities()`) rather
+// than bumping this floor inside the reserved release range (see
+// docs/architecture/release-candidates.md).
 const MinShellBuild = 10
 
 // ParseShellBuild reads `mobile/shell-build.txt`: the Android `versionCode`

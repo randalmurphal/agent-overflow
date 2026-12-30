@@ -251,7 +251,10 @@ publishes only its own tag. A
 fork or Dependabot token cannot publish, so a pin bump from one runs on
 that fallback until it merges. `toolchain-image.yml` publishes on pushes to
 `main` that touch a pin or a manifest and weekly, refreshing the base
-image, module cache and package store. The macOS job runs on the bare
+image, module cache and package store. `push-relay-deploy.yml` deploys
+`cmd/ao-push-relay` to Cloud Run via keyless GCP OIDC after `CI` succeeds
+on `main` whenever relay inputs change, plus monthly for base-image
+security rebuilds ([push relay guide](../../cmd/ao-push-relay/AGENTS.md)). The macOS job runs on the bare
 runner; the setup action installs its toolchains from the same pins.
 
 Every job restores its caches and only a push to `main` saves them,

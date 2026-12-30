@@ -115,3 +115,64 @@ func TestLocalScreenPresenceDropsWithTheSubscriber(t *testing.T) {
 		t.Fatalf("a departed subscriber still reads as a screen (focused=%t visible=%t)", focused, visible)
 	}
 }
+
+func TestLocalScreenAttendedEvaluatesPerSubscriber(t *testing.T) {
+	bus := NewEventBus(8)
+	defer bus.Close()
+
+	_ = localScreen(t, bus, true, true, "thread-b")
+	unfocusedTarget := localScreen(t, bus, true, false, "thread-a")
+
+	// Window A is focused on thread-b; Window B is unfocused showing thread-a.
+	// Neither window is BOTH focused AND showing thread-a.
+	attended, anyFocused, anyVisible := bus.LocalScreenAttended("thread-a", func(focused, visible bool) bool {
+		return focused && visible
+	})
+	if attended {
+		t.Fatal("LocalScreenAttended synthesized focused&&visible across two separate windows")
+	}
+	if !anyFocused || !anyVisible {
+		t.Fatalf("summary = (focused=%t visible=%t), want (true, true)", anyFocused, anyVisible)
+	}
+
+	// Once Window B itself becomes focused while showing thread-a, attended is true.
+	unfocusedTarget.SetPresence(true, []string{"thread-a"})
+	attended, _, _ = bus.LocalScreenAttended("thread-a", func(focused, visible bool) bool {
+		return focused && visible
+	})
+	if !attended {
+		t.Fatal("LocalScreenAttended = false when one window is both focused and showing thread-a")
+	}
+}
+
+func TestHasLoopbackSoundReceiverExcludesNarrowLauncherBridge(t *testing.T) {
+	bus := NewEventBus(8)
+	defer bus.Close()
+
+	if bus.HasLoopbackSoundReceiver() {
+		t.Fatal("empty bus reported a loopback sound receiver")
+	}
+
+	// Narrow launcher bridge subscribed only to notification:present cannot play audio cues.
+	launcher := localScreen(t, bus, true, false)
+	launcher.SetChannels([]string{"notification:present"})
+	if bus.HasLoopbackSoundReceiver() {
+		t.Fatal("launcher bridge subscribed only to notification:present must not count as a sound receiver")
+	}
+
+	// Remote SPA cannot play the local host's audio cues either.
+	_ = localScreen(t, bus, false, true)
+	if bus.HasLoopbackSoundReceiver() {
+		t.Fatal("remote subscriber must not count as a local sound receiver")
+	}
+
+	// Unfiltered loopback SPA can play notification:sound.
+	spa := localScreen(t, bus, true, false)
+	if !bus.HasLoopbackSoundReceiver() {
+		t.Fatal("unfiltered loopback SPA should count as a sound receiver")
+	}
+	spa.Close()
+	if bus.HasLoopbackSoundReceiver() {
+		t.Fatal("closed loopback SPA must no longer count as a sound receiver")
+	}
+}

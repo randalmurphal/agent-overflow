@@ -11,9 +11,8 @@ Remote-access behavior and residency are specified in [remote access](../../docs
 - File and SQLite writes are not one transaction. Return partial-write errors and emit no success notification.
 - Sparse JSON omission is part of forward-compatible defaults. Do not serialize resolved defaults into the host file.
 - `tier.go` is a total routing table. Every new key needs a host, user, or device tier and completeness coverage.
-- Device-class defaults apply only to device-tier keys in this order: global defaults, class defaults, bucket rows. Resolve class defaults at read time; never persist them.
 - Moving a key between tiers is a storage migration. Add it to `retieredKeys` with an `//ao:compat-expire` annotation and preserve existing destination values.
-- `BackendScreen` is only for settings applied by the backend machine's own desktop surface. Ordinary reads use the calling connection's bucket and class.
+- `BackendScreen` is only for settings applied by the backend machine's own desktop surface. Ordinary reads use the calling connection's device bucket.
 
 ## Validation
 
@@ -51,7 +50,7 @@ Remove a retired setting from validation, residency, generated defaults, binding
 - `voice.go`: the OpenAI API dictation options and their bounds, OpenAI's vocabulary restated (pinned by `internal/openai`'s tests).
 - `agentroster.go`: agent profiles, choosing notes and the sub-thread level limit, with their bounds and the seeds. Seeds are read through `copyDefaults`, never written through; an edited list is the person's. A seeded use-for line or note never names another provider's profile.
 - `notifycue.go`: the notification-cue value rule, the one authority for the built-in names plus the `custom:<id>` form the frontend mirrors.
-- `classdefaults.go`, `residency.go`, `tier.go`: storage routing and per-screen resolution.
+- `residency.go`, `tier.go`: storage routing and per-screen resolution.
 - `sync_device.go`: per-key device-tier sync (`Caller.SyncDevice`).
 - `gendefaults.go`: Go-to-frontend default generation.
 - `portable.go`: the reviewed allowlist of user-tier keys one computer may copy to another. Export and import both read it; every other user-tier key is listed in `notPortable` with its reason, and a new user-tier key fails `TestEveryUserKeyIsReviewedForPortability` until it is classified.

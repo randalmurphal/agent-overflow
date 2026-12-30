@@ -36,7 +36,12 @@
 // backend, and every one attached afterwards". Its one rune is the attended
 // cell below, which the read mark tracks.
 import { setPresenceEverywhere } from '../transport/backends';
+import { isNativeShell } from '../native/platform';
 import { isCompactLayout } from './layoutMode.svelte';
+import {
+  browserNotificationPermission,
+  pagePresentsNotificationsLocally,
+} from '../notifications/browserCapability';
 import { getFocusedThreadPaneId, getThreadPaneOf, openThreadIds, paneCommandTarget } from './panes.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
@@ -53,12 +58,27 @@ function documentAttended(): boolean {
 // The last sample, written on every focus, blur and visibility edge. Readers
 // answer from a fresh sample; this cell is what wakes them on an edge.
 const attended = store.raw(documentAttended);
+// Whether the native shell's biometric lock cover is currently up. Updated
+// synchronously by main.ts's lock surface owner before App mounts so threads
+// cannot mark read or report presence while covered.
+const nativeLocked = store.raw(() => false);
 function resampleAttended(): void {
   attended.current = documentAttended();
 }
 
+/** Update whether the native biometric lock cover is covering the screen. */
+export function setNativeAppLocked(locked: boolean): void {
+  if (nativeLocked.current === locked) return;
+  nativeLocked.current = locked;
+  refreshScreenPresence();
+}
+
+const IN_PAGE_ACTIVE_MS = 2 * 60_000;
+const inPageActive = store.raw(() => false);
+
 export interface ScreenPresence {
   focused: boolean;
+  active: boolean;
   threads: string[];
 }
 
@@ -86,35 +106,45 @@ function threadsOnScreen(): string[] {
 // collected no dependencies, and the effect would then never fire again for a
 // pane opened after the tab came back.
 function composePresence(): ScreenPresence {
-  if (typeof document === 'undefined') return { focused: false, threads: [] };
+  if (typeof document === 'undefined') return { focused: false, active: false, threads: [] };
   const threads = threadsOnScreen();
-  // A hidden document is a screen showing nothing at all — another tab, or a
-  // minimised window. Both halves go with it, so a backgrounded tab does not
-  // keep claiming its panes are on screen.
-  if (document.hidden) return { focused: false, threads: [] };
+  // Read reactive lock & activity cells before the `document.hidden`
+  // short-circuit so an effect running while hidden still subscribes to edges.
+  const locked = browserLock.locked || nativeLocked.current;
+  const activeInput = inPageActive.current;
+  // A hidden document or active lock cover is a screen showing nothing at
+  // all — another tab, a minimised window, or a locked screen. All halves go
+  // with it so a locked or backgrounded screen never suppresses alerts or
+  // holds phone pushes.
+  if (document.hidden || locked) {
+    return { focused: false, active: false, threads: [] };
+  }
   // Focus is the app being in front, which is what "quiet while I am already
   // looking" means. A visible window sitting behind another app keeps its
   // panes but is not focused, which is exactly the case the second rule is for.
-  return { focused: documentAttended(), threads };
+  // A remote browser that cannot display web notifications (permission not
+  // granted) must not claim active desktop presence to hold phone pushes.
+  const canPresent = !pagePresentsNotificationsLocally() || browserNotificationPermission() === 'granted';
+  return {
+    focused: documentAttended(),
+    active: !isNativeShell() && activeInput && canPresent,
+    threads,
+  };
 }
 
 /**
  * Whether the person can see this screen's focused pane right now: the page
- * is visible, its window is in front, the browser lock's cover is down, and
- * under the compact layout the strip shows the focused pane or a panel
- * companion of it, not the list or another pane. The read mark (components/chat/ChatView.svelte) gates on it, so a
- * thread's completion, flag, failure or interruption stays unread while
- * nobody is looking, and is read when they come back. Reactive.
- *
- * The document is sampled on every call, so a platform that misses a blur
- * cannot mark a thread read while the person is away. A sample that
- * disagrees with the cell means an edge was missed; correcting the cell
- * wakes the readers as the edge would have.
+ * is visible, its window is in front, neither the browser lock nor the native
+ * biometric lock cover is up, and under the compact layout the strip shows
+ * the focused pane or a panel companion of it, not the list or another pane.
+ * The read mark (components/chat/ChatView.svelte) gates on it, so a thread's
+ * completion, flag, failure or interruption stays unread while nobody is
+ * looking (or behind the lock cover), and is read once they unlock and look.
  */
 export function isFocusedPaneAttended(): boolean {
   const now = documentAttended();
   if (attended.current !== now) queueMicrotask(resampleAttended);
-  if (!now || browserLock.locked) return false;
+  if (!now || browserLock.locked || nativeLocked.current) return false;
   if (!isCompactLayout()) return true;
   const shown = compactShownThreadPane();
   return shown !== null && shown.paneId === getFocusedThreadPaneId();
@@ -149,30 +179,52 @@ export function currentScreenPresence(): ScreenPresence {
  * document's own focus and visibility events.
  */
 export function refreshScreenPresence(): void {
-  const { focused, threads } = composePresence();
-  setPresenceEverywhere(focused, threads);
+  const { focused, active, threads } = composePresence();
+  setPresenceEverywhere(focused, threads, active);
 }
 
-/**
- * Attach the document-level half of the signal and state it once. Installed
- * exactly once, from App.svelte, which owns the disposer.
- *
- * Three listeners and no polling: focus and blur are the alt-tab edges, and
- * visibilitychange is the tab-switch and minimise edge. None of them fires
- * per frame, and each one ends in the transport's dedup.
- */
 export function installScreenPresence(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
   }
   const life = createLifetime();
+  let releaseIdleTimer: (() => void) | null = null;
   const onChange = (): void => {
     resampleAttended();
     refreshScreenPresence();
   };
+  const onInput = (): void => {
+    if (isNativeShell()) return;
+    const wasActive = inPageActive.current;
+    inPageActive.current = true;
+    releaseIdleTimer?.();
+    releaseIdleTimer = life.timeout(() => {
+      releaseIdleTimer = null;
+      if (inPageActive.current) {
+        inPageActive.current = false;
+        refreshScreenPresence();
+      }
+    }, IN_PAGE_ACTIVE_MS);
+    if (!wasActive) {
+      refreshScreenPresence();
+    }
+  };
   life.listen(window, 'focus', onChange);
   life.listen(window, 'blur', onChange);
   life.listen(document, 'visibilitychange', onChange);
+  if (!isNativeShell()) {
+    life.listen(window, 'pointerdown', onInput, { passive: true });
+    life.listen(window, 'keydown', onInput, { passive: true });
+    life.listen(window, 'wheel', onInput, { passive: true });
+  }
   onChange();
-  return life.dispose;
+  return () => {
+    releaseIdleTimer = null;
+    const wasActive = inPageActive.current;
+    inPageActive.current = false;
+    life.dispose();
+    if (wasActive) {
+      refreshScreenPresence();
+    }
+  };
 }

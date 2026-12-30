@@ -247,8 +247,8 @@ before running it:
 - `AO_ANDROID_KEYSTORE_BASE64`: base64 bytes of the same keystore used locally.
 - `AO_ANDROID_STORE_PASSWORD`, `AO_ANDROID_KEY_ALIAS`, `AO_ANDROID_KEY_PASSWORD`.
 - `AO_ANDROID_GOOGLE_SERVICES_BASE64` holds the base64 bytes of the Firebase
-  Android app's `google-services.json` for `dev.agentoverflow.app`. Main
-  builds require it to preserve push. Stable releases keep it optional.
+  Android app's `google-services.json` for `dev.agentoverflow.app`. Official
+  main and release builds require it so phones can enroll with the push relay.
 
 A missing signing key fails the release instead of distributing an APK signed
 with an ephemeral runner's debug key. A manual workflow build uploads artifacts
@@ -258,45 +258,35 @@ run `make verify` before cutting a release.
 
 ## Notifications and troubleshooting
 
-For your own devices, push travels from the running host to Google's Firebase
-Cloud Messaging (FCM), then to Android. The host needs outbound internet access;
-no additional cloud server, public listener, or router forwarding is needed.
-Opening the notified thread still needs a working LAN or tailnet connection.
-Any phone paired to that host can receive its notifications; the sender
-credential belongs on the host, not on each phone.
+Phone push travels from the running AO host through the stateless-payload push
+relay (`cmd/ao-push-relay`) to Firebase Cloud Messaging (FCM) using Firebase
+Installation IDs (FIDs). Neither the AO host nor the user holds a Firebase
+service account key; the relay holds the FCM permission via its Cloud Run
+service account, and every notification payload is end-to-end encrypted with a
+per-computer AES-256-GCM key before leaving the host. Opening the notified
+thread still needs a working LAN or tailnet connection.
 
-1. Create a Firebase project and register its Android app with package name
-   `dev.agentoverflow.app`. Download `google-services.json` following
-   [Firebase's Android setup](https://firebase.google.com/docs/android/setup).
-   This is app configuration, not a private sender credential. Put it in
-   `mobile/android/app/google-services.json` for local builds, or store its
-   base64 bytes as `AO_ANDROID_GOOGLE_SERVICES_BASE64` for GitHub builds.
-2. Enable the Firebase Cloud Messaging HTTP v1 API. Create a dedicated service
-   account in that project with the **Firebase Cloud Messaging API Admin** role
-   and generate its JSON key. The host's current sender uses that key to
-   authorize requests; see [FCM authorization](https://firebase.google.com/docs/cloud-messaging/send/v1-api).
-3. On each trusted computer that should send push, save that private JSON key
-   in Settings → Notifications → Phone push. Never put this key in the APK,
-   source control, or another user's backend. The Firebase project must match
-   the one configured in the APK; a credential from an unrelated project will
-   not work. This is one-time setup for the trusted host, not a Firebase account
-   setup step for every person installing the phone app. App updates preserve it.
-4. Build/install the configured APK, unlock it and allow notifications. Enable
-   the desired notification kinds on the host. Background the phone normally,
-   finish a turn on the host, and verify both delivery and tap-to-thread.
-   Android force-stop is not ordinary backgrounding; do not use it for this
-   delivery check. Phone push status on the host reports sender failures.
+1. For local APK builds with push enabled, place the Firebase Android app's
+   `google-services.json` for `dev.agentoverflow.app` in
+   `mobile/android/app/google-services.json` (or configure
+   `AO_ANDROID_GOOGLE_SERVICES_BASE64` in GitHub Actions). Optionally set
+   `AO_PUSH_RELAY_URL` at APK build time and on the host when running a
+   self-hosted relay.
+2. Deploy or target a push relay instance (`cmd/ao-push-relay`). See
+   [push-relay.md](push-relay.md) for Cloud Run + Firestore deployment steps.
+3. Build/install the configured APK, unlock it, and allow notifications. The
+   phone enrolls automatically with the relay via a silent verification push,
+   mints an independent revocable grant and E2EE key for each paired computer,
+   and registers them via `RegisterPushGrant`.
+4. Background the phone normally, finish a turn on the host, and verify both
+   delivery and tap-to-thread. Android force-stop is not ordinary backgrounding;
+   do not use it for this delivery check. Settings → Notifications → Phone push
+   reports the relay host, active phone count, and any delivery error.
 
-This direct sender is intended for computers you trust with your Firebase
-credential. A public APK can carry the app configuration, but its users must
-not receive your private sender key. Push without per-user Firebase setup needs
-an authenticated relay that holds the sender credential and restricts each
-host to its authorized phones; that relay is not implemented. Independently
-managed Firebase projects currently need matching APK builds. Core remote
-access works without FCM or a relay.
-
-See [mobile/AGENTS.md](../../mobile/AGENTS.md#push-notifications) for implementation and the
-optional real-push smoke.
+Core remote access works without FCM or a relay. See
+[mobile/AGENTS.md](../../mobile/AGENTS.md#push-notifications) and
+[push-relay.md](push-relay.md) for implementation details and the optional
+real-push smoke.
 
 | Symptom | Check |
 |---|---|

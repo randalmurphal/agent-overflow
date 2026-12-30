@@ -72,6 +72,11 @@ var (
 		eventchan.WindowBackground,
 		eventchan.UpdaterDownloadStarted,
 		eventchan.UpdaterError,
+		// Local OS-banner click reveal and host-gated Windows launcher
+		// presentation directive: consumed only by this machine's own window
+		// or launcher process, never by remote phones or browsers.
+		eventchan.NotificationActivated,
+		eventchan.NotificationPresent,
 		eventchan.UpdaterInstall,
 		eventchan.UpdaterInstalling,
 		eventchan.UpdaterProgress,

@@ -44,6 +44,11 @@ func (h *connHandler) watchSession(ctx context.Context, cancel context.CancelFun
 				h.endSession(ctx, status.Refusal, cancel)
 				return
 			}
+			if !h.profile.hostPresent {
+				if pd, ok := h.sessions.(PersonalDesktopAuthority); ok {
+					h.sub.SetPersonalDesktop(pd.IsPersonalDesktop(h.profile.sessionID))
+				}
+			}
 			wait := recheck
 			if !status.Deadline.IsZero() {
 				remaining := time.Until(status.Deadline)

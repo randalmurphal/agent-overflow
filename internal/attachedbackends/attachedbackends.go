@@ -718,6 +718,11 @@ type carrier struct {
 	// (openRPC), so none outlives the pairing it was opened under.
 	peers peerConns
 
+	// leaveCh closes once when this carrier leaves (pairing removed, revoked,
+	// or replaced), letting long-lived peer streams tear down immediately.
+	leaveOnce sync.Once
+	leaveCh   chan struct{}
+
 	// lastReachedMs is when this machine last answered, Unix
 	// milliseconds. One atomic, written where an answer arrives and read
 	// by the admin listing. Not a read model: nothing is derived from it
@@ -736,6 +741,7 @@ func newCarrier(client *deviceclient.Client, name string) (*carrier, error) {
 		stopRenewal: func() {},
 		stopProbe:   func() {},
 		probeCh:     make(chan struct{}, 1),
+		leaveCh:     make(chan struct{}),
 	}
 	proxy, err := backendproxy.New(backendproxy.Config{
 		WSURL:  wsURL,
@@ -823,6 +829,11 @@ func (c *carrier) leave(verdict error) {
 	if stopProbe != nil {
 		stopProbe()
 	}
+	c.leaveOnce.Do(func() {
+		if c.leaveCh != nil {
+			close(c.leaveCh)
+		}
+	})
 	c.peers.close(verdict)
 }
 
