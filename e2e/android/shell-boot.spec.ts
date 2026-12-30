@@ -447,7 +447,10 @@ const test = base.extend<ShellFixtures>({
   // phone can reach it. Torn down in the order it was built up, so a
   // failed run does not leave a forward pointing at a dead port.
   harness: async ({ device }, use) => {
-    const harness = await launchHarness();
+    const liveRelay = process.env.AO_LIVE_PUSH_RELAY_URL ?? '';
+    const harness = await launchHarness(
+      liveRelay !== '' ? { env: { AO_LIVE_PUSH_RELAY_URL: liveRelay } } : undefined,
+    );
     const port = String(harness.bootstrap.port);
     const serial = device.serial();
     await run(adbPath(), ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
