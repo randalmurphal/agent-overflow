@@ -284,18 +284,20 @@ func (a *App) runPeerNotificationConn(
 		return false, err
 	}
 	connCtx, cancelConn := context.WithCancel(ctx)
-	defer cancelConn()
+	var connWG workgroup.Group
 	defer func() {
+		cancelConn()
 		_ = peerConn.Conn.Close(websocket.StatusNormalClosure, "")
+		connWG.Wait()
 	}()
 	if peerConn.Leave != nil {
-		go func() {
+		connWG.Go(func() {
 			select {
 			case <-peerConn.Leave:
 				cancelConn()
 			case <-connCtx.Done():
 			}
-		}()
+		})
 	}
 
 	var writeMu sync.Mutex
@@ -329,7 +331,7 @@ func (a *App) runPeerNotificationConn(
 	// Report THIS desktop's own local activity (OS-idle probe on macOS/Windows,
 	// or loopback launcher/SPA activity on WSL/Linux — never remote peers) so
 	// the paired computer holds/flushes phone pushes accurately.
-	go func() {
+	connWG.Go(func() {
 		last := a.localDesktopActive()
 		if err := writeFrame(peerNotifyClientFrame{Type: "presence", Active: last}); err != nil {
 			return
@@ -351,7 +353,7 @@ func (a *App) runPeerNotificationConn(
 				}
 			}
 		}
-	}()
+	})
 
 	dispatchSends := func(sends []notify.Send) {
 		for _, send := range sends {

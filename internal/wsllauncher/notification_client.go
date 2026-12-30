@@ -360,9 +360,13 @@ func (c *NotificationClient) runConnection(ctx context.Context) (bool, error) {
 	c.setConnection(conn)
 	c.logf("notifications: launcher bridge connected")
 	idleCtx, cancelIdle := context.WithCancel(ctx)
-	defer cancelIdle()
+	var idleWG workgroup.Group
+	defer func() {
+		cancelIdle()
+		idleWG.Wait()
+	}()
 	if c.osIdleActive != nil {
-		go c.reportOSIdleLoop(idleCtx, conn)
+		idleWG.Go(func() { c.reportOSIdleLoop(idleCtx, conn) })
 	}
 	replayPending := true
 	pendingReplay := make([]notificationEvent, 0, 4)

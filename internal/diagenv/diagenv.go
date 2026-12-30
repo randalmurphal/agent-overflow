@@ -63,6 +63,15 @@ const (
 	// from an ephemeral port (internal/transport ShellOriginExtraEnv).
 	// Test isolation only: nothing in a shipped build sets it.
 	ShellOriginExtra = "AO_SHELL_ORIGIN_EXTRA"
+
+	// PushRelayURL overrides internal/push.DefaultRelayURL for a self-hosted
+	// or staging push relay. Read only by non-noremote builds.
+	PushRelayURL = "AO_PUSH_RELAY_URL"
+
+	// LivePushRelayURL explicitly opts a harness boot into sending real HTTPS
+	// envelopes to the named push relay instead of the in-memory harness
+	// recorder, used only by the manual live-push Android smoke spec.
+	LivePushRelayURL = "AO_LIVE_PUSH_RELAY_URL"
 )
 
 // Value returns the process environment's value of name, one of the

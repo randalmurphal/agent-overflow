@@ -172,7 +172,7 @@ func (f *FCMProvider) send(ctx context.Context, msg fcmMessage) error {
 	if err != nil {
 		return fmt.Errorf("fcm send: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if err != nil {
 		return fmt.Errorf("fcm read response: %w", err)

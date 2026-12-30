@@ -654,6 +654,23 @@ var Listeners = []Listener{
 			"the 2026-08-30 audit, which is the case for enumerating what " +
 			"our children open and not only what we open.",
 	},
+	{
+		Name:       "hosted push relay",
+		Package:    "cmd/ao-push-relay",
+		Binding:    BindLANCapable,
+		Credential: CredCapabilityHeader,
+		Posture:    PostureStructured,
+		Sites:      []string{"cmd/ao-push-relay/main.go"},
+		Why: "Standalone Cloud Run HTTP server that forwards end-to-end " +
+			"encrypted push envelopes from paired AO hosts to Google FCM " +
+			"(and future APNs). Never runs inside the desktop or headless " +
+			"AO binary. Enrollment (/v1/installations/challenge) is rate-limited " +
+			"and requires silent push nonce receipt; all grant management " +
+			"and sends require a per-installation or per-grant 256-bit " +
+			"bearer secret in X-AO-Authorization (hashed with SHA-256 at " +
+			"rest in Firestore). The relay never receives plaintext titles, " +
+			"bodies, routes, or AO credentials.",
+	},
 }
 
 // Routes is every pattern registered on an http.ServeMux in the tree.
@@ -1668,6 +1685,16 @@ var Origins = []Origin{
 			"CDP frames, authored by the Chrome process we launched. " +
 			"Recorded here because \"our child opened an origin\" is exactly " +
 			"the thing an inventory of our own code would miss.",
+	},
+	{
+		Name:     "hosted push relay",
+		Listener: "hosted push relay",
+		Author:   AuthorRuntime,
+		Posture:  PostureStructured,
+		Why: "Small JSON status, installation challenge/confirm, and grant " +
+			"minting responses authored by cmd/ao-push-relay on Cloud Run; " +
+			"never loaded in a browsing context and never reflects plaintext " +
+			"notification content.",
 	},
 }
 

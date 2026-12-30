@@ -1,0 +1,61 @@
+name: Push relay deploy
+
+# Automatically deploys cmd/ao-push-relay to Cloud Run:
+# - After CI passes on main, whenever relay source/dependency inputs changed
+#   (compared against the live Cloud Run service's ao-source-hash label, so a
+#   failed or skipped earlier run can never silently lose a change).
+# - On the 1st of each month, rebuilding from scratch so golang and distroless
+#   base image security patches roll out without manual intervention.
+# - On manual workflow_dispatch.
+#
+# Uses keyless GCP Workload Identity Federation restricted in GCP IAM strictly
+# to randalmurphal/agent-overflow refs/heads/main (no static keys in GitHub).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '0 9 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: push-relay-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/133095181688/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: ao-push-relay-deployer@agent-overflow-f6b7e.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Deploy push relay to Cloud Run
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            scripts/deploy-push-relay.sh --if-changed
+          else
+            scripts/deploy-push-relay.sh
+          fi

@@ -49,21 +49,9 @@ gcloud projects add-iam-policy-binding <PROJECT> \
   --member="serviceAccount:ao-push-relay@<PROJECT>.iam.gserviceaccount.com" \
   --role="roles/firebasecloudmessaging.admin"
 
-# Deploy or redeploy after editing cmd/ao-push-relay/
-TMPBUILD=$(mktemp -d)
-cp go.mod go.sum "$TMPBUILD/"
-cp cmd/ao-push-relay/Dockerfile "$TMPBUILD/Dockerfile"
-mkdir -p "$TMPBUILD/third_party/modernc-memory" "$TMPBUILD/cmd"
-cp third_party/modernc-memory/go.mod "$TMPBUILD/third_party/modernc-memory/go.mod"
-cp -R cmd/ao-push-relay "$TMPBUILD/cmd/"
-
-gcloud run deploy ao-push-relay --project=<PROJECT> --region=<REGION> \
-  --source="$TMPBUILD" \
-  --service-account="ao-push-relay@<PROJECT>.iam.gserviceaccount.com" \
-  --allow-unauthenticated \
-  --min-instances=0 --max-instances=2 --cpu=1 --memory=256Mi --concurrency=80 \
-  --set-env-vars="GCP_PROJECT_ID=<PROJECT>"
-rm -rf "$TMPBUILD"
+# Deploy or redeploy (also runs automatically via .github/workflows/push-relay-deploy.yml
+# after CI passes on main when relay inputs change, plus monthly on the 1st for base image patches)
+scripts/deploy-push-relay.sh
 ```
 
 Set a GCP Billing Budget alert on `<PROJECT>`. If a custom domain is mapped to

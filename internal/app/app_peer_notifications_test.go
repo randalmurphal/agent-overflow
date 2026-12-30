@@ -35,7 +35,7 @@ func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsO
 		if err != nil {
 			return
 		}
-		defer conn.Close(websocket.StatusNormalClosure, "")
+		defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 		// Read subscribe + replay frames from the desktop peer subscriber.
 		ctx := r.Context()
@@ -113,6 +113,8 @@ func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsO
 	defer server.Close()
 
 	app, recorder := newNotificationMappingApp(t)
+	sendCh := make(chan notify.Send, 8)
+	app.osNotifications = &signalingNotificationSender{next: recorder, ch: sendCh}
 	bus := transport.NewEventBus(32)
 	t.Cleanup(bus.Close)
 	app.SetEventBus(bus)
@@ -149,12 +151,12 @@ func TestPeerNotificationFeedPresentsAttributedAndAuthenticatesOriginAndReportsO
 	defer app.stopPeerNotifications()
 
 	// Wait for both presentation and retraction to land on local osNotifications.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(recorder.snapshot()) >= 2 {
-			break
+	for i := range 2 {
+		select {
+		case <-sendCh:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for peer notification %d/2", i+1)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	app.notifications.queue.Wait()
 
@@ -218,4 +220,15 @@ func TestPeerNotificationFeedSkipsHeadlessServeWithoutDesktopEligibility(t *test
 	if started {
 		t.Fatal("headless non-eligible host started peer notification feeds")
 	}
+}
+
+type signalingNotificationSender struct {
+	next osNotificationSender
+	ch   chan notify.Send
+}
+
+func (s *signalingNotificationSender) send(msg notify.Send) error {
+	err := s.next.send(msg)
+	s.ch <- msg
+	return err
 }

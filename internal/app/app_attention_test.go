@@ -289,15 +289,14 @@ func TestWithdrawThreadReadDoesNotRetractNewerUnreadCompletion(t *testing.T) {
 	h.end()
 	n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
 
-	// Record the completion timestamp of turn 1, then complete turn 2 at a
-	// strictly later timestamp. A stale MarkThreadReadShown carrying turn 1's
-	// shownAt must leave turn 2 unread and must NOT retract thread:<id>.
+	// Use a shownAt strictly older than turn 2's completion timestamp. A stale
+	// MarkThreadReadShown carrying that earlier timestamp must leave turn 2
+	// unread and must NOT retract thread:<id>.
 	first, err := h.app.store.GetThread(h.thread)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shownAt := first.UpdatedAt
-	time.Sleep(5 * time.Millisecond)
+	shownAt := first.UpdatedAt - 1
 	h.start()
 	h.end()
 	n = h.expectSends(n, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)

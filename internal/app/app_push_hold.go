@@ -58,6 +58,8 @@ func isUrgentPushKind(kind notify.Kind) bool {
 	switch kind {
 	case notify.KindApprovalNeeded, notify.KindThreadAttention, notify.KindWorkflowAttention:
 		return true
+	case notify.KindTurnComplete, notify.KindError, notify.KindProviderSignedOut, notify.KindAppUpdate:
+		return false
 	default:
 		return false
 	}

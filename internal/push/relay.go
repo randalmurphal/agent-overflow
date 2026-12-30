@@ -10,15 +10,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/diagenv"
 )
 
 const (
 	relaySendTimeout      = 10 * time.Second
 	relayMaxResponseBytes = 4096
-	relayURLEnvVar        = "AO_PUSH_RELAY_URL"
 )
 
 // DefaultRelayURL is the hosted push relay URL compiled into official builds.
@@ -30,7 +30,7 @@ var DefaultRelayURL = "https://ao-push-relay-133095181688.us-central1.run.app"
 // environment override (AO_PUSH_RELAY_URL) or DefaultRelayURL. Never accept a
 // relay URL from a remote client.
 func ResolveRelayURL() string {
-	if env := strings.TrimSpace(os.Getenv(relayURLEnvVar)); env != "" {
+	if env := strings.TrimSpace(diagenv.Value(diagenv.PushRelayURL)); env != "" {
 		return strings.TrimRight(env, "/")
 	}
 	return strings.TrimRight(strings.TrimSpace(DefaultRelayURL), "/")
@@ -56,7 +56,7 @@ func NewRelaySender(baseURL string) (*RelaySender, error) {
 	}
 	host := parsed.Hostname()
 	isLoopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
-	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && isLoopback) {
+	if parsed.Scheme != "https" && (parsed.Scheme != "http" || !isLoopback) {
 		return nil, fmt.Errorf("push: relay url must use https: %q", baseURL)
 	}
 	return &RelaySender{
@@ -103,7 +103,7 @@ func (s *RelaySender) Send(ctx context.Context, message Message) error {
 	if err != nil {
 		return fmt.Errorf("push: send to relay: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.ReadAll(io.LimitReader(resp.Body, relayMaxResponseBytes))
 
 	switch resp.StatusCode {
@@ -138,7 +138,7 @@ func (s *RelaySender) RelinquishGrant(ctx context.Context, grantID, sendSecret s
 	if err != nil {
 		return fmt.Errorf("push: relinquish grant at relay: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.ReadAll(io.LimitReader(resp.Body, relayMaxResponseBytes))
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound {
 		return nil

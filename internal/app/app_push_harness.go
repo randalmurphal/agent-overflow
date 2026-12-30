@@ -3,11 +3,11 @@ package app
 import (
 	"context"
 	"log"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/diagenv"
 	"agent-overflow/internal/harnessrpc"
 	"agent-overflow/internal/push"
 )
@@ -81,7 +81,7 @@ func InstallHarnessPushSender(a *App) {
 	if a == nil || a.store == nil {
 		return
 	}
-	if liveURL := strings.TrimSpace(os.Getenv("AO_LIVE_PUSH_RELAY_URL")); liveURL != "" {
+	if liveURL := strings.TrimSpace(diagenv.Value(diagenv.LivePushRelayURL)); liveURL != "" {
 		sender, err := push.NewRelaySender(liveURL)
 		if err != nil {
 			log.Printf("harness: AO_LIVE_PUSH_RELAY_URL invalid (%v); falling back to recorder", err)

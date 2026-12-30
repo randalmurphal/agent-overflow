@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/deviceclient"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/coder/websocket"
 )
@@ -74,17 +75,19 @@ func (m *Manager) DialNotificationStream(ctx context.Context, id string) (*PeerN
 		},
 	}
 	dialCtx, dialCancel := context.WithTimeout(ctx, peerNotificationHelloTimeout)
+	var cancelWG workgroup.Group
 	if held.leaveCh != nil {
-		go func() {
+		cancelWG.Go(func() {
 			select {
 			case <-held.leaveCh:
 				dialCancel()
 			case <-dialCtx.Done():
 			}
-		}()
+		})
 	}
 	conn, response, err := websocket.Dial(dialCtx, address, &websocket.DialOptions{HTTPClient: httpClient})
 	dialCancel()
+	cancelWG.Wait()
 	if err != nil {
 		var dialErr error
 		var requestError *url.Error

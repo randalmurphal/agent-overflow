@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/notify"
@@ -398,6 +399,9 @@ func pairOwnDeviceOverTLS(t *testing.T, app *App, class, label string) string {
 
 func TestPersonalDesktopAuthorityExcludesSharedBrowsersAndPhones(t *testing.T) {
 	t.Parallel()
+	if !buildvariant.RemoteAccess {
+		t.Skip("own-device pairing requires remote access")
+	}
 	b := newPairedBackend(t)
 	manager, err := newTestBackends(t, t.TempDir(), "Host", "test")
 	if err != nil {
