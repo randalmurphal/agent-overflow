@@ -394,4 +394,60 @@ public class PushRelayClientTest {
             server.close();
         }
     }
+
+    /**
+     * Proves a network/HTTP failure on challenge or confirm clears the pending
+     * challenge marker so reconnecting within 2 minutes retries immediately
+     * instead of coalescing behind a dead challenge.
+     */
+    @Test
+    public void failedChallengeOrConfirmClearsPendingMarkerForImmediateRetry() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse.Builder().code(503).build());
+        server.enqueue(new MockResponse.Builder()
+                .code(202)
+                .body("{\"installationId\":\"inst-rec\",\"mgmtSecret\":\"mgmt-rec\",\"expiresAt\":999999}")
+                .build());
+        server.enqueue(new MockResponse.Builder().code(500).build()); // confirm fails
+        server.enqueue(new MockResponse.Builder()
+                .code(202)
+                .body("{\"installationId\":\"inst-rec\",\"mgmtSecret\":\"mgmt-rec\",\"expiresAt\":999999}")
+                .build());
+        server.enqueue(new MockResponse.Builder()
+                .code(200)
+                .body("{\"installationId\":\"inst-rec\",\"addressGen\":1,\"expiresAt\":" + (NOW + 180L * 24 * 3600 * 1000) + "}")
+                .build());
+        server.start();
+        try {
+            PushRelayClient client = new PushRelayClient(
+                    server.url("/").toString(),
+                    new OkHttpClient(),
+                    new TrayStateStore.MemoryKV(),
+                    new ToggleKeyWrapper());
+
+            // 1. Challenge HTTP 503 clears pending marker -> immediate retry 5s later succeeds.
+            boolean failed = false;
+            try {
+                client.startChallengeIfNeeded("android", "fid-rec", NOW, false);
+            } catch (IOException expected) {
+                failed = true;
+            }
+            assertTrue(failed);
+            server.takeRequest(); // 503
+
+            assertFalse(client.startChallengeIfNeeded("android", "fid-rec", NOW + 5_000, false));
+            String req1 = new JSONObject(server.takeRequest().getBody().utf8()).getString("requestId");
+
+            // 2. Confirm HTTP 500 clears pending marker -> retry 5s later issues fresh challenge & confirms.
+            assertFalse(client.handleVerificationPush(req1, "n1", NOW + 6_000));
+            server.takeRequest(); // 500 confirm
+
+            assertFalse(client.startChallengeIfNeeded("android", "fid-rec", NOW + 10_000, false));
+            String req2 = new JSONObject(server.takeRequest().getBody().utf8()).getString("requestId");
+            assertTrue(client.handleVerificationPush(req2, "n2", NOW + 11_000));
+            assertTrue(client.isConfirmedFresh("fid-rec", NOW + 11_000));
+        } finally {
+            server.close();
+        }
+    }
 }

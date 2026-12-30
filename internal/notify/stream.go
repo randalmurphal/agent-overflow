@@ -122,6 +122,20 @@ func (c *StreamCursor) ObserveLaunchID(launchID string) error {
 func (c *StreamCursor) Push(ev StreamEvent) ([]Send, error) {
 	if c.replayPending {
 		if len(c.pending) >= maxStreamReplayEvents || c.pendingBytes+len(ev.Data) > maxStreamReplayBytes {
+			// Advance lastSeq to the highest sequence observed across the
+			// overflowing replay batch so the subsequent reconnect makes
+			// forward progress instead of repeating the same overflowing
+			// backlog forever.
+			maxSeq := c.lastSeq
+			for _, p := range c.pending {
+				if p.Seq > maxSeq {
+					maxSeq = p.Seq
+				}
+			}
+			if ev.Seq > maxSeq {
+				maxSeq = ev.Seq
+			}
+			c.lastSeq = maxSeq
 			c.pending = nil
 			c.pendingBytes = 0
 			c.replayPending = false

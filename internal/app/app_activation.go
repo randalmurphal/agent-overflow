@@ -132,6 +132,26 @@ func (a *App) waitForBootSteps(ctx context.Context) error {
 	}
 }
 
+// waitForBootStepsCommitted returns nil immediately once boot steps have
+// committed (even if ctx has since been cancelled during shutdown), while
+// still aborting if ctx is cancelled before an uncommitted trial commits.
+func (a *App) waitForBootStepsCommitted(ctx context.Context) error {
+	a.activation.mu.Lock()
+	booting := a.activation.booting
+	a.activation.mu.Unlock()
+	if booting == nil {
+		return nil
+	}
+	a.activation.bootStepWaiters.Add(1)
+	defer a.activation.bootStepWaiters.Add(-1)
+	select {
+	case <-booting:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Park closes the gate. Must be called before Start.
 func (g *activation) Park() {
 	g.mu.Lock()

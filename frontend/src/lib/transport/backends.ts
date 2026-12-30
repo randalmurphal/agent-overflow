@@ -44,6 +44,7 @@
 
 import { rememberedIdentity, forgetRememberedIdentity } from './rememberedIdentity';
 import { isNativeShell } from '../native/platform';
+import { pagePresentsNotificationsLocally } from '../notifications/browserCapability';
 import { isFrontendOnly } from './runMode';
 import { storedBackendEndpoint } from './homeEndpoint';
 import { pairedComputerId } from './deviceSession';
@@ -749,7 +750,17 @@ export function setPresenceEverywhere(
 
 function sendScreenPresence(entry: Entry): void {
   if (screenPresence === null) return;
-  entry.handle.setPresence(screenPresence.focused, screenPresence.threads, screenPresence.active);
+  // On a local desktop webview (macOS/Windows/WSL/Linux), the home backend's
+  // peer notification feed owns reporting this desktop's local/OS activity to
+  // paired computers. Suppressing in-page activity on carried non-home sockets
+  // prevents a suspended or locked desktop webview from masking the native
+  // OS-idle inactivity report on a paired peer, while standalone remote
+  // browsers (where pagePresentsNotificationsLocally() is true) still report
+  // directly.
+  const active = entry.home || pagePresentsNotificationsLocally()
+    ? screenPresence.active
+    : false;
+  entry.handle.setPresence(screenPresence.focused, screenPresence.threads, active);
 }
 
 /**

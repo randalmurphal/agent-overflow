@@ -95,12 +95,15 @@ func (s *Service) afterWorkflowStateEvent(event engine.StateEvent) {
 		// a rerun all land here — so whatever its bound thread was last told is
 		// spent, and the next wake delivers however familiar it looks. This is
 		// the record half of the coalescing rule; the comparison half lives in
-		// wakeAlreadyDelivered. Also withdraw any active OS/phone workflow
-		// attention alert so resolved runs never linger or escalate to phones.
+		// wakeAlreadyDelivered. Only transitions leaving an attention state
+		// (needs-human or failed) withdraw the root alert, and only once no
+		// sibling source in the same tree still needs attention.
 		itemID, from := event.ItemID, event.From
 		s.wake.Go(func() {
 			s.clearTreeWorkflowAttentionForTransition(itemID, from)
-			s.retractTreeWorkflowNotification(itemID)
+			if from == engine.StateNeedsHuman || from == engine.StateFailed {
+				s.retractTreeWorkflowNotification(itemID)
+			}
 		})
 		return
 	}
@@ -112,10 +115,11 @@ func (s *Service) afterWorkflowStateEvent(event engine.StateEvent) {
 	}
 	// The ring head now is this rest's own transition: a wake hold that keeps
 	// the rest back measures later moves of the run from here.
-	itemID, restAt, toState := event.ItemID, s.watch.Head(), event.To
+	itemID, restAt, fromState, toState := event.ItemID, s.watch.Head(), event.From, event.To
 	s.wake.Go(func() {
 		defer s.settleOwedReport(itemID)
-		if toState == engine.StateDone || toState == engine.StateCancelled {
+		if (toState == engine.StateDone || toState == engine.StateCancelled) &&
+			(fromState == engine.StateNeedsHuman || fromState == engine.StateFailed) {
 			s.retractTreeWorkflowNotification(itemID)
 		}
 		s.surfaceRestingWorkflowItem(itemID, restAt)
@@ -200,7 +204,7 @@ func (s *Service) notifyWorkflowItemNeedsHuman(item store.WorkItem) {
 			digest = s.deps.Digest(context.Item, context.PhaseID, context.OutputEnvelope, context.Check)
 		}
 	}
-	s.queueWorkflowItemNotification(item, item.State, item.Reason)
+	s.queueWorkflowItemNotification(item, item.ID, item.State, item.Reason)
 	// Model upgrades are useful only when a transport-backed app can consume
 	// the refresh event. Headless unit constructions retain the deterministic
 	// template without spawning an external CLI.
@@ -209,25 +213,46 @@ func (s *Service) notifyWorkflowItemNeedsHuman(item store.WorkItem) {
 	}
 }
 
-// ItemNeedsNotification reports whether the latest ordered workflow lifecycle
-// transition for itemID still expects its attention alert to be active.
-func (s *Service) ItemNeedsNotification(itemID string) bool {
+// ItemNeedsNotification reports whether at least one active attention source
+// (the root item itself or a parked descendant) still owns rootID's alert.
+func (s *Service) ItemNeedsNotification(rootID string) bool {
 	s.notifyMu.Lock()
 	defer s.notifyMu.Unlock()
-	return s.notifyActive[itemID]
+	return len(s.notifySources[rootID]) > 0
 }
 
-func (s *Service) setNotificationActive(itemID string, active bool) {
+func (s *Service) addNotificationSource(rootID, sourceItemID string) {
+	if sourceItemID == "" {
+		sourceItemID = rootID
+	}
 	s.notifyMu.Lock()
-	if s.notifyActive == nil {
-		s.notifyActive = make(map[string]bool)
+	if s.notifySources == nil {
+		s.notifySources = make(map[string]map[string]struct{})
 	}
-	if active {
-		s.notifyActive[itemID] = true
-	} else {
-		delete(s.notifyActive, itemID)
+	sources := s.notifySources[rootID]
+	if sources == nil {
+		sources = make(map[string]struct{})
+		s.notifySources[rootID] = sources
 	}
+	sources[sourceItemID] = struct{}{}
 	s.notifyMu.Unlock()
+}
+
+// removeNotificationSource removes sourceItemID from rootID's active attention
+// sources and reports whether any OTHER source still needs attention.
+func (s *Service) removeNotificationSource(rootID, sourceItemID string) (stillActive bool) {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	sources := s.notifySources[rootID]
+	if sources == nil {
+		return false
+	}
+	delete(sources, sourceItemID)
+	if len(sources) == 0 {
+		delete(s.notifySources, rootID)
+		return false
+	}
+	return true
 }
 
 func (s *Service) retractTreeWorkflowNotification(itemID string) {
@@ -239,7 +264,10 @@ func (s *Service) retractTreeWorkflowNotification(itemID string) {
 			}
 		}
 	}
-	s.setNotificationActive(rootID, false)
+	if s.removeNotificationSource(rootID, itemID) {
+		// Another parked sibling or the root itself still needs attention.
+		return
+	}
 	if s.deps.Attention.Retract == nil {
 		return
 	}
@@ -256,24 +284,20 @@ func (s *Service) retractTreeWorkflowNotification(itemID string) {
 // Only bounded run title and a fixed safe phrase are sent (never raw
 // digest.WhatItNeeds / agent question prose), matching the lock-screen and
 // push redaction contract.
-func (s *Service) queueWorkflowItemNotification(item store.WorkItem, state, reason string) {
-	s.setNotificationActive(item.ID, true)
-	go s.sendWorkflowItemNotification(item, state, reason)
+func (s *Service) queueWorkflowItemNotification(root store.WorkItem, sourceItemID, state, reason string) {
+	s.addNotificationSource(root.ID, sourceItemID)
+	go s.sendWorkflowItemNotification(root, state, reason)
 }
 
-func (s *Service) sendWorkflowItemNotification(item store.WorkItem, state, reason string) {
-	if !s.ItemNeedsNotification(item.ID) {
+func (s *Service) sendWorkflowItemNotification(root store.WorkItem, state, reason string) {
+	if !s.ItemNeedsNotification(root.ID) {
 		return
 	}
-	title := notify.SummaryLine(item.Goal, notify.MaxTitleRunes)
-	if title == "" {
-		title = "Workflow"
-	}
-	body := notify.WorkflowAttentionBody(state, reason)
+	mapped := notify.MapWorkflowAttention(root.ID, root.Goal, state, reason)
 	if s.deps.Attention.Notify == nil {
 		return
 	}
-	if err := s.deps.Attention.Notify(item.ID, title, body); err != nil {
-		s.deps.Logf("workflow notification item %s: %v", item.ID, err)
+	if err := s.deps.Attention.Notify(root.ID, mapped.Title, mapped.Body); err != nil {
+		s.deps.Logf("workflow notification item %s: %v", root.ID, err)
 	}
 }

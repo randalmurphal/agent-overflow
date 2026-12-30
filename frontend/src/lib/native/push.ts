@@ -137,6 +137,11 @@ export async function watchPushTaps(onTap: (target: unknown) => void): Promise<(
   if (!isNativeShell()) return () => {};
   const bridge = plugin ?? (await pushPlugin());
   if (bridge === null) return () => {};
+  // Legacy pre-relay APKs did not authenticate MainActivity tap extras with a
+  // private tap secret; require the authenticated push capability before
+  // subscribing or consuming pending taps.
+  const caps = await pushCapabilities(bridge);
+  if (!caps.relayPush) return () => {};
 
   const deliver = (tap: Partial<PushTap>): void => {
     const raw = tap.target ?? '';
@@ -286,6 +291,11 @@ async function registerBackend(key: BackendKey): Promise<void> {
       await bridge.confirmGrantRegistered({ backendId: backendUuid, grantId: grant.grantId }).catch(() => {});
     }
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('REENROLL_REQUIRED') || msg.includes('not enrolled at relay')) {
+      enrolled = false;
+      void ensureEnrolledSingleFlight();
+    }
     console.warn(`push: ${key} did not record this phone`, err);
   }
 }

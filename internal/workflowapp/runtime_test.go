@@ -97,7 +97,7 @@ func TestCloseEngineDoesNotWaitOnANotificationSend(t *testing.T) {
 	defer close(release)
 	bound, cancel := context.WithTimeout(t.Context(), waitfor.Budget(t))
 	defer cancel()
-	service.queueWorkflowItemNotification(store.WorkItem{ID: "run", Goal: "goal"}, string(engine.StateNeedsHuman), string(engine.ReasonQuestion))
+	service.queueWorkflowItemNotification(store.WorkItem{ID: "run", Goal: "goal"}, "run", string(engine.StateNeedsHuman), string(engine.ReasonQuestion))
 	select {
 	case <-notifying:
 	case <-bound.Done():

@@ -42,6 +42,10 @@ const projections = store.collection(new Map<BackendKey, {
 }>());
 
 const mirroredKeys = new Set<string>(DEVICE_SETTINGS_KEYS);
+
+function mergeNormalizedSettings(raw: Partial<Settings>): Settings {
+  return mergeSettingsWithDefaults(normalizeLegacyWireSettings(raw));
+}
 interface PreferenceMirror { pending: Partial<Settings>; running: boolean }
 interface SkippedDeviceCache {
   hello: TransportHello | null;
@@ -306,7 +310,7 @@ async function migrateLegacyHiddenModels(backend: BackendKey, saved: Settings): 
   try {
     const updated = await withBackendTarget(backend, () => UpdateSettings(patch));
     writeStorageValue(marker, '1');
-    return updated ? mergeSettingsWithDefaults(updated as Partial<Settings>) : { ...saved, ...patch };
+    return updated ? mergeNormalizedSettings(updated as Partial<Settings>) : { ...saved, ...patch };
   } catch (err) {
     if (isPermanentMigrationRefusal(err)) {
       writeStorageValue(marker, '1');
@@ -427,7 +431,7 @@ export function updateSettingsPatch(
       if (signal.aborted || backendById(backend) !== target) return;
       const state = computers.get(backend);
       const saved = result
-        ? mergeSettingsWithDefaults(result as Partial<Settings>)
+        ? mergeNormalizedSettings(result as Partial<Settings>)
         : { ...state.saved, ...pending.patch };
       computers.set(backend, { ...state, saved });
       outcome = { status: 'saved', saved };
@@ -457,7 +461,7 @@ export function applySettingsSnapshot(
   result: Partial<Settings>, backend: BackendKey = HOME_BACKEND,
 ): void {
   computers.set(backend, {
-    saved: mergeSettingsWithDefaults(result), pending: computers.get(backend).pending,
+    saved: mergeNormalizedSettings(result), pending: computers.get(backend).pending,
   });
 }
 

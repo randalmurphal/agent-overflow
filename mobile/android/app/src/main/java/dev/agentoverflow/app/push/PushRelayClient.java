@@ -251,6 +251,9 @@ final class PushRelayClient {
         try (Response resp = http.newCall(rb.build()).execute()) {
             code = resp.code();
             respText = resp.body() != null ? resp.body().string() : "";
+        } catch (IOException netErr) {
+            clearPendingChallengeIfMatch(requestId);
+            throw netErr;
         }
 
         // Installation expired or deleted on relay: reset local state and
@@ -265,15 +268,7 @@ final class PushRelayClient {
         if (code < 200 || code >= 300) {
             // Clear pendingRequestId on failure so a subsequent retry can start
             // a clean challenge instead of coalescing behind a failed HTTP call.
-            synchronized (stateLock) {
-                JSONObject fresh = loadState();
-                if (requestId.equals(fresh.optString("pendingRequestId", ""))) {
-                    fresh.remove("pendingRequestId");
-                    fresh.remove("pendingAddress");
-                    fresh.remove("pendingCreatedAt");
-                    saveState(fresh);
-                }
-            }
+            clearPendingChallengeIfMatch(requestId);
             throw new IOException("relay challenge failed: HTTP " + code);
         }
 
@@ -386,8 +381,12 @@ final class PushRelayClient {
         try (Response resp = http.newCall(req).execute()) {
             code = resp.code();
             respText = resp.body() != null ? resp.body().string() : "";
+        } catch (IOException netErr) {
+            clearPendingChallengeIfMatch(requestId);
+            throw netErr;
         }
         if (code < 200 || code >= 300) {
+            clearPendingChallengeIfMatch(requestId);
             return false;
         }
         long instExpiresAt = 0L;
@@ -533,7 +532,7 @@ final class PushRelayClient {
                     saveState(fresh);
                 }
             }
-            throw new IOException("relay grant requires re-enrollment: HTTP " + code);
+            throw new IOException("REENROLL_REQUIRED: relay grant requires re-enrollment: HTTP " + code);
         }
         if (code < 200 || code >= 300) {
             if (usableFallback != null) {
@@ -794,6 +793,23 @@ final class PushRelayClient {
             return new DecryptedEnvelope(json, ownerBackendId);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
             return null;
+        }
+    }
+
+    private void clearPendingChallengeIfMatch(String requestId) {
+        if (requestId == null || requestId.isEmpty()) {
+            return;
+        }
+        synchronized (stateLock) {
+            JSONObject fresh = loadState();
+            if (requestId.equals(fresh.optString("pendingRequestId", ""))) {
+                fresh.remove("pendingRequestId");
+                fresh.remove("pendingAddress");
+                fresh.remove("pendingCreatedAt");
+                fresh.remove("stashedVerifyRequestId");
+                fresh.remove("stashedVerifyNonce");
+                saveState(fresh);
+            }
         }
     }
 

@@ -229,14 +229,26 @@ public class PushPlugin extends Plugin {
             call.reject("a retraction needs an id");
             return;
         }
-        Long revObj = call.getLong("rev");
-        long rev = revObj != null && revObj > 0 ? revObj : 0L;
+        long rev = readRev(call);
         Context appCtx = getContext().getApplicationContext();
         TrayNotifier notifier = new TrayNotifier(
                 new AndroidTray(appCtx),
                 TrayStateStore.getInstance(appCtx));
         notifier.apply(TrayNotifier.Action.retraction(id, rev, 0L), false, System.currentTimeMillis());
         call.resolve();
+    }
+
+    /**
+     * Reads the monotonic notification revision from Capacitor's JSObject.
+     * {@code PluginCall.getLong} returns null for small JSON numbers parsed as
+     * {@link Integer} by {@code org.json}, so read through {@code optLong}.
+     */
+    static long readRev(PluginCall call) {
+        if (call == null || call.getData() == null) {
+            return 0L;
+        }
+        long rev = call.getData().optLong("rev", 0L);
+        return Math.max(rev, 0L);
     }
 
     @PluginMethod

@@ -4,6 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -155,5 +158,22 @@ public class TrayNotifierTest {
                 NOW,
                 () -> false);
         assertTrue(tray.calls.isEmpty());
+    }
+
+    @Test
+    public void capacitorPluginCallReadsSmallIntegerRevisionAndRejectsStaleSocketClear() throws Exception {
+        // Real Android JSON parses small integers like 11 as Integer (not Long),
+        // where Capacitor's PluginCall.getLong returns null. PushPlugin.readRev
+        // must decode 11L so a stale socket clear cannot cancel a newer FCM raise at 12.
+        JSObject data = new JSObject("{\"id\":\"be-1|thread:1\",\"rev\":11}");
+        PluginCall call = new PluginCall(null, "Push", "cb-1", "retract", data);
+        long rev = PushPlugin.readRev(call);
+        assertEquals(11L, rev);
+
+        RecordingTray tray = new RecordingTray();
+        TrayNotifier notifier = new TrayNotifier(tray, new TrayStateStore(new TrayStateStore.MemoryKV()));
+        notifier.apply(TrayNotifier.readEnvelope(envelope("thread:1", "be-1", "turn-complete", 12, FUTURE, false, "New")), false, NOW);
+        notifier.apply(TrayNotifier.Action.retraction(call.getString("id", ""), rev, 0L), false, NOW);
+        assertEquals(List.of("post:be-1|thread:1:ao-finished"), tray.calls);
     }
 }

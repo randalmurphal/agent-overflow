@@ -369,6 +369,18 @@ describe('startPushRegistration', () => {
     expect(__pushEnrolledForTest()).toBe(true);
   });
 
+  it('resets enrolled and triggers re-enrollment when provisionGrant reports REENROLL_REQUIRED', async () => {
+    let calls = 0;
+    const origProvision = bridge.provisionGrant.bind(bridge);
+    bridge.provisionGrant = async (opts) => {
+      calls += 1;
+      if (calls === 1) throw new Error('REENROLL_REQUIRED: relay grant requires re-enrollment: HTTP 404');
+      return origProvision(opts);
+    };
+    await startPushRegistration();
+    expect(bridge.enrollCalls).toBeGreaterThanOrEqual(2);
+  });
+
   it('keeps registering other backends when one is unreachable', async () => {
     seam.unreachable.add('');
     await startPushRegistration();
@@ -429,6 +441,16 @@ describe('watchPushTaps', () => {
     expect(seen[1]).toEqual({ kind: 'thread', threadId: 't-2' });
     stop();
     expect(bridge.listeners.tap).toHaveLength(0);
+  });
+
+  it('ignores taps on legacy APKs that do not advertise authenticated relayPush capability', async () => {
+    const seen: unknown[] = [];
+    bridge.caps = new Error('Push.capabilities() is not implemented on android');
+    bridge.pendingTap = { id: 'thread:1', target: '{"kind":"thread","threadId":"t-1"}' };
+    const stop = await watchPushTaps((target) => seen.push(target));
+    expect(seen).toEqual([]);
+    expect(bridge.listeners.tap).toHaveLength(0);
+    stop();
   });
 });
 

@@ -123,6 +123,12 @@ func TestStreamCursorRejectsOverflowingReplayBuffer(t *testing.T) {
 	if !errors.Is(overflowErr, ErrStreamReconnect) {
 		t.Fatalf("overflow err = %v, want ErrStreamReconnect", overflowErr)
 	}
+	// Next connection must advance past the overflowing batch so it makes
+	// forward progress instead of repeating the same failing replay forever.
+	nextCursor := c.BeginConnection("launch-1", 0)
+	if nextCursor < maxStreamReplayEvents {
+		t.Fatalf("next cursor after overflow = %d, want >= %d", nextCursor, maxStreamReplayEvents)
+	}
 }
 
 func TestStreamCursorObserveLaunchIDResetsCursorOnRestart(t *testing.T) {

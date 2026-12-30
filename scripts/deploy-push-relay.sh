@@ -19,11 +19,61 @@ RUNTIME_SA="${AO_PUSH_RELAY_RUNTIME_SA:-ao-push-relay@${PROJECT_ID}.iam.gservice
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 
+# Parse Cloud Run service/revision JSON via python3 (gcloud --format does not
+# support JMESPath [?...] predicates).
+parse_cloud_run_json() {
+  local query="$1"
+  python3 -c '
+import json, sys
+mode = sys.argv[1]
+doc = json.load(sys.stdin)
+if mode == "serving-rev":
+    traffic = doc.get("status", {}).get("traffic", []) or []
+    rev = next((t.get("revisionName", "") for t in traffic if t.get("percent") == 100), "")
+    if not rev:
+        rev = next((t.get("revisionName", "") for t in traffic if (t.get("percent") or 0) > 0), "")
+    print(rev)
+elif mode == "env-hash":
+    containers = doc.get("spec", {}).get("containers", []) or []
+    val = ""
+    for c in containers:
+        for e in c.get("env", []) or []:
+            if e.get("name") == "AO_SOURCE_HASH":
+                val = e.get("value", "")
+                break
+        if val:
+            break
+    print(val)
+elif mode == "verify-candidate":
+    status = doc.get("status", {}) or {}
+    latest = status.get("latestCreatedRevisionName", "")
+    traffic = status.get("traffic", []) or []
+    cand = next((t for t in traffic if t.get("tag") == "verify"), None)
+    if not cand:
+        sys.exit(0)
+    rev = cand.get("revisionName", "")
+    url = cand.get("url", "")
+    if latest and rev != latest:
+        sys.exit(0)
+    print(rev + "\t" + url)
+elif mode == "service-url":
+    print(doc.get("status", {}).get("url", ""))
+else:
+    sys.exit(2)
+' "$query"
+}
+
 mode="force"
 case "${1:-}" in
   "") ;;
   --if-changed) mode="if-changed" ;;
   --hash-only) mode="hash-only" ;;
+  --parse-json)
+    shift
+    [ "${#}" -eq 1 ] || { echo "usage: $0 --parse-json <serving-rev|env-hash|verify-candidate|service-url>" >&2; exit 2; }
+    parse_cloud_run_json "$1"
+    exit 0
+    ;;
   *) echo "usage: $0 [--if-changed|--hash-only]" >&2; exit 2 ;;
 esac
 
@@ -64,20 +114,29 @@ if [[ -n "$DIRTY" ]]; then
   exit 1
 fi
 
-if [[ "$mode" == "if-changed" ]]; then
-  # Read AO_SOURCE_HASH from the revision currently serving 100% traffic (not
-  # a mutable service label), so a failed candidate rollout or manual traffic
+SERVICE_JSON=""
+SERVICE_EXISTS=0
+if SERVICE_JSON=`gcloud run services describe "$SERVICE" \
+  --project="$PROJECT_ID" \
+  --region="$REGION" \
+  --format=json 2>/dev/null`; then
+  SERVICE_EXISTS=1
+fi
+
+if [[ "$mode" == "if-changed" && "$SERVICE_EXISTS" -eq 1 ]]; then
+  # Read AO_SOURCE_HASH from the revision currently serving traffic (not a
+  # mutable service label), so a failed candidate rollout or manual traffic
   # rollback never tricks --if-changed into skipping a needed deploy.
-  SERVING_REV=`gcloud run services describe "$SERVICE" \
-    --project="$PROJECT_ID" \
-    --region="$REGION" \
-    --format='value(status.traffic[?percent=100].revisionName)' 2>/dev/null || true`
+  SERVING_REV="$(printf '%s' "$SERVICE_JSON" | parse_cloud_run_json serving-rev)"
   LIVE_HASH=""
   if [[ -n "$SERVING_REV" ]]; then
-    LIVE_HASH=`gcloud run revisions describe "$SERVING_REV" \
+    REV_JSON=`gcloud run revisions describe "$SERVING_REV" \
       --project="$PROJECT_ID" \
       --region="$REGION" \
-      --format='value(spec.containers[0].env[?name=AO_SOURCE_HASH].value)' 2>/dev/null || true`
+      --format=json 2>/dev/null || true`
+    if [[ -n "$REV_JSON" ]]; then
+      LIVE_HASH="$(printf '%s' "$REV_JSON" | parse_cloud_run_json env-hash)"
+    fi
   fi
   if [[ -n "$LIVE_HASH" && "$LIVE_HASH" == "$HASH" ]]; then
     echo "ao-push-relay serving revision ${SERVING_REV} is already up to date (AO_SOURCE_HASH=${HASH}); skipping deploy."
@@ -95,6 +154,39 @@ cp cmd/ao-push-relay/Dockerfile "$TMPBUILD/Dockerfile"
 mkdir -p "$TMPBUILD/third_party/modernc-memory" "$TMPBUILD/cmd"
 cp third_party/modernc-memory/go.mod "$TMPBUILD/third_party/modernc-memory/go.mod"
 cp -R cmd/ao-push-relay "$TMPBUILD/cmd/"
+
+if [[ "$SERVICE_EXISTS" -eq 0 ]]; then
+  # First-time service creation cannot use --no-traffic; deploy and verify live URL.
+  gcloud run deploy "$SERVICE" \
+    --project="$PROJECT_ID" \
+    --source="$TMPBUILD" \
+    --region="$REGION" \
+    --service-account="$RUNTIME_SA" \
+    --allow-unauthenticated \
+    --set-env-vars="GCP_PROJECT_ID=${PROJECT_ID},AO_SOURCE_HASH=${HASH}" \
+    --min-instances=0 \
+    --max-instances=2 \
+    --memory=256Mi \
+    --cpu=1 \
+    --concurrency=80 \
+    --quiet
+
+  rm -rf "$TMPBUILD"
+
+  AFTER_JSON=`gcloud run services describe "$SERVICE" \
+    --project="$PROJECT_ID" \
+    --region="$REGION" \
+    --format=json`
+  URL="$(printf '%s' "$AFTER_JSON" | parse_cloud_run_json service-url)"
+  echo "==> Verifying first deploy at ${URL}/v1/health"
+  HEALTH=`curl -fsS --retry 5 --retry-delay 2 "${URL}/v1/health"`
+  echo "$HEALTH"
+  if [[ "$HEALTH" != *'"status":"ok"'* ]]; then
+    echo "ERROR: initial deploy failed health check: ${HEALTH}" >&2
+    exit 1
+  fi
+  exit 0
+fi
 
 # Deploy candidate revision with --no-traffic and a verify tag so production
 # traffic only moves once the new revision answers /v1/health cleanly.
@@ -116,17 +208,16 @@ gcloud run deploy "$SERVICE" \
 
 rm -rf "$TMPBUILD"
 
-CANDIDATE_URL=`gcloud run services describe "$SERVICE" \
+AFTER_JSON=`gcloud run services describe "$SERVICE" \
   --project="$PROJECT_ID" \
   --region="$REGION" \
-  --format='value(status.traffic[?tag=verify].url)'`
-CANDIDATE_REV=`gcloud run services describe "$SERVICE" \
-  --project="$PROJECT_ID" \
-  --region="$REGION" \
-  --format='value(status.traffic[?tag=verify].revisionName)'`
+  --format=json`
+CANDIDATE_LINE="$(printf '%s' "$AFTER_JSON" | parse_cloud_run_json verify-candidate)"
+CANDIDATE_REV="${CANDIDATE_LINE%%	*}"
+CANDIDATE_URL="${CANDIDATE_LINE#*	}"
 
-if [[ -z "$CANDIDATE_URL" || -z "$CANDIDATE_REV" ]]; then
-  echo "ERROR: could not resolve verify-tagged candidate revision URL" >&2
+if [[ -z "$CANDIDATE_LINE" || -z "$CANDIDATE_REV" || -z "$CANDIDATE_URL" ]]; then
+  echo "ERROR: could not resolve verify-tagged latest candidate revision from Cloud Run service JSON" >&2
   exit 1
 fi
 

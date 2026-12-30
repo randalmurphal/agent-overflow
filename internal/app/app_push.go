@@ -157,7 +157,7 @@ func (a *App) pushFanout(send notify.Send) {
 }
 
 func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
-	if err := a.waitForBootSteps(a.lifeCtx()); err != nil {
+	if err := a.waitForBootStepsCommitted(a.lifeCtx()); err != nil {
 		return
 	}
 	if send.Retract {

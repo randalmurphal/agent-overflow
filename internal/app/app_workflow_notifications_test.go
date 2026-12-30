@@ -170,6 +170,72 @@ func TestWorkflowAttentionRetractsOnResumeAndCancelsHeldPush(t *testing.T) {
 	}
 }
 
+func TestWorkflowParallelChildDoneDoesNotClearParkedSiblingAlert(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, clock := pushHoldTestApp(t)
+	desktopSub := bus.Subscribe()
+	defer desktopSub.Close()
+	desktopSub.SetOriginLoopback(true)
+	desktopSub.SetPersonalDesktop(true)
+	desktopSub.SetPresenceState(false, true, nil)
+
+	osRec := &recordingWorkflowNotificationSender{wake: make(chan struct{}, 4)}
+	app.osNotifications = osRec
+	projectRow := testutil.EnsureProject(t, app.store, t.TempDir())
+	root := store.WorkItem{
+		ID: "root-parallel", ProjectID: projectRow.ID, Goal: "Parallel campaign",
+		WorkflowID: "wf", WorkflowScope: "shared", State: string(engine.StateRunning),
+		Source: "manual", CreatedAt: 1,
+	}
+	childA := store.WorkItem{
+		ID: "child-a", ParentItemID: root.ID, ParentPhaseID: "wave", ParentAttempt: 1, CallDepth: 1, ProjectID: projectRow.ID,
+		Goal: "Child A", WorkflowID: "wf-child", WorkflowScope: "shared",
+		State: string(engine.StateNeedsHuman), Reason: string(engine.ReasonQuestion),
+		Source: "call", CreatedAt: 2,
+	}
+	childB := store.WorkItem{
+		ID: "child-b", ParentItemID: root.ID, ParentPhaseID: "wave", ParentAttempt: 1, CallDepth: 1, ProjectID: projectRow.ID,
+		Goal: "Child B", WorkflowID: "wf-child", WorkflowScope: "shared",
+		State: string(engine.StateDone), Source: "call", CreatedAt: 3, EndedAt: 4,
+	}
+	for _, it := range []store.WorkItem{root, childA, childB} {
+		if err := app.store.CreateWorkItem(it); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	emitter := workflowEmitter{app: app, emit: func(eventchan.Event) {}}
+	// Child A parks with a question -> root alert raised and held for 60s.
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: childA.ID, ProjectID: projectRow.ID,
+		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonQuestion,
+	}))
+	select {
+	case <-osRec.wake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for child-a park notification")
+	}
+	app.notifications.queue.Wait()
+	app.push.queue.Wait()
+
+	// Sibling Child B finishes normally (running -> done): MUST NOT retract
+	// Child A's unresolved root alert or cancel its 60s phone escalation!
+	emitter.Emit(engine.ItemStateChannel.With(engine.StateEvent{
+		ItemID: childB.ID, ProjectID: projectRow.ID,
+		From: engine.StateRunning, To: engine.StateDone,
+	}))
+	app.workflowApplication().WaitWake()
+	app.notifications.queue.Wait()
+	app.push.queue.Wait()
+
+	// Advancing past 60s MUST still escalate Child A's unresolved alert to phone.
+	clock.Advance(urgentPushHoldCap + time.Second)
+	app.push.queue.Wait()
+	if got := len(sender.messages()); got != 1 {
+		t.Fatalf("messages after unrelated sibling completion + 60s = %d, want 1 (child-a still parked)", got)
+	}
+}
+
 // TestDoneItemSendsNoNotification pins the rev-2 notification surface: the
 // coalesced drain summary died with the queue, so a run reaching done is
 // silent — only needs-human and failed interrupt the user.

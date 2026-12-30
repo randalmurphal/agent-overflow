@@ -578,3 +578,47 @@ func TestFullShutdownFlushesHeldPushesAcrossLifeCtxCancel(t *testing.T) {
 		t.Fatalf("delivered after shutdown across lifeCtx cancel = %d, want 1", got)
 	}
 }
+
+func TestShutdownQueuedRetractionCancelsHeldPushAfterLifeCtxCancel(t *testing.T) {
+	t.Parallel()
+	app, sender, bus, _ := pushHoldTestApp(t)
+
+	localSub := bus.Subscribe()
+	defer localSub.Close()
+	localSub.SetOriginLoopback(true)
+	localSub.SetPersonalDesktop(true)
+	localSub.SetPresenceState(true, true, nil)
+
+	// Hold an alert on the active desktop.
+	firedPush(t, app, turnCompleteSend())
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("messages before retract = %d, want 0", got)
+	}
+
+	// Gate the push queue behind a blocker, enqueue a retraction, then cancel
+	// lifeCtx (simulating Step 1b of App.Shutdown) BEFORE releasing the queue.
+	gateStarted := make(chan struct{})
+	releaseGate := make(chan struct{})
+	app.push.queue.Go(func() {
+		close(gateStarted)
+		<-releaseGate
+	})
+	<-gateStarted
+
+	app.pushFanout(notify.Send{
+		ID:      turnCompleteSend().ID,
+		Kind:    notify.KindTurnComplete,
+		Retract: true,
+	})
+	app.cancelLifeCtx()
+	close(releaseGate)
+
+	if err := app.drainPush(context.Background(), 2*time.Second); err != nil {
+		t.Fatalf("drainPush: %v", err)
+	}
+	// The queued retraction must have cancelled the held alert so drainPush
+	// does NOT flush an obsolete alert to the phone.
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("obsolete held alert flushed despite queued retraction before shutdown: got %d messages", got)
+	}
+}
