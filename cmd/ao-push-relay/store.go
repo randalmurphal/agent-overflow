@@ -566,38 +566,24 @@ func (f *FirestoreStore) GetGrant(ctx context.Context, id string) (Grant, error)
 }
 
 func (f *FirestoreStore) CreateGrant(ctx context.Context, grant Grant, maxPerInstall int) error {
-	// Filter expired grants in the query itself so delayed Firestore TTL
-	// deletion never causes expired grants to crowd out the active cap.
+	// Query only by installationId (single-field auto-index, so no manual
+	// Firestore composite index is required) and filter expired rows in Go so
+	// delayed Firestore TTL deletion never crowds out the active cap.
 	queryURL := fmt.Sprintf("%s/projects/%s/databases/%s/documents:runQuery",
 		f.baseURL, url.PathEscape(f.projectID), url.PathEscape(f.database))
 	queryBody := map[string]any{
 		"structuredQuery": map[string]any{
 			"from": []map[string]any{{"collectionId": "grants"}},
 			"where": map[string]any{
-				"compositeFilter": map[string]any{
-					"op": "AND",
-					"filters": []map[string]any{
-						{
-							"fieldFilter": map[string]any{
-								"field": map[string]any{"fieldPath": "installationId"},
-								"op":    "EQUAL",
-								"value": fsStr(grant.InstallationID),
-							},
-						},
-						{
-							"fieldFilter": map[string]any{
-								"field": map[string]any{"fieldPath": "expiresAt"},
-								"op":    "GREATER_THAN",
-								"value": fsTime(grant.CreatedAt),
-							},
-						},
-					},
+				"fieldFilter": map[string]any{
+					"field": map[string]any{"fieldPath": "installationId"},
+					"op":    "EQUAL",
+					"value": fsStr(grant.InstallationID),
 				},
 			},
 			"select": map[string]any{
 				"fields": []map[string]any{{"fieldPath": "expiresAt"}},
 			},
-			"limit": maxPerInstall,
 		},
 	}
 	status, raw, err := f.do(ctx, http.MethodPost, queryURL, queryBody)

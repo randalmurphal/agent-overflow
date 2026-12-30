@@ -122,3 +122,51 @@ func TestClientIPUsesRightmostXForwardedForAndPerIPRunsBeforeGlobal(t *testing.T
 		t.Fatalf("IP B challenge = %d, want 202 (global budget must not be burned by IP A)", recB.Code)
 	}
 }
+
+func TestFirestoreCreateGrantUsesSingleFieldIndexAndIgnoresExpiredRows(t *testing.T) {
+	now := time.Date(2026, 12, 30, 7, 0, 0, 0, time.UTC)
+	var queryBody string
+	var created bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, ":runQuery"):
+			var raw json.RawMessage
+			_ = json.NewDecoder(r.Body).Decode(&raw)
+			queryBody = string(raw)
+			// One expired row + one live row; cap is 2 so create must succeed.
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"document": fsDoc{Fields: map[string]fsVal{"expiresAt": fsTime(now.Add(-time.Hour))}}},
+				{"document": fsDoc{Fields: map[string]fsVal{"expiresAt": fsTime(now.Add(time.Hour))}}},
+			})
+		case r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/grants"):
+			created = true
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer ts.Close()
+
+	fs := &FirestoreStore{
+		projectID: "test-proj",
+		database:  "(default)",
+		baseURL:   ts.URL,
+		tokens:    oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "tok", Expiry: time.Now().Add(time.Hour)}),
+		client:    ts.Client(),
+	}
+	err := fs.CreateGrant(context.Background(), Grant{
+		ID:             "g-new",
+		InstallationID: "inst-1",
+		SendSecretHash: "hash",
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(24 * time.Hour),
+	}, 2)
+	if err != nil {
+		t.Fatalf("CreateGrant: %v", err)
+	}
+	if !created {
+		t.Fatal("CreateGrant did not write grant document")
+	}
+	if strings.Contains(queryBody, "compositeFilter") {
+		t.Fatalf("CreateGrant query must use a single-field filter (no composite index): %s", queryBody)
+	}
+}
