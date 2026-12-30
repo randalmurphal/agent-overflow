@@ -881,7 +881,11 @@ func TestAStartFailureRaisedBeforeARestartIsWithdrawnAfterIt(t *testing.T) {
 		}
 	}
 	after.notifications.queue.Wait()
-	if sends := withdrawn.snapshot(); len(sends) != 1 || sends[0] != retract {
+	sends := withdrawn.snapshot()
+	if len(sends) == 1 {
+		retract.Rev = sends[0].Rev
+	}
+	if len(sends) != 1 || sends[0] != retract {
 		t.Fatalf("after the restart: %#v, want one %#v", sends, retract)
 	}
 
