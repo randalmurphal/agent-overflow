@@ -153,7 +153,7 @@ func (n *launcherNotificationService) present(send notify.Send) error {
 // (FallbackSound=true) and WebView2 is currently suspended, un-silence the
 // toast so the user still hears the notification.
 func notificationSound(send notify.Send, webviewSuspended bool) *notifications.NotificationSound {
-	if send.Silent && !(send.FallbackSound && webviewSuspended) {
+	if send.Silent && (!send.FallbackSound || !webviewSuspended) {
 		return &notifications.NotificationSound{Silent: true}
 	}
 	return nil
