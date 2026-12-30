@@ -21,6 +21,11 @@ const (
 	relayURLEnvVar        = "AO_PUSH_RELAY_URL"
 )
 
+// DefaultRelayURL is the hosted push relay URL compiled into official builds.
+// Override at build time via -ldflags "-X agent-overflow/internal/push.DefaultRelayURL=..."
+// or per host via AO_PUSH_RELAY_URL. Never accept a relay URL from a phone.
+var DefaultRelayURL = "https://push.agentoverflow.dev"
+
 // ResolveRelayURL returns the configured relay base URL from the host
 // environment override (AO_PUSH_RELAY_URL) or DefaultRelayURL. Never accept a
 // relay URL from a remote client.

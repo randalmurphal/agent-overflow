@@ -428,3 +428,32 @@ func TestPersonalDesktopAuthorityExcludesSharedBrowsersAndPhones(t *testing.T) {
 		t.Fatal("own-device phone qualified as PersonalDesktop")
 	}
 }
+
+func TestPushHoldSkipsWhenNoPhonePaired(t *testing.T) {
+	t.Parallel()
+	app, sender := pushApp(t)
+	bus := transport.NewEventBus(32)
+	t.Cleanup(bus.Close)
+	app.SetEventBus(bus)
+	clock := newFakePushClock()
+	app.push.mu.Lock()
+	app.push.clock = clock
+	app.push.mu.Unlock()
+
+	desktopSub := bus.Subscribe()
+	defer desktopSub.Close()
+	desktopSub.SetPersonalDesktop(true)
+	desktopSub.SetPresenceState(false, true, nil)
+
+	firedPush(t, app, approvalSend())
+
+	if got := len(app.push.held); got != 0 {
+		t.Fatalf("held notifications with no paired phone = %d, want 0", got)
+	}
+	if app.push.idlePoll != nil {
+		t.Fatal("idle poll timer started when no phone is paired")
+	}
+	if got := len(sender.messages()); got != 0 {
+		t.Fatalf("messages sent with no paired phone = %d, want 0", got)
+	}
+}

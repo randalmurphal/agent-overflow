@@ -36,11 +36,6 @@ const (
 	MaxEncryptedPayloadBytes = 3200
 )
 
-// DefaultRelayURL is the hosted push relay URL compiled into official builds.
-// Override at build time via -ldflags "-X agent-overflow/internal/push.DefaultRelayURL=..."
-// or per host via AO_PUSH_RELAY_URL. Never accept a relay URL from a phone.
-var DefaultRelayURL = "https://push.agentoverflow.dev"
-
 // Sender delivers one prepared encrypted message for one grant.
 type Sender interface {
 	Send(ctx context.Context, message Message) error

@@ -139,6 +139,9 @@ func (a *App) deliverPush(backendID, backendName string, send notify.Send) {
 		return
 	}
 	if a.hasActivePersonalDesktop() {
+		if grants, err := a.store.LivePushGrants(a.pushNowMs()); err == nil && len(grants) == 0 {
+			return
+		}
 		a.holdPush(backendID, backendName, send)
 		return
 	}
