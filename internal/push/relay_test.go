@@ -20,7 +20,7 @@ func TestRelaySenderStatusMappingAndRelinquish(t *testing.T) {
 	)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.Method + " " + r.URL.Path
-		gotAuth = r.Header.Get("Authorization")
+		gotAuth = r.Header.Get("X-AO-Authorization")
 		if r.Method == http.MethodPost {
 			_ = json.NewDecoder(r.Body).Decode(&gotReq)
 		}

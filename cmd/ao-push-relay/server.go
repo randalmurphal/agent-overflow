@@ -63,6 +63,9 @@ func NewServer(store Store, provider Provider) *Server {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	// Cloud Run's Google Frontend reserves /healthz, so expose /v1/health
+	// as the public health check while keeping /healthz for local probes.
+	mux.HandleFunc("GET /v1/health", s.handleHealthz)
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("POST /v1/installations/challenge", s.handleChallenge)
 	mux.HandleFunc("POST /v1/installations/confirm", s.handleConfirm)
@@ -532,8 +535,15 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+// bearerToken extracts the relay bearer secret. Clients send X-AO-Authorization
+// because Cloud Run's Google Frontend intercepts Authorization: Bearer as a
+// Google IAM OIDC JWT even on unauthenticated services; Authorization is
+// accepted as a fallback for direct/non-Cloud-Run probes.
 func bearerToken(r *http.Request) string {
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	auth := strings.TrimSpace(r.Header.Get("X-AO-Authorization"))
+	if auth == "" {
+		auth = strings.TrimSpace(r.Header.Get("Authorization"))
+	}
 	const prefix = "Bearer "
 	if len(auth) <= len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
 		return ""

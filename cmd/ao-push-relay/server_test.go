@@ -57,7 +57,7 @@ func doJSON(t *testing.T, handler http.Handler, method, path, bearer string, bod
 	req := httptest.NewRequest(method, path, &buf)
 	req.RemoteAddr = "198.51.100.1:12345"
 	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("X-AO-Authorization", "Bearer "+bearer)
 	}
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)

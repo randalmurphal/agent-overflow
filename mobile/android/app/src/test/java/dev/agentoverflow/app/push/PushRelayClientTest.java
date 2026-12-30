@@ -89,7 +89,7 @@ public class PushRelayClientTest {
             assertTrue(client.handleVerificationPush(requestId, "nonce-1", NOW));
             assertTrue(client.isConfirmedFresh("fid-1", NOW));
             RecordedRequest confReq = server.takeRequest();
-            assertEquals("Bearer mgmt-1", confReq.getHeaders().get("Authorization"));
+            assertEquals("Bearer mgmt-1", confReq.getHeaders().get("X-AO-Authorization"));
 
             // 3. Provision grant for backend-a.
             long grantExp = NOW + 30L * 24 * 3600 * 1000;
@@ -176,7 +176,7 @@ public class PushRelayClientTest {
                     try {
                         JSONObject body = new JSONObject(request.getBody().utf8());
                         if ("early-nonce-99".equals(body.getString("nonce"))
-                                && "Bearer mgmt-fast".equals(request.getHeaders().get("Authorization"))) {
+                                && "Bearer mgmt-fast".equals(request.getHeaders().get("X-AO-Authorization"))) {
                             confirmedByEarlyPush.set(true);
                             confirmCalled.countDown();
                         }

@@ -95,7 +95,9 @@ func (s *RelaySender) Send(ctx context.Context, message Message) error {
 	if err != nil {
 		return fmt.Errorf("push: build relay request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+message.SendSecret)
+	// Send via X-AO-Authorization so Cloud Run's Google Frontend does not
+	// intercept Authorization: Bearer as a Google IAM OIDC JWT.
+	req.Header.Set("X-AO-Authorization", "Bearer "+message.SendSecret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -131,7 +133,7 @@ func (s *RelaySender) RelinquishGrant(ctx context.Context, grantID, sendSecret s
 	if err != nil {
 		return fmt.Errorf("push: build relay relinquish request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+sendSecret)
+	req.Header.Set("X-AO-Authorization", "Bearer "+sendSecret)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("push: relinquish grant at relay: %w", err)

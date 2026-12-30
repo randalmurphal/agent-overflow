@@ -225,7 +225,7 @@ final class PushRelayClient {
                 .url(baseUrl + "/v1/installations/challenge")
                 .post(RequestBody.create(body.toString(), JSON));
         if (!instId.isEmpty() && !mgmtSecret.isEmpty()) {
-            rb.header("Authorization", "Bearer " + mgmtSecret);
+            rb.header("X-AO-Authorization", "Bearer " + mgmtSecret);
         }
         int code;
         String respText;
@@ -348,7 +348,7 @@ final class PushRelayClient {
         }
         Request req = new Request.Builder()
                 .url(baseUrl + "/v1/installations/confirm")
-                .header("Authorization", "Bearer " + mgmtSecret)
+                .header("X-AO-Authorization", "Bearer " + mgmtSecret)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         int code;
@@ -441,7 +441,7 @@ final class PushRelayClient {
         }
         Request req = new Request.Builder()
                 .url(baseUrl + "/v1/grants")
-                .header("Authorization", "Bearer " + mgmtSecret)
+                .header("X-AO-Authorization", "Bearer " + mgmtSecret)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         int code;
@@ -561,7 +561,7 @@ final class PushRelayClient {
         for (String grantId : toRevoke) {
             Request req = new Request.Builder()
                     .url(baseUrl + "/v1/grants/" + grantId)
-                    .header("Authorization", "Bearer " + mgmtSecret)
+                    .header("X-AO-Authorization", "Bearer " + mgmtSecret)
                     .delete()
                     .build();
             try (Response resp = http.newCall(req).execute()) {

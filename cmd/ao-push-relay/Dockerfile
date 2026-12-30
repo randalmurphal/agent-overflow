@@ -2,7 +2,7 @@
 FROM golang:1.27 AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+COPY third_party/modernc-memory/go.mod ./third_party/modernc-memory/go.mod
 COPY cmd/ao-push-relay ./cmd/ao-push-relay
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/ao-push-relay ./cmd/ao-push-relay
 
