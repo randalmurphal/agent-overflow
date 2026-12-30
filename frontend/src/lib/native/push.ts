@@ -6,6 +6,7 @@
 // up tray entries cleanly on detach.
 
 import { RegisterPushGrant, UnregisterPushGrant } from '../stores/bindings';
+import { errString } from '../utils/errors';
 import { getBackendIdentity, onBackendIdentity } from '../transport/backendIdentity';
 import {
   attachedBackends,
@@ -281,17 +282,21 @@ async function registerBackend(key: BackendKey): Promise<void> {
     // Fence against detach racing await provisionGrant: if the backend was
     // removed while provisioning ran, revoke the grant instead of registering.
     if (detachedBackends.has(key) || !isBackendAttached(key) || resolveBackendUuid(key) !== backendUuid) {
-      await bridge.revokeGrant({ backendId: backendUuid }).catch(() => {});
+      await bridge.revokeGrant({ backendId: backendUuid }).catch((err) => {
+        console.warn(`push: could not revoke fenced grant for ${backendUuid}`, err);
+      });
       return;
     }
     await withBackendTarget(key, () =>
       RegisterPushGrant(grant.platform, grant.grantId, grant.sendSecret, grant.encKey),
     );
     if (typeof bridge.confirmGrantRegistered === 'function') {
-      await bridge.confirmGrantRegistered({ backendId: backendUuid, grantId: grant.grantId }).catch(() => {});
+      await bridge.confirmGrantRegistered({ backendId: backendUuid, grantId: grant.grantId }).catch((err) => {
+        console.warn(`push: could not retire superseded grant for ${backendUuid}`, err);
+      });
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = errString(err);
     if (msg.includes('REENROLL_REQUIRED') || msg.includes('not enrolled at relay')) {
       enrolled = false;
       void ensureEnrolledSingleFlight();

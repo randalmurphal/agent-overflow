@@ -49,6 +49,7 @@ func sentWatchNotices(recorder *recordingNotificationSender) []notify.Send {
 		if strings.HasPrefix(send.ID, "watch:") {
 			send.Silent = false
 			send.FallbackSound = false
+			send.Rev = 0
 			out = append(out, send)
 		}
 	}

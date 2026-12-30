@@ -265,7 +265,12 @@ func TestDeferredMigrationFailureNoticesAndTheNextStartRetries(t *testing.T) {
 	if !sealedRowFolded(t, app, "sealed") {
 		t.Fatal("the retry did not fold the row")
 	}
-	if len(sends) != 2 || sends[1] != (notify.Send{ID: deferredMigrationNoticeID, Kind: notify.KindAppUpdate, Retract: true}) {
+	retract := notify.Send{}
+	if len(sends) == 2 {
+		retract = sends[1]
+		retract.Rev = 0
+	}
+	if len(sends) != 2 || retract != (notify.Send{ID: deferredMigrationNoticeID, Kind: notify.KindAppUpdate, Retract: true}) {
 		t.Fatalf("sends after the retry = %#v, want the notice retracted", sends)
 	}
 }

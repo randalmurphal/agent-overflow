@@ -491,10 +491,3 @@ func workflowEnvelopeDetail(payload json.RawMessage) string {
 	}
 	return ""
 }
-
-func workflowStateText(state, reason string) string {
-	if reason == "" {
-		return state
-	}
-	return state + " (" + reason + ")"
-}

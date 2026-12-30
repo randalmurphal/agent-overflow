@@ -126,7 +126,7 @@ if SERVICE_JSON=`gcloud run services describe "$SERVICE" \
   --format=json 2>"$DESCRIBE_ERR_FILE"`; then
   SERVICE_EXISTS=1
 else
-  DESCRIBE_ERR="$(cat "$DESCRIBE_ERR_FILE")"
+  DESCRIBE_ERR=`cat "$DESCRIBE_ERR_FILE"`
   if [[ "$DESCRIBE_ERR" == *"Cannot find service"* || "$DESCRIBE_ERR" == *"NOT_FOUND"* || "$DESCRIBE_ERR" == *"was not found"* ]]; then
     SERVICE_EXISTS=0
   else
@@ -141,7 +141,7 @@ if [[ "$mode" == "if-changed" && "$SERVICE_EXISTS" -eq 1 ]]; then
   # Read AO_SOURCE_HASH from the revision currently serving traffic (not a
   # mutable service label), so a failed candidate rollout or manual traffic
   # rollback never tricks --if-changed into skipping a needed deploy.
-  SERVING_REV="$(printf '%s' "$SERVICE_JSON" | parse_cloud_run_json serving-rev)"
+  SERVING_REV=`printf '%s' "$SERVICE_JSON" | parse_cloud_run_json serving-rev`
   LIVE_HASH=""
   if [[ -n "$SERVING_REV" ]]; then
     REV_JSON=`gcloud run revisions describe "$SERVING_REV" \
@@ -149,7 +149,7 @@ if [[ "$mode" == "if-changed" && "$SERVICE_EXISTS" -eq 1 ]]; then
       --region="$REGION" \
       --format=json 2>/dev/null || true`
     if [[ -n "$REV_JSON" ]]; then
-      LIVE_HASH="$(printf '%s' "$REV_JSON" | parse_cloud_run_json env-hash)"
+      LIVE_HASH=`printf '%s' "$REV_JSON" | parse_cloud_run_json env-hash`
     fi
   fi
   if [[ -n "$LIVE_HASH" && "$LIVE_HASH" == "$HASH" ]]; then
@@ -159,7 +159,7 @@ if [[ "$mode" == "if-changed" && "$SERVICE_EXISTS" -eq 1 ]]; then
   echo "ao-push-relay inputs changed (${LIVE_HASH:-none} -> ${HASH}); deploying candidate."
 fi
 
-TMPBUILD="$(mktemp -d)"
+TMPBUILD=`mktemp -d`
 trap 'rm -rf "$TMPBUILD" "$DESCRIBE_ERR_FILE"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
@@ -191,7 +191,7 @@ if [[ "$SERVICE_EXISTS" -eq 0 ]]; then
     --project="$PROJECT_ID" \
     --region="$REGION" \
     --format=json`
-  URL="$(printf '%s' "$AFTER_JSON" | parse_cloud_run_json service-url)"
+  URL=`printf '%s' "$AFTER_JSON" | parse_cloud_run_json service-url`
   echo "==> Verifying first deploy at ${URL}/v1/health"
   HEALTH=`curl -fsS --retry 5 --retry-delay 2 "${URL}/v1/health"`
   echo "$HEALTH"
@@ -226,7 +226,7 @@ AFTER_JSON=`gcloud run services describe "$SERVICE" \
   --project="$PROJECT_ID" \
   --region="$REGION" \
   --format=json`
-CANDIDATE_LINE="$(printf '%s' "$AFTER_JSON" | parse_cloud_run_json verify-candidate)"
+CANDIDATE_LINE=`printf '%s' "$AFTER_JSON" | parse_cloud_run_json verify-candidate`
 CANDIDATE_REV="${CANDIDATE_LINE%%	*}"
 CANDIDATE_URL="${CANDIDATE_LINE#*	}"
 

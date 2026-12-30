@@ -864,7 +864,6 @@ export const coverageAllowlist: CoverageAllowance[] = [
   },
   { table: 'passkeys', reason: 'a WebAuthn registration from a browser' },
   { table: 'push_grants', reason: 'hosted relay push grants paired phones register (v201)' },
-  { table: 'push_revision', columns: ['rev'], reason: 'monotonic push revision counter incremented when a paired phone is pushed to (v201)' },
   { table: 'recovery_codes', columns: ['consumed_at', 'consumed_by'], reason: 'a recovery code a sign-in consumed' },
   { table: 'sessions', columns: ['revoked_at', 'last_seen_at'], values: { binding_class: ['public'] }, reason: 'sessions a public link opens, and a revoked or seen session' },
   { table: 'users', columns: ['disabled_at', 'webauthn_user_handle'], values: { role: ['member'] }, reason: 'a second (member) user, a disabled user or a passkey holder' },
