@@ -8,30 +8,64 @@
 // DOM order via `getVisibleSidebarThreadIds()` to step; consumers
 // (ThreadRow) read `getSidebarCursorThreadId()` reactively to draw
 // the decoration while `isSidebarCursorShown()`.
+//
+// When the cursor steps inside a scoped rail peek (one project or
+// Assistants), `cursorScope` pins that peek target so `isSidebarCursorShown()`
+// stays true for that card and false for a card opened by hover/click or
+// kept alive for an open dialog (preventing invisible cursor activation).
 
-import { getSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
-import { getVisibleSidebarThreadIds } from './sidebarThreadOrder';
+import {
+  getSidebarPeek,
+  isSamePeek,
+  isSidebarPeekKept,
+  sidebarPresentation,
+  type SidebarPeekTarget,
+} from './sidebarLayout.svelte';
+import { getVisibleSidebarThreadIds, isSidebarThreadRendered } from './sidebarThreadOrder';
 import { createStore } from '../utils/store.svelte';
 
 const store = createStore();
 const cursorThreadId = store.state<string | null>(() => null);
+const cursorScope = store.raw<SidebarPeekTarget | null>(() => null);
 
 export function getSidebarCursorThreadId(): string | null {
   return cursorThreadId.current;
 }
 
 /**
- * Whether the list the cursor moves in shows. The rail lists no threads, and
- * a peek at one project or at the assistants leaves out most of them, so
- * there the cursor is neither drawn nor opened. It is kept for when the
- * list is back; stepping it docks the sidebar.
+ * Whether the list the cursor moves in shows. The rail lists no threads; a
+ * scoped peek shows the cursor only when the cursor explicitly stepped into
+ * that same peek and the peek is not being held alive for an open dialog.
  */
 export function isSidebarCursorShown(): boolean {
-  return sidebarPresentation() === 'docked' || getSidebarPeek()?.kind === 'all';
+  if (sidebarPresentation() === 'docked') return true;
+  const activePeek = getSidebarPeek();
+  if (activePeek === null) return false;
+  if (activePeek.kind === 'all') return true;
+  if (isSidebarPeekKept()) return false;
+  return cursorScope.current !== null && isSamePeek(activePeek, cursorScope.current);
+}
+
+/**
+ * Whether the cursor can be activated right now: the presentation permits
+ * showing it AND its target row is actually rendered and non-inert in the
+ * active sidebar DOM (preventing activation of a thread hidden by a project
+ * fold, collapsed group, or search filter).
+ */
+export function isSidebarCursorActivatable(root?: ParentNode | null): boolean {
+  const id = cursorThreadId.current;
+  if (!id || !isSidebarCursorShown()) return false;
+  return isSidebarThreadRendered(id, root);
+}
+
+/** Drop scoped-peek ownership while keeping any docked cursor id intact. */
+export function clearSidebarCursorScope(): void {
+  cursorScope.current = null;
 }
 
 export function clearSidebarCursor(): void {
   cursorThreadId.current = null;
+  cursorScope.current = null;
 }
 
 /**
@@ -42,8 +76,13 @@ export function clearSidebarCursor(): void {
  * focused pane's thread id so the user sees a no-op first press
  * followed by motion.
  */
-export function stepSidebarCursor(delta: -1 | 1, fallbackThreadId: string | null): void {
-  const ids = getVisibleSidebarThreadIds();
+export function stepSidebarCursor(
+  delta: -1 | 1,
+  fallbackThreadId: string | null,
+  root?: ParentNode | null,
+): void {
+  cursorScope.current = null;
+  const ids = getVisibleSidebarThreadIds(root);
   if (ids.length === 0) {
     cursorThreadId.current = null;
     return;
@@ -70,11 +109,47 @@ export function stepSidebarCursor(delta: -1 | 1, fallbackThreadId: string | null
   cursorThreadId.current = ids[nextIndex];
 }
 
-/** Test seed — bypasses the DOM walk. */
-export function setSidebarCursorForTest(threadId: string | null): void {
+/**
+ * Step within a scoped peek's rendered rows. Returns `'edge'` when stepping
+ * past the first or last row so the caller can cross to an adjacent rail tile,
+ * and `'empty'` when the peek renders no threads.
+ */
+export function stepSidebarCursorInScope(
+  delta: -1 | 1,
+  fallbackThreadId: string | null,
+  root: ParentNode,
+  scope: SidebarPeekTarget,
+): 'moved' | 'edge' | 'empty' {
+  const ids = getVisibleSidebarThreadIds(root);
+  if (ids.length === 0) return 'empty';
+  const inSameScope = cursorScope.current !== null && isSamePeek(cursorScope.current, scope);
+  const currentIndex = inSameScope && cursorThreadId.current ? ids.indexOf(cursorThreadId.current) : -1;
+  if (currentIndex === -1) {
+    const fallbackIndex = fallbackThreadId ? ids.indexOf(fallbackThreadId) : -1;
+    cursorThreadId.current = fallbackIndex !== -1 ? ids[fallbackIndex] : ids[delta > 0 ? 0 : ids.length - 1];
+    cursorScope.current = scope;
+    return 'moved';
+  }
+  const nextIndex = currentIndex + delta;
+  if (nextIndex < 0 || nextIndex >= ids.length) return 'edge';
+  cursorThreadId.current = ids[nextIndex];
+  cursorScope.current = scope;
+  return 'moved';
+}
+
+/** Land the cursor directly on a visible row inside a scoped peek. */
+export function landSidebarCursorInScope(threadId: string, scope: SidebarPeekTarget): void {
   cursorThreadId.current = threadId;
+  cursorScope.current = scope;
+}
+
+/** Test seed — bypasses the DOM walk. */
+export function setSidebarCursorForTest(threadId: string | null, scope: SidebarPeekTarget | null = null): void {
+  cursorThreadId.current = threadId;
+  cursorScope.current = scope;
 }
 
 export function resetSidebarCursorStore(): void {
   cursorThreadId.current = null;
+  cursorScope.current = null;
 }

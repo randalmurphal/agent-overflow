@@ -103,6 +103,30 @@ const peek = store.raw<SidebarPeekState>(() => null);
 const keptPeek = store.raw<SidebarPeekState>(() => null);
 const peekHolds = store.raw<ReadonlySet<symbol>>(() => new Set());
 
+export interface SidebarRailNavigator {
+  stepTile(delta: -1 | 1): void;
+  stepCursor(delta: -1 | 1, fallbackThreadId: string | null): void;
+}
+
+const railNavigator = store.registryCell<SidebarRailNavigator | null>(() => null);
+
+export function registerSidebarRailNavigator(nav: SidebarRailNavigator): () => void {
+  railNavigator.current = nav;
+  return () => {
+    if (railNavigator.current === nav) railNavigator.current = null;
+  };
+}
+
+export function stepSidebarRailTile(delta: -1 | 1): void {
+  railNavigator.current?.stepTile(delta);
+}
+
+export function stepSidebarRailCursor(delta: -1 | 1, fallbackThreadId: string | null): boolean {
+  if (!railNavigator.current) return false;
+  railNavigator.current.stepCursor(delta, fallbackThreadId);
+  return true;
+}
+
 function clearPeekHolds(): void {
   if (peekHolds.current.size > 0) peekHolds.current = new Set();
 }
@@ -184,6 +208,10 @@ export function closeSidebarPeek(): void {
  */
 export function keepSidebarPeek(shown: SidebarPeekState): void {
   keptPeek.current = shown;
+}
+
+export function isSidebarPeekKept(): boolean {
+  return keptPeek.current !== null;
 }
 
 export interface SidebarPeekHold {

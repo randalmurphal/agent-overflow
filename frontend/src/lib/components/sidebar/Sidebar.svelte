@@ -19,14 +19,29 @@
     openSidebarPeek,
     persistSidebarWidth,
     pruneSidebarTransientState,
+    registerSidebarRailNavigator,
     setSidebarShownWidthLive,
     sidebarPresentation,
     type SidebarPeekState,
     type SidebarPeekTarget,
   } from '../../stores/sidebarLayout.svelte';
-  import { onAirspaceChange, registerAirspaceSurface } from '../../utils/paneAirspace.svelte';
+  import {
+    clearSidebarCursor,
+    clearSidebarCursorScope,
+    getSidebarCursorThreadId,
+    isSidebarCursorActivatable,
+    landSidebarCursorInScope,
+    stepSidebarCursor,
+    stepSidebarCursorInScope,
+  } from '../../stores/sidebarCursor.svelte';
+  import { getVisibleSidebarThreadIds } from '../../stores/sidebarThreadOrder';
+  import { openThreadFromNavigation } from '../../stores/panes.svelte';
+  import { getThreadById } from '../../stores/threads.svelte';
+  import type { Thread } from '../../types/models';
+  import { airspaceSurfaces, onAirspaceChange, registerAirspaceSurface } from '../../utils/paneAirspace.svelte';
   import { hasOpenSurfaceOwnedBy } from '../../utils/popoverOwnership';
   import { isImeComposingEvent } from '../../utils/imeComposition';
+  import { isLocalEnter } from '../../utils/localEnter';
   import { createLifetime } from '../../utils/lifetime';
   import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
   import { anyAssistantsOn } from '../../stores/assistants.svelte';
@@ -35,7 +50,7 @@
   import { createSidebarPeekIntent } from './sidebarPeek';
   import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
   import { sidebarSearchQuery } from './sidebarListing';
-  import { createSidebarModel } from './sidebarModel.svelte';
+  import { createSidebarModel, threadShownIn } from './sidebarModel.svelte';
   import Icon from '../primitives/Icon.svelte';
   import IconButton from '../primitives/IconButton.svelte';
   import SidebarRail from './SidebarRail.svelte';
@@ -199,6 +214,7 @@
   // a press outside it, its tile again, Escape, opening a thread, window blur,
   // or its entry going. A drag that leaves it hides it without unmounting the
   // row being dragged and the drag's end closes it.
+  let railEl: HTMLElement | null = null;
   let peekEl: HTMLElement | null = null;
   let pointerInPeek = false;
   let hoveredTarget: SidebarPeekTarget | null = null;
@@ -211,10 +227,23 @@
   // Where a scoped peek sits, level with the tile that opened it.
   let peekPlacement = $state('');
   const PEEK_EDGE_GAP_PX = 8;
+  const ASSISTANTS_TARGET: SidebarPeekTarget = { kind: 'assistants' };
+
+  function isEditableTarget(target: EventTarget | null): boolean {
+    return target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'));
+  }
 
   function isEditingIn(node: HTMLElement): boolean {
     const el = document.activeElement;
-    return el instanceof HTMLElement && node.contains(el) && (el.isContentEditable || el.matches('input, textarea, select'));
+    return el instanceof HTMLElement && node.contains(el) && isEditableTarget(el);
+  }
+
+  /** Inline rename or text field inside `node`, excluding the sidebar search input. */
+  function isRenameEditingIn(node: HTMLElement): boolean {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || !node.contains(el)) return false;
+    if (el instanceof HTMLInputElement && el.type === 'search') return false;
+    return isEditableTarget(el);
   }
 
   function scopedHoverBlocked(): boolean {
@@ -225,6 +254,178 @@
       || dragFromPeek
       || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isEditingIn(peekEl)));
   }
+
+  interface RailTileRef {
+    target: SidebarPeekTarget;
+    el: HTMLElement;
+    threads: readonly Thread[];
+  }
+
+  function orderedRailTiles(): RailTileRef[] {
+    if (!railEl) return [];
+    const out: RailTileRef[] = [];
+    for (const el of railEl.querySelectorAll<HTMLElement>('[data-rail-key]')) {
+      const key = el.dataset.railKey;
+      if (!key) continue;
+      if (key === 'assistants') {
+        out.push({ target: ASSISTANTS_TARGET, el, threads: model.assistants });
+      } else {
+        out.push({ target: { kind: 'project', rowKey: key }, el, threads: model.threadsByProject.get(key) ?? [] });
+      }
+    }
+    return out;
+  }
+
+  function tileMayHaveRows(tile: RailTileRef): boolean {
+    return tile.threads.some((thread) => !thread.forkPreparing);
+  }
+
+  function railNavigationBlocked(): boolean {
+    // Global modal/overlay suppression lives on the commands' `!anyModalOpen && !overlayOpen`
+    // gate so a command picked from the Command Palette still runs during the
+    // palette Modal's outro; local ownership and rename guards remain here.
+    return peekKept
+      || isSidebarPeekHeld()
+      || dragFromPeek
+      || (railEl !== null && hasOpenSurfaceOwnedBy(railEl))
+      || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isRenameEditingIn(peekEl)));
+  }
+
+  function scrollCursorRowIntoView(root: ParentNode | null): void {
+    const id = getSidebarCursorThreadId();
+    if (!id || !root) return;
+    for (const el of root.querySelectorAll<HTMLElement>('[data-sidebar-thread-id]')) {
+      if (el.dataset.sidebarThreadId === id) {
+        el.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
+  }
+
+  function stepTile(delta: -1 | 1): void {
+    if (presentation === 'docked' || compact || peek?.kind === 'all' || railNavigationBlocked()) return;
+    const tiles = orderedRailTiles();
+    if (tiles.length === 0) return;
+    let nextIndex: number;
+    if (scopedPeek && peek !== null) {
+      const currentIndex = tiles.findIndex((tile) => isSamePeek(peek, tile.target));
+      nextIndex = currentIndex === -1
+        ? (delta > 0 ? 0 : tiles.length - 1)
+        : (currentIndex + delta + tiles.length) % tiles.length;
+    } else {
+      const activeIndex = tiles.findIndex((tile) => threadShownIn(pane, tile.threads) !== null);
+      nextIndex = activeIndex !== -1 ? activeIndex : (delta > 0 ? 0 : tiles.length - 1);
+    }
+    const next = tiles[nextIndex];
+    // Preserve what had focus before the first keyboard step across repeated Alt+J/K presses.
+    const returnFocus = scopedPeek && peekOpenedBy !== 'hover'
+      ? peekReturnFocus
+      : (focusOutside(peekEl) ?? next.el);
+    peekIntent.cancelHover();
+    void openPeekBeside(next.target, next.el, { focus: true, by: 'click', returnFocus });
+  }
+
+  let cursorStepSeq = 0;
+
+  async function stepCursor(delta: -1 | 1, fallbackThreadId: string | null): Promise<void> {
+    if (railNavigationBlocked()) return;
+    if (presentation === 'docked' || peek?.kind === 'all') {
+      const root = peekEl ?? bodyEl ?? document;
+      stepSidebarCursor(delta, fallbackThreadId, root);
+      scrollCursorRowIntoView(root);
+      return;
+    }
+    const seq = ++cursorStepSeq;
+    const tiles = orderedRailTiles();
+    if (tiles.length === 0) return;
+
+    const startedFromRail = !scopedPeek || peek === null || peekEl === null;
+    const originPeek = startedFromRail ? null : peek;
+    let returnFocus = startedFromRail ? focusOutside(peekEl) : peekReturnFocus;
+
+    // Scoped peek already open: promote hover peek if needed, then step in place.
+    if (!startedFromRail && peek !== null && peekEl !== null) {
+      if (peekOpenedBy === 'hover') {
+        const outside = focusOutside(peekEl);
+        if (outside) {
+          peekReturnFocus = outside;
+          returnFocus = outside;
+        }
+        peekOpenedBy = 'click';
+        peekEl.focus({ preventScroll: true });
+      }
+      if (stepSidebarCursorInScope(delta, fallbackThreadId, peekEl, peek) === 'moved') {
+        scrollCursorRowIntoView(peekEl);
+        return;
+      }
+    }
+
+    // Build one bounded candidate traversal for both initial rail landing and
+    // crossing past an edge / folded-only project with zero rendered rows.
+    const candidates: RailTileRef[] = [];
+    let initialActiveTile: RailTileRef | null = null;
+    if (startedFromRail) {
+      const activeIdx = fallbackThreadId
+        ? tiles.findIndex((tile) => tile.threads.some((t) => t.id === fallbackThreadId && !t.forkPreparing))
+        : -1;
+      const start = activeIdx !== -1 ? activeIdx : (delta > 0 ? 0 : tiles.length - 1);
+      if (activeIdx !== -1) initialActiveTile = tiles[activeIdx];
+      for (let step = 0; step < tiles.length; step++) {
+        const cand = tiles[((start + delta * step) % tiles.length + tiles.length) % tiles.length];
+        if (tileMayHaveRows(cand)) candidates.push(cand);
+      }
+    } else {
+      const currentIndex = tiles.findIndex((tile) => isSamePeek(originPeek, tile.target));
+      const start = currentIndex === -1 ? (delta > 0 ? -1 : tiles.length) : currentIndex;
+      for (let step = 1; step <= tiles.length; step++) {
+        const cand = tiles[((start + delta * step) % tiles.length + tiles.length) % tiles.length];
+        if (tileMayHaveRows(cand)) candidates.push(cand);
+      }
+    }
+
+    for (const cand of candidates) {
+      if (seq !== cursorStepSeq) return;
+      if (peekEl !== null && isSamePeek(peek, cand.target)) {
+        const ids = getVisibleSidebarThreadIds(peekEl);
+        if (ids.length > 0) {
+          landSidebarCursorInScope(ids[delta > 0 ? 0 : ids.length - 1], cand.target);
+          scrollCursorRowIntoView(peekEl);
+          return;
+        }
+        continue;
+      }
+      peekIntent.cancelHover();
+      const opened = await openPeekBeside(cand.target, cand.el, {
+        focus: true,
+        by: 'click',
+        returnFocus: returnFocus ?? cand.el,
+        keepCursorScope: true,
+      });
+      if (!opened || seq !== cursorStepSeq || peekEl === null) return;
+      const ids = getVisibleSidebarThreadIds(peekEl);
+      if (ids.length === 0) continue;
+      if (startedFromRail && cand === initialActiveTile && fallbackThreadId) {
+        stepSidebarCursorInScope(delta, fallbackThreadId, peekEl, cand.target);
+      } else {
+        landSidebarCursorInScope(ids[delta > 0 ? 0 : ids.length - 1], cand.target);
+      }
+      scrollCursorRowIntoView(peekEl);
+      return;
+    }
+
+    // Every candidate rendered zero cursor rows (all empty or folded-only).
+    clearSidebarCursorScope();
+    if (startedFromRail && peek !== null) {
+      closeSidebarPeek();
+      flushSync();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    }
+  }
+
+  onMount(() => registerSidebarRailNavigator({
+    stepTile,
+    stepCursor: (delta, fallbackThreadId) => void stepCursor(delta, fallbackThreadId),
+  }));
 
   const peekIntent = createSidebarPeekIntent<SidebarPeekTarget>({
     open: (target, tile) => {
@@ -280,19 +481,23 @@
   async function openPeekBeside(
     target: SidebarPeekTarget,
     tile: HTMLElement,
-    opts: { focus?: boolean; by?: 'hover' | 'click' } = {},
-  ): Promise<void> {
-    if (!tile.isConnected || tile.closest('aside') === null) return;
-    const { focus = true, by = 'click' } = opts;
+    opts: { focus?: boolean; by?: 'hover' | 'click'; returnFocus?: HTMLElement | null; keepCursorScope?: boolean } = {},
+  ): Promise<boolean> {
+    if (!tile.isConnected || tile.closest('aside') === null) return false;
+    const { focus = true, by = 'click', returnFocus, keepCursorScope = false } = opts;
+    if (!keepCursorScope) clearSidebarCursorScope();
+    if (by !== 'hover') tile.scrollIntoView({ block: 'nearest' });
     peekPlacement = placeBeside(tile);
     peekOpenedBy = by;
+    if (returnFocus !== undefined) peekReturnFocus = returnFocus;
     openSidebarPeek(target);
     await tick();
-    if (peekEl === null || !isSamePeek(peek, target)) return;
-    peekReturnFocus = tile;
+    if (peekEl === null || !isSamePeek(peek, target)) return false;
+    if (returnFocus === undefined) peekReturnFocus = tile;
     // Into the peek on click/keyboard, so Tab and Escape are its own from the
     // start; hover leaves focus wherever the user is working.
     if (focus) peekEl.focus({ preventScroll: true });
+    return true;
   }
 
   function togglePeekBeside(target: SidebarPeekTarget, tile: HTMLElement): void {
@@ -301,6 +506,7 @@
       if (peekOpenedBy === 'hover') {
         // Clicking a card hover just opened promotes and focuses it instead of
         // blinking it closed in the user's face; a second click closes it.
+        clearSidebarCursorScope();
         peekOpenedBy = 'click';
         peekReturnFocus = tile;
         peekEl?.focus({ preventScroll: true });
@@ -363,7 +569,7 @@
 
   function peekPanel(node: HTMLElement): () => void {
     peekEl = node;
-    peekReturnFocus = focusOutside(node);
+    peekReturnFocus ??= focusOutside(node);
     const life = createLifetime();
     let stopDragWatch: (() => void) | null = null;
     life.listen(node, 'pointerenter', (event: PointerEvent) => {
@@ -451,14 +657,25 @@
     life.listen(window, 'blur', () => {
       if (!hasOpenSurfaceOwnedBy(node)) peekIntent.closeNow();
     });
-    // A menu or dialog the peek opened closing is a release too.
+    // A menu or dialog the peek opened closing is a release too; opening one
+    // drops any scoped cursor so Mod+Enter cannot fire behind the surface.
     life.add(onAirspaceChange(() => {
+      if (hasOpenSurfaceOwnedBy(node)) {
+        clearSidebarCursorScope();
+      } else {
+        // Child `use:airspaceSurface` can fire before parent `portalToBodyAnchored`
+        // moves the surface onto <body>; recheck once the mount flush finishes.
+        queueMicrotask(() => {
+          if (peekEl === node && hasOpenSurfaceOwnedBy(node)) clearSidebarCursorScope();
+        });
+      }
       if (peekKept) void releaseKeptPeek();
       peekIntent.release();
     }));
     return () => {
       stopDragWatch?.();
       life.dispose();
+      clearSidebarCursorScope();
       peekEl = null;
       peekReturnFocus = null;
       pointerInPeek = false;
@@ -472,29 +689,71 @@
   // field, search or menu that claimed the press first keeps it, and an
   // Escape anywhere else (the composer's Interrupt) never reaches here.
   function onBodyKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return;
-    // An Escape that ends an IME composition belongs to the composition, and
-    // stops here: on the window it is the thread's Interrupt.
-    if (isImeComposingEvent(event)) {
-      event.stopPropagation();
+    if (event.key === 'Escape') {
+      // An Escape that ends an IME composition belongs to the composition, and
+      // stops here: on the window it is the thread's Interrupt.
+      if (isImeComposingEvent(event)) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.defaultPrevented) return;
+      let returnFocus: HTMLElement | null;
+      if (presentation === 'peek') {
+        returnFocus = peekReturnFocus;
+        peekIntent.closeNow();
+      } else if (!compact && event.target instanceof HTMLInputElement && event.target.type === 'search') {
+        returnFocus = searchReturnFocus;
+        event.target.blur();
+      } else {
+        return;
+      }
+      event.preventDefault();
+      // The full peek leaves the rail inert, where nothing takes focus, until
+      // the DOM has it closed.
+      flushSync();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
       return;
     }
-    if (event.defaultPrevented) return;
-    let returnFocus: HTMLElement | null;
-    if (presentation === 'peek') {
-      returnFocus = peekReturnFocus;
-      peekIntent.closeNow();
-    } else if (!compact && event.target instanceof HTMLInputElement && event.target.type === 'search') {
-      returnFocus = searchReturnFocus;
-      event.target.blur();
-    } else {
+
+    if (!scopedPeek || peekEl === null || peek === null) return;
+    if (
+      event.defaultPrevented
+      || isImeComposingEvent(event)
+      || isEditableTarget(event.target)
+      || airspaceSurfaces().length > 0
+      || hasOpenSurfaceOwnedBy(peekEl)
+    ) {
       return;
     }
-    event.preventDefault();
-    // The full peek leaves the rail inert, where nothing takes focus, until
-    // the DOM has it closed.
-    flushSync();
-    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+
+    if (
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+      && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+    ) {
+      event.preventDefault();
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      if (event.target instanceof Element) {
+        const row = event.target.closest<HTMLElement>('[data-sidebar-thread-id]');
+        const rowId = row?.dataset.sidebarThreadId;
+        if (rowId) {
+          landSidebarCursorInScope(rowId, peek);
+          peekEl.focus({ preventScroll: true });
+        }
+      }
+      void stepCursor(delta, pane?.threadId ?? null);
+      return;
+    }
+
+    if (isLocalEnter(event) && !event.shiftKey && event.target === peekEl) {
+      if (!isSidebarCursorActivatable(peekEl)) return;
+      const id = getSidebarCursorThreadId();
+      if (!id) return;
+      const thread = getThreadById(id);
+      if (!thread) return;
+      event.preventDefault();
+      clearSidebarCursor();
+      void openThreadFromNavigation(thread, pane);
+    }
   }
 </script>
 
@@ -576,6 +835,7 @@
     hoveredTarget = null;
     peekIntent.cancelHover();
   }}
+  onRailMount={(el) => { railEl = el; }}
   onSearch={searchFromRail}
   {onOpenSettings}
 />

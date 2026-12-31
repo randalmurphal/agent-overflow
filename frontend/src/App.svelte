@@ -7,6 +7,7 @@
   import { remoteAccessAvailable } from './lib/transport/buildVariant';
   import { onMount, onDestroy } from 'svelte';
   import { documentHidden } from './lib/utils/pageVisibility';
+  import { isImeComposingEvent } from './lib/utils/imeComposition';
   import { isSurfaceDismissalEvent } from './lib/utils/surfaceDismissal';
   import {
     getFocusedPaneOrNull,
@@ -15,6 +16,7 @@
     paneCommandTarget,
     resetPaneRegistry,
   } from './lib/stores/panes.svelte';
+  import type { ThreadPane } from './lib/stores/thread.svelte';
   import { setupEventListeners } from './lib/stores/events';
   import { requestGitDialog } from './lib/stores/uiChannels';
   import { getThreadById } from './lib/stores/threads.svelte';
@@ -139,6 +141,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   import { installExternalLinkDelegate } from './lib/stores/externalLinks';
   import {
     readSidebarGroupJumpSnapshot,
+    sidebarAttentionQueue,
     sidebarJumpThreadIds,
   } from './lib/components/sidebar/sidebarListing';
   import {
@@ -254,7 +257,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   let lightbox = $derived(imageLightbox());
 
   function handleGlobalKeydown(ev: KeyboardEvent): void {
-    if (ev.defaultPrevented) return;
+    if (ev.defaultPrevented || isImeComposingEvent(ev)) return;
     // Let free-text inputs keep their typing behaviour. The palette overlay
     // mounts its own input handler that bypasses this branch naturally.
     const target = ev.target as HTMLElement | null;
@@ -344,6 +347,22 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     if (!targetId) return;
     const thread = getThreadById(targetId);
     if (thread) void openThreadFromNavigation(thread);
+  }
+
+  function requestNextAttention(pane: ThreadPane | null): void {
+    const queue = sidebarAttentionQueue();
+    if (queue.length === 0) {
+      addToast('info', 'Nothing else needs you');
+      return;
+    }
+    const focusedId = pane?.threadId ?? null;
+    const currentIdx = focusedId ? queue.findIndex((thread) => thread.id === focusedId) : -1;
+    if (currentIdx !== -1 && queue.length === 1) {
+      addToast('info', 'Nothing else needs you');
+      return;
+    }
+    const target = currentIdx === -1 ? queue[0] : queue[(currentIdx + 1) % queue.length];
+    void openThreadFromNavigation(target, pane);
   }
 
   function requestNewThread(openInNewPane: boolean): void {
@@ -679,6 +698,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       openGitDialog: requestGitDialog,
       focusThreadSearch: () => searchFocuser?.(),
       requestThreadJump,
+      requestNextAttention,
       isEditingFocusedIn,
       carryCaretIntoPane,
       navigateToAdjacentPane,

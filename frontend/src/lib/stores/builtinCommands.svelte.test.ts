@@ -2,7 +2,14 @@
 // honest about the live pane / terminal-focus state.
 
 import { isSidebarRail, setSidebarRail } from '../../test/helpers/sidebarLayout';
-import { getSidebarPeek, isSidebarNarrow, openSidebarPeek, sidebarPresentation } from './sidebarLayout.svelte';
+import {
+  getSidebarPeek,
+  isSidebarNarrow,
+  keepSidebarPeek,
+  openSidebarPeek,
+  registerSidebarRailNavigator,
+  sidebarPresentation,
+} from './sidebarLayout.svelte';
 import { setAppShellWidth } from './layoutMetrics.svelte';
 import { appStorageGet } from './appStorage';
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
@@ -574,6 +581,7 @@ function makeBuiltinHooks(overrides: Partial<BuiltinHooks> = {}): BuiltinHooks {
     openGitDialog: () => {},
     focusThreadSearch: () => {},
     requestThreadJump: () => {},
+    requestNextAttention: () => {},
     // The DOM capabilities App.svelte passes, real: the commands' tests
     // drive focus and the terminal drawer through them.
     isEditingFocusedIn,
@@ -2079,14 +2087,21 @@ describe('sidebar.cursor.open commands', () => {
       updatedAt: 0,
       archived: false,
     });
-    setSidebarCursorForTest('thread-target');
-    const pane = readyPane();
-    registerFixtureCommands(pane);
+    const row = document.createElement('div');
+    row.setAttribute('data-sidebar-thread-id', 'thread-target');
+    document.body.appendChild(row);
+    try {
+      setSidebarCursorForTest('thread-target');
+      const pane = readyPane();
+      registerFixtureCommands(pane);
 
-    runCommand('sidebar.cursor.open', makeCommandContext(pane, {}) as CommandContext);
+      runCommand('sidebar.cursor.open', makeCommandContext(pane, {}) as CommandContext);
 
-    expect(getSidebarCursorThreadId()).toBeNull();
-    resetSidebarCursorStore();
+      expect(getSidebarCursorThreadId()).toBeNull();
+    } finally {
+      row.remove();
+      resetSidebarCursorStore();
+    }
   });
 
   it('is gated on sidebarCursorActive so it is unenabled when no cursor exists', async () => {
@@ -2504,22 +2519,80 @@ describe('sidebar.toggle command', () => {
     expect(appStorageGet('sidebar:collapsed')).toBe('1');
   });
 
-  it('stepping the sidebar cursor from the rail docks the sidebar', async () => {
+  it('stepping the sidebar cursor from the rail delegates to the rail navigator without docking', () => {
     register();
-    setSidebarRail(true);
-    runCommand('sidebar.cursor.down', makeCommandContext(null, {}) as CommandContext);
-    expect(sidebarPresentation()).toBe('docked');
+    const steps: Array<{ kind: 'tile' | 'cursor'; delta: -1 | 1; fallback?: string | null }> = [];
+    const release = registerSidebarRailNavigator({
+      stepTile: (delta) => steps.push({ kind: 'tile', delta }),
+      stepCursor: (delta, fallback) => steps.push({ kind: 'cursor', delta, fallback }),
+    });
+    try {
+      setSidebarRail(true);
+      runCommand('sidebar.cursor.down', makeCommandContext(null, {}) as CommandContext);
+      runCommand('sidebar.cursor.up', makeCommandContext(null, {}) as CommandContext);
+      expect(sidebarPresentation()).toBe('rail');
+      expect(steps).toEqual([
+        { kind: 'cursor', delta: 1, fallback: null },
+        { kind: 'cursor', delta: -1, fallback: null },
+      ]);
+    } finally {
+      release();
+    }
   });
 
-  it.each(['wide', 'narrow'] as const)('stepping the sidebar cursor from an open peek docks the sidebar (%s window)', (width) => {
+  it.each(['wide', 'narrow'] as const)('stepping the sidebar cursor from an open peek delegates without docking (%s window)', (width) => {
     register();
-    setAppShellWidth(width === 'wide' ? 1600 : 600);
-    if (width === 'wide') setSidebarRail(true);
-    expect(isSidebarNarrow()).toBe(width === 'narrow');
-    openSidebarPeek();
-    expect(sidebarPresentation()).toBe('peek');
-    runCommand('sidebar.cursor.down', makeCommandContext(null, {}) as CommandContext);
-    expect(sidebarPresentation()).toBe('docked');
+    const calls: Array<{ delta: -1 | 1; fallback: string | null }> = [];
+    const release = registerSidebarRailNavigator({
+      stepTile: () => {},
+      stepCursor: (delta, fallback) => calls.push({ delta, fallback }),
+    });
+    try {
+      setAppShellWidth(width === 'wide' ? 1600 : 600);
+      if (width === 'wide') setSidebarRail(true);
+      expect(isSidebarNarrow()).toBe(width === 'narrow');
+      openSidebarPeek();
+      expect(sidebarPresentation()).toBe('peek');
+      runCommand('sidebar.cursor.down', makeCommandContext(null, {}) as CommandContext);
+      expect(sidebarPresentation()).toBe('peek');
+      expect(calls).toEqual([{ delta: 1, fallback: null }]);
+    } finally {
+      release();
+    }
+  });
+
+  it('registers sidebar.rail.next, sidebar.rail.previous, and thread.nextAttention as modal- and overlay-gated terminal-escape commands', () => {
+    const attentionCalls: unknown[] = [];
+    register({ requestNextAttention: (pane) => attentionCalls.push(pane) });
+    const tileSteps: number[] = [];
+    const release = registerSidebarRailNavigator({
+      stepTile: (delta) => tileSteps.push(delta),
+      stepCursor: () => {},
+    });
+    try {
+      for (const id of ['sidebar.rail.next', 'sidebar.rail.previous', 'thread.nextAttention']) {
+        const cmd = getCommand(id);
+        expect(cmd, id).toBeDefined();
+        expect(cmd?.editableReachable, id).toBe(true);
+        expect(TERMINAL_ESCAPE_COMMAND_IDS.has(id), id).toBe(true);
+        expect(PANE_NAV_COMMAND_IDS.has(id), id).toBe(false);
+        expect(isCommandEnabled(id, makeCommandContext(null, { anyModalOpen: false, overlayOpen: false }) as CommandContext), id).toBe(true);
+        expect(isCommandEnabled(id, makeCommandContext(null, { anyModalOpen: true }) as CommandContext), id).toBe(false);
+        expect(isCommandEnabled(id, makeCommandContext(null, { overlayOpen: true }) as CommandContext), id).toBe(false);
+      }
+      // Cursor stepping is also blocked while an overlay/modal is open.
+      for (const id of ['sidebar.cursor.down', 'sidebar.cursor.up']) {
+        expect(isCommandEnabled(id, makeCommandContext(null, { overlayOpen: true }) as CommandContext), id).toBe(false);
+        expect(isCommandEnabled(id, makeCommandContext(null, { anyModalOpen: true }) as CommandContext), id).toBe(false);
+      }
+      runCommand('sidebar.rail.next', makeCommandContext(null, {}) as CommandContext);
+      runCommand('sidebar.rail.previous', makeCommandContext(null, {}) as CommandContext);
+      runCommand('thread.nextAttention', makeCommandContext(null, {}) as CommandContext);
+      expect(tileSteps).toEqual([1, -1]);
+      expect(attentionCalls).toEqual([null]);
+    } finally {
+      release();
+    }
   });
 
   it('sidebar.focus-search from an open peek focuses at once and keeps the peek', () => {
@@ -2565,37 +2638,63 @@ describe('sidebar.toggle command', () => {
   it.each([
     { kind: 'project', rowKey: 'other' },
     { kind: 'assistants' },
-  ] as const)('sidebar cursor activate chords go inert in a peek at a part of the sidebar ($kind)', (part) => {
+  ] as const)('sidebar cursor activate chords require a rendered row, scoped permission, and no overlay ($kind)', (part) => {
     register();
-    setSidebarCursorForTest('thread-9');
-    const enabled = () => ['sidebar.cursor.open', 'sidebar.cursor.openInNewPane']
-      .map((id) => isCommandEnabled(id, makeCommandContext(null, {}) as CommandContext));
-    setSidebarRail(true);
-    openSidebarPeek(part);
-    expect(sidebarPresentation()).toBe('peek');
-    expect(enabled()).toEqual([false, false]);
-    // The whole sidebar shows its list, and the cursor in it.
-    openSidebarPeek();
-    expect(enabled()).toEqual([true, true]);
+    const row = document.createElement('div');
+    row.setAttribute('data-sidebar-thread-id', 'thread-9');
+    document.body.appendChild(row);
+    try {
+      setSidebarCursorForTest('thread-9');
+      const enabled = (extra: Partial<CommandContext['flags']> = {}) => ['sidebar.cursor.open', 'sidebar.cursor.openInNewPane']
+        .map((id) => isCommandEnabled(id, makeCommandContext(null, extra) as CommandContext));
+      setSidebarRail(true);
+      openSidebarPeek(part);
+      expect(sidebarPresentation()).toBe('peek');
+      expect(enabled()).toEqual([false, false]);
+      // Cursor scoped to this peek activates cleanly when its row is rendered.
+      setSidebarCursorForTest('thread-9', part);
+      expect(enabled()).toEqual([true, true]);
+      // Behind an overlay/dialog: inert.
+      expect(enabled({ overlayOpen: true })).toEqual([false, false]);
+      // Held alive for an open dialog: inert again.
+      keepSidebarPeek(part);
+      expect(enabled()).toEqual([false, false]);
+      keepSidebarPeek(null);
+      // The whole sidebar shows its list, and the cursor in it.
+      openSidebarPeek();
+      expect(enabled()).toEqual([true, true]);
+      // Row hidden (e.g. folded project or search filter): inert even in full peek/docked.
+      row.remove();
+      expect(enabled()).toEqual([false, false]);
+    } finally {
+      row.remove();
+    }
   });
 
   it('sidebar cursor activate chords go inert while the sidebar is hidden', () => {
     register();
-    setSidebarCursorForTest('thread-9');
-    expect(
-      (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
-    ).toBe(true);
+    const row = document.createElement('div');
+    row.setAttribute('data-sidebar-thread-id', 'thread-9');
+    document.body.appendChild(row);
+    try {
+      setSidebarCursorForTest('thread-9');
+      expect(
+        (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
+      ).toBe(true);
 
-    setSidebarRail(true);
-    expect(
-      (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
-    ).toBe(false);
+      setSidebarRail(true);
+      expect(
+        (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
+      ).toBe(false);
 
-    // Expanding hands the cursor back rather than discarding it.
-    setSidebarRail(false);
-    expect(
-      (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
-    ).toBe(true);
+      // Expanding hands the cursor back when its row is rendered.
+      setSidebarRail(false);
+      expect(
+        (makeCommandContext(null, {}) as CommandContext).flags.sidebarCursorActive,
+      ).toBe(true);
+    } finally {
+      row.remove();
+    }
   });
 });
 
@@ -2784,20 +2883,27 @@ describe('compact-gated commands', () => {
 
   it('disables the new-pane commands under the compact layout only', () => {
     const pane = readyPane();
-    setSidebarCursorForTest('thread-1');
-    const desktop = makeCommandContext(pane, {}) as CommandContext;
-    expect(desktop.flags.compactLayout).toBe(false);
-    expect(isCommandEnabled('thread.newPane', desktop)).toBe(true);
-    expect(isCommandEnabled('sidebar.cursor.openInNewPane', desktop)).toBe(true);
+    const row = document.createElement('div');
+    row.setAttribute('data-sidebar-thread-id', 'thread-1');
+    document.body.appendChild(row);
+    try {
+      setSidebarCursorForTest('thread-1');
+      const desktop = makeCommandContext(pane, {}) as CommandContext;
+      expect(desktop.flags.compactLayout).toBe(false);
+      expect(isCommandEnabled('thread.newPane', desktop)).toBe(true);
+      expect(isCommandEnabled('sidebar.cursor.openInNewPane', desktop)).toBe(true);
 
-    setCompactLayoutForTest(true);
-    const compact = makeCommandContext(pane, {}) as CommandContext;
-    expect(compact.flags.compactLayout).toBe(true);
-    expect(isCommandEnabled('thread.newPane', compact)).toBe(false);
-    expect(isCommandEnabled('sidebar.cursor.openInNewPane', compact)).toBe(false);
-    // The single-pane siblings stay available.
-    expect(isCommandEnabled('thread.new', compact)).toBe(true);
-    expect(isCommandEnabled('sidebar.cursor.open', compact)).toBe(true);
+      setCompactLayoutForTest(true);
+      const compact = makeCommandContext(pane, {}) as CommandContext;
+      expect(compact.flags.compactLayout).toBe(true);
+      expect(isCommandEnabled('thread.newPane', compact)).toBe(false);
+      expect(isCommandEnabled('sidebar.cursor.openInNewPane', compact)).toBe(false);
+      // The single-pane siblings stay available.
+      expect(isCommandEnabled('thread.new', compact)).toBe(true);
+      expect(isCommandEnabled('sidebar.cursor.open', compact)).toBe(true);
+    } finally {
+      row.remove();
+    }
   });
 
   // The list screen shows no pane, and the thread screen only the one its

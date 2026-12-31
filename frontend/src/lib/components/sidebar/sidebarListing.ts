@@ -5,8 +5,8 @@ import type { Thread, ThreadGroup } from '../../types/models';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { threadGroupBackend } from '../../transport/entityIndex';
-import { hiddenAssistantThread } from '../../stores/assistants.svelte';
-import { threadMachine, unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
+import { anyAssistantsOn, hiddenAssistantThread } from '../../stores/assistants.svelte';
+import { backendReachable, threadMachine, unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
 import { getProjectSortMode, isSidebarSectionShown, type ProjectSortMode } from '../../stores/sidebar.svelte';
 import { catalogTreeListed } from '../../stores/sidebarCatalogs';
 import { sidebarBackendVisible, sidebarDeviceFilterActive, sidebarThreadVisible } from '../../stores/sidebarDevices.svelte';
@@ -16,7 +16,9 @@ import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { getThreadGroups } from '../../stores/threadGroups.svelte';
 import { getThreadById, getThreadLiveActivityAt, getThreads } from '../../stores/threads.svelte';
 import { getEffectiveThreadStatus, getThreadWaitingOn } from '../../stores/threadStatuses.svelte';
+import { getThreadWorkerCounts } from '../../stores/threadWorkerSummaries.svelte';
 import { buildSidebarThreadTree, sidebarPinGroup, type SidebarTreeNode } from '../../utils/sidebarTree';
+import { hasUnread, threadWaitsOnYou } from '../../utils/threadStatusPill';
 import { bucketSidebarThreads, type SidebarBuckets } from './sidebarBuckets';
 import { buildSidebarEntries, rankOf, sidebarBucketOf, type SidebarEntry } from './sidebarEntries';
 
@@ -220,4 +222,91 @@ export function readSidebarGroupJumpSnapshot(pane: ThreadPane | null): SidebarGr
   }
 
   return { visibleGroups, focusedGroup, focusedThreadId };
+}
+
+/**
+ * Reachable threads ordered for `thread.nextAttention` (`alt+a`), ignoring
+ * the sidebar search query and respecting the device filter:
+ *   - Tier A: threads waiting on you (`threadWaitsOnYou`) or with blocked workers (`needYou > 0`).
+ *   - Tier B: threads with unread completions (`hasUnread`), excluding failed/interrupted.
+ * Within each tier: Assistants first (when enabled), then visible projects in
+ * the active sort order, each in `sidebarListTree` order.
+ */
+export function sidebarAttentionQueue(): Thread[] {
+  const buckets = listedSidebarBuckets('');
+  const ordered: Thread[] = [];
+  const seen = new Set<string>();
+  const collect = (nodes: readonly SidebarTreeNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === 'thread') {
+        if (!seen.has(node.thread.id)) {
+          seen.add(node.thread.id);
+          ordered.push(node.thread);
+        }
+      } else {
+        for (const child of node.children) {
+          if (!seen.has(child.thread.id)) {
+            seen.add(child.thread.id);
+            ordered.push(child.thread);
+          }
+        }
+      }
+    }
+  };
+  if (anyAssistantsOn()) {
+    collect(sidebarListTree(buckets.assistants, []));
+  }
+  const entries = sortSidebarEntries(
+    buildSidebarEntries({ visible: sidebarBackendVisible, previous: [] }),
+    getProjectSortMode(),
+  );
+  for (const entry of entries) {
+    collect(sidebarListTree(
+      buckets.threadsByProject.get(entry.rowKey) ?? [],
+      buckets.groupsByProject.get(entry.rowKey) ?? [],
+    ));
+  }
+
+  const reachable: Thread[] = [];
+  const ownedByParent = new Set<string>();
+  for (const thread of ordered) {
+    if (!backendReachable(threadMachine(thread.id, thread.projectId))) continue;
+    reachable.push(thread);
+    for (const workerId of getThreadWorkerCounts(thread.id).needYouIds) {
+      ownedByParent.add(workerId);
+    }
+  }
+
+  const tierA: Thread[] = [];
+  const tierB: Thread[] = [];
+  const claimedWorkerWaits = new Set<string>();
+  for (const thread of reachable) {
+    const liveStatus = getEffectiveThreadStatus(thread);
+    const counts = getThreadWorkerCounts(thread.id);
+    const ownWait = threadWaitsOnYou(thread, liveStatus) && !ownedByParent.has(thread.id);
+    let workerWait = false;
+    if (counts.needYouIds.length > 0) {
+      for (const workerId of counts.needYouIds) {
+        if (!claimedWorkerWaits.has(workerId)) {
+          workerWait = true;
+          claimedWorkerWaits.add(workerId);
+        }
+      }
+    } else if (counts.needYou > 0) {
+      workerWait = true;
+    }
+
+    if (ownWait || workerWait) {
+      tierA.push(thread);
+    } else if (
+      !threadWaitsOnYou(thread, liveStatus)
+      && liveStatus !== 'error'
+      && liveStatus !== 'setup-failed'
+      && liveStatus !== 'interrupted'
+      && hasUnread(thread)
+    ) {
+      tierB.push(thread);
+    }
+  }
+  return [...tierA, ...tierB];
 }

@@ -79,14 +79,14 @@ import { requestThreadActionConfirmation } from './threadActionConfirmations.sve
 import {
   clearSidebarCursor,
   getSidebarCursorThreadId,
-  isSidebarCursorShown,
-  stepSidebarCursor,
+  isSidebarCursorActivatable,
 } from './sidebarCursor.svelte';
 import {
   getSidebarPeek,
   openSidebarPeek,
-  revealSidebar,
   sidebarPresentation,
+  stepSidebarRailCursor,
+  stepSidebarRailTile,
   toggleSidebarCollapsed,
 } from './sidebarLayout.svelte';
 import {
@@ -125,6 +125,7 @@ export interface BuiltinCommandHooks {
   openGitDialog: (paneId: string, dialog: GitDialogKind) => void;
   focusThreadSearch: () => void;
   requestThreadJump: (index: number) => void;
+  requestNextAttention: (pane: ThreadPane | null) => void;
   // Focus and the terminal drawer are DOM work, which lives in components/:
   // the app hands those capabilities in.
   /** Whether a text caret is inside pane `paneId`. */
@@ -181,31 +182,16 @@ function openWorkspaceReview(pane: ThreadPane): void {
 }
 
 /**
- * Run a command whose target only exists while the sidebar is rendered
- * — the search input it focuses, or the row order it steps through
- * (`getVisibleSidebarThreadIds` reads the rendered tree).
- *
- * The rail unmounts all of that. Rather than let these chords become
- * silent no-ops (or worse, act on rows the user cannot see), a
- * sidebar-relative command brings the sidebar back and then runs: the
- * action lands on a row that is on screen. Stepping the row cursor docks
- * the sidebar, since the person keeps working its rows; focusing search
- * opens the full peek (in place of one project's, which has no search),
- * which the focus holds open until it leaves, and leaves the rail choice
- * alone. The numbered jumps are not sidebar-relative:
- * they open a thread and leave the sidebar as it is
- * (components/sidebar/sidebarListing.ts). `tick()` is what makes that
- * ordering real: the search field and the row order are both read from
- * the DOM, so both need the sidebar to have mounted.
+ * Run a command whose target only exists while the full sidebar search field
+ * is rendered (docked or full peek). Opening the full peek keeps the rail
+ * choice intact and leaves focus to hold the peek until dismissed.
  */
-function withSidebarVisible(run: () => void, via: 'dock' | 'peek' = 'dock'): void {
-  // The cursor docks even from an open peek; search is served by either.
-  if (sidebarPresentation() === 'docked' || (via === 'peek' && getSidebarPeek()?.kind === 'all')) {
+function withSidebarSearchVisible(run: () => void): void {
+  if (sidebarPresentation() === 'docked' || getSidebarPeek()?.kind === 'all') {
     run();
     return;
   }
-  if (via === 'dock') revealSidebar();
-  else openSidebarPeek();
+  openSidebarPeek();
   void tick().then(run);
 }
 
@@ -249,6 +235,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     openGitDialog,
     focusThreadSearch,
     requestThreadJump,
+    requestNextAttention,
     isEditingFocusedIn,
     carryCaretIntoPane,
     navigateToAdjacentPane,
@@ -604,8 +591,9 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Move Cursor Down',
     description: 'Move the sidebar selection cursor down one row.',
     icon: '↓',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
-    run: (ctx) => withSidebarVisible(() => stepSidebarCursor(1, ctx.pane?.threadId ?? null)),
+    run: (ctx) => { stepSidebarRailCursor(1, ctx.pane?.threadId ?? null); },
   });
 
   registerCommand({
@@ -613,8 +601,39 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Move Cursor Up',
     description: 'Move the sidebar selection cursor up one row.',
     icon: '↑',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
-    run: (ctx) => withSidebarVisible(() => stepSidebarCursor(-1, ctx.pane?.threadId ?? null)),
+    run: (ctx) => { stepSidebarRailCursor(-1, ctx.pane?.threadId ?? null); },
+  });
+
+  registerCommand({
+    id: 'sidebar.rail.next',
+    label: 'Sidebar: Next Rail Tile',
+    description: 'Open the next project or Assistants peek along the collapsed sidebar rail.',
+    icon: '↓',
+    when: '!anyModalOpen && !overlayOpen',
+    editableReachable: true,
+    run: () => stepSidebarRailTile(1),
+  });
+
+  registerCommand({
+    id: 'sidebar.rail.previous',
+    label: 'Sidebar: Previous Rail Tile',
+    description: 'Open the previous project or Assistants peek along the collapsed sidebar rail.',
+    icon: '↑',
+    when: '!anyModalOpen && !overlayOpen',
+    editableReachable: true,
+    run: () => stepSidebarRailTile(-1),
+  });
+
+  registerCommand({
+    id: 'thread.nextAttention',
+    label: 'Thread: Next Needing You',
+    description: 'Jump to the next thread waiting on you, or with unread activity.',
+    icon: '!',
+    when: '!anyModalOpen && !overlayOpen',
+    editableReachable: true,
+    run: (ctx) => requestNextAttention(ctx.pane),
   });
 
   registerCommand({
@@ -622,9 +641,10 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Open Cursor Thread',
     description: 'Open the thread under the sidebar cursor in the focused pane.',
     icon: '↵',
-    when: 'sidebarCursorActive',
+    when: 'sidebarCursorActive && !anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: (ctx) => {
+      if (!isSidebarCursorActivatable()) return;
       const id = getSidebarCursorThreadId();
       if (!id) return;
       const thread = getThreadById(id);
@@ -640,9 +660,10 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Open Cursor Thread in New Pane',
     description: 'Open the thread under the sidebar cursor in a new pane.',
     icon: '↵',
-    when: 'sidebarCursorActive && !compactLayout',
+    when: 'sidebarCursorActive && !compactLayout && !anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: () => {
+      if (!isSidebarCursorActivatable()) return;
       const id = getSidebarCursorThreadId();
       if (!id) return;
       const thread = getThreadById(id);
@@ -715,7 +736,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     id: 'search.threads',
     label: 'Threads: Focus Search',
     icon: '⌕',
-    run: () => withSidebarVisible(focusThreadSearch, 'peek'),
+    run: () => withSidebarSearchVisible(focusThreadSearch),
   });
 
   // Same behaviour as search.threads under the id the default chord
@@ -727,7 +748,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     description: 'Move focus to the sidebar search input.',
     icon: '⌕',
     editableReachable: true,
-    run: () => withSidebarVisible(focusThreadSearch, 'peek'),
+    run: () => withSidebarSearchVisible(focusThreadSearch),
   });
 
   registerCommand({
@@ -1242,9 +1263,9 @@ export function makeCommandContext(pane: ThreadPane | null, extra: Partial<Comma
     sendInFlight: isSendInFlight(pane?.threadId ?? null, pane?.sendInFlight ?? false),
     hasPendingPrompt: pane ? pane.pendingApprovals.length > 0 || pane.pendingUserInputs.length > 0 : false,
     canForkActiveThread: !!thread?.sessionRef && providerSupports(thread?.provider, 'fork'),
-    // The activate chords are inert while the cursor's list does not show:
-    // they would open a thread chosen by a selection nobody can see.
-    sidebarCursorActive: getSidebarCursorThreadId() !== null && isSidebarCursorShown(),
+    // The activate chords are inert while the cursor's row is not rendered
+    // in the active sidebar: they would open a thread nobody can see.
+    sidebarCursorActive: isSidebarCursorActivatable(),
     jumpModifierHeld: isJumpModifierHeld(),
     anyPickerOpen: false,
     // The settings overlay and the tool panes scope their chords off these.

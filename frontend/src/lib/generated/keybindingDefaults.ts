@@ -174,6 +174,24 @@ export const KEYBINDING_DEFAULTS: readonly KeybindingRule[] = [
     "defaultKey": "alt+shift+enter"
   },
   {
+    "key": "alt+j",
+    "command": "sidebar.rail.next",
+    "defaultId": "sidebar.rail.next",
+    "defaultKey": "alt+j"
+  },
+  {
+    "key": "alt+k",
+    "command": "sidebar.rail.previous",
+    "defaultId": "sidebar.rail.previous",
+    "defaultKey": "alt+k"
+  },
+  {
+    "key": "alt+a",
+    "command": "thread.nextAttention",
+    "defaultId": "thread.nextAttention",
+    "defaultKey": "alt+a"
+  },
+  {
     "key": "mod+t",
     "command": "browser.newTab",
     "when": "browserPaneFocused",

@@ -39,13 +39,24 @@ export const TERMINAL_MANAGEMENT_COMMAND_IDS: ReadonlySet<string> = new Set([
 // pane-nav chords, so a terminal pane can be maximized from inside its xterm.
 const PANE_PROMOTE_COMMAND_ID = 'pane.togglePromoted';
 
+// Collapsed rail navigation (alt+j / alt+k) and jump-to-next-attention (alt+a).
+// Un-gated like the pane-nav chords so they escape a focused xterm instead of
+// encoding to the PTY. Kept separate from PANE_NAV_COMMAND_IDS so pane-nav-only
+// consumers do not absorb them.
+export const RAIL_NAV_COMMAND_IDS: ReadonlySet<string> = new Set([
+  'sidebar.rail.next',
+  'sidebar.rail.previous',
+  'thread.nextAttention',
+]);
+
 // Every command id the terminal key handler lets bubble out of a focused xterm:
-// pane navigation and promotion, terminal.refresh, and tab/pane management. TerminalBody
-// passes this to eventEscapesTerminalToCommand so all of these chords reach
-// App.svelte's window keydown handler instead of the PTY.
+// pane navigation and promotion, rail navigation, terminal.refresh, and
+// tab/pane management. TerminalBody passes this to eventEscapesTerminalToCommand
+// so all of these chords reach App.svelte's window keydown handler instead of the PTY.
 export const TERMINAL_ESCAPE_COMMAND_IDS: ReadonlySet<string> = new Set([
   ...PANE_NAV_COMMAND_IDS,
   PANE_PROMOTE_COMMAND_ID,
+  ...RAIL_NAV_COMMAND_IDS,
   TERMINAL_REFRESH_COMMAND_ID,
   ...TERMINAL_MANAGEMENT_COMMAND_IDS,
 ]);
