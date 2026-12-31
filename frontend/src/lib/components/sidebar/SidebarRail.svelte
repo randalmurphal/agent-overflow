@@ -24,6 +24,7 @@
   import { projectIcon } from '../../stores/projectIcons.svelte';
   import type { Thread } from '../../types/models';
   import { formatPathLabel } from '../../utils/pathDisplay';
+  import { createLifetime } from '../../utils/lifetime';
   import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
   import { trackScrollEdges, type ScrollEdges } from '../../utils/scrollEdges';
   import Icon from '../primitives/Icon.svelte';
@@ -114,13 +115,13 @@
     onHoverPeek(event, target, tile);
   }
   function railLifecycle(): () => void {
-    const cancel = () => onCancelHover();
-    window.addEventListener('blur', cancel);
-    return () => {
-      window.removeEventListener('blur', cancel);
+    const life = createLifetime();
+    life.listen(window, 'blur', () => onCancelHover());
+    life.add(() => {
       closeMenu();
       onCancelHover();
-    };
+    });
+    return life.dispose;
   }
 </script>
 

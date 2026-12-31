@@ -343,6 +343,74 @@ describe('a peek at one project', () => {
     expect(peekEl()).toBe(panel);
   });
 
+  it('New Group from inside a hover-opened card holds it across a slow RPC until rename focuses, and releases on failure', async () => {
+    await mount(['one', 'two']);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
+    let resolveCreate!: (group: { id: string; projectId: string; name: string; createdAt: number; updatedAt: number }) => void;
+    setBindingMock('CreateThreadGroup', () => new Promise((resolve) => { resolveCreate = resolve; }));
+
+    // Open project one purely by hover, move into the card, click its header
+    // New Group button, then move the pointer out onto the panes and over tile two.
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    const panel = peekEl()!;
+    expect(panel).not.toBeNull();
+    tile('one').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    panel.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    panel.querySelector<HTMLButtonElement>('[data-testid="project-item-new-group"]')!.click();
+    panel.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    await tick();
+
+    // Past 3× the leave grace: the hold keeps card one open and blocks switching to two.
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 3);
+    await tick();
+    expect(peekEl()).toBe(panel);
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'one' });
+    tile('two').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+
+    // Resolve the RPC and let both the row's rename focus and the rAF hold release run.
+    resolveCreate({ id: 'g-hover', projectId: 'one', name: 'New Group', createdAt: 1, updatedAt: 1 });
+    await tick();
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+    const input = panel.querySelector<HTMLInputElement>('input[aria-label="Rename Group"]');
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    // Focus in the rename input continues holding the card after the RPC hold has released.
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 2);
+    await tick();
+    expect(peekEl()).toBe(panel);
+
+    // On failure inside a hover-opened card, the hold releases and the card closes after grace.
+    closeSidebarPeek();
+    await tick();
+    let rejectCreate!: (err: Error) => void;
+    setBindingMock('CreateThreadGroup', () => new Promise((_resolve, reject) => { rejectCreate = reject; }));
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    const failingPanel = peekEl()!;
+    expect(failingPanel).not.toBeNull();
+    tile('one').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    failingPanel.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    failingPanel.querySelector<HTMLButtonElement>('[data-testid="project-item-new-group"]')!.click();
+    failingPanel.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    await tick();
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 2);
+    await tick();
+    expect(peekEl()).toBe(failingPanel);
+    rejectCreate(new Error('backend offline'));
+    await tick();
+    await Promise.resolve();
+    await tick();
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
+    await tick();
+    expect(peekEl()).toBeNull();
+  });
+
   it('hovering another tile does not switch away while a dialog is open in a hover-opened card or a tile menu is open', async () => {
     await mount(['one', 'two']);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

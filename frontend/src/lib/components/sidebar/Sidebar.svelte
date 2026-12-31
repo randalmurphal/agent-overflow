@@ -14,6 +14,7 @@
     getSidebarPeekWidth,
     getSidebarShownWidth,
     isSamePeek,
+    isSidebarPeekHeld,
     keepSidebarPeek,
     openSidebarPeek,
     persistSidebarWidth,
@@ -220,6 +221,7 @@
     return peek?.kind === 'all'
       || (scopedPeek && peekOpenedBy === 'click')
       || peekKept
+      || isSidebarPeekHeld()
       || dragFromPeek
       || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isEditingIn(peekEl)));
   }
@@ -234,12 +236,17 @@
     isShowing: (target) => isSamePeek(peek, target),
     held: () =>
       (scopedPeek && peekOpenedBy === 'click')
+      || isSidebarPeekHeld()
       || pointerInPeek
       || (scopedPeek && hoveredTarget !== null && isSamePeek(peek, hoveredTarget))
       || dragFromPeek
       || (peekEl !== null && (focusHoldsPeek(peekEl) || hasOpenSurfaceOwnedBy(peekEl))),
   });
   onDestroy(peekIntent.dispose);
+
+  $effect(() => {
+    if (!isSidebarPeekHeld() && peekEl !== null) peekIntent.release();
+  });
 
   // The project was removed, archived or filtered away, or every computer
   // turned its assistants off.

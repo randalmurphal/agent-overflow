@@ -101,6 +101,7 @@ const collapsed = store.state(readPersistedCollapsed);
 const narrowPinned = store.state(() => false);
 const peek = store.raw<SidebarPeekState>(() => null);
 const keptPeek = store.raw<SidebarPeekState>(() => null);
+const peekHoldCount = store.state(() => 0);
 
 /** Stored preferred width at 100% zoom. */
 export function getSidebarWidth(): number {
@@ -176,6 +177,25 @@ export function closeSidebarPeek(): void {
  */
 export function keepSidebarPeek(shown: SidebarPeekState): void {
   keptPeek.current = shown;
+}
+
+/**
+ * Holds an open peek across an async action (e.g. creating a thread group
+ * whose row will take inline-rename focus once the RPC answers). Returns
+ * an idempotent release callback.
+ */
+export function holdSidebarPeek(): () => void {
+  peekHoldCount.current += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    peekHoldCount.current = Math.max(0, peekHoldCount.current - 1);
+  };
+}
+
+export function isSidebarPeekHeld(): boolean {
+  return peekHoldCount.current > 0;
 }
 
 /** The peek's width: the preferred width at the current zoom, never below
