@@ -510,10 +510,14 @@ Mechanism in
   The rule is `isSidebarNarrow` in `frontend/src/lib/stores/sidebarLayout.svelte.ts`.
 - The rail is a column of icons to work from: the toggle, a tile per listed
   project (and one for the assistants), the tools, Search and Settings.
-  Resting the mouse on it shows tooltips and opens nothing; a peek opens on
-  a click (2026-12-29, replacing the peek on hover of 2026-12-11). A tile
-  opens its project, or the assistants, beside the rail, shown open without
-  writing its fold, and stays until it is dismissed.
+  Hovering a project or Assistants tile opens its scoped peek beside the rail
+  after a short dwell (and switches between tiles with a shorter dwell), and
+  leaving both the tile and the card closes it after a short grace unless held
+  by focus, a menu, a dialog or a drag; clicking a tile opens or promotes it
+  pinned until dismissed (2026-12-30, replacing click-only of 2026-12-29).
+  Resting on the toggle, tools, Search or Settings shows tooltips and opens
+  nothing. A tile opens its project, or the assistants, shown open without
+  writing its fold.
   Search, from the rail or by its chord, lays the whole sidebar over the
   panes with the search focused instead of expanding the sidebar for good.
   No peek moves the panes or saves anything. Stepping the sidebar row cursor

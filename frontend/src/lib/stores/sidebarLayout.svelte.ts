@@ -101,6 +101,11 @@ const collapsed = store.state(readPersistedCollapsed);
 const narrowPinned = store.state(() => false);
 const peek = store.raw<SidebarPeekState>(() => null);
 const keptPeek = store.raw<SidebarPeekState>(() => null);
+const peekHolds = store.raw<ReadonlySet<symbol>>(() => new Set());
+
+function clearPeekHolds(): void {
+  if (peekHolds.current.size > 0) peekHolds.current = new Set();
+}
 
 /** Stored preferred width at 100% zoom. */
 export function getSidebarWidth(): number {
@@ -162,10 +167,13 @@ export function isSamePeek(a: SidebarPeekState, b: SidebarPeekState): boolean {
 export function openSidebarPeek(target: SidebarPeekTarget = PEEK_ALL): void {
   if (sidebarPresentation() === 'docked' || isSamePeek(peek.current, target)) return;
   peek.current = target;
+  clearPeekHolds();
 }
 
 export function closeSidebarPeek(): void {
+  if (peek.current === null) return;
   peek.current = null;
+  clearPeekHolds();
 }
 
 /**
@@ -176,6 +184,41 @@ export function closeSidebarPeek(): void {
  */
 export function keepSidebarPeek(shown: SidebarPeekState): void {
   keptPeek.current = shown;
+}
+
+export interface SidebarPeekHold {
+  /** Whether the initiating peek is still the active peek (or the action started docked). */
+  stillOpen(): boolean;
+  release(): void;
+}
+
+/**
+ * Holds the currently open peek across an async action (e.g. creating a thread
+ * group whose row will take inline-rename focus once the RPC answers), scoped
+ * to that peek's lifetime. Dismissing or replacing the peek immediately clears
+ * active holds so `stillOpen()` becomes false and stale renames are skipped.
+ */
+export function holdSidebarPeek(): SidebarPeekHold {
+  if (sidebarPresentation() !== 'peek') {
+    return { stillOpen: () => true, release: () => {} };
+  }
+  const token = Symbol('peek-hold');
+  const next = new Set(peekHolds.current);
+  next.add(token);
+  peekHolds.current = next;
+  return {
+    stillOpen: () => sidebarPresentation() === 'peek' && peekHolds.current.has(token),
+    release: () => {
+      if (!peekHolds.current.has(token)) return;
+      const pruned = new Set(peekHolds.current);
+      pruned.delete(token);
+      peekHolds.current = pruned;
+    },
+  };
+}
+
+export function isSidebarPeekHeld(): boolean {
+  return sidebarPresentation() === 'peek' && peekHolds.current.size > 0;
 }
 
 /** The peek's width: the preferred width at the current zoom, never below
@@ -207,7 +250,10 @@ function setPersistedCollapsed(next: boolean): void {
  */
 export function revealSidebar(): void {
   if (isSidebarNarrow()) narrowPinned.current = true;
-  peek.current = null;
+  if (peek.current !== null) {
+    peek.current = null;
+    clearPeekHolds();
+  }
   setPersistedCollapsed(false);
 }
 
@@ -241,7 +287,10 @@ export function toggleSidebarCollapsed(): void {
  */
 export function pruneSidebarTransientState(): void {
   if (narrowPinned.current && !isSidebarNarrow()) narrowPinned.current = false;
-  if (peek.current && sidebarPresentation() === 'docked') peek.current = null;
+  if (peek.current && sidebarPresentation() === 'docked') {
+    peek.current = null;
+    clearPeekHolds();
+  }
 }
 
 /**

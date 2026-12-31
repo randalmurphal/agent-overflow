@@ -32,6 +32,7 @@ import { updateThreadGroupState } from '../../stores/threads.svelte';
 import { openDraftThreadForProject } from '../../stores/threadCreation.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { revealProject } from '../../stores/sidebarEntryContinuity.svelte';
+import { holdSidebarPeek, type SidebarPeekHold } from '../../stores/sidebarLayout.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { threadRowFrameMark } from '../../stores/threadRowFrames';
 import { addErrorToast, addToast } from '../../stores/toast.svelte';
@@ -70,6 +71,31 @@ async function createThreadGroup(projectId: string, name: string): Promise<Threa
 }
 
 /**
+ * Keep an open hover peek alive across group creation and the animation
+ * frame `ThreadGroupRow` takes to mount and focus its inline rename input.
+ * If the user explicitly dismisses or replaces the peek before the RPC
+ * resolves, the hold drops immediately and the stale rename is skipped.
+ */
+async function withPeekHold<T>(
+  fn: (hold: SidebarPeekHold) => Promise<T>,
+  willFocusRename: (result: T, hold: SidebarPeekHold) => boolean,
+): Promise<T> {
+  const hold = holdSidebarPeek();
+  let holdForRename = false;
+  try {
+    const result = await fn(hold);
+    holdForRename = willFocusRename(result, hold);
+    return result;
+  } finally {
+    if (holdForRename && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(hold.release));
+    } else {
+      hold.release();
+    }
+  }
+}
+
+/**
  * Create, and ask the new row to open inline rename over the "New Group"
  * placeholder. The request is made HERE, never by a caller: the row picks
  * it up on mount or, when it mounted first, when the request lands (the
@@ -79,9 +105,11 @@ export async function createThreadGroupAction(
   projectId: string,
   name: string = NEW_THREAD_GROUP_NAME,
 ): Promise<ThreadGroup | null> {
-  const created = await createThreadGroup(projectId, name);
-  if (created) requestGroupRename(created.id);
-  return created;
+  return withPeekHold(async (hold) => {
+    const created = await createThreadGroup(projectId, name);
+    if (created && hold.stillOpen()) requestGroupRename(created.id);
+    return created;
+  }, (created, hold) => created !== null && hold.stillOpen());
 }
 
 /**
@@ -95,11 +123,13 @@ export async function createThreadGroupAndMoveAction(
   projectId: string,
   threadIds: readonly string[],
 ): Promise<ThreadGroup | null> {
-  const created = await createThreadGroup(projectId, NEW_THREAD_GROUP_NAME);
-  if (!created) return null;
-  await moveThreadsToGroupAction(threadIds, created.id);
-  requestGroupRename(created.id);
-  return created;
+  return withPeekHold(async (hold) => {
+    const created = await createThreadGroup(projectId, NEW_THREAD_GROUP_NAME);
+    if (!created) return null;
+    await moveThreadsToGroupAction(threadIds, created.id);
+    if (hold.stillOpen()) requestGroupRename(created.id);
+    return created;
+  }, (created, hold) => created !== null && hold.stillOpen());
 }
 
 /**

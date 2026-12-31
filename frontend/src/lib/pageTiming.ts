@@ -10,9 +10,13 @@ import { DEFAULT_METHOD_BUDGET_MS, METHOD_ANSWER_MARGIN_MS } from './transport/m
 export const TOAST_MS = 5_000;
 
 /**
- * The desktop sidebar's full peek (components/sidebar/sidebarPeek.ts):
- * the grace after whatever held it open lets go.
+ * The desktop sidebar's peek timings (components/sidebar/sidebarPeek.ts):
+ * initial hover dwell on a rail tile, shorter switch dwell between tiles
+ * while a tile's peek is already open, and the leave grace after whatever
+ * held a peek open lets go.
  */
+export const PEEK_OPEN_DWELL_MS = 160;
+export const PEEK_SWITCH_DWELL_MS = 80;
 export const PEEK_LEAVE_GRACE_MS = 150;
 
 /**

@@ -4,8 +4,8 @@
   // scroll area, the tools, and Search and Settings at the bottom.
   //
   // A project or Assistants tile opens that part of the sidebar beside the
-  // rail, and Search the whole of it; `Sidebar.svelte` owns that peek.
-  // Resting on the rail opens nothing (docs/decisions.md).
+  // rail on hover or click, and Search lays the whole sidebar over the panes;
+  // `Sidebar.svelte` owns that peek (docs/decisions.md).
   //
   // The component stays mounted while the rail does not show, so a project
   // menu's confirmation or icon dialog outlives the sidebar expanding.
@@ -24,6 +24,7 @@
   import { projectIcon } from '../../stores/projectIcons.svelte';
   import type { Thread } from '../../types/models';
   import { formatPathLabel } from '../../utils/pathDisplay';
+  import { createLifetime } from '../../utils/lifetime';
   import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
   import { trackScrollEdges, type ScrollEdges } from '../../utils/scrollEdges';
   import Icon from '../primitives/Icon.svelte';
@@ -49,13 +50,32 @@
     peek: SidebarPeekState;
     /** A tile was pressed: open its part of the sidebar, or close it again. */
     onTogglePeek: (target: SidebarPeekTarget, tile: HTMLElement) => void;
-    /** Show that part, leaving it open when it already is. */
+    /** Open that part of the sidebar and pin it open (e.g. New Group from the tile menu). */
     onOpenPeek: (target: SidebarPeekTarget, tile: HTMLElement) => void;
+    /** The mouse entered a project or Assistants tile. */
+    onHoverPeek: (event: PointerEvent, target: SidebarPeekTarget, tile: HTMLElement) => void;
+    /** The mouse left a project or Assistants tile. */
+    onLeavePeek: (event: PointerEvent) => void;
+    /** Cancel any pending hover dwell (e.g. menu opened or rail left). */
+    onCancelHover: () => void;
     onSearch: () => void;
     onOpenSettings?: () => void;
   }
 
-  let { model, pane, shown, covered, peek, onTogglePeek, onOpenPeek, onSearch, onOpenSettings }: Props = $props();
+  let {
+    model,
+    pane,
+    shown,
+    covered,
+    peek,
+    onTogglePeek,
+    onOpenPeek,
+    onHoverPeek,
+    onLeavePeek,
+    onCancelHover,
+    onSearch,
+    onOpenSettings,
+  }: Props = $props();
 
   const NO_THREADS: readonly Thread[] = [];
   const ASSISTANTS: SidebarPeekTarget = { kind: 'assistants' };
@@ -82,28 +102,43 @@
   }
 
   function openMenu(entry: SidebarEntry, tile: HTMLElement): void {
+    onCancelHover();
     menu = {
       target: projectTarget(entry, labelOf(entry)),
       peek: { kind: 'project', rowKey: entry.rowKey },
     };
     menuTile = tile;
   }
+
+  function hoverTile(event: PointerEvent, target: SidebarPeekTarget, tile: HTMLElement): void {
+    if (menuTile !== null) return;
+    onHoverPeek(event, target, tile);
+  }
+  function railLifecycle(): () => void {
+    const life = createLifetime();
+    life.listen(window, 'blur', () => onCancelHover());
+    life.add(() => {
+      closeMenu();
+      onCancelHover();
+    });
+    return life.dispose;
+  }
 </script>
 
 {#if shown}
   {#if hasMacIntegratedChrome()}
     <!-- Outside the scrolling rail and pane stacking contexts. -->
-    <div class="mac-corner absolute left-0 top-0 z-[32] flex items-center justify-center bg-surface-1" inert={covered} data-testid="mac-sidebar-corner">
+    <div class="mac-corner absolute left-0 top-0 z-[32] flex items-center justify-center bg-surface-0" inert={covered} data-testid="mac-sidebar-corner">
       <SidebarToggleButton />
     </div>
   {/if}
   <aside
-    class="sidebar-rail list-scroll-surface flex h-full w-12 shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border-subtle bg-surface-1 pt-3"
+    class="sidebar-rail list-scroll-surface flex h-full w-12 shrink-0 flex-col items-center overflow-x-hidden overflow-y-auto border-r border-border-subtle bg-transparent pt-3"
     aria-label="Sidebar rail"
     data-testid="sidebar-rail"
     inert={covered}
     {@attach enter}
-    {@attach () => closeMenu}
+    {@attach railLifecycle}
   >
     {#if !hasMacIntegratedChrome()}
       <div class="flex shrink-0"><SidebarToggleButton /></div>
@@ -124,6 +159,8 @@
             open={peek?.kind === 'assistants'}
             testId="sidebar-rail-assistants"
             onPress={(tile) => onTogglePeek(ASSISTANTS, tile)}
+            onHover={(event, tile) => hoverTile(event, ASSISTANTS, tile)}
+            onLeave={onLeavePeek}
           >
             <span class="grid size-8 place-items-center rounded-[22%] bg-surface-2 text-fg-muted">
               <Icon icon={UsersRound} size={18} class="opacity-100" />
@@ -140,6 +177,8 @@
             testId="sidebar-rail-project"
             projectId={entry.id}
             onPress={(tile) => onTogglePeek(target, tile)}
+            onHover={(event, tile) => hoverTile(event, target, tile)}
+            onLeave={onLeavePeek}
             onMenu={(tile) => openMenu(entry, tile)}
           >
             <ProjectIcon icon={projectIcon(entry.id)} name={entry.name} size={32} tile />
@@ -147,10 +186,10 @@
         {/each}
       </div>
       {#if edges.start}
-        <div class="pointer-events-none absolute inset-x-0 top-0 h-4 bg-linear-to-b from-surface-1 to-transparent" data-testid="sidebar-rail-fade-start"></div>
+        <div class="pointer-events-none absolute inset-x-0 top-0 h-4 bg-linear-to-b from-surface-0 to-transparent" data-testid="sidebar-rail-fade-start"></div>
       {/if}
       {#if edges.end}
-        <div class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-linear-to-t from-surface-1 to-transparent" data-testid="sidebar-rail-fade-end"></div>
+        <div class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-linear-to-t from-surface-0 to-transparent" data-testid="sidebar-rail-fade-end"></div>
       {/if}
     </div>
     <ToolsRow vertical />
@@ -176,7 +215,7 @@
           </IconButton>
           {#if updatePending}
             <span
-              class="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-accent ring-2 ring-surface-1"
+              class="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-accent ring-2 ring-surface-0"
               data-testid="sidebar-rail-update-dot"
             ></span>
           {/if}
