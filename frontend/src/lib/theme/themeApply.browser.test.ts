@@ -140,6 +140,19 @@ describe('accent foreground derivation', () => {
     expect(derived?.themeId).toBe('pale');
   });
 
+  it('derives warning-fg for dark-amber light themes and bright-amber dark themes', () => {
+    const amber = theme('amber', {
+      dark: { colors: { warning: '#f2c14e' } },
+      light: { colors: { warning: '#7a4a00' } },
+    });
+    const resolved = resolveTheme(
+      input({ themes: [amber], appearance: { uiTheme: 'amber', codeTheme: 'github' } }),
+    );
+    const enriched = enrichDeclarations(resolved.declarations, []);
+    expect(enriched.root.find((decl) => decl.key === 'warning-fg')?.value).toBe(BLACK);
+    expect(enriched.light.find((decl) => decl.key === 'warning-fg')?.value).toBe(WHITE);
+  });
+
   it('never overrides a foreground the theme states itself', () => {
     const explicit = theme('explicit', {
       dark: { colors: { accent: 'oklch(0.93 0.06 95)', 'accent-fg': '#123456' } },

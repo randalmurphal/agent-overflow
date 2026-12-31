@@ -71,9 +71,8 @@
   <button
     type="button"
     class={[
-      'relative size-8 shrink-0 cursor-pointer rounded-[22%] transition-[opacity,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
+      'group/tile relative size-8 shrink-0 cursor-pointer rounded-[22%] transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
       open ? 'ring-1 ring-border-strong' : '',
-      active || elsewhere || open ? 'opacity-100' : 'opacity-85 hover:opacity-100',
     ]}
     aria-label={label}
     title={open ? undefined : label}
@@ -89,14 +88,16 @@
     oncontextmenu={handleContextMenu}
     {@attach active && revealInRail}
   >
-    {@render children()}
+    <span class={['block size-full transition-opacity', active || elsewhere || open ? 'opacity-100' : 'opacity-85 group-hover/tile:opacity-100']}>
+      {@render children()}
+    </span>
     <CountBadge
       count={signals.needYou}
       tone="warning"
       solid
       title={`${signals.needYou} waiting on you`}
       testId="sidebar-rail-need-you"
-      class="rail-badge pointer-events-none absolute -right-1 -top-1 px-1"
+      class="rail-badge pointer-events-none absolute -right-1 -top-1"
     />
     {#if signals.activity}
       <span

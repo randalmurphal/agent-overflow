@@ -21,7 +21,7 @@
     accent: 'bg-accent/15 text-accent',
   };
   const SOLID_TONE: Record<Props['tone'], string> = {
-    warning: 'bg-warning text-scrim font-semibold ring-[1.5px] ring-surface-0',
+    warning: 'bg-warning text-warning-fg font-semibold ring-[1.5px] ring-surface-0',
     accent: 'bg-accent text-accent-fg font-semibold ring-[1.5px] ring-surface-0',
   };
 </script>
@@ -29,7 +29,8 @@
 {#if count > 0}
   <span
     class={[
-      'shrink-0 rounded-full px-1.5 py-px text-[0.6875rem] font-medium leading-tight tabular-nums',
+      'shrink-0 rounded-full py-px text-[0.6875rem] font-medium leading-tight tabular-nums',
+      solid ? 'px-1' : 'px-1.5',
       solid ? SOLID_TONE[tone] : TONE[tone],
       className,
     ].join(' ')}

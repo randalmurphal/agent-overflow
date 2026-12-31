@@ -374,11 +374,17 @@ type ProjectRollupInput = Pick<
   'threads' | 'statusOf' | 'liveStatusOf' | 'waitingOnOf' | 'unreachableMachineOf'
 >;
 
+interface RailNeedYouSplit {
+  workerNeedYouOf: (threadId: string) => number;
+  workerNeedYouIdsOf?: (threadId: string) => readonly string[];
+}
+
 function rollupThreadsInternal(
   input: ProjectRollupInput,
-  splitNeedYou: { workerNeedYouOf: (threadId: string) => number } | null,
+  splitNeedYou: RailNeedYouSplit | null,
 ): SidebarRailSignals {
-  let needYou = 0;
+  const waitingIds = splitNeedYou !== null ? new Set<string>() : null;
+  let legacyScalarNeedYou = 0;
   let bestThread: Thread | null = null;
   let bestSortGroup: ThreadStatusSortGroup | null = null;
   let bestLiveStatus: ThreadLiveStatus = 'idle';
@@ -391,7 +397,13 @@ function rollupThreadsInternal(
     const unreachableMachine = input.unreachableMachineOf?.(thread) ?? null;
     if (splitNeedYou !== null && unreachableMachine === null) {
       const waits = threadWaitsOnYou(thread, ownLiveStatus);
-      needYou += (waits ? 1 : 0) + Math.max(0, splitNeedYou.workerNeedYouOf(thread.id));
+      if (waits) waitingIds!.add(thread.id);
+      const workerIds = splitNeedYou.workerNeedYouIdsOf?.(thread.id);
+      if (workerIds && workerIds.length > 0) {
+        for (const id of workerIds) waitingIds!.add(id);
+      } else {
+        legacyScalarNeedYou += Math.max(0, splitNeedYou.workerNeedYouOf(thread.id));
+      }
       if (waits) continue;
     }
     const resolvedPill = resolveThreadStatusPill(thread, ownLiveStatus, input.waitingOnOf?.(thread.id));
@@ -418,7 +430,7 @@ function rollupThreadsInternal(
     }
   }
   return {
-    needYou,
+    needYou: (waitingIds?.size ?? 0) + legacyScalarNeedYou,
     activity: bestPill === null ? null : { liveStatus: bestLiveStatus, pill: bestPill },
   };
 }
@@ -434,11 +446,16 @@ export function rollupProjectThreads(input: ProjectRollupInput): SidebarStatusRo
 
 /**
  * Disjoint rail-tile signals: `needYou` counts reachable waiting threads plus
- * their blocked workers; `activity` rolls up every other thread so a waiting
- * item never masks a running agent or unread completion.
+ * their blocked workers (deduplicated by worker thread id when reported so a
+ * standalone or grouped worker in the same project is never counted twice);
+ * `activity` rolls up every other thread so a waiting item never masks a
+ * running agent or unread completion.
  */
 export function rollupRailSignals(
-  input: ProjectRollupInput & { workerNeedYouOf: (threadId: string) => number },
+  input: ProjectRollupInput & RailNeedYouSplit,
 ): SidebarRailSignals {
-  return rollupThreadsInternal(input, { workerNeedYouOf: input.workerNeedYouOf });
+  return rollupThreadsInternal(input, {
+    workerNeedYouOf: input.workerNeedYouOf,
+    workerNeedYouIdsOf: input.workerNeedYouIdsOf,
+  });
 }

@@ -120,7 +120,7 @@ describe('rail tiles', () => {
     // running stays in the bottom-right dot without being masked.
     projectTurnStarted('t-one', 'turn', 0, 0);
     setBindingMock('ListThreadWorkerSummaries', async () => ({
-      summaries: [{ threadId: 't-two', open: 1, background: 0, needYou: 2 }],
+      summaries: [{ threadId: 't-two', open: 2, background: 0, needYou: 2, needYouIds: ['w-a', 'w-b'] }],
       next: '',
     }));
     await refreshThreadWorkerSummaries();
@@ -149,6 +149,35 @@ describe('rail tiles', () => {
     await tick();
     expect(tile('three').parentElement!.querySelector('[data-testid="sidebar-rail-open-tick"]')).toBeNull();
     expect(rail.querySelector('[data-testid="sidebar-rail-active-pill"]')).not.toBeNull();
+  });
+
+  it('deduplicates a same-project standalone worker in the tile waiting count (1 then 0 after answering)', async () => {
+    setBindingMock('ListProjects', async () => [project('one', 0)]);
+    setBindingMock('ListThreads', async () => [thread('t-parent', 'one'), thread('t-worker', 'one')]);
+    setBindingMock('ListThreadWorkerSummaries', async () => ({
+      summaries: [{ threadId: 't-parent', open: 1, background: 0, needYou: 1, needYouIds: ['t-worker'] }],
+      next: '',
+    }));
+    await loadSidebarCatalogs();
+    listCatalogTreesForTest();
+    setThreadStatus('t-worker', 'pending-approval');
+    await refreshThreadWorkerSummaries();
+    render(Sidebar, { target: shell, props: { pane: null, onOpenSettings: () => {} } });
+    shell.append(paneArea);
+    await tick();
+
+    // Both t-worker (listed) and t-parent's summary name t-worker: count is 1, not 2.
+    expect(tile('one').querySelector('[data-testid="sidebar-rail-need-you"]')?.textContent).toBe('1');
+    // Inactive tile badge still renders at full opacity (dimming stays on the mark).
+    expect(getComputedStyle(tile('one')).opacity).toBe('1');
+    expect(getComputedStyle(tile('one').querySelector('[data-testid="sidebar-rail-need-you"]')!).opacity).toBe('1');
+
+    // Answering clears both the worker's pending status and the parent summary.
+    setThreadStatus('t-worker', 'idle');
+    setBindingMock('ListThreadWorkerSummaries', async () => ({ summaries: [], next: '' }));
+    await refreshThreadWorkerSummaries();
+    await tick();
+    expect(tile('one').querySelector('[data-testid="sidebar-rail-need-you"]')).toBeNull();
   });
 
   it('passing across a tile without dwelling opens nothing', async () => {
@@ -614,11 +643,32 @@ it('the Assistants tile sits pinned outside the project scroller with its own di
   const scroller = rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-projects"]')!;
   expect(scroller.contains(assistantsTile)).toBe(false);
   expect(rail.querySelector('[data-testid="sidebar-rail-assistants-divider"]')).not.toBeNull();
-  // Right-click offers New Assistant…
+  // Right-click offers New Assistant… and Escape from the focused item returns focus to the tile.
   await fireEvent.contextMenu(assistantsTile);
   await waitFor(() => expect(document.querySelector('[role="menuitem"]')?.textContent).toContain('New Assistant'));
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await tick();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(assistantsTile);
+
+  // Outside click closes the menu without stealing focus back to the tile.
+  const outside = document.createElement('button');
+  outside.textContent = 'Outside';
+  paneArea.append(outside);
+  await fireEvent.contextMenu(assistantsTile);
+  await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  await press(outside);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).not.toBe(assistantsTile);
+
+  // Sibling project rail menu: Escape also returns focus to the project tile.
+  await fireEvent.contextMenu(tile('one'));
+  await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await tick();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(tile('one'));
 
   await press(assistantsTile);
   const panel = peekEl()!;
@@ -834,7 +884,7 @@ it('anchors Mac peeks to the rail below the titlebar and keeps both in native ai
   expect(airspaceSurfaces()).toHaveLength(0);
 });
 
-it('keeps waiting badge and activity dot inside the rail and non-intersecting across 8px, 16px, and 26px root scales', async () => {
+it('keeps waiting badge and activity dot inside the rail and non-intersecting across 8px, 16px, and 32px root scales', async () => {
   const prevRootFontSize = document.documentElement.style.fontSize;
   onTestFinished(() => { document.documentElement.style.fontSize = prevRootFontSize; });
 
@@ -848,25 +898,34 @@ it('keeps waiting badge and activity dot inside the rail and non-intersecting ac
   shell.append(paneArea);
   await tick();
 
-  const checkScales = async (label: string) => {
+  const checkScales = async (label: string, mac: boolean) => {
     const rail = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
-    for (const rootPx of [8, 16, 26]) {
+    for (const rootPx of [8, 16, 32]) {
       document.documentElement.style.fontSize = `${rootPx}px`;
       await tick();
       const railRect = rail.getBoundingClientRect();
-      const badge = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-need-you"]')!.getBoundingClientRect();
-      const dot = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-status-dot"]')!.getBoundingClientRect();
+      const badgeEl = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-need-you"]')!;
+      const dotEl = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-status-dot"]')!;
+      const innerMark = (dotEl.firstElementChild as HTMLElement).getBoundingClientRect();
+      const badge = badgeEl.getBoundingClientRect();
+      const dot = dotEl.getBoundingClientRect();
       expect(badge.left, `${label} ${rootPx}px badge left`).toBeGreaterThanOrEqual(railRect.left - 0.5);
       expect(badge.right, `${label} ${rootPx}px badge right`).toBeLessThanOrEqual(railRect.right + 0.5);
       expect(dot.left, `${label} ${rootPx}px dot left`).toBeGreaterThanOrEqual(railRect.left - 0.5);
       expect(dot.right, `${label} ${rootPx}px dot right`).toBeLessThanOrEqual(railRect.right + 0.5);
       expect(badge.bottom, `${label} ${rootPx}px non-intersecting`).toBeLessThan(dot.top);
+      if (mac && rootPx === 32) {
+        // Clamped outer dot + clamped padding keeps the inner mark full 6px (so hollow interrupted stays legible).
+        expect(innerMark.width, 'mac 32px inner dot width').toBeGreaterThanOrEqual(5.5);
+        expect(innerMark.height, 'mac 32px inner dot height').toBeGreaterThanOrEqual(5.5);
+        expect(Number.parseFloat(getComputedStyle(badgeEl).paddingLeft), 'mac 32px badge padding').toBeLessThanOrEqual(4.5);
+      }
     }
   };
 
-  await checkScales('non-mac');
+  await checkScales('non-mac', false);
   vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
   onTestFinished(installMacWindowChrome());
   await tick();
-  await checkScales('mac');
+  await checkScales('mac', true);
 });

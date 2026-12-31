@@ -210,7 +210,7 @@
   role="none"
 >
   {#snippet children()}
-    <Menu ariaLabel="Project Actions" {onClose}>
+    <Menu ariaLabel="Project Actions" onClose={() => onClose('escape')}>
       {#snippet children()}
         {#if createItems}
           <MenuItem

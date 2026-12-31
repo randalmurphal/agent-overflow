@@ -160,15 +160,33 @@ test('same-named project twins use their disambiguating prefix in both rows and 
   await expect(rowMono(personal.projectId)).toHaveText('PW');
 
   await page.locator(`[data-sidebar-thread-id="${clients.threadIds[0]}"]`).click();
+  // Open the twin in a second pane so both active pill and secondary tick are visible.
+  await page.locator(`[data-sidebar-thread-id="${personal.threadIds[0]}"]`).click({ modifiers: ['ControlOrMeta'] });
+  await expect(page.locator('section[data-pane-kind="thread"]')).toHaveCount(2);
+  await page.locator('section[data-pane-kind="thread"]').first().click();
   await page.getByTestId('sidebar-collapse-toggle').click();
   const tileMono = (id: string) => page.locator(`[data-testid="sidebar-rail-project"][data-project-id="${id}"] [data-testid="project-monogram"]`);
   await expect(tileMono(clients.projectId)).toHaveText('CW');
   await expect(tileMono(personal.projectId)).toHaveText('PW');
 
-  // Forced-colors fallback keeps the active pill and open tile visible when CSS colors are stripped.
+  // Forced-colors fallback keeps the active pill (Highlight), secondary tick (CanvasText),
+  // and open tile outline visible when CSS colors are stripped.
   await page.emulateMedia({ forcedColors: 'active' });
   const pill = page.getByTestId('sidebar-rail-active-pill');
+  const tick = page.getByTestId('sidebar-rail-open-tick');
   await expect(pill).toBeVisible();
+  await expect(tick).toBeVisible();
+  const systemColors = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:fixed;background-color:Highlight;color:CanvasText';
+    document.body.append(probe);
+    const cs = getComputedStyle(probe);
+    const result = { highlight: cs.backgroundColor, canvasText: cs.color };
+    probe.remove();
+    return result;
+  });
+  await expect(pill).toHaveCSS('background-color', systemColors.highlight);
+  await expect(tick).toHaveCSS('background-color', systemColors.canvasText);
   const activeTile = page.locator(`[data-testid="sidebar-rail-project"][data-project-id="${clients.projectId}"]`);
   await activeTile.click();
   await expect(activeTile).toHaveCSS('outline-style', 'solid');

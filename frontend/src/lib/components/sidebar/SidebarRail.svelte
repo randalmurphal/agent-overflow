@@ -27,6 +27,7 @@
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { Thread } from '../../types/models';
   import { formatPathLabel } from '../../utils/pathDisplay';
+  import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { createLifetime } from '../../utils/lifetime';
   import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
   import { trackScrollEdges, type ScrollEdges } from '../../utils/scrollEdges';
@@ -106,12 +107,16 @@
   let newAssistantGrant = $derived(scopeGrant('threads:autonomy', selectedBackend()));
   let newAssistantOff = $derived(!assistantsOn(selectedBackend()));
 
-  function closeMenu(): void {
+  function closeMenu(reason?: PopoverCloseReason): void {
+    const returnTo = reason === 'escape' ? menuTile : null;
     menuTile = null;
+    if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
   }
 
-  function closeAssistantsMenu(): void {
+  function closeAssistantsMenu(reason?: PopoverCloseReason): void {
+    const returnTo = reason === 'escape' ? assistantsMenuTile : null;
     assistantsMenuTile = null;
+    if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
   }
 
   function openMenu(entry: SidebarEntry, tile: HTMLElement): void {
@@ -267,7 +272,7 @@
   role="none"
 >
   {#snippet children()}
-    <Menu ariaLabel="Assistants Actions" onClose={closeAssistantsMenu}>
+    <Menu ariaLabel="Assistants Actions" onClose={() => closeAssistantsMenu('escape')}>
       {#snippet children()}
         <MenuItem
           label="New Assistant…"

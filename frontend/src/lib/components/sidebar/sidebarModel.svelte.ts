@@ -149,6 +149,7 @@ export function createRailSignals(threads: () => readonly Thread[]): { readonly 
       waitingOnOf: getThreadWaitingOn,
       unreachableMachineOf: (thread) => unreachableThreadMachineName(thread.id, thread.projectId),
       workerNeedYouOf: (threadId) => getThreadWorkerCounts(threadId).needYou,
+      workerNeedYouIdsOf: (threadId) => getThreadWorkerCounts(threadId).needYouIds,
     });
     if (
       previous !== null

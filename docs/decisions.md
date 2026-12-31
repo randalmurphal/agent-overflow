@@ -535,8 +535,10 @@ Mechanism in
   no field, the rail and a tile's peek, is never filtered. Compact always
   shows the field.
 - A project with no icon chosen shows a monogram of its name in a color
-  taken from the name (`frontend/src/lib/utils/projectMonogram.ts`). It is
-  not a chosen icon, so the chat header still shows such a project's name.
+  taken from the name (`frontend/src/lib/utils/projectMonogram.ts`), or from
+  its disambiguating `prefix/name` when same-named project twins are listed
+  together so their marks stay distinct. It is not a chosen icon, so the chat
+  header still shows such a project's name.
 
 ## Subagents and background work
 

@@ -149,6 +149,7 @@ const MODE_INVARIANT_KEYS: ReadonlySet<string> = new Set([
   'provider-claude',
   'scrim',
   'scrim-fg',
+  'warning-fg',
 ]);
 
 function entry(
@@ -256,6 +257,12 @@ const COLOR_ENTRIES: readonly TokenEntry[] = [
   entry('colors', 'app.css', 'success', 'Success status: completed work, added lines, healthy state.'),
   entry('colors', 'app.css', 'error', 'Failure status: errors, removed lines, refusals.'),
   entry('colors', 'app.css', 'warning', 'Attention status: a human is blocked (approvals, pending input).'),
+  entry(
+    'colors',
+    'app.css',
+    'warning-fg',
+    'Foreground painted on a solid warning fill, so a dark or bright amber cannot strand its own badge label.',
+  ),
   entry('colors', 'app.css', 'provider-codex', 'Codex provider identity. Brand-locked by default.'),
   entry('colors', 'app.css', 'chart-series-1', "A chart's first series. One value for both modes by default."),
   entry('colors', 'app.css', 'chart-series-2', "A chart's second series. One value for both modes by default."),

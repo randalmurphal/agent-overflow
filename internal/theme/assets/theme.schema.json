@@ -196,6 +196,12 @@
               "maxLength": 256,
               "description": "Attention status: a human is blocked (approvals, pending input)."
             },
+            "warning-fg": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "Foreground painted on a solid warning fill, so a dark or bright amber cannot strand its own badge label."
+            },
             "provider-codex": {
               "type": "string",
               "minLength": 1,

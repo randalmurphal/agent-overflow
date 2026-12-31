@@ -114,7 +114,7 @@
           tone="warning"
           solid={vertical}
           testId="sidebar-tool-workflows-badge"
-          class={vertical ? 'rail-badge absolute -right-1 -top-1 px-1' : ''}
+          class={vertical ? 'rail-badge absolute -right-1 -top-1' : ''}
         />
       {/if}
     </div>

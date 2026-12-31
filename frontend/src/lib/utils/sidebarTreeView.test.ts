@@ -727,13 +727,43 @@ describe('rollupRailSignals', () => {
     live: Record<string, ThreadLiveStatus> = {},
     opts: {
       workerNeedYou?: Record<string, number>;
+      workerNeedYouIds?: Record<string, string[]>;
       unreachable?: Record<string, string>;
     } = {},
   ) => rollupRailSignals({
     threads,
     liveStatusOf: liveStatusMap(live),
     workerNeedYouOf: (id) => opts.workerNeedYou?.[id] ?? 0,
+    workerNeedYouIdsOf: opts.workerNeedYouIds ? (id) => opts.workerNeedYouIds![id] ?? [] : undefined,
     unreachableMachineOf: (t) => opts.unreachable?.[t.id] ?? null,
+  });
+
+  it('deduplicates a same-project standalone/grouped worker reported in both its own row and its spawner summary', () => {
+    const spawner = mkThread('t-parent');
+    const standaloneWorker = mkThread('t-worker');
+    const signals = roll(
+      [spawner, standaloneWorker],
+      { 't-worker': 'pending-approval' },
+      {
+        workerNeedYou: { 't-parent': 1 },
+        workerNeedYouIds: { 't-parent': ['t-worker'] },
+      },
+    );
+    expect(signals).toEqual({ needYou: 1, activity: null });
+
+    // An unlisted / cross-project worker beside the same-project one still counts distinctly.
+    const withUnlisted = roll(
+      [spawner, standaloneWorker],
+      { 't-worker': 'pending-approval' },
+      {
+        workerNeedYou: { 't-parent': 2 },
+        workerNeedYouIds: { 't-parent': ['t-worker', 't-owned'] },
+      },
+    );
+    expect(withUnlisted).toEqual({ needYou: 2, activity: null });
+
+    // Once answered, both clear to 0.
+    expect(roll([spawner, standaloneWorker], {}, { workerNeedYou: {}, workerNeedYouIds: {} })).toEqual({ needYou: 0, activity: null });
   });
 
   it('counts waiting statuses (approval, input, plan-ready, unread attention) apart from activity', () => {

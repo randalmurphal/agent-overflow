@@ -25,9 +25,11 @@
 </script>
 
 <script lang="ts">
-  // A project's mark: the icon chosen for it, else a monogram of its name.
-  // The monogram's color comes from the name alone, so it holds when a
-  // computer verifies the repository and the project's key moves.
+  // A project's mark: the icon chosen for it, else a monogram of its name
+  // (or `prefix/name` when same-named project twins are disambiguated so twin
+  // marks and colours stay distinct). Hashing the name (plus twin prefix)
+  // keeps the mark stable when a computer verifies a repository and its key
+  // moves.
   import Icon from '../primitives/Icon.svelte';
   import { iconBoxStyle } from '../primitives/iconBox';
   import { fnv1a32 } from '../../utils/fnv1a';

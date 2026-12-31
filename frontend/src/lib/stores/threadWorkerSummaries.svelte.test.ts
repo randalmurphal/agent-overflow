@@ -21,8 +21,8 @@ function summary(threadId: string, open: number, needYou = 0, background = 0): T
   return { threadId, open, background, needYou };
 }
 
-function counts(open: number, needYou = 0, background = 0) {
-  return { open, background, needYou };
+function counts(open: number, needYou = 0, background = 0, needYouIds: readonly string[] = []) {
+  return { open, background, needYou, needYouIds };
 }
 
 /** One page, the last unless `next` names where the following one starts. */

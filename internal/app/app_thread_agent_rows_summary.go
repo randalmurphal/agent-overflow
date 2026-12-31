@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"agent-overflow/internal/store"
@@ -21,10 +22,11 @@ import (
 // bound active workflow runs), and NeedYou counts open workers blocked on a
 // prompt no agent was given.
 type ThreadWorkerSummary struct {
-	ThreadID   string `json:"threadId"`
-	Open       int    `json:"open"`
-	Background int    `json:"background,omitempty"`
-	NeedYou    int    `json:"needYou"`
+	ThreadID   string   `json:"threadId"`
+	Open       int      `json:"open"`
+	Background int      `json:"background,omitempty"`
+	NeedYou    int      `json:"needYou"`
+	NeedYouIDs []string `json:"needYouIds,omitempty"`
 }
 
 // threadWorkerSummaryPage bounds one page of ListThreadWorkerSummaries:
@@ -107,10 +109,18 @@ func (a *App) threadWorkerSummary(ctx context.Context, view threadAgentView, thr
 		}
 		open[row.worker()] = true
 		if row.needsYou() {
-			needYou[row.worker()] = true
+			needYou[row.needYouID()] = true
 		}
 	}
 	summary.Open, summary.NeedYou = len(open), len(needYou)
+	if len(needYou) > 0 {
+		ids := make([]string, 0, len(needYou))
+		for id := range needYou {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		summary.NeedYouIDs = ids
+	}
 	bgCount, err := a.threadBackgroundCount(threadID)
 	if err != nil {
 		return ThreadWorkerSummary{}, err
@@ -157,6 +167,15 @@ func (row ThreadAgentRow) worker() string {
 		return "request:" + row.Token
 	}
 	return row.ComputerID + "/" + row.ThreadID
+}
+
+// needYouID identifies a blocked worker by its thread ID so callers can
+// deduplicate a standalone/grouped worker listed beside its spawner.
+func (row ThreadAgentRow) needYouID() string {
+	if row.ThreadID == "" {
+		return "request:" + row.Token
+	}
+	return row.ThreadID
 }
 
 // open reports whether the row is open: its request has not settled, or

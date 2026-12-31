@@ -9797,6 +9797,7 @@ export class ThreadWorkerSummary {
     "open": number;
     "background"?: number;
     "needYou": number;
+    "needYouIds"?: string[];
 
     /** Creates a new ThreadWorkerSummary instance. */
     constructor($$source: Partial<ThreadWorkerSummary> = {}) {
@@ -9817,7 +9818,11 @@ export class ThreadWorkerSummary {
      * Creates a new ThreadWorkerSummary instance from a string or object.
      */
     static createFrom($$source: any = {}): ThreadWorkerSummary {
+        const $$createField4_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("needYouIds" in $$parsedSource) {
+            $$parsedSource["needYouIds"] = $$createField4_0($$parsedSource["needYouIds"]);
+        }
         return new ThreadWorkerSummary($$parsedSource as Partial<ThreadWorkerSummary>);
     }
 }
