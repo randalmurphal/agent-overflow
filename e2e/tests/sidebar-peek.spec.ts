@@ -1,22 +1,23 @@
-// The collapsed desktop sidebar's rail and its peeks. Resting on the rail
-// opens nothing. Search on the rail, or its chord (Mod+/), lays the whole
-// sidebar over the panes without moving them, with the field focused; a
-// project's tile lays that project beside the rail.
+// The collapsed desktop sidebar's rail and its peeks. Resting on non-tile
+// rail controls opens nothing; hovering a project or Assistants tile opens
+// its scoped peek beside the rail after a short dwell, and Search (or Mod+/)
+// lays the whole sidebar over the panes with the field focused.
 //
-// The full peek stays up while the pointer, a focused search field, a menu
-// or a dialog it opened is inside it, and a mouse-clicked button does not
-// hold it. A project's peek stays until it is dismissed. Escape, opening a
-// thread, and dropping a dragged row on a pane close either; the drag hides
-// it while the pointer is over the panes, and a drop on a group inside it
-// leaves it free to close. Switching apps keeps a dialog it opened. Escape
-// gives focus back, and the sidebar stays collapsed across a reload. Escape
-// in a rename inside it cancels the rename and keeps it; it paints above a
-// promoted pane and below Settings; a dialog the sidebar opened survives the
-// window crossing the collapse width both ways, and chords pressed under one
-// opened in a project's peek open nothing out of sight; and a drag that left it
-// reaches what is under it, even over a pinned row's pin.
+// Either peek stays up while the pointer is inside it (or on the tile that
+// opened a scoped peek), while a focused search/rename field, a menu or a
+// dialog it opened is up, and closes after a short grace once nothing holds
+// it. Escape, opening a thread, outside presses, and dropping a dragged row
+// on a pane close either; the drag hides it while the pointer is over the
+// panes, and a drop on a group inside it leaves it free to close. Switching
+// apps keeps a dialog it opened. Escape gives focus back, and the sidebar
+// stays collapsed across a reload. Escape in a rename inside it cancels the
+// rename and keeps it; it paints above a promoted pane and below Settings; a
+// dialog the sidebar opened survives the window crossing the collapse width
+// both ways, and chords pressed under one opened in a project's peek open
+// nothing out of sight; and a drag that left it reaches what is under it,
+// even over a pinned row's pin.
 import type { Locator, Page } from '@playwright/test';
-import { PEEK_LEAVE_GRACE_MS } from '../../frontend/src/lib/pageTiming.ts';
+import { PEEK_LEAVE_GRACE_MS, PEEK_OPEN_DWELL_MS, PEEK_SWITCH_DWELL_MS } from '../../frontend/src/lib/pageTiming.ts';
 import { holdPageClock } from '../src/page-clock.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 
@@ -74,16 +75,30 @@ async function moveToPanes(page: Page): Promise<void> {
   await page.mouse.move(host.x + host.width - 100, host.y + host.height / 2);
 }
 
-test('resting on the rail opens nothing; its Search lays the sidebar over the panes', async ({ harness, page }) => {
+test('resting on rail controls opens nothing; tile hover opens a project card and Search lays the sidebar over the panes', async ({ harness, page }) => {
   await setUp(harness, page);
   const peek = page.getByTestId('sidebar-peek');
   const rects = await paneRects(page);
   await holdPageClock(page);
-  for (const part of ['sidebar-rail-project', 'sidebar-collapse-toggle', 'sidebar-rail-search']) {
+  for (const part of ['sidebar-collapse-toggle', 'sidebar-rail-search']) {
     await page.getByTestId('sidebar-rail').getByTestId(part).hover();
     await page.clock.runFor(2_000);
     await expect(peek, part).toHaveCount(0);
   }
+
+  // Hovering a project tile opens its scoped card after the dwell and closes after leaving.
+  await page.getByTestId('sidebar-rail').getByTestId('sidebar-rail-project').hover();
+  await page.clock.runFor(PEEK_OPEN_DWELL_MS - 1);
+  await expect(peek).toHaveCount(0);
+  await page.clock.runFor(1);
+  await expect(peek).toBeVisible();
+  expect(await paneRects(page)).toBe(rects);
+  await moveToPanes(page);
+  await page.clock.runFor(PEEK_LEAVE_GRACE_MS - 1);
+  await expect(peek).toBeVisible();
+  await page.clock.runFor(1);
+  await expect(peek).toHaveCount(0);
+
   await openHeldByPointer(page);
   expect(await paneRects(page)).toBe(rects);
   const box = (await peek.boundingBox())!;
@@ -100,7 +115,7 @@ test('resting on the rail opens nothing; its Search lays the sidebar over the pa
   await page.clock.resume();
 });
 
-test('a project tile lays its project beside the rail until it is dismissed', async ({ harness, page }) => {
+test('a project tile lays its project beside the rail on hover or click and closes when left or dismissed', async ({ harness, page }) => {
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
       { name: 'peek', repo: {}, threads: [thread('Peek one'), thread('Peek two')] },
@@ -108,6 +123,7 @@ test('a project tile lays its project beside the rail until it is dismissed', as
     ],
   });
   await page.setViewportSize({ width: 1600, height: 900 });
+  await page.clock.install();
   await harness.open(page);
   const [mine, other] = seed.projects;
   await page.locator(`[data-sidebar-thread-id="${mine.threadIds[0]}"]`).click();
@@ -121,40 +137,53 @@ test('a project tile lays its project beside the rail until it is dismissed', as
   await expect(tile(other.projectId)).toHaveText('OR');
   const rects = await paneRects(page);
 
-  await tile(other.projectId).click();
+  await holdPageClock(page);
+  await tile(other.projectId).hover();
+  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
   const peek = page.getByTestId('sidebar-peek');
   await expect(peek.locator(`[data-sidebar-thread-id="${other.threadIds[0]}"]`)).toBeVisible();
   await expect(peek.getByTestId('project-item')).toHaveCount(1);
   await expect(searchField(peek)).toHaveCount(0);
   expect(await paneRects(page)).toBe(rects);
-  // The rail is still there to use: another tile moves the peek, and the
-  // pointer leaving it for the panes does not close it.
-  await tile(mine.projectId).click();
+
+  // Moving to another tile switches after the shorter dwell; moving into the card keeps it open.
+  await tile(mine.projectId).hover();
+  await page.clock.runFor(PEEK_SWITCH_DWELL_MS);
   await expect(peek.locator(`[data-sidebar-thread-id="${mine.threadIds[1]}"]`)).toBeVisible();
   await expect(peek.getByTestId('project-item')).toHaveCount(1);
-  await moveToPanes(page);
-  await expect(peek).toBeVisible();
-  // Its own menu is not outside it.
+
+  // Its own menu and rename input hold it open even after the pointer leaves for the panes.
   await peek.locator(`[data-sidebar-thread-id="${mine.threadIds[1]}"]`).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Rename Thread' }).click();
+  await page.clock.runFor(20);
   await expect(peek.getByRole('textbox', { name: 'Rename Thread' })).toBeFocused();
-  await page.keyboard.press('Escape');
+  await moveToPanes(page);
+  await page.clock.runFor(PEEK_LEAVE_GRACE_MS * 4);
   await expect(peek).toBeVisible();
-
-  // The same tile, Escape and a press on the panes each close it.
-  await tile(mine.projectId).click();
-  await expect(peek).toHaveCount(0);
-  await tile(mine.projectId).click();
+  await page.keyboard.press('Escape');
   await expect(peek).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(peek).toHaveCount(0);
   await expect(tile(mine.projectId)).toBeFocused();
+
+  // Clicking a hover-opened tile promotes it instead of closing it; clicking again closes it.
+  await tile(mine.projectId).hover();
+  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
+  await expect(peek).toBeVisible();
+  await tile(mine.projectId).click();
+  await expect(peek).toBeVisible();
+  await tile(mine.projectId).click();
+  await expect(peek).toHaveCount(0);
+
+  // Leaving both tile and card closes it after the grace; an outside press closes it immediately.
+  await moveToPanes(page);
   await tile(other.projectId).click();
   await expect(peek).toBeVisible();
   await page.getByLabel('Message Input').click();
   await expect(peek).toHaveCount(0);
 
-  // Opening a thread from it does too, and the fold was never touched.
+  // Opening a thread from it closes it too, and the fold was never touched.
+  await page.clock.resume();
   await tile(other.projectId).click();
   await peek.locator(`[data-sidebar-thread-id="${other.threadIds[0]}"]`).click();
   await expect(peek).toHaveCount(0);

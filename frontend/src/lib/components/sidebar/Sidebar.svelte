@@ -170,6 +170,7 @@
   }
 
   function searchFromRail(): void {
+    peekIntent.cancelHover();
     openSidebarPeek();
     void focusSearch();
   }
@@ -182,19 +183,20 @@
 
   // ─── Peek ──────────────────────────────────────────────────────────────
   // While the rail shows, its Search (or the search command) lays the whole
-  // sidebar over the panes, and a tile lays its own project or the
-  // assistants beside the rail.
+  // sidebar over the panes, and hovering or clicking a tile lays its own
+  // project or the assistants beside the rail.
   //
-  // The full peek stays while the pointer is inside it, while a field in it
-  // is being typed in or the keyboard is moving through it, while a menu,
-  // popover or dialog it opened is up (it would unmount its opener), and
-  // while a drag from it is in flight (sidebarPeek.ts owns the timing). A
-  // scoped peek stays until it is dismissed: a press outside it, its tile
-  // again, or its entry going. Escape, a thread opened, and the window
-  // losing focus close either. A drag that leaves it hides it without
-  // unmounting the row being dragged; the drag's end closes it.
+  // A peek stays while the pointer is inside it or resting on the tile that
+  // opened it, while a field in it is being typed in or keyboard focus is
+  // inside it, while a menu, popover or dialog it opened is up (it would
+  // unmount its opener), and while a drag from it is in flight (sidebarPeek.ts
+  // owns the dwell and leave-grace timers). Outside presses, Escape, a thread
+  // opened, and the window losing focus close it; a drag that leaves it hides
+  // it without unmounting the row being dragged and the drag's end closes it.
   let peekEl: HTMLElement | null = null;
   let pointerInPeek = false;
+  let hoveredTarget: SidebarPeekTarget | null = null;
+  let peekOpenedBy: 'hover' | 'click' | null = null;
   let dragFromPeek = $state(false);
   let dragLeftPeek = $state(false);
   // Where focus was before the peek: an Escape out of it goes back there
@@ -204,11 +206,29 @@
   let peekPlacement = $state('');
   const PEEK_EDGE_GAP_PX = 8;
 
-  const peekIntent = createSidebarPeekIntent({
+  function isEditingIn(node: HTMLElement): boolean {
+    const el = document.activeElement;
+    return el instanceof HTMLElement && node.contains(el) && (el.isContentEditable || el.matches('input, textarea, select'));
+  }
+
+  function scopedHoverBlocked(): boolean {
+    return peek?.kind === 'all'
+      || peekKept
+      || dragFromPeek
+      || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isEditingIn(peekEl)));
+  }
+
+  const peekIntent = createSidebarPeekIntent<SidebarPeekTarget>({
+    open: (target, tile) => {
+      if (scopedHoverBlocked()) return;
+      void openPeekBeside(target, tile, { focus: false, by: 'hover' });
+    },
     close: closeSidebarPeek,
+    isScopedOpen: () => scopedPeek,
+    isShowing: (target) => isSamePeek(peek, target),
     held: () =>
-      scopedPeek
-      || pointerInPeek
+      pointerInPeek
+      || (scopedPeek && hoveredTarget !== null && isSamePeek(peek, hoveredTarget))
       || dragFromPeek
       || (peekEl !== null && (focusHoldsPeek(peekEl) || hasOpenSurfaceOwnedBy(peekEl))),
   });
@@ -242,20 +262,51 @@
     return `${edge}:${position};max-height:calc(100% - ${band} - ${offset} - ${PEEK_EDGE_GAP_PX}px)`;
   }
 
-  async function openPeekBeside(target: SidebarPeekTarget, tile: HTMLElement): Promise<void> {
+  async function openPeekBeside(
+    target: SidebarPeekTarget,
+    tile: HTMLElement,
+    opts: { focus?: boolean; by?: 'hover' | 'click' } = {},
+  ): Promise<void> {
+    const { focus = true, by = 'click' } = opts;
     peekPlacement = placeBeside(tile);
+    peekOpenedBy = by;
     openSidebarPeek(target);
     await tick();
-    // Into the peek, so Tab and Escape are its own from the start. WebKit
-    // does not focus a clicked button, so the tile is named here.
     if (peekEl === null) return;
-    peekEl.focus({ preventScroll: true });
     peekReturnFocus = tile;
+    // Into the peek on click/keyboard, so Tab and Escape are its own from the
+    // start; hover leaves focus wherever the user is working. WebKit does not
+    // focus a clicked button, so the tile is named above.
+    if (focus) peekEl.focus({ preventScroll: true });
   }
 
   function togglePeekBeside(target: SidebarPeekTarget, tile: HTMLElement): void {
-    if (isSamePeek(peek, target)) peekIntent.closeNow();
-    else void openPeekBeside(target, tile);
+    peekIntent.cancelHover();
+    if (isSamePeek(peek, target)) {
+      if (peekOpenedBy === 'hover') {
+        // Clicking a card hover just opened promotes and focuses it instead of
+        // blinking it closed in the user's face; a second click closes it.
+        peekOpenedBy = 'click';
+        peekReturnFocus = tile;
+        peekEl?.focus({ preventScroll: true });
+        return;
+      }
+      peekIntent.closeNow();
+    } else {
+      void openPeekBeside(target, tile, { focus: true, by: 'click' });
+    }
+  }
+
+  function hoverPeekTile(event: PointerEvent, target: SidebarPeekTarget, tile: HTMLElement): void {
+    if (event.pointerType !== 'mouse' || event.buttons !== 0 || scopedHoverBlocked()) return;
+    hoveredTarget = target;
+    peekIntent.tileHover(event, target, tile);
+  }
+
+  function leavePeekTile(event: PointerEvent): void {
+    if (event.pointerType !== 'mouse') return;
+    hoveredTarget = null;
+    peekIntent.tileLeave(event);
   }
 
   const enter = createSurfaceEnter('left');
@@ -396,6 +447,7 @@
       peekEl = null;
       peekReturnFocus = null;
       pointerInPeek = false;
+      peekOpenedBy = null;
       dragFromPeek = false;
       dragLeftPeek = false;
     };
@@ -500,6 +552,12 @@
   {peek}
   onTogglePeek={togglePeekBeside}
   onOpenPeek={(target, tile) => void openPeekBeside(target, tile)}
+  onHoverPeek={hoverPeekTile}
+  onLeavePeek={leavePeekTile}
+  onCancelHover={() => {
+    hoveredTarget = null;
+    peekIntent.cancelHover();
+  }}
   onSearch={searchFromRail}
   {onOpenSettings}
 />
@@ -517,7 +575,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scoped peek takes focus as it opens) -->
   <aside
     class={presentation === 'docked'
-      ? 'compact-screen compact-screen-list relative shrink-0 border-r border-border-subtle bg-surface-1 flex flex-col h-full compact:border-r-0 compact:bg-transparent'
+      ? 'compact-screen compact-screen-list relative shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full compact:border-r-0'
       : [
         'absolute flex flex-col bg-surface-1 shadow-menu focus:outline-none',
         scopedPeek

@@ -16,12 +16,14 @@
     testId: string;
     projectId?: string;
     onPress: (tile: HTMLElement) => void;
+    onHover?: (event: PointerEvent, tile: HTMLElement) => void;
+    onLeave?: (event: PointerEvent) => void;
     onMenu?: (tile: HTMLElement) => void;
     /** The 2rem mark. */
     children: Snippet;
   }
 
-  let { name, threads, pane, open, testId, projectId, onPress, onMenu, children }: Props = $props();
+  let { name, threads, pane, open, testId, projectId, onPress, onHover, onLeave, onMenu, children }: Props = $props();
 
   const statusRollup = createStatusRollup(() => threads);
   let rollup = $derived(statusRollup.current);
@@ -46,23 +48,25 @@
   type="button"
   class={[
     'relative size-8 shrink-0 cursor-pointer rounded-[22%] transition-[opacity,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
-    active ? 'ring-2 ring-accent ring-offset-2 ring-offset-surface-1' : open ? 'ring-2 ring-border-strong ring-offset-2 ring-offset-surface-1' : 'opacity-85 hover:opacity-100',
+    active ? 'ring-2 ring-accent ring-offset-2 ring-offset-surface-0' : open ? 'ring-2 ring-border-strong ring-offset-2 ring-offset-surface-0' : 'opacity-85 hover:opacity-100',
   ]}
   aria-label={label}
-  title={label}
+  title={open ? undefined : label}
   aria-expanded={open}
   aria-current={active ? 'true' : undefined}
   data-sidebar-peek-tile
   data-testid={testId}
   data-project-id={projectId}
   onclick={(event) => onPress(event.currentTarget)}
+  onpointerenter={(event) => onHover?.(event, event.currentTarget)}
+  onpointerleave={(event) => onLeave?.(event)}
   oncontextmenu={handleContextMenu}
   {@attach active && revealInRail}
 >
   {@render children()}
   {#if rollup}
     <span
-      class="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-surface-1 p-0.5"
+      class="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-surface-0 p-0.5"
       data-testid="sidebar-rail-status-dot"
       data-status={rollup.liveStatus}
     >

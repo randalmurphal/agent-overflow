@@ -7,7 +7,7 @@ import { tick } from 'svelte';
 import '../../../app.css';
 import { installMacWindowChrome } from '../../native/macWindowChrome.svelte';
 import Sidebar from './Sidebar.svelte';
-import { PEEK_LEAVE_GRACE_MS } from '../../pageTiming';
+import { PEEK_LEAVE_GRACE_MS, PEEK_OPEN_DWELL_MS, PEEK_SWITCH_DWELL_MS } from '../../pageTiming';
 import type { Project, ProjectWithCounts, Thread } from '../../types/models';
 import { listCatalogTreesForTest, loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import { removeProjectLocal } from '../../stores/projects.svelte';
@@ -120,7 +120,7 @@ describe('rail tiles', () => {
     expect(tile('two').getAttribute('aria-current')).toBe('true');
   });
 
-  it('resting on them opens nothing', async () => {
+  it('passing across a tile without dwelling opens nothing', async () => {
     const rail = await mount(['one']);
     await page.elementLocator(tile('one')).hover();
     await page.elementLocator(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-projects"]')!).hover();
@@ -196,23 +196,134 @@ describe('a peek at one project', () => {
     expect(airspaceIntersects(strip(box.top + 5))).toBe(false);
   });
 
-  it('its tile closes it, another tile moves it, and leaving it does nothing', async () => {
+  it('opens on tile hover after dwell without stealing focus, bridges to the card, switches on dwell, and closes on leave', async () => {
     await mount(['one', 'two']);
-    const panel = await openPeek('one');
-    await openPeek('two');
-    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
-    expect(peekEl()).toBe(panel);
-    // Past the grace the full peek would close after.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => { vi.useRealTimers(); });
+
+    const outside = document.createElement('button');
+    paneArea.append(outside);
+    outside.focus();
+
+    const one = tile('one');
+    const two = tile('two');
+    // Leaving before the open dwell opens nothing.
+    one.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS - 1);
+    one.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
+    await tick();
+    expect(peekEl()).toBeNull();
+
+    // Hovering through the open dwell opens the card without moving focus, and hides the duplicate tooltip.
+    expect(one.getAttribute('title')).toBeTruthy();
+    one.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    const panel = peekEl()!;
+    expect(panel).not.toBeNull();
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'one' });
+    expect(document.activeElement).toBe(outside);
+    expect(one.getAttribute('title')).toBeNull();
+
+    // Moving from tile one across tile two diagonally into card one cancels the switch dwell and keeps card one.
+    one.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    two.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_SWITCH_DWELL_MS - 1);
+    two.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
     panel.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 2);
+    await tick();
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'one' });
+
+    // Resting on tile two switches after PEEK_SWITCH_DWELL_MS.
     panel.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
-    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 4);
+    two.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_SWITCH_DWELL_MS);
+    await tick();
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
+    expect(peekEl()).toBe(panel);
+
+    // Clicking a hover-opened tile promotes and focuses it instead of closing it; clicking again closes it.
+    two.click();
     await tick();
     expect(peekEl()).toBe(panel);
-    vi.useRealTimers();
-    await press(tile('two'));
+    expect(document.activeElement).toBe(panel);
+    two.click();
+    await tick();
     expect(peekEl()).toBeNull();
+
+    // Leaving both tile and card closes it after PEEK_LEAVE_GRACE_MS.
+    one.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    expect(peekEl()).not.toBeNull();
+    one.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS - 1);
+    await tick();
+    expect(peekEl()).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    await tick();
+    expect(peekEl()).toBeNull();
+  });
+
+  it('hovering another tile does not switch away while editing or when a dialog is open in the card', async () => {
+    await mount(['one', 'two']);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
+    const panel = await openPeek('one');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('data-modal-host', '');
+    panel.querySelector('[data-testid="sidebar-sections"]')!.append(dialog);
+    portalToBodyAnchored(dialog);
+    tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
+    await tick();
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'one' });
+    dialog.remove();
+
+    // Right-clicking a rail tile cancels a pending hover dwell and suppresses hover while the menu is open.
+    closeSidebarPeek();
+    await tick();
+    tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    tile('one').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
+    await tick();
+    expect(peekEl()).toBeNull();
+    tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
+    await tick();
+    expect(peekEl()).toBeNull();
+  });
+
+  it('keeps the docked sidebar, rail, and mac corner on surface-0 while elevating the floating peek card on surface-1', async () => {
+    vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
+    onTestFinished(installMacWindowChrome());
+
+    const rail = await mount(['one']);
+    const corner = shell.querySelector<HTMLElement>('[data-testid="mac-sidebar-corner"]')!;
+    const surface0 = getComputedStyle(document.documentElement).getPropertyValue('--color-surface-0').trim();
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;background:var(--color-surface-0);color:var(--color-surface-1)';
+    document.body.append(probe);
+    onTestFinished(() => probe.remove());
+    const resolvedSurface0 = getComputedStyle(probe).backgroundColor;
+    const resolvedSurface1 = getComputedStyle(probe).color;
+    expect(surface0).toBeTruthy();
+    expect(resolvedSurface0).not.toBe(resolvedSurface1);
+
+    expect(getComputedStyle(rail).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(getComputedStyle(corner).backgroundColor).toBe(resolvedSurface0);
+
+    const panel = await openPeek('one');
+    expect(getComputedStyle(panel).backgroundColor).toBe(resolvedSurface1);
+
+    closeSidebarPeek();
+    toggleSidebarCollapsed();
+    await tick();
+    const docked = shell.querySelector<HTMLElement>('[data-testid="sidebar"]')!;
+    expect(getComputedStyle(docked).backgroundColor).toBe('rgba(0, 0, 0, 0)');
   });
 
   it('a press outside closes it, but not one a menu or dialog it opened takes', async () => {
