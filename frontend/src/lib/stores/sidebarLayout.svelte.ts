@@ -101,12 +101,10 @@ const collapsed = store.state(readPersistedCollapsed);
 const narrowPinned = store.state(() => false);
 const peek = store.raw<SidebarPeekState>(() => null);
 const keptPeek = store.raw<SidebarPeekState>(() => null);
-const peekEpoch = store.state(() => 0);
-const peekHoldEpochs = store.raw<ReadonlyMap<symbol, number>>(() => new Map());
+const peekHolds = store.raw<ReadonlySet<symbol>>(() => new Set());
 
-function advancePeekEpoch(): void {
-  peekEpoch.current += 1;
-  if (peekHoldEpochs.current.size > 0) peekHoldEpochs.current = new Map();
+function clearPeekHolds(): void {
+  if (peekHolds.current.size > 0) peekHolds.current = new Set();
 }
 
 /** Stored preferred width at 100% zoom. */
@@ -169,13 +167,13 @@ export function isSamePeek(a: SidebarPeekState, b: SidebarPeekState): boolean {
 export function openSidebarPeek(target: SidebarPeekTarget = PEEK_ALL): void {
   if (sidebarPresentation() === 'docked' || isSamePeek(peek.current, target)) return;
   peek.current = target;
-  advancePeekEpoch();
+  clearPeekHolds();
 }
 
 export function closeSidebarPeek(): void {
   if (peek.current === null) return;
   peek.current = null;
-  advancePeekEpoch();
+  clearPeekHolds();
 }
 
 /**
@@ -197,39 +195,30 @@ export interface SidebarPeekHold {
 /**
  * Holds the currently open peek across an async action (e.g. creating a thread
  * group whose row will take inline-rename focus once the RPC answers), scoped
- * to that peek's lifetime. Dismissing or replacing the peek immediately drops
- * the hold and marks `stillOpen()` false so stale rename requests are skipped.
+ * to that peek's lifetime. Dismissing or replacing the peek immediately clears
+ * active holds so `stillOpen()` becomes false and stale renames are skipped.
  */
 export function holdSidebarPeek(): SidebarPeekHold {
   if (sidebarPresentation() !== 'peek') {
     return { stillOpen: () => true, release: () => {} };
   }
-  const epoch = peekEpoch.current;
   const token = Symbol('peek-hold');
-  const next = new Map(peekHoldEpochs.current);
-  next.set(token, epoch);
-  peekHoldEpochs.current = next;
-  let released = false;
+  const next = new Set(peekHolds.current);
+  next.add(token);
+  peekHolds.current = next;
   return {
-    stillOpen: () => sidebarPresentation() === 'peek' && peekEpoch.current === epoch,
+    stillOpen: () => sidebarPresentation() === 'peek' && peekHolds.current.has(token),
     release: () => {
-      if (released) return;
-      released = true;
-      if (!peekHoldEpochs.current.has(token)) return;
-      const pruned = new Map(peekHoldEpochs.current);
+      if (!peekHolds.current.has(token)) return;
+      const pruned = new Set(peekHolds.current);
       pruned.delete(token);
-      peekHoldEpochs.current = pruned;
+      peekHolds.current = pruned;
     },
   };
 }
 
 export function isSidebarPeekHeld(): boolean {
-  if (sidebarPresentation() !== 'peek') return false;
-  const epoch = peekEpoch.current;
-  for (const heldEpoch of peekHoldEpochs.current.values()) {
-    if (heldEpoch === epoch) return true;
-  }
-  return false;
+  return sidebarPresentation() === 'peek' && peekHolds.current.size > 0;
 }
 
 /** The peek's width: the preferred width at the current zoom, never below
@@ -263,7 +252,7 @@ export function revealSidebar(): void {
   if (isSidebarNarrow()) narrowPinned.current = true;
   if (peek.current !== null) {
     peek.current = null;
-    advancePeekEpoch();
+    clearPeekHolds();
   }
   setPersistedCollapsed(false);
 }
@@ -300,7 +289,7 @@ export function pruneSidebarTransientState(): void {
   if (narrowPinned.current && !isSidebarNarrow()) narrowPinned.current = false;
   if (peek.current && sidebarPresentation() === 'docked') {
     peek.current = null;
-    advancePeekEpoch();
+    clearPeekHolds();
   }
 }
 
