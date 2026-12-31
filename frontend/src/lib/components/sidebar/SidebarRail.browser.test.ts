@@ -411,6 +411,59 @@ describe('a peek at one project', () => {
     expect(peekEl()).toBeNull();
   });
 
+  it('dismissing a hover card during a slow New Group releases hover suppression and skips the stale rename', async () => {
+    await mount(['one', 'two']);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
+    const composer = document.createElement('textarea');
+    paneArea.append(composer);
+
+    let resolveCreate!: (group: { id: string; projectId: string; name: string; createdAt: number; updatedAt: number }) => void;
+    setBindingMock('CreateThreadGroup', () => new Promise((resolve) => { resolveCreate = resolve; }));
+
+    // Hover project one, start New Group, then click outside on the composer.
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    const panel = peekEl()!;
+    expect(panel).not.toBeNull();
+    tile('one').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    panel.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    panel.querySelector<HTMLButtonElement>('[data-testid="project-item-new-group"]')!.click();
+    panel.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    composer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+    composer.focus();
+    await tick();
+    expect(peekEl()).toBeNull();
+    expect(document.activeElement).toBe(composer);
+
+    // Before the RPC resolves, hovering project two must not be blocked by the dismissed card's hold.
+    tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
+    tile('two').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
+    await tick();
+    expect(peekEl()).toBeNull();
+
+    // Now the RPC resolves: the group reconciles into project one, but hovering
+    // project one later must not open a stale rename input or steal composer focus.
+    resolveCreate({ id: 'g-dismissed', projectId: 'one', name: 'New Group', createdAt: 1, updatedAt: 1 });
+    await tick();
+    await Promise.resolve();
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    const reopened = peekEl()!;
+    expect(reopened).not.toBeNull();
+    expect(reopened.textContent).toContain('New Group');
+    expect(reopened.querySelector('input[aria-label="Rename Group"]')).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
   it('hovering another tile does not switch away while a dialog is open in a hover-opened card or a tile menu is open', async () => {
     await mount(['one', 'two']);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
