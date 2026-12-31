@@ -167,6 +167,7 @@ test('expanded sidebar and collapsed rail fit across widths and the full zoom ra
 });
 
 test('a short window keeps every part of the rail in reach, and a peek its height as the window shrinks', async ({ harness, page }) => {
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
   await harness.rpc<SeedResult>('HarnessSeed', {
     projects: Array.from({ length: 12 }, (_, i) => ({ name: `short-${i}`, repo: {}, threads: Array.from({ length: 4 }, (_, n) => thread(`Thread ${i}-${n}`)) })),
   });
@@ -184,7 +185,12 @@ test('a short window keeps every part of the rail in reach, and a peek its heigh
     const tile = (await tiles.first().boundingBox())!;
     expect((await rail.getByTestId('sidebar-rail-projects').boundingBox())!.height, at).toBeGreaterThanOrEqual(tile.height * 2);
     // Reached by scrolling the rail where the window is too short for it all.
-    for (const part of [rail.getByTestId('sidebar-rail-settings'), tiles.last(), rail.getByTestId('sidebar-collapse-toggle')]) {
+    for (const part of [
+      rail.getByTestId('sidebar-rail-assistants'),
+      rail.getByTestId('sidebar-rail-settings'),
+      tiles.last(),
+      rail.getByTestId('sidebar-collapse-toggle'),
+    ]) {
       await part.scrollIntoViewIfNeeded();
       await expect(part, at).toBeInViewport({ ratio: 0.99 });
     }

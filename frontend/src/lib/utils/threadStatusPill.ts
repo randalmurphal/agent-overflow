@@ -255,6 +255,22 @@ export function resolveThreadStatusPill(
 }
 
 /**
+ * Whether a reachable thread is waiting on the user to act: a blocking tool
+ * approval, a clarifying question, an actionable plan, or an unread attention
+ * flag. A worker waiting on its standing agent has `liveStatus === 'running'`,
+ * so it is not counted here.
+ */
+export function threadWaitsOnYou(
+  thread: Pick<Thread, 'lastReadAt' | 'attention'>,
+  liveStatus: ThreadLiveStatus,
+): boolean {
+  if (liveStatus === 'pending-approval' || liveStatus === 'awaiting-input' || liveStatus === 'plan-ready') {
+    return true;
+  }
+  return liveStatus === 'idle' && pendingAttention(thread) !== null;
+}
+
+/**
  * The pill for a status last reported by a computer this client cannot
  * reach right now: the same status and colour, without the motion that
  * says it is live, labelled with the computer it came from. The status is

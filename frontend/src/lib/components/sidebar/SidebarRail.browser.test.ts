@@ -23,7 +23,8 @@ import {
 import { setAppShellWidth } from '../../stores/layoutMetrics.svelte';
 import { projectIcon } from '../../stores/projectIcons.svelte';
 import { setProjectSortMode } from '../../stores/sidebar.svelte';
-import { projectTurnStarted } from '../../stores/threadStatuses.svelte';
+import { projectTurnStarted, setThreadStatus } from '../../stores/threadStatuses.svelte';
+import { createPane, destroyPane } from '../../stores/panes.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { airspaceIntersects, airspaceSurfaces, onAirspaceChange } from '../../utils/paneAirspace.svelte';
@@ -32,6 +33,7 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { makeSettings } from '../../../test/helpers/settings';
+import { refreshThreadWorkerSummaries } from '../../stores/threadWorkerSummaries.svelte';
 
 function project(id: string, sortPosition: number): ProjectWithCounts {
   const row = { id, path: `/tmp/${id}`, name: id, sortPosition, createdAt: 0, updatedAt: 0, archived: false } as Project;
@@ -107,17 +109,46 @@ describe('rail tiles', () => {
     expect(rail.querySelector('[data-testid="sidebar-rail-search"]')!.getAttribute('title')).toContain('nothing matches this');
   });
 
-  it('says what its threads are doing and which one is open', async () => {
+  it('says what its threads are doing, separates waiting counts from activity, and marks focused vs secondary panes', async () => {
     const pane = createThreadPane();
-    setBindingMock('SwitchThread', async () => thread('t-two', 'two'));
-    await mount(['one', 'two'], pane);
+    setBindingMock('SwitchThread', async (id: string) => thread(id, id.slice(2)));
+    const rail = await mount(['one', 'two', 'three'], pane);
     expect(tile('one').getAttribute('aria-current')).toBeNull();
+    expect(tile('one').querySelector('[data-testid="sidebar-rail-need-you"]')).toBeNull();
+
+    // Waiting on approval (plus a blocked worker) goes to the top-right count;
+    // running stays in the bottom-right dot without being masked.
     projectTurnStarted('t-one', 'turn', 0, 0);
+    setBindingMock('ListThreadWorkerSummaries', async () => ({
+      summaries: [{ threadId: 't-two', open: 1, background: 0, needYou: 2 }],
+      next: '',
+    }));
+    await refreshThreadWorkerSummaries();
     await pane.switchThread(thread('t-two', 'two'));
     await tick();
+    expect(tile('two').querySelector('[data-testid="sidebar-rail-need-you"]')?.textContent).toBe('2');
+    setThreadStatus('t-two', 'pending-approval');
+    const secondary = createPane('secondary');
+    onTestFinished(() => destroyPane('secondary'));
+    await secondary.switchThread(thread('t-three', 'three'));
+    await tick();
+
     expect(tile('one').title).toMatch(/^one · ./);
     expect(tile('one').querySelector('[data-testid="sidebar-rail-status-dot"]')!.getAttribute('data-status')).toBe('running');
+    expect(tile('one').querySelector('[data-testid="sidebar-rail-need-you"]')).toBeNull();
+
     expect(tile('two').getAttribute('aria-current')).toBe('true');
+    expect(tile('two').parentElement!.querySelector('[data-testid="sidebar-rail-active-pill"]')).not.toBeNull();
+    expect(tile('two').querySelector('[data-testid="sidebar-rail-need-you"]')?.textContent).toBe('3');
+    // The waiting thread is counted top-right, not duplicated in the bottom-right dot.
+    expect(tile('two').querySelector('[data-testid="sidebar-rail-status-dot"]')).toBeNull();
+
+    // Open in another pane (not focused) shows the muted tick; closing removes it.
+    expect(tile('three').parentElement!.querySelector('[data-testid="sidebar-rail-open-tick"]')).not.toBeNull();
+    destroyPane('secondary');
+    await tick();
+    expect(tile('three').parentElement!.querySelector('[data-testid="sidebar-rail-open-tick"]')).toBeNull();
+    expect(rail.querySelector('[data-testid="sidebar-rail-active-pill"]')).not.toBeNull();
   });
 
   it('passing across a tile without dwelling opens nothing', async () => {
@@ -159,10 +190,13 @@ describe('a peek at one project', () => {
     const panel = await openPeek('two');
     expect(tile('two').getAttribute('aria-expanded')).toBe('true');
     const box = panel.getBoundingClientRect();
-    expect(box.left).toBe(rail.getBoundingClientRect().right);
+    expect(box.left).toBe(rail.getBoundingClientRect().right + 8);
     expect(box.width).toBe(300);
     expect(box.height).toBeLessThan(400);
-    expect(Math.round(box.top)).toBe(Math.round(tile('two').getBoundingClientRect().top));
+    const tileRect = tile('two').getBoundingClientRect();
+    const headerRect = panel.querySelector<HTMLElement>('[data-sidebar-motion-anchor]')!.getBoundingClientRect();
+    expect(Math.abs((headerRect.top + headerRect.height / 2) - (tileRect.top + tileRect.height / 2))).toBeLessThanOrEqual(2);
+    expect(getComputedStyle(panel.querySelector<HTMLElement>('[data-testid="project-item-new-thread"]')!).opacity).toBe('1');
     expect(paneArea.getBoundingClientRect()).toEqual(before);
     expect([...panel.querySelectorAll('[data-testid="project-item"]')].map((el) => el.getAttribute('data-project-id'))).toEqual(['two']);
     expect(panel.querySelector('[data-sidebar-thread-id="t-two"]')).not.toBeNull();
@@ -573,21 +607,32 @@ describe('a peek at one project', () => {
   });
 });
 
-it('the Assistants tile opens the assistants alone, whatever the section\'s fold', async () => {
+it('the Assistants tile sits pinned outside the project scroller with its own divider and right-click menu', async () => {
   applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
   const rail = await mount(['one']);
-  await press(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-assistants"]')!);
+  const assistantsTile = rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-assistants"]')!;
+  const scroller = rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-projects"]')!;
+  expect(scroller.contains(assistantsTile)).toBe(false);
+  expect(rail.querySelector('[data-testid="sidebar-rail-assistants-divider"]')).not.toBeNull();
+  // Right-click offers New Assistant…
+  await fireEvent.contextMenu(assistantsTile);
+  await waitFor(() => expect(document.querySelector('[role="menuitem"]')?.textContent).toContain('New Assistant'));
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await tick();
+
+  await press(assistantsTile);
   const panel = peekEl()!;
   expect(getSidebarPeek()).toEqual({ kind: 'assistants' });
   expect(panel.querySelector('[data-testid="sidebar-assistants-section"]')).not.toBeNull();
   expect(panel.querySelector('[data-testid="sidebar-projects-section"]')).toBeNull();
   expect(panel.querySelector('[data-testid^="sidebar-section-toggle"]')).toBeNull();
-  // Turned off, there is nothing to peek at.
+  // Turned off, the tile, divider and peek all go away.
   applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
   await tick();
   await tick();
   expect(peekEl()).toBeNull();
   expect(rail.querySelector('[data-testid="sidebar-rail-assistants"]')).toBeNull();
+  expect(rail.querySelector('[data-testid="sidebar-rail-assistants-divider"]')).toBeNull();
 });
 
 it('a tile\'s menu has no Rename, and the icon dialog it opens outlives the rail', async () => {
@@ -771,8 +816,13 @@ it('anchors Mac peeks to the rail below the titlebar and keeps both in native ai
   const panel = await openPeek('one');
   const box = panel.getBoundingClientRect();
   expect(rail.getBoundingClientRect().top).toBe(52);
-  expect(box.left).toBe(48);
-  expect(Math.round(box.top)).toBe(Math.round(tile('one').getBoundingClientRect().top));
+  expect(box.left).toBe(56);
+  const tileRect = tile('one').getBoundingClientRect();
+  const headerRect = panel.querySelector<HTMLElement>('[data-sidebar-motion-anchor]')!.getBoundingClientRect();
+  expect(Math.abs((headerRect.top + headerRect.height / 2) - (tileRect.top + tileRect.height / 2))).toBeLessThanOrEqual(2);
+  const hairline = shell.querySelector<HTMLElement>('[data-testid="mac-corner-hairline"]')!.getBoundingClientRect();
+  expect(hairline.left).toBe(48);
+  expect(hairline.right).toBe(120);
   expect(airspaceIntersects({ left: 80, right: 130, top: 0, bottom: 52 })).toBe(false);
   expect(airspaceIntersects({ left: 80, right: 130, top: box.top + 2, bottom: box.bottom })).toBe(true);
   await press(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-search"]')!);
@@ -782,4 +832,41 @@ it('anchors Mac peeks to the rail below the titlebar and keeps both in native ai
   expect(full.querySelector('.sidebar-toolbar')!.getBoundingClientRect().height).toBe(52);
   expect(airspaceIntersects({ left: 80, right: 130, top: 0, bottom: 52 })).toBe(true);
   expect(airspaceSurfaces()).toHaveLength(0);
+});
+
+it('keeps waiting badge and activity dot inside the rail and non-intersecting across 8px, 16px, and 26px root scales', async () => {
+  const prevRootFontSize = document.documentElement.style.fontSize;
+  onTestFinished(() => { document.documentElement.style.fontSize = prevRootFontSize; });
+
+  setBindingMock('ListProjects', async () => [project('one', 0)]);
+  setBindingMock('ListThreads', async () => [thread('t-wait', 'one'), thread('t-run', 'one')]);
+  await loadSidebarCatalogs();
+  listCatalogTreesForTest();
+  setThreadStatus('t-wait', 'pending-approval');
+  projectTurnStarted('t-run', 'turn', 0, 0);
+  render(Sidebar, { target: shell, props: { pane: null, onOpenSettings: () => {} } });
+  shell.append(paneArea);
+  await tick();
+
+  const checkScales = async (label: string) => {
+    const rail = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
+    for (const rootPx of [8, 16, 26]) {
+      document.documentElement.style.fontSize = `${rootPx}px`;
+      await tick();
+      const railRect = rail.getBoundingClientRect();
+      const badge = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-need-you"]')!.getBoundingClientRect();
+      const dot = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-status-dot"]')!.getBoundingClientRect();
+      expect(badge.left, `${label} ${rootPx}px badge left`).toBeGreaterThanOrEqual(railRect.left - 0.5);
+      expect(badge.right, `${label} ${rootPx}px badge right`).toBeLessThanOrEqual(railRect.right + 0.5);
+      expect(dot.left, `${label} ${rootPx}px dot left`).toBeGreaterThanOrEqual(railRect.left - 0.5);
+      expect(dot.right, `${label} ${rootPx}px dot right`).toBeLessThanOrEqual(railRect.right + 0.5);
+      expect(badge.bottom, `${label} ${rootPx}px non-intersecting`).toBeLessThan(dot.top);
+    }
+  };
+
+  await checkScales('non-mac');
+  vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
+  onTestFinished(installMacWindowChrome());
+  await tick();
+  await checkScales('mac');
 });

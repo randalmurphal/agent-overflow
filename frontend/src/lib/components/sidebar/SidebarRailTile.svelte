@@ -1,10 +1,12 @@
 <script lang="ts">
-  // One tile of the collapsed rail: a mark, the one status its threads roll
-  // up to, and a ring while the focused pane shows one of them.
+  // One tile of the collapsed rail: a mark, disjoint waiting-count and
+  // activity-dot signals, and a left-edge pill/tick for pane presence.
   import type { Snippet } from 'svelte';
+  import { isThreadOpen } from '../../stores/panes.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import type { Thread } from '../../types/models';
-  import { createStatusRollup, threadShownIn } from './sidebarModel.svelte';
+  import CountBadge from '../primitives/CountBadge.svelte';
+  import { createRailSignals, threadShownIn } from './sidebarModel.svelte';
 
   interface Props {
     /** What the tile stands for, as its rows' header names it. */
@@ -13,6 +15,8 @@
     pane: ThreadPane | null;
     /** The tile's part of the sidebar is open beside the rail. */
     open: boolean;
+    /** Stable key identifying this tile in rail DOM order (`assistants` or project rowKey). */
+    railKey: string;
     testId: string;
     projectId?: string;
     onPress: (tile: HTMLElement) => void;
@@ -23,12 +27,18 @@
     children: Snippet;
   }
 
-  let { name, threads, pane, open, testId, projectId, onPress, onHover, onLeave, onMenu, children }: Props = $props();
+  let { name, threads, pane, open, railKey, testId, projectId, onPress, onHover, onLeave, onMenu, children }: Props = $props();
 
-  const statusRollup = createStatusRollup(() => threads);
-  let rollup = $derived(statusRollup.current);
+  const railSignals = createRailSignals(() => threads);
+  let signals = $derived(railSignals.current);
   let active = $derived(threadShownIn(pane, threads) !== null);
-  let label = $derived(rollup ? `${name} · ${rollup.pill.label}` : name);
+  let elsewhere = $derived(!active && threads.some((thread) => isThreadOpen(thread.id)));
+  let label = $derived.by(() => {
+    const parts = [name];
+    if (signals.needYou > 0) parts.push(`${signals.needYou} waiting on you`);
+    if (signals.activity) parts.push(signals.activity.pill.label);
+    return parts.join(' · ');
+  });
 
   function revealInRail(node: HTMLElement): void {
     node.scrollIntoView({ block: 'nearest' });
@@ -44,33 +54,58 @@
 
 <!-- `data-sidebar-peek-tile`: the open peek leaves a press here to the tile,
      which closes it or moves it on (Sidebar.svelte). -->
-<button
-  type="button"
-  class={[
-    'relative size-8 shrink-0 cursor-pointer rounded-[22%] transition-[opacity,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
-    active ? 'ring-2 ring-accent ring-offset-2 ring-offset-surface-0' : open ? 'ring-2 ring-border-strong ring-offset-2 ring-offset-surface-0' : 'opacity-85 hover:opacity-100',
-  ]}
-  aria-label={label}
-  title={open ? undefined : label}
-  aria-expanded={open}
-  aria-current={active ? 'true' : undefined}
-  data-sidebar-peek-tile
-  data-testid={testId}
-  data-project-id={projectId}
-  onclick={(event) => onPress(event.currentTarget)}
-  onpointerenter={(event) => onHover?.(event, event.currentTarget)}
-  onpointerleave={(event) => onLeave?.(event)}
-  oncontextmenu={handleContextMenu}
-  {@attach active && revealInRail}
->
-  {@render children()}
-  {#if rollup}
+<div class="relative flex w-full shrink-0 justify-center">
+  {#if active}
     <span
-      class="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-surface-0 p-0.5"
-      data-testid="sidebar-rail-status-dot"
-      data-status={rollup.liveStatus}
-    >
-      <span class="block size-full rounded-full {rollup.pill.dotClass} {rollup.pill.pulse ? 'animate-pulse' : ''}"></span>
-    </span>
+      class="rail-pill pointer-events-none absolute inset-y-0 left-0 my-auto h-4 w-[3px] rounded-r-full bg-accent"
+      aria-hidden="true"
+      data-testid="sidebar-rail-active-pill"
+    ></span>
+  {:else if elsewhere}
+    <span
+      class="rail-tick pointer-events-none absolute inset-y-0 left-0 my-auto h-1.5 w-[3px] rounded-r-full bg-fg-subtle"
+      aria-hidden="true"
+      data-testid="sidebar-rail-open-tick"
+    ></span>
   {/if}
-</button>
+  <button
+    type="button"
+    class={[
+      'relative size-8 shrink-0 cursor-pointer rounded-[22%] transition-[opacity,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
+      open ? 'ring-1 ring-border-strong' : '',
+      active || elsewhere || open ? 'opacity-100' : 'opacity-85 hover:opacity-100',
+    ]}
+    aria-label={label}
+    title={open ? undefined : label}
+    aria-expanded={open}
+    aria-current={active ? 'true' : undefined}
+    data-sidebar-peek-tile
+    data-rail-key={railKey}
+    data-testid={testId}
+    data-project-id={projectId}
+    onclick={(event) => onPress(event.currentTarget)}
+    onpointerenter={(event) => onHover?.(event, event.currentTarget)}
+    onpointerleave={(event) => onLeave?.(event)}
+    oncontextmenu={handleContextMenu}
+    {@attach active && revealInRail}
+  >
+    {@render children()}
+    <CountBadge
+      count={signals.needYou}
+      tone="warning"
+      solid
+      title={`${signals.needYou} waiting on you`}
+      testId="sidebar-rail-need-you"
+      class="rail-badge pointer-events-none absolute -right-1 -top-1 px-1"
+    />
+    {#if signals.activity}
+      <span
+        class="rail-status-dot pointer-events-none absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-surface-0 p-0.5"
+        data-testid="sidebar-rail-status-dot"
+        data-status={signals.activity.liveStatus}
+      >
+        <span class="block size-full rounded-full {signals.activity.pill.dotClass} {signals.activity.pill.pulse ? 'animate-pulse' : ''}"></span>
+      </span>
+    {/if}
+  </button>
+</div>

@@ -28,8 +28,12 @@ function initial(character: string): string {
   return characters(character.toUpperCase())[0] ?? '';
 }
 
-export function projectMonogram(name: string): string {
+export function projectMonogram(name: string, prefix = ''): string {
   const parts = words(name);
+  const prefixParts = prefix ? words(prefix) : [];
+  if (prefixParts.length > 0 && parts.length > 0) {
+    return [characters(prefixParts[0])[0], characters(parts[0])[0]].map(initial).join('');
+  }
   if (parts.length === 0) return characters(name.trim()).slice(0, 2).join('') || '?';
   const picked = parts.length === 1
     ? characters(parts[0]).slice(0, 2)

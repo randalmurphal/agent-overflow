@@ -14,14 +14,17 @@
   import UsersRound from '@lucide/svelte/icons/users-round';
   import { hasMacIntegratedChrome } from '../../native/macWindowChrome.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
-  import { anyAssistantsOn } from '../../stores/assistants.svelte';
+  import { anyAssistantsOn, assistantsOffOn, assistantsOn } from '../../stores/assistants.svelte';
   import { chordHintSuffix } from '../../stores/keybindings.svelte';
   import { openNewAssistantDialog } from '../../stores/newAssistant.svelte';
+  import { selectedBackend } from '../../stores/selectedBackend.svelte';
   import { isSamePeek, type SidebarPeekState, type SidebarPeekTarget } from '../../stores/sidebarLayout.svelte';
   import { openTerminalThread } from '../../stores/threadCreation.svelte';
   import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
   import { hasPendingUpdate } from '../../stores/updates.svelte';
   import { projectIcon } from '../../stores/projectIcons.svelte';
+  import { scopeGrant } from '../../transport/scopes';
+  import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { Thread } from '../../types/models';
   import { formatPathLabel } from '../../utils/pathDisplay';
   import { createLifetime } from '../../utils/lifetime';
@@ -29,6 +32,9 @@
   import { trackScrollEdges, type ScrollEdges } from '../../utils/scrollEdges';
   import Icon from '../primitives/Icon.svelte';
   import IconButton from '../primitives/IconButton.svelte';
+  import Menu from '../primitives/Menu.svelte';
+  import MenuItem from '../primitives/MenuItem.svelte';
+  import Popover from '../primitives/Popover.svelte';
   import ProjectIcon from '../shared/ProjectIcon.svelte';
   import ProjectContextMenu from './ProjectContextMenu.svelte';
   import { createProjectActions } from './projectActions.svelte';
@@ -96,13 +102,21 @@
   const actions = createProjectActions();
   let menu = $state.raw<{ target: ProjectTarget; peek: SidebarPeekTarget } | null>(null);
   let menuTile = $state.raw<HTMLElement | null>(null);
+  let assistantsMenuTile = $state.raw<HTMLElement | null>(null);
+  let newAssistantGrant = $derived(scopeGrant('threads:autonomy', selectedBackend()));
+  let newAssistantOff = $derived(!assistantsOn(selectedBackend()));
 
   function closeMenu(): void {
     menuTile = null;
   }
 
+  function closeAssistantsMenu(): void {
+    assistantsMenuTile = null;
+  }
+
   function openMenu(entry: SidebarEntry, tile: HTMLElement): void {
     onCancelHover();
+    closeAssistantsMenu();
     menu = {
       target: projectTarget(entry, labelOf(entry)),
       peek: { kind: 'project', rowKey: entry.rowKey },
@@ -110,8 +124,14 @@
     menuTile = tile;
   }
 
+  function openAssistantsMenu(tile: HTMLElement): void {
+    onCancelHover();
+    closeMenu();
+    assistantsMenuTile = tile;
+  }
+
   function hoverTile(event: PointerEvent, target: SidebarPeekTarget, tile: HTMLElement): void {
-    if (menuTile !== null) return;
+    if (menuTile !== null || assistantsMenuTile !== null) return;
     onHoverPeek(event, target, tile);
   }
   function railLifecycle(): () => void {
@@ -119,6 +139,7 @@
     life.listen(window, 'blur', () => onCancelHover());
     life.add(() => {
       closeMenu();
+      closeAssistantsMenu();
       onCancelHover();
     });
     return life.dispose;
@@ -130,6 +151,11 @@
     <!-- Outside the scrolling rail and pane stacking contexts. -->
     <div class="mac-corner absolute left-0 top-0 z-[32] flex items-center justify-center bg-surface-0" inert={covered} data-testid="mac-sidebar-corner">
       <SidebarToggleButton />
+      <div
+        class="pointer-events-none absolute bottom-0 left-[48px] right-0 h-px bg-border-subtle"
+        aria-hidden="true"
+        data-testid="mac-corner-hairline"
+      ></div>
     </div>
   {/if}
   <aside
@@ -143,30 +169,35 @@
     {#if !hasMacIntegratedChrome()}
       <div class="flex shrink-0"><SidebarToggleButton /></div>
     {/if}
+    {#if anyAssistantsOn()}
+      <div class="flex w-full shrink-0 flex-col items-center pt-2" data-testid="sidebar-rail-assistants-slot">
+        <SidebarRailTile
+          name="Assistants"
+          threads={model.assistants}
+          {pane}
+          open={peek?.kind === 'assistants'}
+          railKey="assistants"
+          testId="sidebar-rail-assistants"
+          onPress={(tile) => onTogglePeek(ASSISTANTS, tile)}
+          onHover={(event, tile) => hoverTile(event, ASSISTANTS, tile)}
+          onLeave={onLeavePeek}
+          onMenu={openAssistantsMenu}
+        >
+          <span class="grid size-8 place-items-center rounded-[22%] bg-surface-2 text-fg-muted">
+            <Icon icon={UsersRound} size={18} class="opacity-100" />
+          </span>
+        </SidebarRailTile>
+      </div>
+      <div class="my-1.5 h-px w-5 shrink-0 bg-border-subtle" role="separator" aria-hidden="true" data-testid="sidebar-rail-assistants-divider"></div>
+    {/if}
     <!-- Never less than a few tiles: a window too short for that and the rest
          scrolls the whole rail. -->
-    <div class="relative mt-2 flex min-h-24 w-full flex-1 flex-col">
+    <div class={['relative flex min-h-24 w-full flex-1 flex-col', anyAssistantsOn() ? '' : 'mt-2']}>
       <div
-        class="list-scroll-surface flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto scroll-py-5 py-1.5"
+        class="list-scroll-surface flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto scroll-py-5 py-1.5"
         data-testid="sidebar-rail-projects"
         {@attach trackScrollEdges((next) => { edges = next; })}
       >
-        {#if anyAssistantsOn()}
-          <SidebarRailTile
-            name="Assistants"
-            threads={model.assistants}
-            {pane}
-            open={peek?.kind === 'assistants'}
-            testId="sidebar-rail-assistants"
-            onPress={(tile) => onTogglePeek(ASSISTANTS, tile)}
-            onHover={(event, tile) => hoverTile(event, ASSISTANTS, tile)}
-            onLeave={onLeavePeek}
-          >
-            <span class="grid size-8 place-items-center rounded-[22%] bg-surface-2 text-fg-muted">
-              <Icon icon={UsersRound} size={18} class="opacity-100" />
-            </span>
-          </SidebarRailTile>
-        {/if}
         {#each model.visibleEntries as entry (entry.rowKey)}
           {@const target = { kind: 'project', rowKey: entry.rowKey } as const}
           <SidebarRailTile
@@ -174,6 +205,7 @@
             threads={model.threadsByProject.get(entry.rowKey) ?? NO_THREADS}
             {pane}
             open={isSamePeek(peek, target)}
+            railKey={entry.rowKey}
             testId="sidebar-rail-project"
             projectId={entry.id}
             onPress={(tile) => onTogglePeek(target, tile)}
@@ -181,7 +213,7 @@
             onLeave={onLeavePeek}
             onMenu={(tile) => openMenu(entry, tile)}
           >
-            <ProjectIcon icon={projectIcon(entry.id)} name={entry.name} size={32} tile />
+            <ProjectIcon icon={projectIcon(entry.id)} name={entry.name} prefix={model.labels.get(entry.id)?.prefix} size={32} tile />
           </SidebarRailTile>
         {/each}
       </div>
@@ -192,8 +224,9 @@
         <div class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-linear-to-t from-surface-0 to-transparent" data-testid="sidebar-rail-fade-end"></div>
       {/if}
     </div>
+    <div class="my-1.5 h-px w-5 shrink-0 bg-border-subtle" role="separator" aria-hidden="true" data-testid="sidebar-rail-bottom-divider"></div>
     <ToolsRow vertical />
-    <div class="flex w-full shrink-0 flex-col items-center gap-1 border-t border-border-subtle py-2">
+    <div class="mt-2 flex w-full shrink-0 flex-col items-center gap-1 pb-2">
       <span class="relative flex">
         <IconButton
           label={`Search${chordHintSuffix('sidebar.focus-search')}`}
@@ -215,7 +248,7 @@
           </IconButton>
           {#if updatePending}
             <span
-              class="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-accent ring-2 ring-surface-0"
+              class="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-accent ring-[1.5px] ring-surface-0"
               data-testid="sidebar-rail-update-dot"
             ></span>
           {/if}
@@ -224,6 +257,31 @@
     </div>
   </aside>
 {/if}
+
+<Popover
+  anchor={assistantsMenuTile ?? undefined}
+  open={assistantsMenuTile !== null}
+  onClose={closeAssistantsMenu}
+  dismissOnAnchorClick
+  placement="bottom-start"
+  role="none"
+>
+  {#snippet children()}
+    <Menu ariaLabel="Assistants Actions" onClose={closeAssistantsMenu}>
+      {#snippet children()}
+        <MenuItem
+          label="New Assistant…"
+          disabled={newAssistantGrant !== 'granted' || newAssistantOff}
+          title={grantBlockedTitle(newAssistantGrant) ?? (newAssistantOff ? assistantsOffOn(selectedBackend()) : undefined)}
+          onSelect={() => {
+            closeAssistantsMenu();
+            openNewAssistantDialog({ targetPane: pane });
+          }}
+        />
+      {/snippet}
+    </Menu>
+  {/snippet}
+</Popover>
 
 {#if menu}
   {@const { target, peek: rows } = menu}

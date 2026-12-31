@@ -16,6 +16,7 @@ import {
   previewSidebarThreads,
   rollupDisplayStatus,
   rollupProjectThreads,
+  rollupRailSignals,
   sameSidebarVisibleRows,
   sameThreadStatusPill,
   sidebarVisibleRowKey,
@@ -717,5 +718,80 @@ describe('flattenSidebarThreadTree group preview cut', () => {
     const node = rows[0];
     expect(sameSidebarVisibleRows([node], [footer()])).toBe(false);
     expect(sameSidebarVisibleRows([footer()], [node])).toBe(false);
+  });
+});
+
+describe('rollupRailSignals', () => {
+  const roll = (
+    threads: Thread[],
+    live: Record<string, ThreadLiveStatus> = {},
+    opts: {
+      workerNeedYou?: Record<string, number>;
+      unreachable?: Record<string, string>;
+    } = {},
+  ) => rollupRailSignals({
+    threads,
+    liveStatusOf: liveStatusMap(live),
+    workerNeedYouOf: (id) => opts.workerNeedYou?.[id] ?? 0,
+    unreachableMachineOf: (t) => opts.unreachable?.[t.id] ?? null,
+  });
+
+  it('counts waiting statuses (approval, input, plan-ready, unread attention) apart from activity', () => {
+    const waitingApproval = mkThread('t1');
+    const waitingInput = mkThread('t2');
+    const planReady = mkThread('t3', { hasActionableProposedPlan: true });
+    const attention = mkThread('t4', { lastReadAt: 10, attention: { kind: 'decision', reason: 'pick one', at: 20 } });
+    const running = mkThread('t5');
+    const signals = roll(
+      [waitingApproval, waitingInput, planReady, attention, running],
+      { t1: 'pending-approval', t2: 'awaiting-input', t5: 'running' },
+    );
+    expect(signals.needYou).toBe(4);
+    expect(signals.activity?.liveStatus).toBe('running');
+  });
+
+  it('sums worker needYou onto both idle and waiting threads without feeding them into the dot', () => {
+    const idleWithWorkers = mkThread('t1');
+    const waitingWithWorker = mkThread('t2');
+    const signals = roll(
+      [idleWithWorkers, waitingWithWorker],
+      { t2: 'pending-approval' },
+      { workerNeedYou: { t1: 2, t2: 1 } },
+    );
+    expect(signals.needYou).toBe(4);
+    expect(signals.activity).toBeNull();
+  });
+
+  it('keeps failures, setup-failed, interrupted and unread completions in activity only (not counted)', () => {
+    const unread = mkThread('t1', { lastReadAt: 10, latestTurnCompletedAt: 20 });
+    expect(roll([unread])).toMatchObject({ needYou: 0, activity: { liveStatus: 'idle', pill: { label: 'Completed' } } });
+
+    const failed = mkThread('t2', { hasFailedTurn: true });
+    expect(roll([failed, unread])).toMatchObject({ needYou: 0, activity: { liveStatus: 'error', pill: { label: 'Failed' } } });
+
+    const setupFailed = mkThread('t3', { worktreeSetupState: 'failed' });
+    expect(roll([setupFailed])).toMatchObject({ needYou: 0, activity: { liveStatus: 'setup-failed' } });
+
+    const interrupted = mkThread('t4', { hasIncompleteTurn: true });
+    expect(roll([interrupted])).toMatchObject({ needYou: 0, activity: { liveStatus: 'interrupted' } });
+  });
+
+  it('excludes unreachable waiting threads from needYou and keeps their last-known dot in activity', () => {
+    const remoteWaiting = mkThread('t1');
+    const signals = roll(
+      [remoteWaiting],
+      { t1: 'pending-approval' },
+      { workerNeedYou: { t1: 2 }, unreachable: { t1: 'Nexus' } },
+    );
+    expect(signals.needYou).toBe(0);
+    expect(signals.activity?.liveStatus).toBe('pending-approval');
+    expect(signals.activity?.pill.pulse).toBe(false);
+    expect(signals.activity?.pill.label).toContain('Nexus');
+  });
+
+  it('skips hidden-mode threads', () => {
+    const scratch = mkThread('t1', { mode: 'scratch' });
+    const workflow = mkThread('t2', { mode: 'workflow' });
+    expect(roll([scratch, workflow], { t1: 'pending-approval', t2: 'running' }, { workerNeedYou: { t1: 3 } })).toEqual({ needYou: 0, activity: null });
   });
 });

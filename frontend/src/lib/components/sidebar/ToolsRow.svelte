@@ -76,7 +76,7 @@
 </script>
 
 <div
-  class={['flex shrink-0 items-center gap-1 border-t border-border-subtle', vertical ? 'w-full flex-col py-2' : 'p-2']}
+  class={['flex shrink-0 items-center gap-1', vertical ? 'w-full flex-col py-0' : 'border-t border-border-subtle p-2']}
   data-testid="sidebar-tools-row"
 >
   {#each tools as tool (tool.kind)}
@@ -112,8 +112,9 @@
         <CountBadge
           count={workflowsCount}
           tone="warning"
+          solid={vertical}
           testId="sidebar-tool-workflows-badge"
-          class={vertical ? 'absolute -right-1 -top-1 px-1' : ''}
+          class={vertical ? 'rail-badge absolute -right-1 -top-1 px-1' : ''}
         />
       {/if}
     </div>

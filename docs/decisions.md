@@ -508,16 +508,21 @@ Mechanism in
   while narrow pins the sidebar open and saves it expanded; collapsing while
   narrow only drops the pin, so widening the window restores the sidebar.
   The rule is `isSidebarNarrow` in `frontend/src/lib/stores/sidebarLayout.svelte.ts`.
-- The rail is a column of icons to work from: the toggle, a tile per listed
-  project (and one for the assistants), the tools, Search and Settings.
-  Hovering a project or Assistants tile opens its scoped peek beside the rail
-  after a short dwell (and switches between tiles with a shorter dwell), and
-  leaving both the tile and the card closes it after a short grace unless held
-  by focus, a menu, a dialog or a drag; clicking a tile opens or promotes it
-  pinned until dismissed (2026-12-30, replacing click-only of 2026-12-29).
-  Resting on the toggle, tools, Search or Settings shows tooltips and opens
-  nothing. A tile opens its project, or the assistants, shown open without
-  writing its fold.
+- The rail is a column of icons to work from: the toggle, a pinned Assistants
+  tile above a short divider when Assistants are enabled, a scrollable list of
+  project tiles, and the tools, Search and Settings below a short divider.
+  Active presence uses a left-edge accent pill for the focused pane and a short
+  muted tick for projects open in another pane; each tile splits signals into a
+  top-right waiting-on-you count (including blocked workers) and a bottom-right
+  activity dot over everything else.
+  Hovering a project or Assistants tile opens its scoped peek detached beside
+  the rail after a short dwell (and switches between tiles with a shorter
+  dwell), and leaving both the tile and the card closes it after a short grace
+  unless held by focus, a menu, a dialog or a drag; clicking a tile opens or
+  promotes it pinned until dismissed (2026-12-30, replacing click-only of
+  2026-12-29). Resting on the toggle, tools, Search or Settings shows tooltips
+  and opens nothing. A tile opens its project, or the assistants, shown open
+  without writing its fold.
   Search, from the rail or by its chord, lays the whole sidebar over the
   panes with the search focused instead of expanding the sidebar for good.
   No peek moves the panes or saves anything. Stepping the sidebar row cursor

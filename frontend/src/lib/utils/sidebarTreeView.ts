@@ -11,6 +11,7 @@ import {
   lastKnownThreadStatusPill,
   resolveEffectiveThreadStatus,
   resolveThreadStatusPill,
+  threadWaitsOnYou,
   type ThreadStatusPill,
 } from './threadStatusPill';
 import { isHiddenThreadMode } from './threadModes';
@@ -313,6 +314,13 @@ export interface SidebarStatusRollup {
   pill: ThreadStatusPill;
 }
 
+export interface SidebarRailSignals {
+  /** Threads waiting on the user plus their blocked workers. */
+  needYou: number;
+  /** Top status rollup over everything not counted in `needYou`. */
+  activity: SidebarStatusRollup | null;
+}
+
 /**
  * Roll up the most important display status across a list of nodes, ranked
  * as a group row ranks its members (displayStatusOutranks), so an unread
@@ -361,14 +369,16 @@ function threadOutranksOnRollupTie(candidate: Thread, best: Thread): boolean {
   return candidate.id > best.id;
 }
 
-/**
- * Single-pass status rollup directly over a collapsed project's thread list,
- * producing the exact same result as `rollupDisplayStatus(buildSidebarThreadTree(...))`
- * without allocating tree nodes or sorting.
- */
-export function rollupProjectThreads(
-  input: Pick<BuildSidebarThreadTreeInput, 'threads' | 'statusOf' | 'liveStatusOf' | 'waitingOnOf' | 'unreachableMachineOf'>,
-): SidebarStatusRollup | null {
+type ProjectRollupInput = Pick<
+  BuildSidebarThreadTreeInput,
+  'threads' | 'statusOf' | 'liveStatusOf' | 'waitingOnOf' | 'unreachableMachineOf'
+>;
+
+function rollupThreadsInternal(
+  input: ProjectRollupInput,
+  splitNeedYou: { workerNeedYouOf: (threadId: string) => number } | null,
+): SidebarRailSignals {
+  let needYou = 0;
   let bestThread: Thread | null = null;
   let bestSortGroup: ThreadStatusSortGroup | null = null;
   let bestLiveStatus: ThreadLiveStatus = 'idle';
@@ -378,8 +388,13 @@ export function rollupProjectThreads(
     const ownLiveStatus = input.statusOf
       ? input.statusOf(thread)
       : resolveEffectiveThreadStatus(thread, input.liveStatusOf?.(thread.id) ?? 'idle');
-    const resolvedPill = resolveThreadStatusPill(thread, ownLiveStatus, input.waitingOnOf?.(thread.id));
     const unreachableMachine = input.unreachableMachineOf?.(thread) ?? null;
+    if (splitNeedYou !== null && unreachableMachine === null) {
+      const waits = threadWaitsOnYou(thread, ownLiveStatus);
+      needYou += (waits ? 1 : 0) + Math.max(0, splitNeedYou.workerNeedYouOf(thread.id));
+      if (waits) continue;
+    }
+    const resolvedPill = resolveThreadStatusPill(thread, ownLiveStatus, input.waitingOnOf?.(thread.id));
     const ownPill = unreachableMachine !== null ? lastKnownThreadStatusPill(resolvedPill, unreachableMachine) : resolvedPill;
     if (ownPill === null) continue;
     const sortGroup = getStatusSortGroup(ownLiveStatus, ownPill);
@@ -402,6 +417,28 @@ export function rollupProjectThreads(
       bestPill = ownPill;
     }
   }
-  if (bestPill === null) return null;
-  return { liveStatus: bestLiveStatus, pill: bestPill };
+  return {
+    needYou,
+    activity: bestPill === null ? null : { liveStatus: bestLiveStatus, pill: bestPill },
+  };
+}
+
+/**
+ * Single-pass status rollup directly over a collapsed project's thread list,
+ * producing the exact same result as `rollupDisplayStatus(buildSidebarThreadTree(...))`
+ * without allocating tree nodes or sorting.
+ */
+export function rollupProjectThreads(input: ProjectRollupInput): SidebarStatusRollup | null {
+  return rollupThreadsInternal(input, null).activity;
+}
+
+/**
+ * Disjoint rail-tile signals: `needYou` counts reachable waiting threads plus
+ * their blocked workers; `activity` rolls up every other thread so a waiting
+ * item never masks a running agent or unread completion.
+ */
+export function rollupRailSignals(
+  input: ProjectRollupInput & { workerNeedYouOf: (threadId: string) => number },
+): SidebarRailSignals {
+  return rollupThreadsInternal(input, { workerNeedYouOf: input.workerNeedYouOf });
 }

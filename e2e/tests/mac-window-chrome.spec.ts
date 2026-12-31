@@ -73,6 +73,10 @@ test('the corner covers scrolled headers, reserves leading and promoted controls
   const covered = () => corner.evaluate(el => el.contains(document.elementFromPoint(78, 26)));
   expect(await covered()).toBe(true);
   await expect(corner).toHaveCSS('z-index', '32');
+  const hairline = page.getByTestId('mac-corner-hairline');
+  const hairlineBox = (await hairline.boundingBox())!;
+  expect(Math.round(hairlineBox.x)).toBe(48);
+  expect(Math.round(hairlineBox.x + hairlineBox.width)).toBe(120);
   expect(await corner.evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/^(?:oklch|rgb)\([^/]+\)$/);
   await second.getByTestId('pane-promote').click();
   await expect(second).toHaveCSS('padding-left', '80px');
@@ -87,6 +91,7 @@ test('the corner covers scrolled headers, reserves leading and promoted controls
   await expect(promoted).toHaveAttribute('data-pane-promoted', 'true');
   await advertise(page, true);
   await expect(corner).toHaveCSS('width', '48px');
+  expect(await hairline.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBe(0);
   await expect(second).toHaveCSS('padding-left', '8px');
   const b = (await toggle.boundingBox())!;
   expect(b.x + b.width / 2).toBe(24);
