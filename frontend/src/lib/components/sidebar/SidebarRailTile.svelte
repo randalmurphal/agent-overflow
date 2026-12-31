@@ -88,7 +88,7 @@
     oncontextmenu={handleContextMenu}
     {@attach active && revealInRail}
   >
-    <span class={['block size-full transition-opacity', active || elsewhere || open ? 'opacity-100' : 'opacity-85 group-hover/tile:opacity-100']}>
+    <span class={['rail-tile-mark block size-full transition-opacity', active || elsewhere || open ? 'opacity-100' : 'opacity-85 group-hover/tile:opacity-100']}>
       {@render children()}
     </span>
     <CountBadge

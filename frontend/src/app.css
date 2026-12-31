@@ -63,7 +63,7 @@
   width: 48px;
   padding-top: 0;
 }
-.mac-window .sidebar-rail :is(button, [role="button"], [data-sidebar-peek-tile] > :is(svg, span, img)) {
+.mac-window .sidebar-rail :is(button, [role="button"], .rail-tile-mark, .rail-tile-mark > :is(svg, span, img)) {
   max-width: 38px;
   max-height: 38px;
 }

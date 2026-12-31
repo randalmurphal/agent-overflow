@@ -884,10 +884,11 @@ it('anchors Mac peeks to the rail below the titlebar and keeps both in native ai
   expect(airspaceSurfaces()).toHaveLength(0);
 });
 
-it('keeps waiting badge and activity dot inside the rail and non-intersecting across 8px, 16px, and 32px root scales', async () => {
+it('keeps waiting badge, activity dot, and tile marks inside the rail across 8px, 16px, and 32px root scales', async () => {
   const prevRootFontSize = document.documentElement.style.fontSize;
   onTestFinished(() => { document.documentElement.style.fontSize = prevRootFontSize; });
 
+  applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
   setBindingMock('ListProjects', async () => [project('one', 0)]);
   setBindingMock('ListThreads', async () => [thread('t-wait', 'one'), thread('t-run', 'one')]);
   await loadSidebarCatalogs();
@@ -900,12 +901,14 @@ it('keeps waiting badge and activity dot inside the rail and non-intersecting ac
 
   const checkScales = async (label: string, mac: boolean) => {
     const rail = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
+    const assistantsTile = rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-assistants"]')!;
     for (const rootPx of [8, 16, 32]) {
       document.documentElement.style.fontSize = `${rootPx}px`;
       await tick();
       const railRect = rail.getBoundingClientRect();
-      const badgeEl = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-need-you"]')!;
-      const dotEl = tile('one').querySelector<HTMLElement>('[data-testid="sidebar-rail-status-dot"]')!;
+      const projectBtn = tile('one');
+      const badgeEl = projectBtn.querySelector<HTMLElement>('[data-testid="sidebar-rail-need-you"]')!;
+      const dotEl = projectBtn.querySelector<HTMLElement>('[data-testid="sidebar-rail-status-dot"]')!;
       const innerMark = (dotEl.firstElementChild as HTMLElement).getBoundingClientRect();
       const badge = badgeEl.getBoundingClientRect();
       const dot = dotEl.getBoundingClientRect();
@@ -919,6 +922,19 @@ it('keeps waiting badge and activity dot inside the rail and non-intersecting ac
         expect(innerMark.width, 'mac 32px inner dot width').toBeGreaterThanOrEqual(5.5);
         expect(innerMark.height, 'mac 32px inner dot height').toBeGreaterThanOrEqual(5.5);
         expect(Number.parseFloat(getComputedStyle(badgeEl).paddingLeft), 'mac 32px badge padding').toBeLessThanOrEqual(4.5);
+        // Project monogram and Assistants tile marks must clamp to the 38px button instead of overflowing at 64px.
+        for (const [name, btn] of [['project', projectBtn], ['assistants', assistantsTile]] as const) {
+          const btnRect = btn.getBoundingClientRect();
+          const markRect = btn.querySelector<Element>('.rail-tile-mark > *')!.getBoundingClientRect();
+          expect(btnRect.width, `mac 32px ${name} button width`).toBeLessThanOrEqual(38.5);
+          expect(btnRect.height, `mac 32px ${name} button height`).toBeLessThanOrEqual(38.5);
+          expect(markRect.width, `mac 32px ${name} mark width`).toBeLessThanOrEqual(btnRect.width + 0.5);
+          expect(markRect.height, `mac 32px ${name} mark height`).toBeLessThanOrEqual(btnRect.height + 0.5);
+          expect(markRect.left, `mac 32px ${name} mark left`).toBeGreaterThanOrEqual(btnRect.left - 0.5);
+          expect(markRect.right, `mac 32px ${name} mark right`).toBeLessThanOrEqual(btnRect.right + 0.5);
+          expect(markRect.top, `mac 32px ${name} mark top`).toBeGreaterThanOrEqual(btnRect.top - 0.5);
+          expect(markRect.bottom, `mac 32px ${name} mark bottom`).toBeLessThanOrEqual(btnRect.bottom + 0.5);
+        }
       }
     }
   };

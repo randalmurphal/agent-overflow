@@ -292,6 +292,8 @@ const OPTIONAL_KEYS = new Set<string>([
   'fg-subtle',
   'fg-hint',
   'border-subtle',
+  // Derived in themeApply from the resolved warning hue for solid warning badges.
+  'warning-fg',
   // The markdown prose roles are optional in the full-coverage sense only —
   // a palette without a hue for one may restate its own text tier or leave
   // the derivation. In practice every UI-axis curated variant states all of
