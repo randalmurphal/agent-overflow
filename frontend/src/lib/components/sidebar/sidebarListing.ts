@@ -6,7 +6,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { threadGroupBackend } from '../../transport/entityIndex';
 import { anyAssistantsOn, hiddenAssistantThread } from '../../stores/assistants.svelte';
-import { threadMachine, unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
+import { backendReachable, threadMachine, unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
 import { getProjectSortMode, isSidebarSectionShown, type ProjectSortMode } from '../../stores/sidebar.svelte';
 import { catalogTreeListed } from '../../stores/sidebarCatalogs';
 import { sidebarBackendVisible, sidebarDeviceFilterActive, sidebarThreadVisible } from '../../stores/sidebarDevices.svelte';
@@ -267,15 +267,40 @@ export function sidebarAttentionQueue(): Thread[] {
     ));
   }
 
+  const reachable: Thread[] = [];
+  const ownedByParent = new Set<string>();
+  for (const thread of ordered) {
+    if (!backendReachable(threadMachine(thread.id, thread.projectId))) continue;
+    reachable.push(thread);
+    for (const workerId of getThreadWorkerCounts(thread.id).needYouIds) {
+      ownedByParent.add(workerId);
+    }
+  }
+
   const tierA: Thread[] = [];
   const tierB: Thread[] = [];
-  for (const thread of ordered) {
-    if (unreachableThreadMachineName(thread.id, thread.projectId) !== null) continue;
+  const claimedWorkerWaits = new Set<string>();
+  for (const thread of reachable) {
     const liveStatus = getEffectiveThreadStatus(thread);
-    if (threadWaitsOnYou(thread, liveStatus) || getThreadWorkerCounts(thread.id).needYou > 0) {
+    const counts = getThreadWorkerCounts(thread.id);
+    const ownWait = threadWaitsOnYou(thread, liveStatus) && !ownedByParent.has(thread.id);
+    let workerWait = false;
+    if (counts.needYouIds.length > 0) {
+      for (const workerId of counts.needYouIds) {
+        if (!claimedWorkerWaits.has(workerId)) {
+          workerWait = true;
+          claimedWorkerWaits.add(workerId);
+        }
+      }
+    } else if (counts.needYou > 0) {
+      workerWait = true;
+    }
+
+    if (ownWait || workerWait) {
       tierA.push(thread);
     } else if (
-      liveStatus !== 'error'
+      !threadWaitsOnYou(thread, liveStatus)
+      && liveStatus !== 'error'
       && liveStatus !== 'setup-failed'
       && liveStatus !== 'interrupted'
       && hasUnread(thread)

@@ -3,6 +3,7 @@ import {
   clearSidebarCursor,
   clearSidebarCursorScope,
   getSidebarCursorThreadId,
+  isSidebarCursorActivatable,
   isSidebarCursorShown,
   landSidebarCursorInScope,
   resetSidebarCursorStore,
@@ -146,6 +147,26 @@ describe('sidebarCursor store', () => {
       // Empty container signals `'empty'`.
       const empty = document.createElement('div');
       expect(stepSidebarCursorInScope(1, null, empty, scope)).toBe('empty');
+    });
+
+    it('isSidebarCursorActivatable requires a rendered, non-inert row in the active sidebar', () => {
+      // No row rendered in DOM (e.g. folded project or search hiding the row).
+      setSidebarCursorForTest('hidden-row');
+      expect(isSidebarCursorShown()).toBe(true);
+      expect(isSidebarCursorActivatable()).toBe(false);
+
+      // Rendered inside an inert container (e.g. compact off-list screen).
+      const inertWrap = document.createElement('aside');
+      inertWrap.setAttribute('inert', '');
+      const inertRow = document.createElement('div');
+      inertRow.setAttribute('data-sidebar-thread-id', 'hidden-row');
+      inertWrap.appendChild(inertRow);
+      document.body.appendChild(inertWrap);
+      expect(isSidebarCursorActivatable()).toBe(false);
+
+      // Once visible and non-inert, the preserved docked cursor activates again.
+      inertWrap.removeAttribute('inert');
+      expect(isSidebarCursorActivatable()).toBe(true);
     });
   });
 });

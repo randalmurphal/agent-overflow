@@ -10,8 +10,21 @@ export function getVisibleSidebarThreadIds(
 ): string[] {
   if (!root) return [];
   return Array.from(root.querySelectorAll<HTMLElement>('[data-sidebar-thread-id]'))
+    .filter((el) => el.closest('[inert]') === null)
     .map((el) => el.dataset.sidebarThreadId)
     .filter((id): id is string => !!id);
+}
+
+/** Whether `threadId` is currently rendered as a non-inert row in `root`. */
+export function isSidebarThreadRendered(
+  threadId: string,
+  root: ParentNode | null = typeof document === 'undefined' ? null : document,
+): boolean {
+  if (!root || !threadId) return false;
+  for (const el of root.querySelectorAll<HTMLElement>('[data-sidebar-thread-id]')) {
+    if (el.dataset.sidebarThreadId === threadId && el.closest('[inert]') === null) return true;
+  }
+  return false;
 }
 
 export const SIDEBAR_JUMP_LIMIT = 9;

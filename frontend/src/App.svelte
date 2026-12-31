@@ -7,6 +7,7 @@
   import { remoteAccessAvailable } from './lib/transport/buildVariant';
   import { onMount, onDestroy } from 'svelte';
   import { documentHidden } from './lib/utils/pageVisibility';
+  import { isImeComposingEvent } from './lib/utils/imeComposition';
   import { isSurfaceDismissalEvent } from './lib/utils/surfaceDismissal';
   import {
     getFocusedPaneOrNull,
@@ -256,7 +257,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   let lightbox = $derived(imageLightbox());
 
   function handleGlobalKeydown(ev: KeyboardEvent): void {
-    if (ev.defaultPrevented) return;
+    if (ev.defaultPrevented || isImeComposingEvent(ev)) return;
     // Let free-text inputs keep their typing behaviour. The palette overlay
     // mounts its own input handler that bypasses this branch naturally.
     const target = ev.target as HTMLElement | null;

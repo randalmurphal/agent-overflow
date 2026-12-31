@@ -181,6 +181,13 @@ test('a standalone worker waiting on the user in the same project counts once on
   await expect(railBadge).toHaveText('1');
   await expect(railTile).toHaveAttribute('aria-label', /1 waiting on you/);
 
+  // Alt+A routes the shared wait once through the parent thread — a second
+  // Alt+A does not jump to the standalone worker as a duplicate stop.
+  await page.keyboard.press('Alt+a');
+  await expect(page.locator('section[data-pane-kind="thread"]').getByText('spawn a worker', { exact: true })).toBeVisible();
+  await page.keyboard.press('Alt+a');
+  await expect(page.getByText('Nothing else needs you')).toBeVisible();
+
   // Answering the single approval clears the rail badge completely.
   await harness.rpc('RespondToApproval', worker, { requestId: (await approvals())[0].requestId, decision: 'allow' });
   const after = await awaitGate(harness, 'after', workerTree);

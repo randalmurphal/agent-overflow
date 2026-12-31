@@ -2,7 +2,7 @@
 // ordering, empty-group skipping, the 9-target cap, search filtering, folded
 // project focused-group preservation, and hidden Projects section behavior.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Project, Thread, ThreadGroup } from '../../types/models';
 import { addProjectLocal } from '../../stores/projects.svelte';
 import { replaceAllThreads } from '../../stores/threads.svelte';
@@ -13,9 +13,12 @@ import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { SIDEBAR_JUMP_LIMIT } from '../../stores/sidebarThreadOrder';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
+import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { setThreadStatus } from '../../stores/threadStatuses.svelte';
 import { refreshThreadWorkerSummaries } from '../../stores/threadWorkerSummaries.svelte';
+import { __setTransportStatusForTest } from '../../stores/transportStatus.svelte';
+import { noteProject, noteThread } from '../../transport/entityIndex';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { readSidebarGroupJumpSnapshot, sidebarAttentionQueue } from './sidebarListing';
 
@@ -129,7 +132,12 @@ describe('readSidebarGroupJumpSnapshot', () => {
 });
 
 describe('sidebarAttentionQueue', () => {
+  afterEach(() => {
+    resetStagedBackends();
+  });
+
   it('orders Tier A (waiting on you & blocked workers) before Tier B (unread), Assistants first, ignores search, and excludes failed/interrupted', async () => {
+    __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     await readSidebarCatalogs();
     applySettingsSnapshot({ assistantsEnabled: true } as Parameters<typeof applySettingsSnapshot>[0]);
     addProjectLocal(mkProject('p-a', 'Alpha', 0));
@@ -200,5 +208,80 @@ describe('sidebarAttentionQueue', () => {
       'asst-unread',
       'alpha-unread',
     ]);
+  });
+
+  it('deduplicates shared worker waits through the eligible parent while keeping standalone, grouped, owned-only, and independent waits accurate', async () => {
+    __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
+    await readSidebarCatalogs();
+    addProjectLocal(mkProject('p-1', 'Alpha', 0));
+    addProjectLocal(mkProject('p-2', 'Beta', 1));
+    upsertThreadGroup(mkGroup('g-1', 'p-1', 'Workers', 500));
+
+    // Standalone worker in Alpha sorts ahead of its parent in Beta, and also
+    // carries an older unread completion: parent still owns the single stop.
+    const standaloneWorker = mkThread('w-standalone', 'p-1', {
+      updatedAt: 950,
+      latestTurnCompletedAt: 900,
+      lastReadAt: 100,
+    });
+    // Grouped worker in Alpha claimed by both grandparent and parent -> 1 stop.
+    const groupedWorker = mkThread('w-grouped', 'p-1', { groupId: 'g-1', updatedAt: 920 });
+    const grandparent = mkThread('t-grand', 'p-1', { updatedAt: 800 });
+    const parentInBeta = mkThread('t-parent', 'p-2', { updatedAt: 700 });
+    // Owned-only worker (unlisted) whose parent is in Beta -> parent gets 1 stop.
+    const ownedParent = mkThread('t-owned-parent', 'p-2', { updatedAt: 650 });
+    // Orphan standalone worker whose parent is archived/absent -> worker itself appears.
+    const orphanWorker = mkThread('w-orphan', 'p-2', { updatedAt: 600 });
+
+    replaceAllThreads([standaloneWorker, groupedWorker, grandparent, parentInBeta, ownedParent, orphanWorker]);
+    setThreadStatus('w-standalone', 'pending-approval');
+    setThreadStatus('w-grouped', 'pending-approval');
+    setThreadStatus('w-orphan', 'pending-approval');
+    setBindingMock('ListThreadWorkerSummaries', async () => ({
+      summaries: [
+        { threadId: 't-grand', open: 1, background: 0, needYou: 1, needYouIds: ['w-grouped'] },
+        { threadId: 't-parent', open: 2, background: 0, needYou: 2, needYouIds: ['w-standalone', 'w-grouped'] },
+        { threadId: 't-owned-parent', open: 1, background: 0, needYou: 1, needYouIds: ['w-unlisted'] },
+      ],
+      next: '',
+    }));
+    await refreshThreadWorkerSummaries();
+
+    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual([
+      't-grand',
+      'w-orphan',
+      't-parent',
+      't-owned-parent',
+    ]);
+  });
+
+  it('drops threads on a newly disconnected peer immediately without waiting for the 30s display grace, and restores on reconnect', async () => {
+    __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
+    const peer = stageBackend({ id: 'peer-1', name: 'Peer', status: 'connected' });
+    await readSidebarCatalogs();
+    addProjectLocal(mkProject('p-home', 'Home', 0));
+    addProjectLocal(mkProject('p-peer', 'Remote', 1));
+    noteProject('p-peer', 'peer-1');
+
+    const homeThread = mkThread('t-home', 'p-home', { updatedAt: 100 });
+    const peerThread = mkThread('t-peer', 'p-peer', { updatedAt: 500 });
+    noteThread('t-peer', 'peer-1');
+    replaceAllThreads([homeThread, peerThread]);
+    setThreadStatus('t-home', 'pending-approval');
+    setThreadStatus('t-peer', 'pending-approval');
+
+    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual(['t-home', 't-peer']);
+
+    // Newly reconnecting (well before the 30s unreachable display grace): excluded immediately.
+    peer.setStatus('reconnecting');
+    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual(['t-home']);
+
+    // Reconnected: back in queue immediately.
+    peer.setStatus('connected');
+    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual(['t-home', 't-peer']);
+
+    // Sole host disconnect also excludes home threads immediately.
+    __setTransportStatusForTest({ status: 'reconnecting', nextAttemptAt: null });
+    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual(['t-peer']);
   });
 });

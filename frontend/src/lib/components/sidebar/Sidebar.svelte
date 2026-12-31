@@ -29,7 +29,7 @@
     clearSidebarCursor,
     clearSidebarCursorScope,
     getSidebarCursorThreadId,
-    isSidebarCursorShown,
+    isSidebarCursorActivatable,
     landSidebarCursorInScope,
     stepSidebarCursor,
     stepSidebarCursorInScope,
@@ -38,7 +38,7 @@
   import { openThreadFromNavigation } from '../../stores/panes.svelte';
   import { getThreadById } from '../../stores/threads.svelte';
   import type { Thread } from '../../types/models';
-  import { onAirspaceChange, registerAirspaceSurface } from '../../utils/paneAirspace.svelte';
+  import { airspaceSurfaces, onAirspaceChange, registerAirspaceSurface } from '../../utils/paneAirspace.svelte';
   import { hasOpenSurfaceOwnedBy } from '../../utils/popoverOwnership';
   import { isImeComposingEvent } from '../../utils/imeComposition';
   import { isLocalEnter } from '../../utils/localEnter';
@@ -238,6 +238,14 @@
     return el instanceof HTMLElement && node.contains(el) && isEditableTarget(el);
   }
 
+  /** Inline rename or text field inside `node`, excluding the sidebar search input. */
+  function isRenameEditingIn(node: HTMLElement): boolean {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || !node.contains(el)) return false;
+    if (el instanceof HTMLInputElement && el.type === 'search') return false;
+    return isEditableTarget(el);
+  }
+
   function scopedHoverBlocked(): boolean {
     return peek?.kind === 'all'
       || (scopedPeek && peekOpenedBy === 'click')
@@ -268,7 +276,7 @@
     return out;
   }
 
-  function tileHasRows(tile: RailTileRef): boolean {
+  function tileMayHaveRows(tile: RailTileRef): boolean {
     return tile.threads.some((thread) => !thread.forkPreparing);
   }
 
@@ -276,14 +284,20 @@
     return peekKept
       || isSidebarPeekHeld()
       || dragFromPeek
+      || airspaceSurfaces().length > 0
       || (railEl !== null && hasOpenSurfaceOwnedBy(railEl))
-      || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isEditingIn(peekEl)));
+      || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isRenameEditingIn(peekEl)));
   }
 
   function scrollCursorRowIntoView(root: ParentNode | null): void {
     const id = getSidebarCursorThreadId();
     if (!id || !root) return;
-    root.querySelector<HTMLElement>(`[data-sidebar-thread-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    for (const el of root.querySelectorAll<HTMLElement>('[data-sidebar-thread-id]')) {
+      if (el.dataset.sidebarThreadId === id) {
+        el.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
   }
 
   function stepTile(delta: -1 | 1): void {
@@ -323,71 +337,86 @@
     const tiles = orderedRailTiles();
     if (tiles.length === 0) return;
 
-    if (!scopedPeek || peek === null || peekEl === null) {
-      const tilesWithRows = tiles.filter(tileHasRows);
-      if (tilesWithRows.length === 0) return;
-      const activeTile = fallbackThreadId
-        ? tilesWithRows.find((tile) => tile.threads.some((t) => t.id === fallbackThreadId && !t.forkPreparing))
-        : undefined;
-      const chosen = activeTile ?? (delta > 0 ? tilesWithRows[0] : tilesWithRows[tilesWithRows.length - 1]);
-      const returnFocus = focusOutside(peekEl) ?? chosen.el;
+    const startedFromRail = !scopedPeek || peek === null || peekEl === null;
+    const originPeek = startedFromRail ? null : peek;
+    let returnFocus = startedFromRail ? focusOutside(peekEl) : peekReturnFocus;
+
+    // Scoped peek already open: promote hover peek if needed, then step in place.
+    if (!startedFromRail && peek !== null && peekEl !== null) {
+      if (peekOpenedBy === 'hover') {
+        const outside = focusOutside(peekEl);
+        if (outside) {
+          peekReturnFocus = outside;
+          returnFocus = outside;
+        }
+        peekOpenedBy = 'click';
+        peekEl.focus({ preventScroll: true });
+      }
+      if (stepSidebarCursorInScope(delta, fallbackThreadId, peekEl, peek) === 'moved') {
+        scrollCursorRowIntoView(peekEl);
+        return;
+      }
+    }
+
+    // Build one bounded candidate traversal for both initial rail landing and
+    // crossing past an edge / folded-only project with zero rendered rows.
+    const candidates: RailTileRef[] = [];
+    let initialActiveTile: RailTileRef | null = null;
+    if (startedFromRail) {
+      const activeIdx = fallbackThreadId
+        ? tiles.findIndex((tile) => tile.threads.some((t) => t.id === fallbackThreadId && !t.forkPreparing))
+        : -1;
+      const start = activeIdx !== -1 ? activeIdx : (delta > 0 ? 0 : tiles.length - 1);
+      if (activeIdx !== -1) initialActiveTile = tiles[activeIdx];
+      for (let step = 0; step < tiles.length; step++) {
+        const cand = tiles[((start + delta * step) % tiles.length + tiles.length) % tiles.length];
+        if (tileMayHaveRows(cand)) candidates.push(cand);
+      }
+    } else {
+      const currentIndex = tiles.findIndex((tile) => isSamePeek(originPeek, tile.target));
+      const start = currentIndex === -1 ? (delta > 0 ? -1 : tiles.length) : currentIndex;
+      for (let step = 1; step <= tiles.length; step++) {
+        const cand = tiles[((start + delta * step) % tiles.length + tiles.length) % tiles.length];
+        if (tileMayHaveRows(cand)) candidates.push(cand);
+      }
+    }
+
+    for (const cand of candidates) {
+      if (seq !== cursorStepSeq) return;
+      if (peekEl !== null && isSamePeek(peek, cand.target)) {
+        const ids = getVisibleSidebarThreadIds(peekEl);
+        if (ids.length > 0) {
+          landSidebarCursorInScope(ids[delta > 0 ? 0 : ids.length - 1], cand.target);
+          scrollCursorRowIntoView(peekEl);
+          return;
+        }
+        continue;
+      }
       peekIntent.cancelHover();
-      const opened = await openPeekBeside(chosen.target, chosen.el, {
+      const opened = await openPeekBeside(cand.target, cand.el, {
         focus: true,
         by: 'click',
-        returnFocus,
+        returnFocus: returnFocus ?? cand.el,
         keepCursorScope: true,
       });
       if (!opened || seq !== cursorStepSeq || peekEl === null) return;
-      stepSidebarCursorInScope(delta, activeTile ? fallbackThreadId : null, peekEl, chosen.target);
-      scrollCursorRowIntoView(peekEl);
-      return;
-    }
-
-    if (peekOpenedBy === 'hover') {
-      const outside = focusOutside(peekEl);
-      if (outside) peekReturnFocus = outside;
-      peekOpenedBy = 'click';
-      peekEl.focus({ preventScroll: true });
-    }
-    const outcome = stepSidebarCursorInScope(delta, fallbackThreadId, peekEl, peek);
-    if (outcome === 'moved') {
-      scrollCursorRowIntoView(peekEl);
-      return;
-    }
-
-    const currentIndex = tiles.findIndex((tile) => isSamePeek(peek, tile.target));
-    const start = currentIndex === -1 ? (delta > 0 ? -1 : tiles.length) : currentIndex;
-    let nextTile: RailTileRef | null = null;
-    for (let step = 1; step <= tiles.length; step++) {
-      const idx = ((start + delta * step) % tiles.length + tiles.length) % tiles.length;
-      if (tileHasRows(tiles[idx])) {
-        nextTile = tiles[idx];
-        break;
-      }
-    }
-    if (!nextTile) return;
-    if (isSamePeek(nextTile.target, peek)) {
       const ids = getVisibleSidebarThreadIds(peekEl);
-      if (ids.length > 0) {
-        landSidebarCursorInScope(ids[delta > 0 ? 0 : ids.length - 1], peek);
-        scrollCursorRowIntoView(peekEl);
+      if (ids.length === 0) continue;
+      if (startedFromRail && cand === initialActiveTile && fallbackThreadId) {
+        stepSidebarCursorInScope(delta, fallbackThreadId, peekEl, cand.target);
+      } else {
+        landSidebarCursorInScope(ids[delta > 0 ? 0 : ids.length - 1], cand.target);
       }
+      scrollCursorRowIntoView(peekEl);
       return;
     }
-    const returnFocus = peekReturnFocus;
-    peekIntent.cancelHover();
-    const opened = await openPeekBeside(nextTile.target, nextTile.el, {
-      focus: true,
-      by: 'click',
-      returnFocus,
-      keepCursorScope: true,
-    });
-    if (!opened || seq !== cursorStepSeq || peekEl === null) return;
-    const ids = getVisibleSidebarThreadIds(peekEl);
-    if (ids.length > 0) {
-      landSidebarCursorInScope(ids[delta > 0 ? 0 : ids.length - 1], nextTile.target);
-      scrollCursorRowIntoView(peekEl);
+
+    // Every candidate rendered zero cursor rows (all empty or folded-only).
+    clearSidebarCursorScope();
+    if (startedFromRail && peek !== null) {
+      closeSidebarPeek();
+      flushSync();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     }
   }
 
@@ -685,7 +714,13 @@
     }
 
     if (!scopedPeek || peekEl === null || peek === null) return;
-    if (event.defaultPrevented || isImeComposingEvent(event) || isEditableTarget(event.target) || hasOpenSurfaceOwnedBy(peekEl)) {
+    if (
+      event.defaultPrevented
+      || isImeComposingEvent(event)
+      || isEditableTarget(event.target)
+      || airspaceSurfaces().length > 0
+      || hasOpenSurfaceOwnedBy(peekEl)
+    ) {
       return;
     }
 
@@ -708,7 +743,7 @@
     }
 
     if (isLocalEnter(event) && !event.shiftKey && event.target === peekEl) {
-      if (!isSidebarCursorShown()) return;
+      if (!isSidebarCursorActivatable(peekEl)) return;
       const id = getSidebarCursorThreadId();
       if (!id) return;
       const thread = getThreadById(id);

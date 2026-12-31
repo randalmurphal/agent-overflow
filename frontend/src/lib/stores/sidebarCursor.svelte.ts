@@ -21,7 +21,7 @@ import {
   sidebarPresentation,
   type SidebarPeekTarget,
 } from './sidebarLayout.svelte';
-import { getVisibleSidebarThreadIds } from './sidebarThreadOrder';
+import { getVisibleSidebarThreadIds, isSidebarThreadRendered } from './sidebarThreadOrder';
 import { createStore } from '../utils/store.svelte';
 
 const store = createStore();
@@ -44,6 +44,18 @@ export function isSidebarCursorShown(): boolean {
   if (activePeek.kind === 'all') return true;
   if (isSidebarPeekKept()) return false;
   return cursorScope.current !== null && isSamePeek(activePeek, cursorScope.current);
+}
+
+/**
+ * Whether the cursor can be activated right now: the presentation permits
+ * showing it AND its target row is actually rendered and non-inert in the
+ * active sidebar DOM (preventing activation of a thread hidden by a project
+ * fold, collapsed group, or search filter).
+ */
+export function isSidebarCursorActivatable(root?: ParentNode | null): boolean {
+  const id = cursorThreadId.current;
+  if (!id || !isSidebarCursorShown()) return false;
+  return isSidebarThreadRendered(id, root);
 }
 
 /** Drop scoped-peek ownership while keeping any docked cursor id intact. */

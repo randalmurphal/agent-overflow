@@ -79,8 +79,7 @@ import { requestThreadActionConfirmation } from './threadActionConfirmations.sve
 import {
   clearSidebarCursor,
   getSidebarCursorThreadId,
-  isSidebarCursorShown,
-  stepSidebarCursor,
+  isSidebarCursorActivatable,
 } from './sidebarCursor.svelte';
 import {
   getSidebarPeek,
@@ -194,16 +193,6 @@ function withSidebarSearchVisible(run: () => void): void {
   }
   openSidebarPeek();
   void tick().then(run);
-}
-
-function runSidebarCursorStep(delta: -1 | 1, ctx: CommandContext): void {
-  // When Sidebar.svelte is mounted it steps across docked, full-peek, rail,
-  // and scoped-peek presentations without docking the sidebar. Headless unit
-  // tests without Sidebar mounted fall back to stepping the docked/full list.
-  if (stepSidebarRailCursor(delta, ctx.pane?.threadId ?? null)) return;
-  if (sidebarPresentation() === 'docked' || getSidebarPeek()?.kind === 'all') {
-    stepSidebarCursor(delta, ctx.pane?.threadId ?? null);
-  }
 }
 
 function commandThreadActionCtx(thread: Thread, pane: ThreadPane): ThreadActionCtx {
@@ -602,8 +591,9 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Move Cursor Down',
     description: 'Move the sidebar selection cursor down one row.',
     icon: '↓',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
-    run: (ctx) => runSidebarCursorStep(1, ctx),
+    run: (ctx) => { stepSidebarRailCursor(1, ctx.pane?.threadId ?? null); },
   });
 
   registerCommand({
@@ -611,8 +601,9 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Move Cursor Up',
     description: 'Move the sidebar selection cursor up one row.',
     icon: '↑',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
-    run: (ctx) => runSidebarCursorStep(-1, ctx),
+    run: (ctx) => { stepSidebarRailCursor(-1, ctx.pane?.threadId ?? null); },
   });
 
   registerCommand({
@@ -620,7 +611,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Next Rail Tile',
     description: 'Open the next project or Assistants peek along the collapsed sidebar rail.',
     icon: '↓',
-    when: '!anyModalOpen',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: () => stepSidebarRailTile(1),
   });
@@ -630,7 +621,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Previous Rail Tile',
     description: 'Open the previous project or Assistants peek along the collapsed sidebar rail.',
     icon: '↑',
-    when: '!anyModalOpen',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: () => stepSidebarRailTile(-1),
   });
@@ -640,7 +631,7 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Thread: Next Needing You',
     description: 'Jump to the next thread waiting on you, or with unread activity.',
     icon: '!',
-    when: '!anyModalOpen',
+    when: '!anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: (ctx) => requestNextAttention(ctx.pane),
   });
@@ -650,9 +641,10 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Open Cursor Thread',
     description: 'Open the thread under the sidebar cursor in the focused pane.',
     icon: '↵',
-    when: 'sidebarCursorActive',
+    when: 'sidebarCursorActive && !anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: (ctx) => {
+      if (!isSidebarCursorActivatable()) return;
       const id = getSidebarCursorThreadId();
       if (!id) return;
       const thread = getThreadById(id);
@@ -668,9 +660,10 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     label: 'Sidebar: Open Cursor Thread in New Pane',
     description: 'Open the thread under the sidebar cursor in a new pane.',
     icon: '↵',
-    when: 'sidebarCursorActive && !compactLayout',
+    when: 'sidebarCursorActive && !compactLayout && !anyModalOpen && !overlayOpen',
     editableReachable: true,
     run: () => {
+      if (!isSidebarCursorActivatable()) return;
       const id = getSidebarCursorThreadId();
       if (!id) return;
       const thread = getThreadById(id);
@@ -1270,9 +1263,9 @@ export function makeCommandContext(pane: ThreadPane | null, extra: Partial<Comma
     sendInFlight: isSendInFlight(pane?.threadId ?? null, pane?.sendInFlight ?? false),
     hasPendingPrompt: pane ? pane.pendingApprovals.length > 0 || pane.pendingUserInputs.length > 0 : false,
     canForkActiveThread: !!thread?.sessionRef && providerSupports(thread?.provider, 'fork'),
-    // The activate chords are inert while the cursor's list does not show:
-    // they would open a thread chosen by a selection nobody can see.
-    sidebarCursorActive: getSidebarCursorThreadId() !== null && isSidebarCursorShown(),
+    // The activate chords are inert while the cursor's row is not rendered
+    // in the active sidebar: they would open a thread nobody can see.
+    sidebarCursorActive: isSidebarCursorActivatable(),
     jumpModifierHeld: isJumpModifierHeld(),
     anyPickerOpen: false,
     // The settings overlay and the tool panes scope their chords off these.

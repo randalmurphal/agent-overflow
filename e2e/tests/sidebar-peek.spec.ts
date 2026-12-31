@@ -685,13 +685,50 @@ test('rail keyboard navigation steps tiles with Alt+J/K, steps rows in peeks wit
   await page.keyboard.press('Alt+a');
   await expect(page.getByText('Nothing else needs you')).toBeVisible();
 
-  // Complete a background turn on Alpha one so it becomes unread, then Alt+A
-  // jumps straight to it while leaving the sidebar collapsed.
+  // Complete a background turn on Alpha one so it becomes unread.
   const done = harness.waitForEvent('provider:turn_completed', (e) => (e as { threadId?: string })?.threadId === alphaOne);
   await harness.send(alphaOne, 'ping for unread');
   await done;
   const alphaTile = page.getByTestId('sidebar-rail').locator(`[data-project-id="${seed.projects[0].projectId}"]`);
   await expect(alphaTile.getByTestId('sidebar-rail-status-dot')).toBeVisible();
+
+  // While a real Project Icon modal opened from a rail tile is up, Alt+J,
+  // Mod+J, and Alt+A must not open a peek, steal focus, or switch panes.
+  await alphaTile.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Project Icon…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Project Icon' });
+  const rocket = dialog.getByRole('button', { name: 'Rocket' });
+  await rocket.click();
+  await expect(rocket).toBeFocused();
+  await page.keyboard.press('Alt+j');
+  await page.keyboard.press('ControlOrMeta+j');
+  await page.keyboard.press('Alt+a');
+  await expect(peek).toHaveCount(0);
+  await expect(rocket).toBeFocused();
+  await expect(shown('About Beta one')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // Mid-IME composition Option+KeyJ / Option+KeyA events (isComposing or
+  // keyCode 229) must not open a peek or switch threads.
+  await composer.click();
+  await expect(composer).toBeFocused();
+  await page.evaluate(() => {
+    const el = document.activeElement!;
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'KeyJ', altKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'KeyA', altKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    const kc = new KeyboardEvent('keydown', { key: '∆', code: 'KeyJ', altKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(kc, 'keyCode', { value: 229 });
+    el.dispatchEvent(kc);
+    const kca = new KeyboardEvent('keydown', { key: 'å', code: 'KeyA', altKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(kca, 'keyCode', { value: 229 });
+    el.dispatchEvent(kca);
+  });
+  await expect(peek).toHaveCount(0);
+  await expect(shown('About Beta one')).toBeVisible();
+  await expect(composer).toBeFocused();
+
+  // Ordinary Alt+A now jumps straight to unread Alpha one while leaving the rail collapsed.
   await page.keyboard.press('Alt+a');
   await expect(shown('About Alpha one')).toBeVisible();
   await expect(page.getByTestId('sidebar-rail')).toBeVisible();
