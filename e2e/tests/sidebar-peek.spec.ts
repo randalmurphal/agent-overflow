@@ -709,24 +709,53 @@ test('rail keyboard navigation steps tiles with Alt+J/K, steps rows in peeks wit
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // Mid-IME composition Option+KeyJ / Option+KeyA events (isComposing or
-  // keyCode 229) must not open a peek or switch threads.
+  // Mid-IME composition Alt/Option+J and Alt/Option+A events (isComposing or
+  // keyCode 229, both literal letters and macOS Option glyphs) must not open a
+  // peek or switch threads.
   await composer.click();
   await expect(composer).toBeFocused();
   await page.evaluate(() => {
     const el = document.activeElement!;
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'KeyJ', altKey: true, isComposing: true, bubbles: true, cancelable: true }));
-    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', code: 'KeyA', altKey: true, isComposing: true, bubbles: true, cancelable: true }));
-    const kc = new KeyboardEvent('keydown', { key: '∆', code: 'KeyJ', altKey: true, bubbles: true, cancelable: true });
-    Object.defineProperty(kc, 'keyCode', { value: 229 });
-    el.dispatchEvent(kc);
-    const kca = new KeyboardEvent('keydown', { key: 'å', code: 'KeyA', altKey: true, bubbles: true, cancelable: true });
-    Object.defineProperty(kca, 'keyCode', { value: 229 });
-    el.dispatchEvent(kca);
+    for (const [key, code] of [['j', 'KeyJ'], ['a', 'KeyA'], ['Process', 'KeyJ'], ['Process', 'KeyA']] as const) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, code, altKey: true, isComposing: true, bubbles: true, cancelable: true }));
+    }
+    for (const [key, code] of [['j', 'KeyJ'], ['a', 'KeyA'], ['∆', 'KeyJ'], ['å', 'KeyA']] as const) {
+      const ev = new KeyboardEvent('keydown', { key, code, altKey: true, bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'keyCode', { value: 229 });
+      el.dispatchEvent(ev);
+    }
   });
   await expect(peek).toHaveCount(0);
   await expect(shown('About Beta one')).toBeVisible();
   await expect(composer).toBeFocused();
+
+  // Command Palette: direct chords stay blocked while the palette is open,
+  // while picking "Sidebar: Next Rail Tile" or "Sidebar: Move Cursor Down"
+  // succeeds during the Modal's closing outro.
+  await page.keyboard.press('ControlOrMeta+Shift+K');
+  const paletteInput = page.getByTestId('command-palette-input');
+  await expect(paletteInput).toBeVisible();
+  await paletteInput.fill('Next Rail Tile');
+  await paletteInput.press('Alt+j');
+  await paletteInput.press('ControlOrMeta+j');
+  await expect(peek).toHaveCount(0);
+  await expect(paletteInput).toBeVisible();
+  await page.getByRole('option', { name: /Sidebar: Next Rail Tile/ }).click();
+  await expect(paletteInput).toHaveCount(0);
+  await expect(peek).toBeVisible();
+  await expect(peek).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
+
+  await page.keyboard.press('ControlOrMeta+Shift+K');
+  await expect(paletteInput).toBeVisible();
+  await paletteInput.fill('Move Cursor Down');
+  await page.getByRole('option', { name: /Sidebar: Move Cursor Down/ }).click();
+  await expect(paletteInput).toHaveCount(0);
+  await expect(peek).toBeVisible();
+  await expect(cursor).toHaveAttribute('data-sidebar-thread-id', betaOne);
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
 
   // Ordinary Alt+A now jumps straight to unread Alpha one while leaving the rail collapsed.
   await page.keyboard.press('Alt+a');

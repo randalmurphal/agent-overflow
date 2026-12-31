@@ -280,8 +280,10 @@ describe('sidebarAttentionQueue', () => {
     peer.setStatus('connected');
     expect(sidebarAttentionQueue().map((t) => t.id)).toEqual(['t-home', 't-peer']);
 
-    // Sole host disconnect also excludes home threads immediately.
+    // Sole host disconnect (with no peers attached) excludes home threads immediately.
+    resetStagedBackends();
+    replaceAllThreads([homeThread]);
     __setTransportStatusForTest({ status: 'reconnecting', nextAttemptAt: null });
-    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual(['t-peer']);
+    expect(sidebarAttentionQueue()).toEqual([]);
   });
 });

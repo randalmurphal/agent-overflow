@@ -281,10 +281,12 @@
   }
 
   function railNavigationBlocked(): boolean {
+    // Global modal/overlay suppression lives on the commands' `!anyModalOpen && !overlayOpen`
+    // gate so a command picked from the Command Palette still runs during the
+    // palette Modal's outro; local ownership and rename guards remain here.
     return peekKept
       || isSidebarPeekHeld()
       || dragFromPeek
-      || airspaceSurfaces().length > 0
       || (railEl !== null && hasOpenSurfaceOwnedBy(railEl))
       || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isRenameEditingIn(peekEl)));
   }
