@@ -95,7 +95,7 @@
     </span>
     {#if jumpHint}
       <kbd
-        class="rail-jump-hint pointer-events-none absolute -left-1 -top-1 z-10 min-w-[1rem] rounded border border-border-strong bg-surface-2 px-1 text-center font-mono text-[10px] font-semibold leading-[1.3] text-fg shadow-sm"
+        class="rail-jump-hint pointer-events-none absolute -left-1 -top-1 z-10 min-w-[1rem] rounded border border-border-strong bg-surface-2 px-1 text-center font-mono text-[10px] font-semibold leading-[1.3] text-fg shadow-sheet"
         aria-hidden="true"
         data-testid="sidebar-rail-jump-hint"
       >{jumpHint}</kbd>
