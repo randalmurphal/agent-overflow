@@ -49,7 +49,7 @@
     peek: SidebarPeekState;
     /** A tile was pressed: open its part of the sidebar, or close it again. */
     onTogglePeek: (target: SidebarPeekTarget, tile: HTMLElement) => void;
-    /** Show that part, leaving it open when it already is. */
+    /** Open that part of the sidebar and pin it open (e.g. New Group from the tile menu). */
     onOpenPeek: (target: SidebarPeekTarget, tile: HTMLElement) => void;
     /** The mouse entered a project or Assistants tile. */
     onHoverPeek: (event: PointerEvent, target: SidebarPeekTarget, tile: HTMLElement) => void;
@@ -113,6 +113,15 @@
     if (menuTile !== null) return;
     onHoverPeek(event, target, tile);
   }
+  function railLifecycle(): () => void {
+    const cancel = () => onCancelHover();
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('blur', cancel);
+      closeMenu();
+      onCancelHover();
+    };
+  }
 </script>
 
 {#if shown}
@@ -128,10 +137,7 @@
     data-testid="sidebar-rail"
     inert={covered}
     {@attach enter}
-    {@attach () => () => {
-      closeMenu();
-      onCancelHover();
-    }}
+    {@attach railLifecycle}
   >
     {#if !hasMacIntegratedChrome()}
       <div class="flex shrink-0"><SidebarToggleButton /></div>

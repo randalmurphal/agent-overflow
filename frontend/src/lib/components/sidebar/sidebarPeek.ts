@@ -58,7 +58,8 @@ export function createSidebarPeekIntent<TTarget = unknown>(
   };
 
   const release = (): void => {
-    if (grace !== null) return;
+    cancelGrace();
+    if (hooks.held()) return;
     grace = life.timeout(() => {
       grace = null;
       if (!hooks.held()) hooks.close();

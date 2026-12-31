@@ -244,39 +244,121 @@ describe('a peek at one project', () => {
     expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
     expect(peekEl()).toBe(panel);
 
-    // Clicking a hover-opened tile promotes and focuses it instead of closing it; clicking again closes it.
+    // Clicking a hover-opened tile promotes and pins it (leaving and hovering
+    // another tile do not close or switch it); clicking again closes it.
     two.click();
     await tick();
     expect(peekEl()).toBe(panel);
     expect(document.activeElement).toBe(panel);
+    two.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    one.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 2);
+    await tick();
+    expect(peekEl()).toBe(panel);
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
+    one.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
     two.click();
     await tick();
     expect(peekEl()).toBeNull();
 
-    // Leaving both tile and card closes it after PEEK_LEAVE_GRACE_MS.
+    // Leaving 140ms after hover-open still gets the full leave grace to cross the gap into the card.
     one.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
     vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
     await tick();
-    expect(peekEl()).not.toBeNull();
+    const bridged = peekEl()!;
+    expect(bridged).not.toBeNull();
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS - 10);
     one.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
-    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS - 1);
+    vi.advanceTimersByTime(30);
+    bridged.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 2);
     await tick();
-    expect(peekEl()).not.toBeNull();
-    vi.advanceTimersByTime(1);
+    expect(peekEl()).toBe(bridged);
+    bridged.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
     await tick();
     expect(peekEl()).toBeNull();
   });
 
-  it('hovering another tile does not switch away while editing or when a dialog is open in the card', async () => {
+  it('cancels initial dwell on window blur and ignores a tile removed mid-dwell', async () => {
     await mount(['one', 'two']);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => { vi.useRealTimers(); });
 
-    const panel = await openPeek('one');
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS - 10);
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
+    await tick();
+    expect(peekEl()).toBeNull();
+
+    // Removing the hovered project before dwell expires must not throw or open a peek.
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS - 10);
+    removeProjectLocal('one');
+    await tick();
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    expect(peekEl()).toBeNull();
+  });
+
+  it('New Group from a tile menu keeps its card pinned across a slow RPC until rename focuses', async () => {
+    await mount(['one', 'two']);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
+    let resolveCreate!: (group: { id: string; projectId: string; name: string; createdAt: number; updatedAt: number }) => void;
+    setBindingMock('CreateThreadGroup', () => new Promise((resolve) => { resolveCreate = resolve; }));
+
+    const findNewGroupItem = (): HTMLElement => {
+      const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        .find((el) => el.textContent?.includes('New Group'));
+      expect(item).toBeTruthy();
+      return item!;
+    };
+
+    tile('one').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    findNewGroupItem().click();
+    await tick();
+    const panel = peekEl()!;
+    expect(panel).not.toBeNull();
+
+    // Past 3× the leave grace with the pointer outside (and hovering another
+    // tile): the pinned card stays mounted on project one.
+    tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 3);
+    await tick();
+    expect(peekEl()).toBe(panel);
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'one' });
+
+    resolveCreate({ id: 'g-slow', projectId: 'one', name: 'New Group', createdAt: 1, updatedAt: 1 });
+    await tick();
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    const input = panel.querySelector<HTMLInputElement>('input[aria-label="Rename Group"]');
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS * 2);
+    await tick();
+    expect(peekEl()).toBe(panel);
+  });
+
+  it('hovering another tile does not switch away while a dialog is open in a hover-opened card or a tile menu is open', async () => {
+    await mount(['one', 'two']);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+
+    // Open by hover so the dialog itself is what blocks switching.
+    tile('one').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS);
+    await tick();
+    const panel = peekEl()!;
+    expect(panel).not.toBeNull();
     const dialog = document.createElement('div');
     dialog.setAttribute('data-modal-host', '');
     panel.querySelector('[data-testid="sidebar-sections"]')!.append(dialog);
     portalToBodyAnchored(dialog);
+    tile('one').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
     tile('two').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', buttons: 0 }));
     vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
     await tick();

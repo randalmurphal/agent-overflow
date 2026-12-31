@@ -166,16 +166,19 @@ test('a project tile lays its project beside the rail on hover or click and clos
   await expect(peek).toHaveCount(0);
   await expect(tile(mine.projectId)).toBeFocused();
 
-  // Clicking a hover-opened tile promotes it instead of closing it; clicking again closes it.
+  // Clicking a hover-opened tile promotes and pins it (staying open after the
+  // pointer moves away); clicking again closes it.
   await tile(mine.projectId).hover();
   await page.clock.runFor(PEEK_OPEN_DWELL_MS);
   await expect(peek).toBeVisible();
   await tile(mine.projectId).click();
+  await moveToPanes(page);
+  await page.clock.runFor(PEEK_LEAVE_GRACE_MS * 2);
   await expect(peek).toBeVisible();
   await tile(mine.projectId).click();
   await expect(peek).toHaveCount(0);
 
-  // Leaving both tile and card closes it after the grace; an outside press closes it immediately.
+  // An outside press closes a pinned card immediately.
   await moveToPanes(page);
   await tile(other.projectId).click();
   await expect(peek).toBeVisible();
@@ -313,6 +316,19 @@ test('Escape gives focus back to the composer that search took it from', async (
   await expect(composer).toBeFocused();
   await page.keyboard.type('still typing');
   await expect(composer).toHaveValue('still typing');
+
+  // Hovering a rail tile through its dwell before Mod+/ must still return focus to the composer on Escape.
+  await holdPageClock(page);
+  await page.getByTestId('sidebar-rail-project').hover();
+  await page.clock.runFor(PEEK_OPEN_DWELL_MS);
+  await expect(peek).toBeVisible();
+  await expect(composer).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+/');
+  await expect(searchField(peek)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await page.clock.resume();
 });
 
 test('switching apps keeps a dialog the peek opened, and its close lets the peek go', async ({ harness, page }) => {

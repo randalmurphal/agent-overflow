@@ -153,7 +153,10 @@
   let searchReturnFocus: HTMLElement | null = null;
 
   async function focusSearch(): Promise<void> {
+    peekIntent.cancelHover();
     if (!searchOpen) searchReturnFocus = focusOutside(null);
+    const beforePeek = focusOutside(peekEl);
+    if (beforePeek) peekReturnFocus = beforePeek;
     searchOpen = true;
     await tick();
     searchField?.focus();
@@ -186,13 +189,15 @@
   // sidebar over the panes, and hovering or clicking a tile lays its own
   // project or the assistants beside the rail.
   //
-  // A peek stays while the pointer is inside it or resting on the tile that
-  // opened it, while a field in it is being typed in or keyboard focus is
-  // inside it, while a menu, popover or dialog it opened is up (it would
-  // unmount its opener), and while a drag from it is in flight (sidebarPeek.ts
-  // owns the dwell and leave-grace timers). Outside presses, Escape, a thread
-  // opened, and the window losing focus close it; a drag that leaves it hides
-  // it without unmounting the row being dragged and the drag's end closes it.
+  // A hover-opened scoped peek or full peek stays while the pointer is inside
+  // it (or resting on the tile that opened it), while a field in it is being
+  // typed in or keyboard focus is inside it, while a menu, popover or dialog
+  // it opened is up (it would unmount its opener), and while a drag from it is
+  // in flight (sidebarPeek.ts owns the dwell and leave-grace timers). A
+  // click-opened (or click-promoted) scoped peek stays pinned until dismissed:
+  // a press outside it, its tile again, Escape, opening a thread, window blur,
+  // or its entry going. A drag that leaves it hides it without unmounting the
+  // row being dragged and the drag's end closes it.
   let peekEl: HTMLElement | null = null;
   let pointerInPeek = false;
   let hoveredTarget: SidebarPeekTarget | null = null;
@@ -213,6 +218,7 @@
 
   function scopedHoverBlocked(): boolean {
     return peek?.kind === 'all'
+      || (scopedPeek && peekOpenedBy === 'click')
       || peekKept
       || dragFromPeek
       || (peekEl !== null && (hasOpenSurfaceOwnedBy(peekEl) || isEditingIn(peekEl)));
@@ -227,7 +233,8 @@
     isScopedOpen: () => scopedPeek,
     isShowing: (target) => isSamePeek(peek, target),
     held: () =>
-      pointerInPeek
+      (scopedPeek && peekOpenedBy === 'click')
+      || pointerInPeek
       || (scopedPeek && hoveredTarget !== null && isSamePeek(peek, hoveredTarget))
       || dragFromPeek
       || (peekEl !== null && (focusHoldsPeek(peekEl) || hasOpenSurfaceOwnedBy(peekEl))),
@@ -267,16 +274,16 @@
     tile: HTMLElement,
     opts: { focus?: boolean; by?: 'hover' | 'click' } = {},
   ): Promise<void> {
+    if (!tile.isConnected || tile.closest('aside') === null) return;
     const { focus = true, by = 'click' } = opts;
     peekPlacement = placeBeside(tile);
     peekOpenedBy = by;
     openSidebarPeek(target);
     await tick();
-    if (peekEl === null) return;
+    if (peekEl === null || !isSamePeek(peek, target)) return;
     peekReturnFocus = tile;
     // Into the peek on click/keyboard, so Tab and Escape are its own from the
-    // start; hover leaves focus wherever the user is working. WebKit does not
-    // focus a clicked button, so the tile is named above.
+    // start; hover leaves focus wherever the user is working.
     if (focus) peekEl.focus({ preventScroll: true });
   }
 
@@ -551,7 +558,10 @@
   covered={peek?.kind === 'all' && !dragLeftPeek}
   {peek}
   onTogglePeek={togglePeekBeside}
-  onOpenPeek={(target, tile) => void openPeekBeside(target, tile)}
+  onOpenPeek={(target, tile) => {
+    peekIntent.cancelHover();
+    void openPeekBeside(target, tile, { focus: true, by: 'click' });
+  }}
   onHoverPeek={hoverPeekTile}
   onLeavePeek={leavePeekTile}
   onCancelHover={() => {

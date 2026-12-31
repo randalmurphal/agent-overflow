@@ -89,14 +89,19 @@ describe('createSidebarPeekIntent', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it('stays while held and closes on a later release', () => {
+  it('stays while held, arms no stale grace while held, and gives a full grace on actual departure', () => {
     held = true;
+    // Simulates an airspace registration firing release() at t=0 while the pointer is still on the tile.
     intent.release();
-    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
-    expect(close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS - 10);
     held = false;
     intent.release();
-    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS);
+    // Leaving 140ms after open must still give the full grace to cross the gap, not just 10ms.
+    vi.advanceTimersByTime(30);
+    expect(close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(PEEK_LEAVE_GRACE_MS - 31);
+    expect(close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(close).toHaveBeenCalledTimes(1);
   });
 
