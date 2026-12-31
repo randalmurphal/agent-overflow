@@ -191,10 +191,14 @@ describe('rail tiles', () => {
   });
 
   it('passing across a tile without dwelling opens nothing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     const rail = await mount(['one']);
     await page.elementLocator(tile('one')).hover();
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS - 1);
     await page.elementLocator(rail.querySelector<HTMLElement>('[data-testid="sidebar-rail-projects"]')!).hover();
-    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    vi.advanceTimersByTime(PEEK_OPEN_DWELL_MS * 2);
+    await tick();
     expect(sidebarPresentation()).toBe('rail');
   });
 
