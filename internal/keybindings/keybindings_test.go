@@ -100,6 +100,11 @@ func TestContextFreeDefaultsAreUncontested(t *testing.T) {
 		{"sound.toggleMute", "alt+shift+m"},
 		// The maximize chord: un-gated so it escapes a focused terminal.
 		{"pane.togglePromoted", "alt+shift+enter"},
+		// Collapsed rail navigation and next-attention jump: un-gated so they
+		// escape a focused terminal alongside alt+h/l.
+		{"sidebar.rail.next", "alt+j"},
+		{"sidebar.rail.previous", "alt+k"},
+		{"thread.nextAttention", "alt+a"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			var matches []Keybinding

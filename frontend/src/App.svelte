@@ -15,6 +15,7 @@
     paneCommandTarget,
     resetPaneRegistry,
   } from './lib/stores/panes.svelte';
+  import type { ThreadPane } from './lib/stores/thread.svelte';
   import { setupEventListeners } from './lib/stores/events';
   import { requestGitDialog } from './lib/stores/uiChannels';
   import { getThreadById } from './lib/stores/threads.svelte';
@@ -139,6 +140,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   import { installExternalLinkDelegate } from './lib/stores/externalLinks';
   import {
     readSidebarGroupJumpSnapshot,
+    sidebarAttentionQueue,
     sidebarJumpThreadIds,
   } from './lib/components/sidebar/sidebarListing';
   import {
@@ -344,6 +346,22 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     if (!targetId) return;
     const thread = getThreadById(targetId);
     if (thread) void openThreadFromNavigation(thread);
+  }
+
+  function requestNextAttention(pane: ThreadPane | null): void {
+    const queue = sidebarAttentionQueue();
+    if (queue.length === 0) {
+      addToast('info', 'Nothing else needs you');
+      return;
+    }
+    const focusedId = pane?.threadId ?? null;
+    const currentIdx = focusedId ? queue.findIndex((thread) => thread.id === focusedId) : -1;
+    if (currentIdx !== -1 && queue.length === 1) {
+      addToast('info', 'Nothing else needs you');
+      return;
+    }
+    const target = currentIdx === -1 ? queue[0] : queue[(currentIdx + 1) % queue.length];
+    void openThreadFromNavigation(target, pane);
   }
 
   function requestNewThread(openInNewPane: boolean): void {
@@ -679,6 +697,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       openGitDialog: requestGitDialog,
       focusThreadSearch: () => searchFocuser?.(),
       requestThreadJump,
+      requestNextAttention,
       isEditingFocusedIn,
       carryCaretIntoPane,
       navigateToAdjacentPane,

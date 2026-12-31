@@ -525,8 +525,15 @@ Mechanism in
   without writing its fold.
   Search, from the rail or by its chord, lays the whole sidebar over the
   panes with the search focused instead of expanding the sidebar for good.
-  No peek moves the panes or saves anything. Stepping the sidebar row cursor
-  still expands it, from an open peek as well. The docked sidebar and the
+  No peek moves the panes or saves anything. In rail mode, `Alt+J`/`Alt+K`
+  step between rail tiles in their shown order, `Mod+J`/`Mod+K` step the row
+  cursor inside a peek without expanding the sidebar (crossing to the next
+  tile with rows at either edge, and stepping in place inside a full peek;
+  2026-12-31, replacing the earlier rule that cursor stepping docked the
+  sidebar), `↑`/`↓`/`Enter` drive the cursor while a scoped peek holds focus,
+  and `Alt+A` cycles reachable threads waiting on you (including blocked
+  workers) before unread completions. `Alt+J`, `Alt+K` and `Alt+A` escape a
+  focused terminal alongside `Alt+H`/`Alt+L`. The docked sidebar and the
   peek are one body, so a dialog the sidebar opened survives the window
   crossing the collapse width either way: narrowing under it shows it as a
   peek.

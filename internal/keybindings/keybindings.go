@@ -175,6 +175,12 @@ var Defaults = []Keybinding{
 	// it escapes a focused terminal (TERMINAL_ESCAPE_COMMAND_IDS); the
 	// command itself is inert under compact, which shows one pane already.
 	{Key: "alt+shift+enter", Command: "pane.togglePromoted", DefaultID: "pane.togglePromoted"},
+	// Collapsed sidebar rail navigation and jump-to-next-attention. Un-gated
+	// like alt+h/l so they escape a focused terminal (TERMINAL_ESCAPE_COMMAND_IDS);
+	// modal suppression lives on each command's `when`.
+	{Key: "alt+j", Command: "sidebar.rail.next", DefaultID: "sidebar.rail.next"},
+	{Key: "alt+k", Command: "sidebar.rail.previous", DefaultID: "sidebar.rail.previous"},
+	{Key: "alt+a", Command: "thread.nextAttention", DefaultID: "thread.nextAttention"},
 	// Browser pane chrome, the desktop-browser chords, live only while the
 	// browser pane is the focused pane: a chord pressed in the native page is
 	// claimed by the engine (every chord with ctrl, meta or alt bound here is)

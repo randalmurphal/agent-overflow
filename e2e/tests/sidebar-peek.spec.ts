@@ -525,8 +525,10 @@ for (const [name, dock] of [
     const peek = page.getByTestId('sidebar-peek');
     const shown = (text: string) => page.locator('section[data-pane-kind="thread"]').getByText(text, { exact: true });
     // The cursor on the thread the pane does not show, then the rail.
-    await page.keyboard.press('ControlOrMeta+j');
+    // Dock explicitly first: Mod+J in rail mode now steps inside a peek instead of docking.
+    await page.getByTestId('sidebar-collapse-toggle').click();
     await expect(sidebar).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+j');
     const cursor = page.locator('[data-cursor-target="true"] [data-sidebar-thread-id]');
     await expect(cursor).toHaveCount(1);
     if (await cursor.getAttribute('data-sidebar-thread-id') !== twoId) await page.keyboard.press('ControlOrMeta+j');
@@ -617,4 +619,80 @@ test('a row dragged out and back over a pinned row reaches what is under it, not
   await page.mouse.up();
   await expect(peek).toHaveCount(0);
   await expect(page.locator('section[data-pane-kind="thread"]').getByText('About Peek two', { exact: true })).toBeVisible();
+});
+
+test('rail keyboard navigation steps tiles with Alt+J/K, steps rows in peeks with Mod+J/K and arrows, and cycles attention with Alt+A', async ({ harness, page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'Alpha',
+        repo: {},
+        threads: [thread('Alpha one'), thread('Alpha two')],
+      },
+      {
+        name: 'Beta',
+        repo: {},
+        threads: [thread('Beta one')],
+      },
+    ],
+  });
+  const [alphaOne, alphaTwo] = seed.projects[0].threadIds;
+  const [betaOne] = seed.projects[1].threadIds;
+  await harness.open(page);
+  // Seeded second, so Alpha two sorts above Alpha one (newest first).
+  await page.locator(`[data-sidebar-thread-id="${alphaTwo}"]`).click();
+  const shown = (text: string) => page.locator('section[data-pane-kind="thread"]').getByText(text, { exact: true });
+  await expect(shown('About Alpha two')).toBeVisible();
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+
+  const peek = page.getByTestId('sidebar-peek');
+  const composer = page.getByLabel('Message Input');
+  await composer.click();
+  await expect(composer).toBeFocused();
+
+  // Alt+J from composer opens active tile (Alpha), another Alt+J moves to Beta,
+  // and Escape returns focus to the composer.
+  await page.keyboard.press('Alt+j');
+  await expect(peek).toBeVisible();
+  await expect(peek.locator(`[data-sidebar-thread-id="${alphaTwo}"]`)).toBeVisible();
+  await page.keyboard.press('Alt+j');
+  await expect(peek.locator(`[data-sidebar-thread-id="${betaOne}"]`)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(peek).toHaveCount(0);
+  await expect(composer).toBeFocused();
+
+  // Mod+J from the rail steps inside a scoped peek without docking, crosses
+  // to Beta at Alpha's bottom edge, and Enter opens Beta one.
+  await page.keyboard.press('ControlOrMeta+j');
+  await expect(peek).toBeVisible();
+  await expect(page.getByTestId('sidebar')).toHaveCount(0);
+  const cursor = peek.locator('[data-cursor-target="true"] [data-sidebar-thread-id]');
+  await expect(cursor).toHaveAttribute('data-sidebar-thread-id', alphaTwo);
+  await page.keyboard.press('ArrowDown');
+  await expect(cursor).toHaveAttribute('data-sidebar-thread-id', alphaOne);
+  await page.keyboard.press('ArrowDown');
+  await expect(cursor).toHaveAttribute('data-sidebar-thread-id', betaOne);
+  await page.keyboard.press('Enter');
+  await expect(peek).toHaveCount(0);
+  await expect(shown('About Beta one')).toBeVisible();
+  // Sidebar stayed collapsed to the rail throughout.
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  await expect(page.getByTestId('sidebar')).toHaveCount(0);
+
+  // Alt+A with nothing waiting or unread shows the quiet info toast.
+  await page.keyboard.press('Alt+a');
+  await expect(page.getByText('Nothing else needs you')).toBeVisible();
+
+  // Complete a background turn on Alpha one so it becomes unread, then Alt+A
+  // jumps straight to it while leaving the sidebar collapsed.
+  const done = harness.waitForEvent('provider:turn_completed', (e) => (e as { threadId?: string })?.threadId === alphaOne);
+  await harness.send(alphaOne, 'ping for unread');
+  await done;
+  const alphaTile = page.getByTestId('sidebar-rail').locator(`[data-project-id="${seed.projects[0].projectId}"]`);
+  await expect(alphaTile.getByTestId('sidebar-rail-status-dot')).toBeVisible();
+  await page.keyboard.press('Alt+a');
+  await expect(shown('About Alpha one')).toBeVisible();
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
 });

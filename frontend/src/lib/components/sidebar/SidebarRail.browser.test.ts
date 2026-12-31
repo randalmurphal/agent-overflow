@@ -18,8 +18,14 @@ import {
   openSidebarPeek,
   setSidebarWidth,
   sidebarPresentation,
+  stepSidebarRailCursor,
+  stepSidebarRailTile,
   toggleSidebarCollapsed,
 } from '../../stores/sidebarLayout.svelte';
+import {
+  getSidebarCursorThreadId,
+  isSidebarCursorShown,
+} from '../../stores/sidebarCursor.svelte';
 import { setAppShellWidth } from '../../stores/layoutMetrics.svelte';
 import { projectIcon } from '../../stores/projectIcons.svelte';
 import { setProjectSortMode } from '../../stores/sidebar.svelte';
@@ -944,4 +950,149 @@ it('keeps waiting badge, activity dot, and tile marks inside the rail across 8px
   onTestFinished(installMacWindowChrome());
   await tick();
   await checkScales('mac', true);
+});
+
+describe('rail keyboard navigation', () => {
+  it('stepSidebarRailTile opens the active tile first, wraps across Assistants and projects, and Escape restores pre-step focus', async () => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
+    setBindingMock('SwitchThread', async () => null);
+    const pane = createThreadPane();
+    setBindingMock('ListProjects', async () => [project('one', 0), project('two', 1)]);
+    const tTwo = thread('t-two', 'two');
+    setBindingMock('ListThreads', async () => [thread('t-one', 'one'), tTwo]);
+    await loadSidebarCatalogs();
+    listCatalogTreesForTest();
+    pane.replaceThread(tTwo);
+
+    render(Sidebar, { target: shell, props: { pane, onOpenSettings: () => {} } });
+    const composer = document.createElement('textarea');
+    paneArea.append(composer);
+    shell.append(paneArea);
+    await tick();
+
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+
+    // First step from rail with no peek opens the active tile ('two').
+    stepSidebarRailTile(1);
+    await waitFor(() => {
+      expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'two' });
+      expect(document.activeElement).toBe(peekEl());
+    });
+    // Tile-stepping leaves cursor unscoped/inert.
+    expect(isSidebarCursorShown()).toBe(false);
+
+    // Next step wraps to Assistants (first tile), then 'one'.
+    stepSidebarRailTile(1);
+    await waitFor(() => expect(getSidebarPeek()).toEqual({ kind: 'assistants' }));
+    stepSidebarRailTile(1);
+    await waitFor(() => expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'one' }));
+    // Stepping back returns to Assistants.
+    stepSidebarRailTile(-1);
+    await waitFor(() => expect(getSidebarPeek()).toEqual({ kind: 'assistants' }));
+
+    // Escape closes the peek and restores focus to the composer captured before the first step.
+    await userEvent.keyboard('{Escape}');
+    expect(peekEl()).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it('stepSidebarRailTile is inert when docked, in full peek, or while a rail menu is open', async () => {
+    await mount(['one', 'two']);
+    // Full peek open: stepTile does not switch to a scoped peek.
+    openSidebarPeek();
+    await tick();
+    stepSidebarRailTile(1);
+    await tick();
+    expect(getSidebarPeek()).toEqual({ kind: 'all' });
+    closeSidebarPeek();
+    await tick();
+
+    // Rail context menu open: stepTile does not open a peek under it.
+    await fireEvent.contextMenu(tile('one'));
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+    stepSidebarRailTile(1);
+    await tick();
+    expect(getSidebarPeek()).toBeNull();
+    (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick();
+
+    // Docked: stepTile is a no-op.
+    toggleSidebarCollapsed();
+    await tick();
+    stepSidebarRailTile(1);
+    await tick();
+    expect(sidebarPresentation()).toBe('docked');
+    expect(getSidebarPeek()).toBeNull();
+  });
+
+  it('stepSidebarRailCursor steps inside peeks without docking, skips empty tiles, crosses tile edges, and drives arrows and Enter', async () => {
+    setBindingMock('SwitchThread', async () => null);
+    const pane = createThreadPane();
+    const tA1 = { ...thread('t-a1', 'a'), updatedAt: 200 };
+    const tA2 = { ...thread('t-a2', 'a'), updatedAt: 100 };
+    const tC1 = { ...thread('t-c1', 'c'), updatedAt: 150 };
+    setBindingMock('ListProjects', async () => [project('a', 0), project('empty', 1), project('c', 2)]);
+    setBindingMock('ListThreads', async () => [tA1, tA2, tC1]);
+    await loadSidebarCatalogs();
+    listCatalogTreesForTest();
+    pane.replaceThread(tA1);
+
+    render(Sidebar, { target: shell, props: { pane, onOpenSettings: () => {} } });
+    const composer = document.createElement('textarea');
+    paneArea.append(composer);
+    shell.append(paneArea);
+    await tick();
+    composer.focus();
+
+    // Mod+J from rail opens 'a' without docking and lands on active thread t-a1 without stepping.
+    stepSidebarRailCursor(1, tA1.id);
+    await waitFor(() => {
+      expect(getSidebarCursorThreadId()).toBe('t-a1');
+      expect(document.activeElement).toBe(peekEl());
+    });
+    expect(sidebarPresentation()).toBe('peek');
+    expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'a' });
+    expect(isSidebarCursorShown()).toBe(true);
+
+    // ArrowDown steps to t-a2; another ArrowDown crosses 'empty' and lands on c's first row t-c1.
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() => expect(getSidebarCursorThreadId()).toBe('t-a2'));
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() => expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'c' }));
+    await waitFor(() => expect(getSidebarCursorThreadId()).toBe('t-c1'));
+    expect(isSidebarCursorShown()).toBe(true);
+
+    // ArrowUp from c's first row crosses back over 'empty' to a's last row t-a2.
+    await userEvent.keyboard('{ArrowUp}');
+    await waitFor(() => expect(getSidebarPeek()).toEqual({ kind: 'project', rowKey: 'a' }));
+    await waitFor(() => expect(getSidebarCursorThreadId()).toBe('t-a2'));
+
+    // Opening a context menu inside the cursor-scoped peek drops scoped cursor visibility.
+    await fireEvent.contextMenu(peekEl()!.querySelector('[data-sidebar-thread-id="t-a2"]')!);
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+    expect(isSidebarCursorShown()).toBe(false);
+    (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick();
+
+    // Re-seed from a focused thread row via ArrowDown: moves focus to peekEl and advances.
+    const rowA1 = peekEl()!.querySelector<HTMLElement>('[data-sidebar-thread-id="t-a1"]')!;
+    rowA1.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() => expect(getSidebarCursorThreadId()).toBe('t-a2'));
+    expect(document.activeElement).toBe(peekEl());
+
+    // Printable keys and modified Enter are NOT swallowed by onBodyKeydown.
+    const letter = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
+    peekEl()!.dispatchEvent(letter);
+    expect(letter.defaultPrevented).toBe(false);
+    const altEnter = new KeyboardEvent('keydown', { key: 'Enter', altKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    peekEl()!.dispatchEvent(altEnter);
+    expect(altEnter.defaultPrevented).toBe(false);
+
+    // Plain Enter on peekEl activates t-a2 and closes the peek.
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(peekEl()).toBeNull());
+    expect(getSidebarCursorThreadId()).toBeNull();
+  });
 });

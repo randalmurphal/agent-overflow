@@ -13,7 +13,11 @@ import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { createThreadPane } from '../../../test/helpers/paneFactory';
 import { SIDEBAR_JUMP_LIMIT } from '../../stores/sidebarThreadOrder';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
-import { readSidebarGroupJumpSnapshot } from './sidebarListing';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { setThreadStatus } from '../../stores/threadStatuses.svelte';
+import { refreshThreadWorkerSummaries } from '../../stores/threadWorkerSummaries.svelte';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { readSidebarGroupJumpSnapshot, sidebarAttentionQueue } from './sidebarListing';
 
 function mkProject(id: string, name = id, sortPosition = 0): Project {
   return {
@@ -121,5 +125,80 @@ describe('readSidebarGroupJumpSnapshot', () => {
     const hiddenSection = readSidebarGroupJumpSnapshot(pane);
     expect(hiddenSection.visibleGroups).toEqual([]);
     expect(hiddenSection.focusedGroup?.id).toBe('g-match');
+  });
+});
+
+describe('sidebarAttentionQueue', () => {
+  it('orders Tier A (waiting on you & blocked workers) before Tier B (unread), Assistants first, ignores search, and excludes failed/interrupted', async () => {
+    await readSidebarCatalogs();
+    applySettingsSnapshot({ assistantsEnabled: true } as Parameters<typeof applySettingsSnapshot>[0]);
+    addProjectLocal(mkProject('p-a', 'Alpha', 0));
+    addProjectLocal(mkProject('p-b', 'Beta', 1));
+
+    const assistantUnread = mkThread('asst-unread', 'p-a', {
+      agentId: 'agent-1',
+      latestTurnCompletedAt: 500,
+      lastReadAt: 100,
+      updatedAt: 500,
+    });
+    const assistantWaiting = mkThread('asst-wait', 'p-a', {
+      agentId: 'agent-2',
+      updatedAt: 400,
+    });
+    const alphaUnread = mkThread('alpha-unread', 'p-a', {
+      latestTurnCompletedAt: 900,
+      lastReadAt: 100,
+      updatedAt: 900,
+    });
+    const alphaFailedUnread = mkThread('alpha-failed', 'p-a', {
+      latestTurnCompletedAt: 850,
+      lastReadAt: 100,
+      updatedAt: 850,
+    });
+    const alphaInterruptedUnread = mkThread('alpha-interrupted', 'p-a', {
+      latestTurnCompletedAt: 840,
+      lastReadAt: 100,
+      updatedAt: 840,
+    });
+    const betaWorkerParent = mkThread('beta-parent', 'p-b', { updatedAt: 700 });
+    const betaAttention = mkThread('beta-attn', 'p-b', {
+      attention: { kind: 'decision', reason: 'Pick one', at: 600 },
+      lastReadAt: 100,
+      updatedAt: 600,
+    });
+    const betaPlain = mkThread('beta-plain', 'p-b', { updatedAt: 500 });
+
+    replaceAllThreads([
+      assistantUnread,
+      assistantWaiting,
+      alphaUnread,
+      alphaFailedUnread,
+      alphaInterruptedUnread,
+      betaWorkerParent,
+      betaAttention,
+      betaPlain,
+    ]);
+    setThreadStatus('asst-wait', 'pending-approval');
+    setThreadStatus('alpha-failed', 'error');
+    setThreadStatus('alpha-interrupted', 'interrupted');
+    setBindingMock('ListThreadWorkerSummaries', async () => ({
+      summaries: [{ threadId: 'beta-parent', open: 1, background: 0, needYou: 1, needYouIds: ['w-1'] }],
+      next: '',
+    }));
+    await refreshThreadWorkerSummaries();
+
+    // Search query must NOT filter the attention queue.
+    setThreadFilterQuery('matches-nothing-at-all');
+
+    expect(sidebarAttentionQueue().map((t) => t.id)).toEqual([
+      // Tier A: Assistants first, then projects in sort order, each in sidebarListTree order
+      // (beta-attn sorts above idle beta-parent because of its attention flag).
+      'asst-wait',
+      'beta-attn',
+      'beta-parent',
+      // Tier B: Assistants first, then Alpha unread; failed/interrupted/plain excluded.
+      'asst-unread',
+      'alpha-unread',
+    ]);
   });
 });

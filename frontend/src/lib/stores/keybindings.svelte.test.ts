@@ -439,6 +439,35 @@ describe('eventEscapesTerminalToCommand (terminal key-escape predicate)', () => 
     ).toBe(false);
   });
 
+  it('lets alt+j, alt+k, and alt+a escape a focused terminal on non-mac and macOS Option-key layouts', () => {
+    for (const id of ['sidebar.rail.next', 'sidebar.rail.previous', 'thread.nextAttention']) {
+      registerCommand({ id, label: id, when: '!anyModalOpen', editableReachable: true, run: vi.fn() });
+    }
+    setKeybindingsForTest([
+      { key: 'alt+j', command: 'sidebar.rail.next' },
+      { key: 'alt+k', command: 'sidebar.rail.previous' },
+      { key: 'alt+a', command: 'thread.nextAttention' },
+    ]);
+    // Non-mac: plain key + altKey.
+    for (const key of ['j', 'k', 'a']) {
+      expect(
+        eventEscapesTerminalToCommand(ev(key, { altKey: true }), TERMINAL_ESCAPE_COMMAND_IDS, { isMac: false }),
+        `non-mac alt+${key}`,
+      ).toBe(true);
+      expect(
+        eventEscapesTerminalToCommand(ev(key, { altKey: true }), PANE_NAV_COMMAND_IDS, { isMac: false }),
+        `non-mac not in pane-nav alt+${key}`,
+      ).toBe(false);
+    }
+    // macOS Option+letter delivers dead/special characters (`∆`, `˚`, `å`) with Key* codes.
+    for (const [key, code] of [['∆', 'KeyJ'], ['˚', 'KeyK'], ['å', 'KeyA']] as const) {
+      expect(
+        eventEscapesTerminalToCommand(ev(key, { altKey: true, code }), TERMINAL_ESCAPE_COMMAND_IDS, { isMac: true }),
+        `mac Option+${code}`,
+      ).toBe(true);
+    }
+  });
+
   // On Chromium platforms mod+shift+` produces event.key '~' (the shifted
   // glyph), which is why the default binding is spelled `mod+shift+~`. On
   // macOS WebKit the layout's Cmd table strips Shift, so Cmd+Shift+` arrives

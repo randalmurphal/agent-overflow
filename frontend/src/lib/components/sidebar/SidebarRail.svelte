@@ -65,6 +65,8 @@
     onLeavePeek: (event: PointerEvent) => void;
     /** Cancel any pending hover dwell (e.g. menu opened or rail left). */
     onCancelHover: () => void;
+    /** Report the rail `<aside>` element while mounted, or null on unmount. */
+    onRailMount?: (el: HTMLElement | null) => void;
     onSearch: () => void;
     onOpenSettings?: () => void;
   }
@@ -80,6 +82,7 @@
     onHoverPeek,
     onLeavePeek,
     onCancelHover,
+    onRailMount,
     onSearch,
     onOpenSettings,
   }: Props = $props();
@@ -139,10 +142,12 @@
     if (menuTile !== null || assistantsMenuTile !== null) return;
     onHoverPeek(event, target, tile);
   }
-  function railLifecycle(): () => void {
+  function railLifecycle(node: HTMLElement): () => void {
+    onRailMount?.(node);
     const life = createLifetime();
     life.listen(window, 'blur', () => onCancelHover());
     life.add(() => {
+      onRailMount?.(null);
       closeMenu();
       closeAssistantsMenu();
       onCancelHover();

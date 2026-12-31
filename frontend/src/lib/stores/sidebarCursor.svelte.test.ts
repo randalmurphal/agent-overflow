@@ -1,11 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   clearSidebarCursor,
+  clearSidebarCursorScope,
   getSidebarCursorThreadId,
+  isSidebarCursorShown,
+  landSidebarCursorInScope,
   resetSidebarCursorStore,
   setSidebarCursorForTest,
   stepSidebarCursor,
+  stepSidebarCursorInScope,
 } from './sidebarCursor.svelte';
+import {
+  closeSidebarPeek,
+  keepSidebarPeek,
+  openSidebarPeek,
+  sidebarPresentation,
+  toggleSidebarCollapsed,
+} from './sidebarLayout.svelte';
 
 function seedRow(threadId: string): HTMLElement {
   const div = document.createElement('div');
@@ -82,6 +93,59 @@ describe('sidebarCursor store', () => {
       expect(getSidebarCursorThreadId()).toBe('a');
       clearSidebarCursor();
       expect(getSidebarCursorThreadId()).toBeNull();
+    });
+  });
+
+  describe('scoped peek cursor', () => {
+    afterEach(() => {
+      keepSidebarPeek(null);
+      closeSidebarPeek();
+      if (sidebarPresentation() !== 'docked') toggleSidebarCollapsed();
+    });
+
+    it('steps inside a scoped root, signals edges, and preserves docked cursor id when scope clears', () => {
+      const container = document.createElement('div');
+      for (const id of ['p1', 'p2']) {
+        const row = document.createElement('div');
+        row.setAttribute('data-sidebar-thread-id', id);
+        container.appendChild(row);
+      }
+      document.body.appendChild(container);
+      const scope = { kind: 'project', rowKey: 'proj-a' } as const;
+
+      if (sidebarPresentation() === 'docked') toggleSidebarCollapsed();
+      openSidebarPeek(scope);
+
+      // Unscoped cursor is hidden inside a scoped peek.
+      setSidebarCursorForTest('other-docked');
+      expect(isSidebarCursorShown()).toBe(false);
+
+      // First step in scope lands on fallback if present, else first/last.
+      expect(stepSidebarCursorInScope(1, 'p2', container, scope)).toBe('moved');
+      expect(getSidebarCursorThreadId()).toBe('p2');
+      expect(isSidebarCursorShown()).toBe(true);
+
+      // Stepping past the bottom edge signals `'edge'` instead of wrapping.
+      expect(stepSidebarCursorInScope(1, 'p2', container, scope)).toBe('edge');
+      expect(stepSidebarCursorInScope(-1, 'p2', container, scope)).toBe('moved');
+      expect(getSidebarCursorThreadId()).toBe('p1');
+      expect(stepSidebarCursorInScope(-1, 'p2', container, scope)).toBe('edge');
+
+      // Clearing scope hides the cursor inside the scoped peek without dropping the id.
+      clearSidebarCursorScope();
+      expect(isSidebarCursorShown()).toBe(false);
+      expect(getSidebarCursorThreadId()).toBe('p1');
+
+      // Land directly, then hold peek for dialog: cursor hides while kept.
+      landSidebarCursorInScope('p2', scope);
+      expect(isSidebarCursorShown()).toBe(true);
+      keepSidebarPeek(scope);
+      expect(isSidebarCursorShown()).toBe(false);
+      keepSidebarPeek(null);
+
+      // Empty container signals `'empty'`.
+      const empty = document.createElement('div');
+      expect(stepSidebarCursorInScope(1, null, empty, scope)).toBe('empty');
     });
   });
 });
