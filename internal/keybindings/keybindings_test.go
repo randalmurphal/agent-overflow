@@ -2,6 +2,7 @@ package keybindings
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1033,6 +1034,33 @@ func TestGroupJumpBindsModGAndYieldsToTerminalFocus(t *testing.T) {
 	for _, b := range Defaults {
 		if b.Key == "mod+g" && b.Command != "thread.jump.group" {
 			t.Errorf("mod+g is also bound to %q (when %q)", b.Command, b.When)
+		}
+	}
+}
+
+func TestRailJumpDefaultsBindAltDigitsAndYieldToTerminalFocus(t *testing.T) {
+	for i := 0; i <= 9; i++ {
+		wantKey := fmt.Sprintf("alt+%d", i)
+		wantCmd := fmt.Sprintf("sidebar.rail.jump.%d", i)
+		var found int
+		for _, b := range Defaults {
+			if b.Command == wantCmd {
+				found++
+				if b.Key != wantKey {
+					t.Errorf("%s key = %q, want %q", wantCmd, b.Key, wantKey)
+				}
+				if b.When != "!terminalFocus" {
+					t.Errorf("%s when = %q, want %q", wantCmd, b.When, "!terminalFocus")
+				}
+				if b.DefaultID != wantCmd {
+					t.Errorf("%s defaultId = %q, want %q", wantCmd, b.DefaultID, wantCmd)
+				}
+			} else if b.Key == wantKey {
+				t.Errorf("%s is also bound to %q (when %q)", wantKey, b.Command, b.When)
+			}
+		}
+		if found != 1 {
+			t.Errorf("Defaults bind %s %d times, want 1", wantCmd, found)
 		}
 	}
 }

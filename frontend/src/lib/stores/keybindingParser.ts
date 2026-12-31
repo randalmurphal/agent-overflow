@@ -152,7 +152,7 @@ function eventKeyMatchesChord(
   const wantedKey = chord.key.toLowerCase();
   if (event.key.toLowerCase() === wantedKey) return true;
   if (!isMac) return false;
-  if (event.altKey && macOptionLetterFromCode(event.code) === wantedKey) return true;
+  if (event.altKey && macOptionKeyFromCode(event.code) === wantedKey) return true;
   // macOS Cmd+Shift stripping: with Cmd held, the keyboard layout's
   // command-modifier table ignores Shift for punctuation/digit keys, so
   // WKWebView reports the UNSHIFTED character (Cmd+Shift+` → key "`", not
@@ -169,7 +169,7 @@ function eventKeyMatchesChord(
 
 // US-layout shifted glyphs by physical key code, used only to undo macOS
 // Cmd+Shift stripping (see eventKeyMatchesChord). US-centric by the same
-// rationale as macOptionLetterFromCode: the event.key the OS delivered has
+// rationale as macOptionKeyFromCode: the event.key the OS delivered has
 // already discarded the shift layer, so the physical code is the only
 // signal left.
 const MAC_SHIFTED_GLYPH_BY_CODE: Record<string, string> = {
@@ -200,11 +200,19 @@ export function macShiftedGlyphFromCode(code: string | undefined): string | null
   return (code && MAC_SHIFTED_GLYPH_BY_CODE[code]) || null;
 }
 
-export function macOptionLetterFromCode(code: string | undefined): string | null {
-  if (!code?.startsWith('Key') || code.length !== 4) return null;
-  const codeUnit = code.charCodeAt(3);
-  if (codeUnit >= 65 && codeUnit <= 90) {
-    return String.fromCharCode(codeUnit + 32);
+export function macOptionKeyFromCode(code: string | undefined): string | null {
+  if (!code) return null;
+  if (code.startsWith('Key') && code.length === 4) {
+    const codeUnit = code.charCodeAt(3);
+    if (codeUnit >= 65 && codeUnit <= 90) {
+      return String.fromCharCode(codeUnit + 32);
+    }
+  }
+  if (code.startsWith('Digit') && code.length === 6) {
+    const codeUnit = code.charCodeAt(5);
+    if (codeUnit >= 48 && codeUnit <= 57) {
+      return String.fromCharCode(codeUnit);
+    }
   }
   return null;
 }

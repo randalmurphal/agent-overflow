@@ -20,7 +20,7 @@ import type { Chord, WhenNode } from './keybindingParser';
 import {
   chordMatches,
   encodeChord,
-  macOptionLetterFromCode,
+  macOptionKeyFromCode,
   macShiftedGlyphFromCode,
   tryParseChord,
   tryParseWhen,
@@ -684,8 +684,8 @@ export function encodeChordFromEvent(event: KeyboardEvent, isMac?: boolean): str
 
 function eventKeyForChordCapture(event: KeyboardEvent, isMac: boolean): string {
   if (isMac && event.altKey) {
-    const optionLetter = macOptionLetterFromCode(event.code);
-    if (optionLetter) return optionLetter;
+    const optionKey = macOptionKeyFromCode(event.code);
+    if (optionKey) return optionKey;
   }
   // Mirror of the matcher's Cmd+Shift stripping fallback: recording
   // Cmd+Shift+` in a WKWebView delivers key "`", which would capture a

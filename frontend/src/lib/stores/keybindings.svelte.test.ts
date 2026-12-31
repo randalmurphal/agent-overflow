@@ -468,6 +468,26 @@ describe('eventEscapesTerminalToCommand (terminal key-escape predicate)', () => 
     }
   });
 
+  it('dispatches alt+0..9 on macOS Option-digit glyphs and yields inside a focused terminal', () => {
+    const hits: number[] = [];
+    const rules = [];
+    for (let i = 0; i <= 9; i += 1) {
+      const idx = i;
+      registerCommand({ id: `sidebar.rail.jump.${i}`, label: `Jump ${i}`, editableReachable: true, run: () => { hits.push(idx); } });
+      rules.push({ key: `alt+${i}`, command: `sidebar.rail.jump.${i}`, when: '!terminalFocus' });
+    }
+    setKeybindingsForTest(rules);
+
+    expect(dispatchKey(ev('º', { code: 'Digit0', altKey: true }), baseCtx(), { isMac: true })).toBe(true);
+    expect(dispatchKey(ev('¡', { code: 'Digit1', altKey: true }), baseCtx(), { isMac: true })).toBe(true);
+    expect(dispatchKey(ev('ª', { code: 'Digit9', altKey: true }), baseCtx(), { isMac: true })).toBe(true);
+    expect(hits).toEqual([0, 1, 9]);
+
+    // Inside a focused terminal, !terminalFocus keeps Alt+digit for tmux/readline.
+    expect(dispatchKey(ev('¡', { code: 'Digit1', altKey: true }), baseCtx({ terminalFocus: true }), { isMac: true })).toBe(false);
+    expect(hits).toEqual([0, 1, 9]);
+  });
+
   // On Chromium platforms mod+shift+` produces event.key '~' (the shifted
   // glyph), which is why the default binding is spelled `mod+shift+~`. On
   // macOS WebKit the layout's Cmd table strips Shift, so Cmd+Shift+` arrives
@@ -637,16 +657,21 @@ describe('keybindings store — display formatting', () => {
 });
 
 describe('keybindings store — chord capture', () => {
-  it('captures macOS Option-letter chords by physical key instead of the produced glyph', () => {
+  it('captures macOS Option-letter and Option-digit chords by physical key instead of the produced glyph', () => {
     expect(encodeChordFromEvent(ev('˙', { code: 'KeyH', altKey: true }), true)).toBe('alt+h');
     expect(encodeChordFromEvent(ev('¬', { code: 'KeyL', altKey: true }), true)).toBe('alt+l');
     expect(encodeChordFromEvent(ev('Ò', { code: 'KeyL', altKey: true, shiftKey: true }), true))
       .toBe('alt+shift+l');
+    expect(encodeChordFromEvent(ev('º', { code: 'Digit0', altKey: true }), true)).toBe('alt+0');
+    expect(encodeChordFromEvent(ev('¡', { code: 'Digit1', altKey: true }), true)).toBe('alt+1');
+    expect(encodeChordFromEvent(ev('ª', { code: 'Digit9', altKey: true }), true)).toBe('alt+9');
   });
 
-  it('does not normalize Option-letter produced glyphs off macOS', () => {
+  it('does not normalize Option-letter or Option-digit produced glyphs off macOS', () => {
     expect(encodeChordFromEvent(ev('Ò', { code: 'KeyL', altKey: true, shiftKey: true }), false))
       .not.toBe('alt+shift+l');
+    expect(encodeChordFromEvent(ev('¡', { code: 'Digit1', altKey: true }), false))
+      .not.toBe('alt+1');
   });
 
   it('captures macOS Cmd+Shift punctuation as the shifted glyph despite Cmd stripping', () => {

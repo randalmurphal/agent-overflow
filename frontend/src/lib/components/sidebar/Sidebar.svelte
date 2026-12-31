@@ -325,6 +325,43 @@
     void openPeekBeside(next.target, next.el, { focus: true, by: 'click', returnFocus });
   }
 
+  function jumpTile(index: number): void {
+    if (presentation === 'docked' || compact || peek?.kind === 'all' || railNavigationBlocked()) return;
+    const tiles = orderedRailTiles();
+    const match = index === 0
+      ? tiles.find((tile) => tile.target.kind === 'assistants')
+      : tiles.filter((tile) => tile.target.kind === 'project')[index - 1];
+    if (!match) return;
+    if (scopedPeek && isSamePeek(peek, match.target)) {
+      if (peekOpenedBy === 'hover') {
+        const outside = focusOutside(peekEl);
+        if (outside) peekReturnFocus = outside;
+        clearSidebarCursorScope();
+        peekOpenedBy = 'click';
+        if (peekEl) {
+          peekEl.focus({ preventScroll: true });
+        } else {
+          void tick().then(() => {
+            if (peekOpenedBy === 'click' && isSamePeek(peek, match.target)) {
+              peekEl?.focus({ preventScroll: true });
+            }
+          });
+        }
+        return;
+      }
+      const returnFocus = peekReturnFocus;
+      peekIntent.closeNow();
+      flushSync();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      return;
+    }
+    const returnFocus = scopedPeek && peekOpenedBy !== 'hover'
+      ? peekReturnFocus
+      : (focusOutside(peekEl) ?? match.el);
+    peekIntent.cancelHover();
+    void openPeekBeside(match.target, match.el, { focus: true, by: 'click', returnFocus });
+  }
+
   let cursorStepSeq = 0;
 
   async function stepCursor(delta: -1 | 1, fallbackThreadId: string | null): Promise<void> {
@@ -424,6 +461,7 @@
 
   onMount(() => registerSidebarRailNavigator({
     stepTile,
+    jumpTile,
     stepCursor: (delta, fallbackThreadId) => void stepCursor(delta, fallbackThreadId),
   }));
 

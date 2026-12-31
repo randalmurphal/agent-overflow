@@ -17,6 +17,8 @@
     open: boolean;
     /** Stable key identifying this tile in rail DOM order (`assistants` or project rowKey). */
     railKey: string;
+    /** Digit hint ("0"–"9") shown while holding Option/Alt. */
+    jumpHint?: string | null;
     testId: string;
     projectId?: string;
     onPress: (tile: HTMLElement) => void;
@@ -27,7 +29,7 @@
     children: Snippet;
   }
 
-  let { name, threads, pane, open, railKey, testId, projectId, onPress, onHover, onLeave, onMenu, children }: Props = $props();
+  let { name, threads, pane, open, railKey, jumpHint = null, testId, projectId, onPress, onHover, onLeave, onMenu, children }: Props = $props();
 
   const railSignals = createRailSignals(() => threads);
   let signals = $derived(railSignals.current);
@@ -91,6 +93,13 @@
     <span class={['rail-tile-mark block size-full transition-opacity', active || elsewhere || open ? 'opacity-100' : 'opacity-85 group-hover/tile:opacity-100']}>
       {@render children()}
     </span>
+    {#if jumpHint}
+      <kbd
+        class="rail-jump-hint pointer-events-none absolute -left-1 -top-1 z-10 min-w-[1rem] rounded border border-border-strong bg-surface-2 px-1 text-center font-mono text-[10px] font-semibold leading-[1.3] text-fg shadow-sheet"
+        aria-hidden="true"
+        data-testid="sidebar-rail-jump-hint"
+      >{jumpHint}</kbd>
+    {/if}
     <CountBadge
       count={signals.needYou}
       tone="warning"

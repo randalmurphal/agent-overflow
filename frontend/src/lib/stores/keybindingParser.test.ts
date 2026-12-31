@@ -78,17 +78,28 @@ describe('keybindingParser — chordMatches', () => {
     expect(chordMatches(chord, ev('K', { metaKey: true }), true)).toBe(true);
   });
 
-  it('matches macOS Option-letter chords by physical key code when event.key is the produced glyph', () => {
+  it('matches macOS Option-letter and Option-digit chords by physical key code when event.key is the produced glyph', () => {
     expect(chordMatches(tryParseChord('alt+h')!, ev('˙', { code: 'KeyH', altKey: true }), true))
       .toBe(true);
     expect(chordMatches(tryParseChord('alt+l')!, ev('¬', { code: 'KeyL', altKey: true }), true))
       .toBe(true);
     expect(chordMatches(tryParseChord('alt+shift+l')!, ev('Ò', { code: 'KeyL', altKey: true, shiftKey: true }), true))
       .toBe(true);
+    for (const [digit, glyph] of [
+      ['0', 'º'], ['1', '¡'], ['2', '™'], ['3', '£'], ['4', '¢'],
+      ['5', '∞'], ['6', '§'], ['7', '¶'], ['8', '•'], ['9', 'ª'],
+    ] as const) {
+      expect(
+        chordMatches(tryParseChord(`alt+${digit}`)!, ev(glyph, { code: `Digit${digit}`, altKey: true }), true),
+        `alt+${digit}`,
+      ).toBe(true);
+    }
   });
 
   it('does not use physical-key fallback off macOS', () => {
     expect(chordMatches(tryParseChord('alt+h')!, ev('˙', { code: 'KeyH', altKey: true }), false))
+      .toBe(false);
+    expect(chordMatches(tryParseChord('alt+1')!, ev('¡', { code: 'Digit1', altKey: true }), false))
       .toBe(false);
   });
 

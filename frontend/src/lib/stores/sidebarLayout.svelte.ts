@@ -105,6 +105,7 @@ const peekHolds = store.raw<ReadonlySet<symbol>>(() => new Set());
 
 export interface SidebarRailNavigator {
   stepTile(delta: -1 | 1): void;
+  jumpTile(index: number): void;
   stepCursor(delta: -1 | 1, fallbackThreadId: string | null): void;
 }
 
@@ -119,6 +120,10 @@ export function registerSidebarRailNavigator(nav: SidebarRailNavigator): () => v
 
 export function stepSidebarRailTile(delta: -1 | 1): void {
   railNavigator.current?.stepTile(delta);
+}
+
+export function jumpSidebarRailTile(index: number): void {
+  railNavigator.current?.jumpTile(index);
 }
 
 export function stepSidebarRailCursor(delta: -1 | 1, fallbackThreadId: string | null): boolean {
