@@ -15,6 +15,7 @@ import { entryRecordForTest, setEntryExpanded } from '../../stores/sidebarEntryC
 import {
   closeSidebarPeek,
   getSidebarPeek,
+  jumpSidebarRailTile,
   openSidebarPeek,
   setSidebarWidth,
   sidebarPresentation,
@@ -35,7 +36,8 @@ import { projectTurnStarted, setThreadStatus } from '../../stores/threadStatuses
 import { createPane, destroyPane } from '../../stores/panes.svelte';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
-import { airspaceIntersects, airspaceSurfaces, onAirspaceChange } from '../../utils/paneAirspace.svelte';
+import { airspaceIntersects, airspaceSurfaces, onAirspaceChange, registerAirspaceSurface } from '../../utils/paneAirspace.svelte';
+import { resetKeybindingsStore, setKeybindingsForTest } from '../../stores/keybindings.svelte';
 import { portalToBodyAnchored } from '../../utils/popoverOwnership';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import type { ThreadPane } from '../../stores/thread.svelte';
@@ -1252,5 +1254,133 @@ describe('rail keyboard navigation', () => {
     await waitFor(() => expect(peekEl()).toBeNull());
     expect(isSidebarCursorShown()).toBe(false);
     expect(document.activeElement).toBe(composer);
+  });
+
+  it('jumpSidebarRailTile opens, switches, toggles, promotes hover peeks, and handles Assistants + out-of-range indices', async () => {
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
+    const aOne = { ...thread('t-a', 'one'), updatedAt: 100 };
+    const bOne = { ...thread('t-b', 'two'), updatedAt: 200 };
+    const asst = { ...thread('t-asst', ''), threadKind: 'assistant', updatedAt: 300 } as Thread;
+    setBindingMock('ListProjects', async () => [project('one', 0), project('two', 1)]);
+    setBindingMock('ListThreads', async () => [aOne, bOne, asst]);
+    await loadSidebarCatalogs();
+    listCatalogTreesForTest();
+
+    render(Sidebar, { target: shell, props: { pane: null, onOpenSettings: () => {} } });
+    const composer = document.createElement('textarea');
+    paneArea.append(composer);
+    shell.append(paneArea);
+    await tick();
+    composer.focus();
+
+    // Index 1 opens the first project peek and focuses it.
+    jumpSidebarRailTile(1);
+    await waitFor(() => {
+      expect(peekEl()?.querySelector('[data-sidebar-thread-id="t-a"]')).not.toBeNull();
+      expect(document.activeElement).toBe(peekEl());
+    });
+
+    // Index 2 switches directly to the second project while preserving returnFocus.
+    jumpSidebarRailTile(2);
+    await waitFor(() => {
+      expect(peekEl()?.querySelector('[data-sidebar-thread-id="t-b"]')).not.toBeNull();
+      expect(document.activeElement).toBe(peekEl());
+    });
+
+    // Index 0 jumps straight to Assistants.
+    jumpSidebarRailTile(0);
+    await waitFor(() => {
+      expect(getSidebarPeek()).toEqual({ kind: 'assistants' });
+      expect(peekEl()?.querySelector('[data-testid="sidebar-assistants-section"]')).not.toBeNull();
+      expect(document.activeElement).toBe(peekEl());
+    });
+
+    // Repeating index 0 toggles the pinned peek closed and restores composer focus.
+    jumpSidebarRailTile(0);
+    await waitFor(() => expect(peekEl()).toBeNull());
+    expect(document.activeElement).toBe(composer);
+
+    // Hovering project 1 then jumping to 1 promotes and focuses it instead of closing.
+    const firstTile = tile('one');
+    firstTile.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse', buttons: 0 }));
+    await waitFor(() => expect(peekEl()?.querySelector('[data-sidebar-thread-id="t-a"]')).not.toBeNull());
+    expect(document.activeElement).toBe(composer);
+    jumpSidebarRailTile(1);
+    await waitFor(() => {
+      expect(peekEl()?.querySelector('[data-sidebar-thread-id="t-a"]')).not.toBeNull();
+      expect(document.activeElement).toBe(peekEl());
+    });
+
+    // Out-of-range index leaves the open peek untouched.
+    jumpSidebarRailTile(9);
+    await tick();
+    expect(peekEl()?.querySelector('[data-sidebar-thread-id="t-a"]')).not.toBeNull();
+    jumpSidebarRailTile(1);
+    await waitFor(() => expect(peekEl()).toBeNull());
+    expect(document.activeElement).toBe(composer);
+
+    // When Assistants are off, index 0 is a clean no-op.
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: false }));
+    await tick();
+    jumpSidebarRailTile(0);
+    await tick();
+    expect(peekEl()).toBeNull();
+  });
+
+  it('shows 0..9 jump hints on deliberate Alt/Option hold, respects unbound slots and overlays, and clamps on Mac max zoom', async () => {
+    onTestFinished(() => {
+      resetKeybindingsStore();
+      document.documentElement.style.fontSize = '';
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+    });
+    vi.stubGlobal('__aoMacWindowChrome', { fullscreen: false });
+    onTestFinished(installMacWindowChrome());
+    document.documentElement.style.fontSize = '32px';
+
+    applySettingsSnapshot(makeSettings({ assistantsEnabled: true }));
+    setBindingMock('ListProjects', async () => [project('one', 0), project('two', 1)]);
+    setBindingMock('ListThreads', async () => [thread('t-a', 'one'), thread('t-b', 'two')]);
+    await loadSidebarCatalogs();
+    listCatalogTreesForTest();
+
+    setKeybindingsForTest([
+      { key: 'alt+0', command: 'sidebar.rail.jump.0' },
+      { key: '', command: 'sidebar.rail.jump.1', defaultId: 'sidebar.rail.jump.1', defaultKey: 'alt+1' },
+      { key: 'alt+2', command: 'sidebar.rail.jump.2' },
+    ]);
+
+    render(Sidebar, { target: shell, props: { pane: null, onOpenSettings: () => {} } });
+    await tick();
+    const railEl = shell.querySelector<HTMLElement>('[data-testid="sidebar-rail"]')!;
+
+    // Hold Alt past the 220ms deliberate-hold delay.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+    await waitFor(() => {
+      const hints = Array.from(railEl.querySelectorAll<HTMLElement>('[data-testid="sidebar-rail-jump-hint"]'))
+        .map((el) => el.textContent?.trim());
+      expect(hints).toEqual(['0', '2']);
+    });
+
+    // At 32px root on Mac, the badge stays clamped inside the 48px rail.
+    const railRect = railEl.getBoundingClientRect();
+    for (const hint of railEl.querySelectorAll<HTMLElement>('[data-testid="sidebar-rail-jump-hint"]')) {
+      const box = hint.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(railRect.left);
+      expect(box.width).toBeLessThanOrEqual(24);
+      expect(box.height).toBeLessThanOrEqual(20);
+    }
+
+    // An open airspace overlay hides the hints immediately.
+    const overlay = document.createElement('div');
+    document.body.append(overlay);
+    const releaseOverlay = registerAirspaceSurface(overlay);
+    await waitFor(() => expect(railEl.querySelectorAll('[data-testid="sidebar-rail-jump-hint"]')).toHaveLength(0));
+    releaseOverlay();
+    overlay.remove();
+    await waitFor(() => expect(railEl.querySelectorAll('[data-testid="sidebar-rail-jump-hint"]')).toHaveLength(2));
+
+    // Releasing Alt hides the hints.
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+    await waitFor(() => expect(railEl.querySelectorAll('[data-testid="sidebar-rail-jump-hint"]')).toHaveLength(0));
   });
 });

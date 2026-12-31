@@ -11,9 +11,9 @@
 // to top-level front-burner pins so the mode can never get stuck.
 //
 // Single window listener pair, attached lazily on first subscription
-// and cleaned up when the last subscriber disconnects. We deliberately
-// don't track other modifiers (shift / alt) — the sidebar only needs the
-// platform modifier signal for the thread-jump commands.
+// and cleaned up when the last subscriber disconnects. Tracks the platform
+// jump modifier (Mod for thread/group jumps) and Alt/Option (for collapsed
+// rail tile 0..9 jumps).
 
 import { isMacPlatform } from '../utils/platform';
 import type { Lifetime } from '../utils/lifetime';
@@ -36,6 +36,7 @@ export interface JumpGroupSnapshot<G extends JumpGroupTarget = JumpGroupTarget> 
 }
 
 const HINT_SHOW_DELAY_MS = 100;
+const ALT_HINT_SHOW_DELAY_MS = 220;
 const PINS_MODE: JumpMode = { kind: 'pins' };
 const ROW_OBSERVE_OPTIONS: MutationObserverInit = {
   subtree: true,
@@ -46,6 +47,7 @@ const ROW_OBSERVE_OPTIONS: MutationObserverInit = {
 
 const store = createStore();
 const jumpHintsVisible = store.state(() => false);
+const railJumpHintsVisible = store.state(() => false);
 const jumpMode = store.raw<JumpMode>(() => PINS_MODE);
 const jumpLabelsByThreadId = store.raw<ReadonlyMap<string, string>>(() => new Map());
 const jumpLabelsByGroupId = store.raw<ReadonlyMap<string, string>>(() => new Map());
@@ -60,6 +62,9 @@ const hold = store.value<Lifetime | null>(() => null);
 // Separate child lifetime for the initial 100ms delay so an early Mod+G can
 // cancel the timer cleanly without tearing down the hold itself.
 const showDelay = store.value<Lifetime | null>(() => null);
+// Parallel hold/delay lifetimes for Option/Alt rail tile hints (0..9).
+const altHold = store.value<Lifetime | null>(() => null);
+const altShowDelay = store.value<Lifetime | null>(() => null);
 // Each mounted sidebar root, with the observer watching it during a hold.
 const rows = store.collection(new Map<HTMLElement, MutationObserver | null>());
 const groupSnapshotReader = store.registryCell<(() => JumpGroupSnapshot) | null>(() => null);
@@ -279,7 +284,43 @@ function handleHoldKeyDownCapture(event: KeyboardEvent): void {
   }
 }
 
+function hideAltJumpHints(): void {
+  altShowDelay.current?.dispose();
+  altShowDelay.current = null;
+  altHold.current?.dispose();
+  altHold.current = null;
+  railJumpHintsVisible.current = false;
+}
+
+function handleAltHoldKeyDownCapture(event: KeyboardEvent): void {
+  if (event.key === 'Alt') return;
+  if (event.ctrlKey || event.metaKey || !event.altKey) {
+    hideAltJumpHints();
+    return;
+  }
+  // A quick Option/Alt chord (e.g. Option+Backspace or Option+Arrow while
+  // editing) before the deliberate-hold delay elapses cancels the reveal so
+  // badges never flash during normal typing.
+  if (!railJumpHintsVisible.current && altShowDelay.current) {
+    altShowDelay.current.dispose();
+    altShowDelay.current = null;
+  }
+}
+
 function handleKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'Alt' && !event.ctrlKey && !event.metaKey) {
+    if (railJumpHintsVisible.current || altHold.current) return;
+    const life = store.lifetime.child();
+    altHold.current = life;
+    life.listen(window, 'keydown', handleAltHoldKeyDownCapture, { capture: true });
+    const delay = life.child();
+    altShowDelay.current = delay;
+    delay.timeout(() => {
+      altShowDelay.current = null;
+      railJumpHintsVisible.current = true;
+    }, ALT_HINT_SHOW_DELAY_MS);
+    return;
+  }
   if (!isJumpModifier(event)) return;
   if (jumpHintsVisible.current || hold.current) return;
   const life = store.lifetime.child();
@@ -296,6 +337,10 @@ function handleKeyDown(event: KeyboardEvent): void {
 }
 
 function handleKeyUp(event: KeyboardEvent): void {
+  if (event.key === 'Alt') {
+    hideAltJumpHints();
+    return;
+  }
   if (!isJumpModifier(event)) return;
   hideJumpHints();
 }
@@ -305,6 +350,7 @@ function handleBlur(): void {
   // hints don't persist when the user comes back without the modifier
   // still down.
   hideJumpHints();
+  hideAltJumpHints();
 }
 
 function ensureInstalled(): void {
@@ -318,6 +364,7 @@ function ensureInstalled(): void {
 
 function teardown(): void {
   hideJumpHints();
+  hideAltJumpHints();
   listeners.current?.dispose();
   listeners.current = null;
 }
@@ -424,6 +471,10 @@ export function isJumpModifierHeld(): boolean {
 
 export function getJumpHintsVisible(): boolean {
   return jumpHintsVisible.current;
+}
+
+export function getRailJumpHintsVisible(): boolean {
+  return railJumpHintsVisible.current;
 }
 
 export function getJumpMode(): JumpMode {

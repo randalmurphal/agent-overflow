@@ -83,6 +83,7 @@ import {
 } from './sidebarCursor.svelte';
 import {
   getSidebarPeek,
+  jumpSidebarRailTile,
   openSidebarPeek,
   sidebarPresentation,
   stepSidebarRailCursor,
@@ -625,6 +626,29 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     editableReachable: true,
     run: () => stepSidebarRailTile(-1),
   });
+
+  registerCommand({
+    id: 'sidebar.rail.jump.0',
+    label: 'Sidebar: Jump to Rail Assistants',
+    description: 'Open or close the Assistants peek from the collapsed sidebar rail.',
+    icon: '0',
+    when: '!anyModalOpen && !overlayOpen',
+    editableReachable: true,
+    run: () => jumpSidebarRailTile(0),
+  });
+
+  for (let i = 1; i <= SIDEBAR_JUMP_LIMIT; i += 1) {
+    const index = i;
+    registerCommand({
+      id: `sidebar.rail.jump.${i}`,
+      label: `Sidebar: Jump to Rail Project ${i}`,
+      description: 'Open or close the numbered project peek from the collapsed sidebar rail.',
+      icon: String(i),
+      when: '!anyModalOpen && !overlayOpen',
+      editableReachable: true,
+      run: () => jumpSidebarRailTile(index),
+    });
+  }
 
   registerCommand({
     id: 'thread.nextAttention',

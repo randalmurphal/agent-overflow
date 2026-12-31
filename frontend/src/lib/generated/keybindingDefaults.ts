@@ -192,6 +192,76 @@ export const KEYBINDING_DEFAULTS: readonly KeybindingRule[] = [
     "defaultKey": "alt+a"
   },
   {
+    "key": "alt+0",
+    "command": "sidebar.rail.jump.0",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.0",
+    "defaultKey": "alt+0"
+  },
+  {
+    "key": "alt+1",
+    "command": "sidebar.rail.jump.1",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.1",
+    "defaultKey": "alt+1"
+  },
+  {
+    "key": "alt+2",
+    "command": "sidebar.rail.jump.2",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.2",
+    "defaultKey": "alt+2"
+  },
+  {
+    "key": "alt+3",
+    "command": "sidebar.rail.jump.3",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.3",
+    "defaultKey": "alt+3"
+  },
+  {
+    "key": "alt+4",
+    "command": "sidebar.rail.jump.4",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.4",
+    "defaultKey": "alt+4"
+  },
+  {
+    "key": "alt+5",
+    "command": "sidebar.rail.jump.5",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.5",
+    "defaultKey": "alt+5"
+  },
+  {
+    "key": "alt+6",
+    "command": "sidebar.rail.jump.6",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.6",
+    "defaultKey": "alt+6"
+  },
+  {
+    "key": "alt+7",
+    "command": "sidebar.rail.jump.7",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.7",
+    "defaultKey": "alt+7"
+  },
+  {
+    "key": "alt+8",
+    "command": "sidebar.rail.jump.8",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.8",
+    "defaultKey": "alt+8"
+  },
+  {
+    "key": "alt+9",
+    "command": "sidebar.rail.jump.9",
+    "when": "!terminalFocus",
+    "defaultId": "sidebar.rail.jump.9",
+    "defaultKey": "alt+9"
+  },
+  {
     "key": "mod+t",
     "command": "browser.newTab",
     "when": "browserPaneFocused",

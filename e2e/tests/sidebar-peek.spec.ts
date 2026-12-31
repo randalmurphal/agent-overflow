@@ -663,6 +663,26 @@ test('rail keyboard navigation steps tiles with Alt+J/K, steps rows in peeks wit
   await expect(peek).toHaveCount(0);
   await expect(composer).toBeFocused();
 
+  // Direct Alt+1 / Alt+2 jump straight to the numbered rail projects in shown
+  // order (Beta is newest → 1, Alpha → 2), preserve composer returnFocus across
+  // hops, and toggle closed on repeat press.
+  await page.keyboard.press('Alt+1');
+  await expect(peek).toBeVisible();
+  await expect(peek.locator(`[data-sidebar-thread-id="${betaOne}"]`)).toBeVisible();
+  await page.keyboard.press('Alt+2');
+  await expect(peek.locator(`[data-sidebar-thread-id="${alphaTwo}"]`)).toBeVisible();
+  await page.keyboard.press('Alt+2');
+  await expect(peek).toHaveCount(0);
+  await expect(composer).toBeFocused();
+
+  // Deliberately holding Alt reveals 1..2 jump hints on the rail tiles and
+  // releasing Alt clears them.
+  const railHints = page.getByTestId('sidebar-rail').getByTestId('sidebar-rail-jump-hint');
+  await page.keyboard.down('Alt');
+  await expect(railHints).toHaveText(['1', '2']);
+  await page.keyboard.up('Alt');
+  await expect(railHints).toHaveCount(0);
+
   // Mod+J from the rail steps inside a scoped peek without docking, crosses
   // to Beta at Alpha's bottom edge, and Enter opens Beta one.
   await page.keyboard.press('ControlOrMeta+j');

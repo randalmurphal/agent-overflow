@@ -15,7 +15,8 @@
   import { hasMacIntegratedChrome } from '../../native/macWindowChrome.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { anyAssistantsOn, assistantsOffOn, assistantsOn } from '../../stores/assistants.svelte';
-  import { chordHintSuffix } from '../../stores/keybindings.svelte';
+  import { chordHintSuffix, isKeybindingsLoaded, keybindingForCommand } from '../../stores/keybindings.svelte';
+  import { getRailJumpHintsVisible } from '../../stores/keyboardModifiers.svelte';
   import { openNewAssistantDialog } from '../../stores/newAssistant.svelte';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
   import { isSamePeek, type SidebarPeekState, type SidebarPeekTarget } from '../../stores/sidebarLayout.svelte';
@@ -27,6 +28,7 @@
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { Thread } from '../../types/models';
   import { formatPathLabel } from '../../utils/pathDisplay';
+  import { airspaceSurfaces } from '../../utils/paneAirspace.svelte';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { createLifetime } from '../../utils/lifetime';
   import { createSurfaceEnter } from '../../utils/sidebarAnimate.svelte';
@@ -93,7 +95,14 @@
 
   let filtering = $derived(getThreadFilterQuery().trim() !== '');
   let updatePending = $derived(hasPendingUpdate());
+  let showJumpHints = $derived(!covered && getRailJumpHintsVisible() && airspaceSurfaces().length === 0);
   let edges = $state.raw<ScrollEdges>({ start: false, end: false });
+
+  function railJumpHint(index: number): string | null {
+    if (!showJumpHints) return null;
+    if (isKeybindingsLoaded() && keybindingForCommand(`sidebar.rail.jump.${index}`) === null) return null;
+    return String(index);
+  }
 
   function labelOf(entry: SidebarEntry): string {
     const label = model.labels.get(entry.id);
@@ -187,6 +196,7 @@
           {pane}
           open={peek?.kind === 'assistants'}
           railKey="assistants"
+          jumpHint={railJumpHint(0)}
           testId="sidebar-rail-assistants"
           onPress={(tile) => onTogglePeek(ASSISTANTS, tile)}
           onHover={(event, tile) => hoverTile(event, ASSISTANTS, tile)}
@@ -208,7 +218,7 @@
         data-testid="sidebar-rail-projects"
         {@attach trackScrollEdges((next) => { edges = next; })}
       >
-        {#each model.visibleEntries as entry (entry.rowKey)}
+        {#each model.visibleEntries as entry, i (entry.rowKey)}
           {@const target = { kind: 'project', rowKey: entry.rowKey } as const}
           <SidebarRailTile
             name={labelOf(entry)}
@@ -216,6 +226,7 @@
             {pane}
             open={isSamePeek(peek, target)}
             railKey={entry.rowKey}
+            jumpHint={i < 9 ? railJumpHint(i + 1) : null}
             testId="sidebar-rail-project"
             projectId={entry.id}
             onPress={(tile) => onTogglePeek(target, tile)}

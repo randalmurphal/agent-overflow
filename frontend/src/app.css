@@ -85,6 +85,13 @@
   top: -4px;
   right: -4px;
 }
+.mac-window .sidebar-rail .rail-jump-hint {
+  font-size: min(0.625rem, 10px);
+  min-width: min(1rem, 16px);
+  padding-inline: min(0.25rem, 4px);
+  top: -4px;
+  left: -4px;
+}
 .mac-window .sidebar-scoped-peek {
   left: 56px;
   max-width: calc(100% - 64px);

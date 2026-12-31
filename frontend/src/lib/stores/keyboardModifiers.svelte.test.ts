@@ -12,6 +12,7 @@ import {
   enterGroupThreadsJump,
   getJumpHintsVisible,
   getJumpMode,
+  getRailJumpHintsVisible,
   isJumpModifierHeld,
   jumpLabelForGroup,
   jumpLabelForThread,
@@ -597,6 +598,53 @@ describe('keyboardModifiers store', () => {
 
       dispatchModKeyUp();
       releaseReader();
+      release();
+    });
+  });
+
+  describe('Alt/Option rail jump hints', () => {
+    it('reveals rail jump hints after a 220ms deliberate Option/Alt hold and clears on keyup or blur', () => {
+      const release = subscribeJumpHints();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+      expect(getRailJumpHintsVisible()).toBe(false);
+      vi.advanceTimersByTime(219);
+      expect(getRailJumpHintsVisible()).toBe(false);
+      vi.advanceTimersByTime(2);
+      expect(getRailJumpHintsVisible()).toBe(true);
+
+      // Pressing Alt+1 while hints are already visible keeps them up while Alt stays held.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '¡', code: 'Digit1', altKey: true, bubbles: true }));
+      expect(getRailJumpHintsVisible()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+      expect(getRailJumpHintsVisible()).toBe(false);
+
+      // Blur mid-hold also clears.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+      vi.advanceTimersByTime(250);
+      expect(getRailJumpHintsVisible()).toBe(true);
+      dispatchBlur();
+      expect(getRailJumpHintsVisible()).toBe(false);
+      release();
+    });
+
+    it('cancels the reveal when a quick Option chord (word edit) fires before the hold delay', () => {
+      const release = subscribeJumpHints();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+      vi.advanceTimersByTime(60);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', altKey: true, bubbles: true }));
+      vi.advanceTimersByTime(300);
+      expect(getRailJumpHintsVisible()).toBe(false);
+
+      // After releasing Alt, a fresh deliberate hold reveals again.
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true, bubbles: true }));
+      vi.advanceTimersByTime(230);
+      expect(getRailJumpHintsVisible()).toBe(true);
+
+      // Missed keyup safety net: an unmodified keydown clears visibility.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', altKey: false, bubbles: true }));
+      expect(getRailJumpHintsVisible()).toBe(false);
       release();
     });
   });

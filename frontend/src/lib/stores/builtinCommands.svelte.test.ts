@@ -2524,6 +2524,7 @@ describe('sidebar.toggle command', () => {
     const steps: Array<{ kind: 'tile' | 'cursor'; delta: -1 | 1; fallback?: string | null }> = [];
     const release = registerSidebarRailNavigator({
       stepTile: (delta) => steps.push({ kind: 'tile', delta }),
+      jumpTile: () => {},
       stepCursor: (delta, fallback) => steps.push({ kind: 'cursor', delta, fallback }),
     });
     try {
@@ -2545,6 +2546,7 @@ describe('sidebar.toggle command', () => {
     const calls: Array<{ delta: -1 | 1; fallback: string | null }> = [];
     const release = registerSidebarRailNavigator({
       stepTile: () => {},
+      jumpTile: () => {},
       stepCursor: (delta, fallback) => calls.push({ delta, fallback }),
     });
     try {
@@ -2565,8 +2567,10 @@ describe('sidebar.toggle command', () => {
     const attentionCalls: unknown[] = [];
     register({ requestNextAttention: (pane) => attentionCalls.push(pane) });
     const tileSteps: number[] = [];
+    const tileJumps: number[] = [];
     const release = registerSidebarRailNavigator({
       stepTile: (delta) => tileSteps.push(delta),
+      jumpTile: (index) => tileJumps.push(index),
       stepCursor: () => {},
     });
     try {
@@ -2580,6 +2584,19 @@ describe('sidebar.toggle command', () => {
         expect(isCommandEnabled(id, makeCommandContext(null, { anyModalOpen: true }) as CommandContext), id).toBe(false);
         expect(isCommandEnabled(id, makeCommandContext(null, { overlayOpen: true }) as CommandContext), id).toBe(false);
       }
+      // Direct rail jumps 0..9 are editable-reachable, modal/overlay-gated, and yield to terminals.
+      for (let i = 0; i <= 9; i += 1) {
+        const id = `sidebar.rail.jump.${i}`;
+        const cmd = getCommand(id);
+        expect(cmd, id).toBeDefined();
+        expect(cmd?.editableReachable, id).toBe(true);
+        expect(TERMINAL_ESCAPE_COMMAND_IDS.has(id), id).toBe(false);
+        expect(isCommandEnabled(id, makeCommandContext(null, { anyModalOpen: false, overlayOpen: false }) as CommandContext), id).toBe(true);
+        expect(isCommandEnabled(id, makeCommandContext(null, { anyModalOpen: true }) as CommandContext), id).toBe(false);
+        expect(isCommandEnabled(id, makeCommandContext(null, { overlayOpen: true }) as CommandContext), id).toBe(false);
+        runCommand(id, makeCommandContext(null, {}) as CommandContext);
+      }
+      expect(tileJumps).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
       // Cursor stepping is also blocked while an overlay/modal is open.
       for (const id of ['sidebar.cursor.down', 'sidebar.cursor.up']) {
         expect(isCommandEnabled(id, makeCommandContext(null, { overlayOpen: true }) as CommandContext), id).toBe(false);

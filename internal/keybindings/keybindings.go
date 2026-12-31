@@ -181,6 +181,19 @@ var Defaults = []Keybinding{
 	{Key: "alt+j", Command: "sidebar.rail.next", DefaultID: "sidebar.rail.next"},
 	{Key: "alt+k", Command: "sidebar.rail.previous", DefaultID: "sidebar.rail.previous"},
 	{Key: "alt+a", Command: "thread.nextAttention", DefaultID: "thread.nextAttention"},
+	// Direct rail-tile jump: Alt/Option+0 toggles the Assistants peek and
+	// Alt/Option+1..9 toggle the visible rail projects in DOM order.
+	// !terminalFocus leaves Alt+digit to readline and tmux inside terminals.
+	{Key: "alt+0", Command: "sidebar.rail.jump.0", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.0"},
+	{Key: "alt+1", Command: "sidebar.rail.jump.1", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.1"},
+	{Key: "alt+2", Command: "sidebar.rail.jump.2", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.2"},
+	{Key: "alt+3", Command: "sidebar.rail.jump.3", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.3"},
+	{Key: "alt+4", Command: "sidebar.rail.jump.4", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.4"},
+	{Key: "alt+5", Command: "sidebar.rail.jump.5", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.5"},
+	{Key: "alt+6", Command: "sidebar.rail.jump.6", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.6"},
+	{Key: "alt+7", Command: "sidebar.rail.jump.7", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.7"},
+	{Key: "alt+8", Command: "sidebar.rail.jump.8", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.8"},
+	{Key: "alt+9", Command: "sidebar.rail.jump.9", When: "!terminalFocus", DefaultID: "sidebar.rail.jump.9"},
 	// Browser pane chrome, the desktop-browser chords, live only while the
 	// browser pane is the focused pane: a chord pressed in the native page is
 	// claimed by the engine (every chord with ctrl, meta or alt bound here is)
