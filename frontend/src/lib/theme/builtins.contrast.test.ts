@@ -473,6 +473,21 @@ describe('curated palette contrast', () => {
             }
           }
 
+          // Solid warning badges derive warning-fg from warning via the same
+          // black-or-white luminance pick when the theme does not state one.
+          const warning = colors.warning;
+          if (warning) {
+            const lum = relativeLuminance(warning);
+            const warningFg = colors['warning-fg']
+              ?? ((1.05 / (lum + 0.05)) >= ((lum + 0.05) / 0.05) ? '#ffffff' : '#000000');
+            const ratio = contrastRatio(warning, warningFg);
+            if (ratio < TEXT_FLOOR) {
+              report(
+                `${themeId}.${variantName}: warning-fg ${warningFg} on warning ${warning} is ${round(ratio)}:1`,
+              );
+            }
+          }
+
           // Status colors and the accent, read on the ground.
           const statusFloor = highContrast ? TEXT_FLOOR : STATUS_FLOOR;
           for (const key of ['info', 'success', 'error', 'warning', 'accent']) {

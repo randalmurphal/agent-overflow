@@ -72,7 +72,7 @@
   </div>
 {:else}
   <div
-    class="px-2 py-1"
+    class={['px-2', pinnedOpen ? '' : 'py-1']}
     data-testid="sidebar-project-list"
   >
     {#each entries as entry, index (entry.rowKey)}

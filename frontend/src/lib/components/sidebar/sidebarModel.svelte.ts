@@ -8,8 +8,15 @@ import { unreachableThreadMachineName } from '../../stores/attachedBackends.svel
 import { getProjectSortMode } from '../../stores/sidebar.svelte';
 import { sidebarBackendVisible } from '../../stores/sidebarDevices.svelte';
 import { getEffectiveThreadStatus, getThreadWaitingOn } from '../../stores/threadStatuses.svelte';
+import { getThreadWorkerCounts } from '../../stores/threadWorkerSummaries.svelte';
 import { disambiguatedPathLabels, type PathLabel } from '../../utils/pathDisplay';
-import { rollupProjectThreads, sameThreadStatusPill, type SidebarStatusRollup } from '../../utils/sidebarTreeView';
+import {
+  rollupProjectThreads,
+  rollupRailSignals,
+  sameThreadStatusPill,
+  type SidebarRailSignals,
+  type SidebarStatusRollup,
+} from '../../utils/sidebarTreeView';
 import { reuseUnchangedBuckets } from '../../utils/stableBuckets';
 import { buildSidebarEntries, type SidebarEntry } from './sidebarEntries';
 import { listedSidebarBuckets, searchListsEntry, sortSidebarEntries } from './sidebarListing';
@@ -120,6 +127,35 @@ export function createStatusRollup(threads: () => readonly Thread[] | null): { r
       previous !== null && next !== null
       && previous.liveStatus === next.liveStatus
       && sameThreadStatusPill(previous.pill, next.pill)
+    ) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  });
+  return { get current() { return current; } };
+}
+
+/**
+ * Disjoint rail-tile signals: waiting count (including blocked workers) plus
+ * the top status dot over everything else. Keeps its identity while unchanged.
+ */
+export function createRailSignals(threads: () => readonly Thread[]): { readonly current: SidebarRailSignals } {
+  let previous: SidebarRailSignals | null = null;
+  const current = $derived.by(() => {
+    const next = rollupRailSignals({
+      threads: threads(),
+      statusOf: (thread) => getEffectiveThreadStatus(thread),
+      waitingOnOf: getThreadWaitingOn,
+      unreachableMachineOf: (thread) => unreachableThreadMachineName(thread.id, thread.projectId),
+      workerNeedYouOf: (threadId) => getThreadWorkerCounts(threadId).needYou,
+      workerNeedYouIdsOf: (threadId) => getThreadWorkerCounts(threadId).needYouIds,
+    });
+    if (
+      previous !== null
+      && previous.needYou === next.needYou
+      && previous.activity?.liveStatus === next.activity?.liveStatus
+      && sameThreadStatusPill(previous.activity?.pill ?? null, next.activity?.pill ?? null)
     ) {
       return previous;
     }

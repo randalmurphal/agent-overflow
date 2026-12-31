@@ -4,7 +4,7 @@
      Source: frontend/src/lib/theme/tokenRegistry.ts + the app stylesheets.
      Regenerate: cd frontend && node scripts/generate-theme-reference.mjs -->
 
-Every color this app paints, and the name a theme file calls it by. 91 tokens: 52 in `colors`, 21 in `syntax`, 16 in `ansi`, 2 in `code`.
+Every color this app paints, and the name a theme file calls it by. 92 tokens: 53 in `colors`, 21 in `syntax`, 16 in `ansi`, 2 in `code`.
 
 ## Where theme files live
 
@@ -138,6 +138,7 @@ whatever base the mode has).
 | `success` | Success status: completed work, added lines, healthy state. | `oklch(0.7 0.17 150)` | `oklch(0.5 0.15 155)` |
 | `error` | Failure status: errors, removed lines, refusals. | `oklch(0.63 0.2 25)` | `oklch(0.5 0.18 27)` |
 | `warning` | Attention status: a human is blocked (approvals, pending input). | `oklch(0.75 0.15 75)` | `oklch(0.6 0.16 78)` |
+| `warning-fg` | Foreground painted on a solid warning fill, so a dark or bright amber cannot strand its own badge label. | `#000000` | — |
 | `provider-codex` | Codex provider identity. Brand-locked by default. | `oklch(0.72 0.15 55)` | `oklch(0.58 0.16 55)` |
 | `chart-series-1` | A chart's first series. One value for both modes by default. | `#3987e5` | — |
 | `chart-series-2` | A chart's second series. One value for both modes by default. | `#d95926` | — |

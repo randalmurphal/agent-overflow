@@ -258,22 +258,23 @@
     if (peekTargetGone) closeSidebarPeek();
   });
 
-  // Hung from the tile's top in the upper half of the rail and stood on its
-  // bottom in the lower half, and never past the middle of a window made
-  // shorter since, so a list that grows has at least half the height to do
-  // it in and nothing has to measure it.
+  // Centered on the tile's first header row in the upper half of the rail and
+  // stood on the tile's bottom in the lower half, never past the middle of a
+  // window made shorter since, so a list that grows has at least half the
+  // height to do it in and nothing has to measure it.
   function placeBeside(tile: HTMLElement): string {
     const rail = tile.closest('aside')!.getBoundingClientRect();
     const box = tile.getBoundingClientRect();
     const above = box.top - rail.top;
     const below = rail.bottom - box.bottom;
-    const [edge, inset] = above <= below ? ['top', above] : ['bottom', below];
-    // The rail starts below the Mac titlebar. Resolve both anchors in
-    // that same available height, including after a window resize.
     const band = 'var(--ao-mac-titlebar-h)';
-    const offset = `min(${Math.max(PEEK_EDGE_GAP_PX, Math.round(inset))}px,(100% - ${band}) / 2)`;
-    const position = edge === 'top' ? `calc(${band} + ${offset})` : offset;
-    return `${edge}:${position};max-height:calc(100% - ${band} - ${offset} - ${PEEK_EDGE_GAP_PX}px)`;
+    if (above <= below) {
+      const center = Math.round(above + box.height / 2);
+      const offset = `clamp(${PEEK_EDGE_GAP_PX}px, calc(${center}px - 1.25rem - 1px), (100% - ${band}) / 2)`;
+      return `top:calc(${band} + ${offset});max-height:calc(100% - ${band} - ${offset} - ${PEEK_EDGE_GAP_PX}px)`;
+    }
+    const offset = `min(${Math.max(PEEK_EDGE_GAP_PX, Math.round(below))}px,(100% - ${band}) / 2)`;
+    return `bottom:${offset};max-height:calc(100% - ${band} - ${offset} - ${PEEK_EDGE_GAP_PX}px)`;
   }
 
   async function openPeekBeside(
@@ -596,7 +597,7 @@
       : [
         'absolute flex flex-col bg-surface-1 shadow-menu focus:outline-none',
         scopedPeek
-          ? 'sidebar-scoped-peek left-12 max-w-[calc(100%-3.5rem)] overflow-hidden rounded-[var(--radius-card)] border border-border'
+          ? 'sidebar-scoped-peek left-14 max-w-[calc(100%-4rem)] overflow-hidden rounded-[var(--radius-card)] border border-border'
           : 'inset-y-0 left-0 border-r border-border-subtle',
         dragFromPeek ? 'z-[55]' : 'z-[35]',
         dragLeftPeek ? 'invisible pointer-events-none opacity-0' : '',

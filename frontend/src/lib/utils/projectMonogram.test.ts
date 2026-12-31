@@ -38,4 +38,15 @@ describe('projectMonogram', () => {
   ])('%j is %j', (name, expected) => {
     expect(projectMonogram(name)).toBe(expected);
   });
+
+  it.each([
+    ['web', 'clients', 'CW'],
+    ['web', 'personal', 'PW'],
+    ['web', 'clients/acme', 'CW'],
+    ['web', '', 'WE'],
+    ['agent-overflow', 'work', 'WA'],
+    ['web', '@work', 'WW'],
+  ])('name %j with prefix %j is %j', (name, prefix, expected) => {
+    expect(projectMonogram(name, prefix)).toBe(expected);
+  });
 });

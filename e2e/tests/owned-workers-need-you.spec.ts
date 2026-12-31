@@ -98,3 +98,95 @@ test('a worker waiting on the user badges its assistant row until answered', asy
   await done;
   await expect(row.getByTestId('thread-row-workers')).toHaveCount(0);
 });
+
+test('a standalone worker waiting on the user in the same project counts once on the rail tile', async ({ harness, page }) => {
+  test.setTimeout(120_000);
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: 'need-you-same', repo: {}, threads: [{ title: 'Parent', provider: 'claude' }] },
+    ],
+  });
+  const [proj] = seed.projects;
+  const parent = proj.threadIds[0];
+  await setScenario(harness, proj.path, threadToolsScenario({
+    name: 'need-you-same-parent', provider: 'claude', echoUserMessage: true,
+    turns: [{
+      steps: [{
+        call: {
+          tool: 'thread_spawn',
+          args: {
+            prompt: 'Check status.',
+            title: 'Same-project worker',
+            project_id: proj.projectId,
+            worktree: 'same-proj-worker',
+            base_local: true,
+            notify: false,
+          },
+        },
+      }],
+      text: 'Spawned worker.',
+    }],
+    afterTurns: 'silent',
+  }));
+  // The worker runs on its newly created worktree of the same project.
+  await setScenario(harness, '', threadToolsScenario({
+    name: 'need-you-same-worker', provider: 'claude',
+    turns: [{
+      steps: [
+        { gate: 'ask' },
+        { approval: { toolName: 'Bash', input: { command: 'echo ok' }, onAllow: [{ gate: 'after' }], onDeny: [] } },
+      ],
+      text: 'Checked.',
+    }],
+    afterTurns: 'silent',
+  }));
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await harness.open(page);
+  await awaitSidebarSettled(page);
+  await harness.send(parent, 'spawn a worker');
+  const spawn = await awaitToolAnswer<{ thread_id: string }>(harness, { tool: 'thread_spawn', cwd: proj.path });
+  expect(spawn.isError, spawn.text).toBe(false);
+  const worker = spawn.value!.thread_id;
+  await harness.rpc('SetThreadPlacement', [worker], 'standalone');
+  await awaitTurnCompleted(harness, parent);
+
+  const workerTree = (await harness.rpc<{ worktreePath?: string }>('GetThread', worker)).worktreePath ?? '';
+  expect(workerTree).not.toBe('');
+  const askGate = await awaitGate(harness, 'ask', workerTree);
+
+  // Stop the parent so the approval falls back to the user, badging both the
+  // parent row (needYou) and the standalone worker row in the same project.
+  await harness.stopSession(parent);
+  await setScenario(harness, proj.path, {
+    ...threadToolsScenario({ name: 'need-you-same-slow', provider: 'claude', turns: [{ text: 'unreached' }] }),
+    startupGate: 'held-start',
+  });
+  await advanceGate(harness, askGate.mockId, 'ask');
+  const wake = await wakeInput(harness, proj.path, 'It asks for approval to use');
+  type Pending = { requestId: string; routedTo?: { threadId: string } | null };
+  const approvals = async () => (await harness.rpc<{ approvals: Pending[] }>('ListPendingInteractiveRequests', worker)).approvals;
+  expect((await approvals())[0].routedTo?.threadId).toBe(parent);
+  await harness.rpc('HarnessMockCommand', wake.mockId, { type: 'exit', code: 1 });
+  await expect.poll(async () => (await approvals())[0]?.routedTo ?? null).toBeNull();
+
+  // Confirm both the parent's worker badge and the standalone worker row exist
+  // in the same project before collapsing to the rail.
+  await expect(page.locator(`[data-sidebar-thread-id="${parent}"]`).getByTestId('thread-row-workers-need-you')).toHaveText('1');
+  await expect(page.locator(`[data-sidebar-thread-id="${worker}"]`)).toBeVisible();
+
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  const railTile = page.getByTestId('sidebar-rail').locator(`[data-project-id="${proj.projectId}"]`);
+  const railBadge = railTile.getByTestId('sidebar-rail-need-you');
+  await expect(railBadge).toHaveText('1');
+  await expect(railTile).toHaveAttribute('aria-label', /1 waiting on you/);
+
+  // Answering the single approval clears the rail badge completely.
+  await harness.rpc('RespondToApproval', worker, { requestId: (await approvals())[0].requestId, decision: 'allow' });
+  const after = await awaitGate(harness, 'after', workerTree);
+  await expect(railBadge).toHaveCount(0);
+
+  const done = awaitTurnCompleted(harness, worker);
+  await advanceGate(harness, after.mockId, 'after');
+  await done;
+});

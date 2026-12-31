@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,7 +233,12 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 		t.Fatal("the prompt did not go back to the user")
 	}
 	waitUntil(t, 10*time.Second, func() bool {
-		return f.workerSummary(t, f.caller.ID) == ThreadWorkerSummary{ThreadID: f.caller.ID, Open: 1, NeedYou: 1}
+		return reflect.DeepEqual(f.workerSummary(t, f.caller.ID), ThreadWorkerSummary{
+			ThreadID:   f.caller.ID,
+			Open:       1,
+			NeedYou:    1,
+			NeedYouIDs: []string{ack.ThreadID},
+		})
 	})
 	resolveApprovalOn(t, f.app, ack.ThreadID, "after-reply-approval")
 	f.awaitWorker(t, f.caller.ID, ack.Token, workerRunning)

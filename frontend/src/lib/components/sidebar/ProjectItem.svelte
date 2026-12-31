@@ -388,6 +388,7 @@
     onkeydown={handleRowKeydown}
     class={
       'group flex items-center gap-1.5 px-2 py-1 compact:py-2 compact:select-none rounded-[var(--radius-field)] text-fg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ' +
+      (pinnedOpen ? 'min-h-8 ' : '') +
       (reorderable ? 'hover:bg-surface-2/40 cursor-grab active:cursor-grabbing' : pinnedOpen ? '' : 'hover:bg-surface-2/40 cursor-pointer')
     }
   >
@@ -432,7 +433,7 @@
         {/if}
       </div>
     {/if}
-    <ProjectIcon {icon} name={entry.name} size={16} />
+    <ProjectIcon {icon} name={entry.name} prefix={label.prefix} size={16} />
     {#if renameRun}
       {@const run = renameRun}
       <!-- svelte-ignore a11y_autofocus -->
@@ -509,7 +510,10 @@
         title={grantBlockedTitle(newThreadGrant) ?? 'New Thread in This Project'}
         aria-label="New Thread in This Project"
         data-testid="project-item-new-thread"
-        class="compact:opacity-100 compact:h-9 compact:w-9 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity shrink-0 flex h-5 w-5 items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-surface-2/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:text-fg-subtle disabled:hover:text-fg-subtle disabled:hover:bg-surface-2/0"
+        class={
+          'compact:opacity-100 compact:h-9 compact:w-9 transition-opacity shrink-0 flex h-5 w-5 items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-surface-2/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:text-fg-subtle disabled:hover:text-fg-subtle disabled:hover:bg-surface-2/0 ' +
+          (pinnedOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')
+        }
       >
         <Icon icon={Plus} size={12} strokeWidth={2} class="opacity-90" />
       </button>

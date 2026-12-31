@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -286,10 +287,11 @@ func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 		}
 		return got
 	}
-	want := func(threadID string, open, needYou int) {
+	want := func(threadID string, open, needYou int, needYouIDs ...string) {
 		t.Helper()
-		if got := summary(threadID); got != (ThreadWorkerSummary{ThreadID: threadID, Open: open, NeedYou: needYou}) {
-			t.Errorf("summary of %s = %+v, want open %d need you %d", threadID, got, open, needYou)
+		expected := ThreadWorkerSummary{ThreadID: threadID, Open: open, NeedYou: needYou, NeedYouIDs: needYouIDs}
+		if got := summary(threadID); !reflect.DeepEqual(got, expected) {
+			t.Errorf("summary of %s = %+v, want %+v", threadID, got, expected)
 		}
 	}
 	want(lead.ID, 2, 0)
@@ -305,11 +307,14 @@ func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 	if !a.triageRouter().RejectPrompt(worker.ID, openPromptRef(t, a.triageRouter(), grand.ID, "grand-approval")) {
 		t.Fatal("the prompt did not go back to the user")
 	}
-	want(lead.ID, 2, 1)
-	want(worker.ID, 1, 1)
+	want(lead.ID, 2, 1, grand.ID)
+	want(worker.ID, 1, 1, grand.ID)
 
 	all := allWorkerSummaries(t, a)
-	if want := []ThreadWorkerSummary{{ThreadID: lead.ID, Open: 2, NeedYou: 1}, {ThreadID: worker.ID, Open: 1, NeedYou: 1}}; !slices.Equal(all, want) {
+	if want := []ThreadWorkerSummary{
+		{ThreadID: lead.ID, Open: 2, NeedYou: 1, NeedYouIDs: []string{grand.ID}},
+		{ThreadID: worker.ID, Open: 1, NeedYou: 1, NeedYouIDs: []string{grand.ID}},
+	}; !reflect.DeepEqual(all, want) {
 		t.Errorf("summaries = %+v, want %+v", all, want)
 	}
 
@@ -334,7 +339,7 @@ func TestWorkerSummariesCountOpenRowsAndThoseWaitingOnTheUser(t *testing.T) {
 	want(worker.ID, 0, 0)
 	want(lead.ID, 1, 0)
 	all = allWorkerSummaries(t, a)
-	if want := []ThreadWorkerSummary{{ThreadID: lead.ID, Open: 1}}; !slices.Equal(all, want) {
+	if want := []ThreadWorkerSummary{{ThreadID: lead.ID, Open: 1}}; !reflect.DeepEqual(all, want) {
 		t.Errorf("summaries after the grand worker settled = %+v, want %+v", all, want)
 	}
 }
@@ -395,9 +400,9 @@ func TestWorkerSummariesPageEveryCaller(t *testing.T) {
 	if !a.triageRouter().RejectPrompt(last+"-worker", openPromptRef(t, a.triageRouter(), last+"-grand", "grand-approval")) {
 		t.Fatal("the prompt did not go back to the user")
 	}
-	want[len(want)-1] = ThreadWorkerSummary{ThreadID: last, Open: 2, NeedYou: 1}
-	want = append(want, ThreadWorkerSummary{ThreadID: last + "-worker", Open: 1, NeedYou: 1})
-	if got := allWorkerSummaries(t, a); !slices.Equal(got, want) {
+	want[len(want)-1] = ThreadWorkerSummary{ThreadID: last, Open: 2, NeedYou: 1, NeedYouIDs: []string{last + "-grand"}}
+	want = append(want, ThreadWorkerSummary{ThreadID: last + "-worker", Open: 1, NeedYou: 1, NeedYouIDs: []string{last + "-grand"}})
+	if got := allWorkerSummaries(t, a); !reflect.DeepEqual(got, want) {
 		t.Fatalf("summaries (%d) = %+v\nwant (%d) %+v", len(got), got, len(want), want)
 	}
 	first, err := a.ListThreadWorkerSummaries(t.Context(), "")
@@ -416,7 +421,7 @@ func TestWorkerSummaryOfADeletedThreadIsEmpty(t *testing.T) {
 	t.Parallel()
 	a, _ := newAppForFlushQueueRPC(t)
 	got, err := a.GetThreadWorkerSummary(t.Context(), "gone")
-	if err != nil || got != (ThreadWorkerSummary{ThreadID: "gone"}) {
+	if err != nil || !reflect.DeepEqual(got, ThreadWorkerSummary{ThreadID: "gone"}) {
 		t.Fatalf("summary of a missing thread = %+v, %v; want zero counts", got, err)
 	}
 }
@@ -460,7 +465,7 @@ func TestWorkerSummariesReadNoRowText(t *testing.T) {
 			t.Fatalf("a counted row carries text: %+v", row)
 		}
 	}
-	if summary, err := a.GetThreadWorkerSummary(t.Context(), lead.ID); err != nil || summary != (ThreadWorkerSummary{ThreadID: lead.ID, Open: 1}) {
+	if summary, err := a.GetThreadWorkerSummary(t.Context(), lead.ID); err != nil || !reflect.DeepEqual(summary, ThreadWorkerSummary{ThreadID: lead.ID, Open: 1}) {
 		t.Fatalf("summary %+v, %v", summary, err)
 	}
 }

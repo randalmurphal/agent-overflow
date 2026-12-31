@@ -144,6 +144,18 @@ test('a project tile lays its project beside the rail on hover or click and clos
   await expect(peek.locator(`[data-sidebar-thread-id="${other.threadIds[0]}"]`)).toBeVisible();
   await expect(peek.getByTestId('project-item')).toHaveCount(1);
   await expect(searchField(peek)).toHaveCount(0);
+  // Detached 8px off the rail, with New Thread visible without hovering the header.
+  await expect(peek).toHaveCSS('transform', 'none');
+  const railBox = (await rail.boundingBox())!;
+  const peekBox = (await peek.boundingBox())!;
+  expect(Math.round(peekBox.x - (railBox.x + railBox.width))).toBe(8);
+  await expect(peek.getByTestId('project-item-new-thread')).toHaveCSS('opacity', '1');
+  // Crossing the 8px gap into the card keeps it open.
+  await page.mouse.move(railBox.x + railBox.width + 4, peekBox.y + 16);
+  await page.clock.runFor(40);
+  await page.mouse.move(peekBox.x + 20, peekBox.y + 16);
+  await page.clock.runFor(PEEK_LEAVE_GRACE_MS * 2);
+  await expect(peek).toBeVisible();
   expect(await paneRects(page)).toBe(rects);
 
   // Moving to another tile switches after the shorter dwell; moving into the card keeps it open.

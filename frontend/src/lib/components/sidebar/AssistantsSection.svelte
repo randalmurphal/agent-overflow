@@ -58,7 +58,7 @@
 </script>
 
 <section aria-label="Assistants" data-testid="sidebar-assistants-section" class="flex flex-col">
-  <header class="flex items-center gap-1 px-3 pt-2 pb-1.5">
+  <header class={['flex items-center gap-1 px-3', pinnedOpen ? 'h-8' : 'pt-2 pb-1.5']}>
     {#if !pinnedOpen}
       <SidebarSectionToggle section="assistants" label="Assistants" {shown} />
     {/if}

@@ -199,8 +199,10 @@ export function deriveAccentForeground(accent: string): string | undefined {
 // Enrichment
 // ---------------------------------------------------------------------------
 
-const ACCENT_KEY = 'accent';
-const ACCENT_FG_KEY = 'accent-fg';
+const DERIVED_FG_PAIRS: ReadonlyArray<readonly [fillKey: string, fgKey: string]> = [
+  ['accent', 'accent-fg'],
+  ['warning', 'warning-fg'],
+];
 
 function enrichBlock(
   block: readonly ResolvedDeclaration[],
@@ -223,26 +225,28 @@ function enrichBlock(
   }
 
   // Derivation runs over what SURVIVED the check, not over the input block.
-  // A theme that states `accent-fg` and typos it gets that value DROPPED
-  // above; deciding "the theme stated one" from the input would then suppress
-  // the derivation too and leave the accent with neither — app.css's fixed
-  // white label on an accent the theme moved. The rule is unchanged for every
-  // other case: a usable `accent-fg` is a decision, and this never overrides
-  // it.
-  const accentAt = kept.findIndex((decl) => decl.key === ACCENT_KEY);
-  if (accentAt < 0) return kept;
-  if (kept.some((decl) => decl.key === ACCENT_FG_KEY)) return kept;
-  const accent = kept[accentAt]!;
-  const derived = deriveAccentForeground(accent.value);
-  if (!derived) return kept;
-  kept.splice(accentAt + 1, 0, {
-    key: ACCENT_FG_KEY,
-    cssVar: cssVarName(ACCENT_FG_KEY),
-    value: derived,
-    section: accent.section,
-    variant: accent.variant,
-    themeId: accent.themeId,
-  });
+  // A theme that states `accent-fg` / `warning-fg` and typos it gets that
+  // value DROPPED above; deciding "the theme stated one" from the input would
+  // then suppress the derivation too and leave the fill with neither —
+  // app.css's fixed label on a fill the theme moved. The rule is unchanged
+  // for every other case: a usable foreground token is a decision, and this
+  // never overrides it.
+  for (const [fillKey, fgKey] of DERIVED_FG_PAIRS) {
+    const fillAt = kept.findIndex((decl) => decl.key === fillKey);
+    if (fillAt < 0) continue;
+    if (kept.some((decl) => decl.key === fgKey)) continue;
+    const fill = kept[fillAt]!;
+    const derived = deriveAccentForeground(fill.value);
+    if (!derived) continue;
+    kept.splice(fillAt + 1, 0, {
+      key: fgKey,
+      cssVar: cssVarName(fgKey),
+      value: derived,
+      section: fill.section,
+      variant: fill.variant,
+      themeId: fill.themeId,
+    });
+  }
   return kept;
 }
 

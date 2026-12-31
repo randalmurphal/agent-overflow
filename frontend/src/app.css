@@ -63,13 +63,31 @@
   width: 48px;
   padding-top: 0;
 }
-.mac-window .sidebar-rail :is(button, [role="button"], [data-sidebar-peek-tile] > :is(svg, span, img)) {
+.mac-window .sidebar-rail :is(button, [role="button"], .rail-tile-mark, .rail-tile-mark > :is(svg, span, img)) {
   max-width: 38px;
   max-height: 38px;
 }
+.mac-window .sidebar-rail .rail-pill {
+  height: min(1rem, 16px);
+}
+.mac-window .sidebar-rail .rail-tick {
+  height: min(0.375rem, 6px);
+}
+.mac-window .sidebar-rail .rail-status-dot {
+  width: min(0.625rem, 10px);
+  height: min(0.625rem, 10px);
+  padding: min(0.125rem, 2px);
+}
+.mac-window .sidebar-rail .rail-badge {
+  font-size: min(0.6875rem, 11px);
+  padding-inline: min(0.25rem, 4px);
+  padding-block: min(0.0625rem, 1px);
+  top: -4px;
+  right: -4px;
+}
 .mac-window .sidebar-scoped-peek {
-  left: 48px;
-  max-width: calc(100% - 56px);
+  left: 56px;
+  max-width: calc(100% - 64px);
 }
 .mac-corner {
   width: 48px;
@@ -171,6 +189,7 @@
   --success: oklch(0.7 0.17 150);
   --error: oklch(0.63 0.2 25);
   --warning: oklch(0.75 0.15 75);
+  --warning-fg: #000000;
   --provider-codex: oklch(0.72 0.15 55);
   /* Anthropic brand coral, completing the --provider-* family. Brand-locked:
      identical in both themes and deliberately given no light override — a
@@ -427,6 +446,7 @@ html.light {
   --color-success: var(--success);
   --color-error: var(--error);
   --color-warning: var(--warning);
+  --color-warning-fg: var(--warning-fg);
   --color-provider-codex: var(--provider-codex);
   --color-provider-claude: var(--provider-claude);
   --color-provider-claude-tui: var(--provider-claude-tui);
@@ -590,6 +610,15 @@ body::selection {
   .lucide-icon,
   .mask-icon {
     background-color: CanvasText;
+  }
+  .rail-pill {
+    background-color: Highlight;
+  }
+  .rail-tick {
+    background-color: CanvasText;
+  }
+  [data-sidebar-peek-tile][aria-expanded="true"] {
+    outline: 1px solid CanvasText;
   }
 }
 
